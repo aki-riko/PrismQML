@@ -274,7 +274,7 @@
 274	Panel tarik-turun
 275	Hanya tombol OK
 276	Berhasil
-277	Flyout - 6 animasi: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + mode modal
+277	Flyout - 6 animasi: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + mode modal
 278	Komponen pop-up lainnya
 279	Luncurkan konfeti
 280	Klik hamparan untuk menutup

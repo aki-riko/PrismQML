@@ -58,13 +58,13 @@ QtObject {
         
         if (isFlyout) {
             switch (animationType) {
-                case Enums.flyout.pullUp:
+                case Enums.flyout.animation_pull_up:
                     return { x: targetPos.x + target.width / 2 - w / 2, y: targetPos.y - h - gap }
-                case Enums.flyout.dropDown:
+                case Enums.flyout.animation_drop_down:
                     return { x: targetPos.x + target.width / 2 - w / 2, y: targetPos.y + target.height + gap }
-                case Enums.flyout.slideLeft:
+                case Enums.flyout.animation_slide_left:
                     return { x: targetPos.x - w - gap, y: targetPos.y + target.height / 2 - h / 2 }
-                case Enums.flyout.slideRight:
+                case Enums.flyout.animation_slide_right:
                     return { x: targetPos.x + target.width + gap, y: targetPos.y + target.height / 2 - h / 2 }
                 default:
                     return { x: targetPos.x + target.width / 2 - w / 2, y: targetPos.y - h - gap }
@@ -96,13 +96,13 @@ QtObject {
     function getStartPosition(endPos) {
         if (isFlyout) {
             switch (animationType) {
-                case Enums.flyout.pullUp:
+                case Enums.flyout.animation_pull_up:
                     return { x: endPos.x, y: endPos.y + slideOffset }
-                case Enums.flyout.dropDown:
+                case Enums.flyout.animation_drop_down:
                     return { x: endPos.x, y: endPos.y - slideOffset }
-                case Enums.flyout.slideLeft:
+                case Enums.flyout.animation_slide_left:
                     return { x: endPos.x + slideOffset, y: endPos.y }
-                case Enums.flyout.slideRight:
+                case Enums.flyout.animation_slide_right:
                     return { x: endPos.x - slideOffset, y: endPos.y }
                 default:
                     return endPos
@@ -137,8 +137,8 @@ QtObject {
     
     function isHorizontalAnimation() {
         if (isFlyout) {
-            return animationType === Enums.flyout.slideLeft ||
-                   animationType === Enums.flyout.slideRight
+            return animationType === Enums.flyout.animation_slide_left ||
+                   animationType === Enums.flyout.animation_slide_right
         }
         // TeachingTip horizontal animation for left/right tail 左右箭头使用水平动画
         return isLeft || isRight

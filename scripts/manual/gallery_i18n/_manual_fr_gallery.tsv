@@ -274,7 +274,7 @@
 274	Volet déroulant
 275	Bouton OK uniquement
 276	Succès
-277	Flyout — 6 animations : pullUp/dropDown/slideLeft/slideRight/fadeIn/none + mode modal
+277	Flyout — 6 animations : animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + mode modal
 278	Autres composants contextuels
 279	Lancer les confettis
 280	Cliquer sur la superposition pour fermer

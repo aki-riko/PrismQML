@@ -187,33 +187,33 @@ Item {
             // Popups - Flyout (6 animation styles) 弹出层 - Flyout (6种动画)
             ExampleCard {
                 title: Fluent.Translator.tr("gallery_470739e4f4ac1431", Fluent.Translator._v)
-                description: Fluent.Translator.tr("gallery_087b36f7897ea738", Fluent.Translator._v)
+                description: Fluent.Translator.tr("gallery_3b2b147ef97fec5b", Fluent.Translator._v)
                 GalleryFlow {
                     spacing: Fluent.Enums.spacing.l
                     ComponentCard {
                         label: "PullUp"
                         Button { id: flyoutBtn1; text: Fluent.Translator.tr("gallery_4c944bc1575e5d3c", Fluent.Translator._v); onClicked: flyout1.show() }
-                        Flyout { id: flyout1; target: flyoutBtn1; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_2bb39825adcd3750", Fluent.Translator._v); animationType: Fluent.Enums.flyout.pullUp }
+                        Flyout { id: flyout1; target: flyoutBtn1; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_2bb39825adcd3750", Fluent.Translator._v); animationType: Fluent.Enums.flyout.animation_pull_up }
                     }
                     ComponentCard {
                         label: "DropDown"
                         Button { id: flyoutBtn2; text: Fluent.Translator.tr("gallery_2d57905608fe316e", Fluent.Translator._v); onClicked: flyout2.show() }
-                        Flyout { id: flyout2; target: flyoutBtn2; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_02ae362b3e5af9a5", Fluent.Translator._v); animationType: Fluent.Enums.flyout.dropDown; deleteOnClose: false }
+                        Flyout { id: flyout2; target: flyoutBtn2; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_02ae362b3e5af9a5", Fluent.Translator._v); animationType: Fluent.Enums.flyout.animation_drop_down; deleteOnClose: false }
                     }
                     ComponentCard {
                         label: "SlideLeft"
                         Button { id: flyoutBtn3; text: Fluent.Translator.tr("gallery_3f481edbbfdb168b", Fluent.Translator._v); onClicked: flyout3.show() }
-                        Flyout { id: flyout3; target: flyoutBtn3; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_edebb5eedd236bfa", Fluent.Translator._v); animationType: Fluent.Enums.flyout.slideLeft; deleteOnClose: false }
+                        Flyout { id: flyout3; target: flyoutBtn3; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_edebb5eedd236bfa", Fluent.Translator._v); animationType: Fluent.Enums.flyout.animation_slide_left; deleteOnClose: false }
                     }
                     ComponentCard {
                         label: "SlideRight"
                         Button { id: flyoutBtn5; text: Fluent.Translator.tr("gallery_7058a7d72aed6230", Fluent.Translator._v); onClicked: flyout5.show() }
-                        Flyout { id: flyout5; target: flyoutBtn5; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_186d8705e08e55e4", Fluent.Translator._v); animationType: Fluent.Enums.flyout.slideRight; deleteOnClose: false }
+                        Flyout { id: flyout5; target: flyoutBtn5; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_186d8705e08e55e4", Fluent.Translator._v); animationType: Fluent.Enums.flyout.animation_slide_right; deleteOnClose: false }
                     }
                     ComponentCard {
                         label: "FadeIn"
                         Button { id: flyoutBtn4; text: Fluent.Translator.tr("gallery_f72b83eaba1cc7f0", Fluent.Translator._v); onClicked: flyout4.show() }
-                        Flyout { id: flyout4; target: flyoutBtn4; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_476e94748b0959ce", Fluent.Translator._v); animationType: Fluent.Enums.flyout.fadeIn; deleteOnClose: false }
+                        Flyout { id: flyout4; target: flyoutBtn4; title: Fluent.Translator.tr("gallery_f56c6c82203b33f6", Fluent.Translator._v); content: Fluent.Translator.tr("gallery_476e94748b0959ce", Fluent.Translator._v); animationType: Fluent.Enums.flyout.animation_fade_in; deleteOnClose: false }
                     }
                     ComponentCard {
                         label: Fluent.Translator.tr("gallery_d31df5e84bc61e71", Fluent.Translator._v)

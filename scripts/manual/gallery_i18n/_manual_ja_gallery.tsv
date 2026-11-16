@@ -274,7 +274,7 @@
 274	ドロップダウンフライアウト
 275	OK ボタンのみ
 276	成功
-277	Flyout - 6種類のアニメーション：pullUp/dropDown/slideLeft/slideRight/fadeIn/none ＋ モーダルモード
+277	Flyout - 6種類のアニメーション：animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none ＋ モーダルモード
 278	その他のポップアップコンポーネント
 279	紙吹雪を開始
 280	オーバーレイをクリックして閉じる

@@ -274,7 +274,7 @@
 274	드롭다운 플라이아웃
 275	확인 버튼만
 276	성공
-277	Flyout - 애니메이션 6종: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + 모달 모드
+277	Flyout - 애니메이션 6종: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + 모달 모드
 278	기타 팝업 컴포넌트
 279	색종이 효과 시작
 280	오버레이를 클릭하여 닫기

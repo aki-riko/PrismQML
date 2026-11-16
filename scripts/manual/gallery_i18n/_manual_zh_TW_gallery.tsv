@@ -274,7 +274,7 @@
 274	下拉 Flyout
 275	僅有「確定」按鈕
 276	成功
-277	Flyout - 6 種動畫：pullUp/dropDown/slideLeft/slideRight/fadeIn/none + 模態模式
+277	Flyout - 6 種動畫：animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + 模態模式
 278	其他彈出元件
 279	播放彩紙效果
 280	按一下遮罩即可關閉

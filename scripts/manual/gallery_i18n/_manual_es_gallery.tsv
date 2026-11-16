@@ -274,7 +274,7 @@
 274	Panel desplegable
 275	Solo botón Aceptar
 276	Éxito
-277	Flyout: 6 animaciones, pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modo modal
+277	Flyout: 6 animaciones, animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modo modal
 278	Otros componentes emergentes
 279	Lanzar confeti
 280	Haga clic en la superposición para cerrar

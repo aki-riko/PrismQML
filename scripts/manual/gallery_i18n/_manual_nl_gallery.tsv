@@ -274,7 +274,7 @@
 274	Uitklapvenster
 275	Alleen OK-knop
 276	Geslaagd
-277	Flyout - 6 animaties: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modale modus
+277	Flyout - 6 animaties: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modale modus
 278	Andere pop-upcomponenten
 279	Confetti starten
 280	Klik op de overlay om te sluiten

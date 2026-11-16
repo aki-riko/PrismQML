@@ -6,10 +6,10 @@ import QtQuick
 
 // Flyout - Flyout animation type enums 弹出层动画类型枚举
 QtObject {
-    readonly property int none: 0        // No animation 无动画(默认)
-    readonly property int fadeIn: 1      // Fade in 淡入
-    readonly property int pullUp: 2      // Pull up 上拉
-    readonly property int dropDown: 3    // Drop down 下拉
-    readonly property int slideLeft: 4   // Slide left 左滑
-    readonly property int slideRight: 5  // Slide right 右滑
+    readonly property int animation_none: 0         // No animation 无动画(默认)
+    readonly property int animation_fade_in: 1      // Fade in 淡入
+    readonly property int animation_pull_up: 2      // Pull up 上拉
+    readonly property int animation_drop_down: 3    // Drop down 下拉
+    readonly property int animation_slide_left: 4   // Slide left 左滑
+    readonly property int animation_slide_right: 5  // Slide right 右滑
 }
