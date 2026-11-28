@@ -81,6 +81,35 @@ def _get_dwm_set_attr():
         return None
 
 
+def _get_dwm_get_attr():
+    """Get DwmGetWindowAttribute function 获取 DwmGetWindowAttribute 函数
+
+    回读背板状态专用：窗口重新激活等事件后，DWM 往往**并没有**丢掉背板，
+    此时照旧重写会白白触发一次底色翻转（HDR 下表现为整窗闪烁）。
+    该 API 只读取合成器已提交的属性，不触发 DWM 同步或重绘。
+    """
+    if sys.platform != "win32":
+        return None
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        dwmapi = ctypes.windll.dwmapi
+        dwm_get_attr = dwmapi.DwmGetWindowAttribute
+        dwm_get_attr.argtypes = [
+            wintypes.HWND,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD
+        ]
+        dwm_get_attr.restype = ctypes.HRESULT
+        return dwm_get_attr
+    except (ImportError, AttributeError, OSError) as e:
+        warning(f"Failed to load DWM getter: {e}")
+        return None
+
+
 class MicaManager(QObject):
     """
     Mica Effect Manager 云母效果管理器
@@ -96,6 +125,7 @@ class MicaManager(QObject):
         self._mica_enabled = False
         self._is_win11 = _is_win11()
         self._dwm_set_attr = _get_dwm_set_attr()
+        self._dwm_get_attr = _get_dwm_get_attr()
         self._windows_build = sys.getwindowsversion().build if sys.platform == "win32" else 0
         self._is_mica_supported = (
             self._is_win11
@@ -202,6 +232,54 @@ class MicaManager(QObject):
             error(f"Failed to set window corner: {e}")
             return False
     
+    def _read_dwm_int_attribute(self, hwnd: int, attribute: int) -> Optional[int]:
+        """Read one integer DWM attribute, or None when unavailable. 读取单个整数 DWM 属性。
+
+        只读、无副作用：不写 DWM、不触发同步或重绘。取不到（API 缺失、HRESULT 失败、
+        非 Windows）时返回 None，调用方必须把 None 当作"状态不明"而不是"状态不对"。
+        """
+        if self._dwm_get_attr is None:
+            return None
+        try:
+            import ctypes
+
+            native_value = ctypes.c_int(0)
+            result = self._dwm_get_attr(
+                hwnd,
+                attribute,
+                ctypes.byref(native_value),
+                ctypes.sizeof(native_value),
+            )
+            if not _dwm_hresult_succeeded(result):
+                debug(
+                    f"DwmGetWindowAttribute failed: attr={attribute} hr={int(result)}"
+                )
+                return None
+            return int(native_value.value)
+        except (ValueError, OSError, TypeError) as e:
+            debug(f"DwmGetWindowAttribute raised: {e}")
+            return None
+
+    @Slot(QWindow, result=int)
+    def readBackdropType(self, window: QWindow) -> int:
+        """Read the committed system backdrop value. 回读已提交的系统背板取值。
+
+        返回 DWM 的原始取值：``DWM_BACKDROP_NONE``/``MICA``/``ACRYLIC``/``MICA_ALT``；
+        未支持或读取失败时返回 ``-1``。QML 侧用它判断"背板是否还在"，
+        从而跳过没有意义的重应用。
+        """
+        if not self._is_mica_supported or not window:
+            return -1
+        try:
+            hwnd = int(window.winId())
+        except (ValueError, OSError, TypeError) as e:
+            debug(f"Cannot read backdrop: window handle unavailable ({e})")
+            return -1
+        if not hwnd:
+            return -1
+        value = self._read_dwm_int_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE)
+        return -1 if value is None else value
+
     @Slot(QWindow, bool, bool, result=bool)
     def setMicaEffect(self, window: QWindow, enabled: bool, dark: bool = False) -> bool:
         """Set Mica and commit state after success. 设置云母并在成功后提交状态。"""

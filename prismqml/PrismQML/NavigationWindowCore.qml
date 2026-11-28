@@ -121,7 +121,7 @@ WindowsCore {
     function _enableDeferredSplash() { NavigationSplashRouting.enable(window) }
 
     function _applyMicaEffect(reason) { return NavigationWindowMica.apply(window, reason, MicaManager, Enums.isDark, _micaBackdropCommitTimer) }
-    function _scheduleMicaReapply(reason) { NavigationWindowMica.scheduleReapply(window, reason, _micaBackdropCommitTimer, _micaReapplyTimer, _micaLateReapplyTimer) }
+    function _scheduleMicaReapply(reason) { NavigationWindowMica.scheduleReapply(window, reason, MicaManager, Enums.backdrop.mica, _micaBackdropCommitTimer, _micaReapplyTimer, _micaLateReapplyTimer) }
 
     function _moveDefaultPage(child, container, pageIndex, sourceIndex, ownerName) {
         if (!child || !(child instanceof Item)) {
