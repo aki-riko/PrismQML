@@ -86,6 +86,17 @@ Item {
     readonly property int _outerWidth: Math.max(_skin.popupMetrics.minWidth, Math.ceil(popupWidth + 2 * _panelOffset))
     readonly property int _outerHeight: Math.max(_skin.popupMetrics.minHeight, Math.ceil(popupHeight + 2 * _panelOffset))
     readonly property bool _surfaceVisible: _usesControlsPopup ? (inlinePopup ? inlinePopup.visible : false) : (_popupWindow ? _popupWindow.visible : false)
+    // Fully hidden surface opacity, resolved without dereferencing a dead context.
+    // The skin chain ends at the global Enums singleton, which is destroyed first
+    // during application teardown; reading `_skin.opacityLevel` then throws
+    // "Cannot read property 'opacityLevel' of null/undefined". While the context
+    // is alive this yields exactly Enums.opacityLevel.invisible.
+    // 完全隐藏时的表面透明度，不在失效上下文上取值。皮肤链末端是全局 Enums 单例，
+    // 它在应用退出时会先被销毁；此时读 `_skin.opacityLevel` 会抛
+    // "Cannot read property 'opacityLevel' of null/undefined"。
+    // 上下文存活时该值与 Enums.opacityLevel.invisible 完全一致。
+    readonly property real _hiddenSurfaceOpacity:
+        (_skin && _skin.opacityLevel) ? _skin.opacityLevel.invisible : 0.0
 
     // Popup content 弹出内容
     default property alias popupContent: popupSurface.popupContent
@@ -190,7 +201,7 @@ Item {
         popupAnimations.hideAnimation.stop()
         _clipHeight = 0
         _shadowVisible = false
-        popupSurface.opacity = _skin.opacityLevel.invisible
+        popupSurface.opacity = _hiddenSurfaceOpacity
     }
     function _handleSurfaceClosed() {
         PopupLifecycle.handleSurfaceClosed(control)
