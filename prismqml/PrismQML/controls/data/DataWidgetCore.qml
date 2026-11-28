@@ -5,6 +5,7 @@
 import QtQuick as QtQ
 import QtQuick.Layouts
 import "../.."
+import "../utils"
 import "_internal"
 import QtQuick
 
@@ -123,9 +124,19 @@ Rectangle {
 
     // Publish synchronous model state now, then re-check the current model after queued bindings settle.
     // 立即发布同步模型状态，排队绑定稳定后再次读取当前模型，避免内部视图旧计数回写。
+    //
+    // The deferred re-read must die with this component: Qt.callLater() keeps its callback
+    // queued even after the owner is destroyed, and by then the QML context is gone, so the
+    // call resolves to "_immediateModelItemCount is not a function".
+    // 延迟再读取必须随组件一起消失：Qt.callLater() 在拥有者销毁后仍会执行回调，而那时 QML
+    // 上下文已失效，调用会变成 "_immediateModelItemCount is not a function"。
     function _refreshItemCount() {
         root._autoItemCount = root._immediateModelItemCount()
-        Qt.callLater(function() { root._autoItemCount = root._immediateModelItemCount() })
+        _countRefreshDeferred.call(_publishDeferredItemCount)
+    }
+
+    function _publishDeferredItemCount() {
+        root._autoItemCount = root._immediateModelItemCount()
     }
 
     // Coalesce geometry-dependent scrollbar state to avoid a binding loop.
@@ -169,10 +180,20 @@ Rectangle {
 
     Component.onCompleted: {
         _scheduleScrollBarUpdate()
-        Qt.callLater(_finishHorizontalScrollInitialization)
+        _horizontalScrollInitDeferred.call(_finishHorizontalScrollInitialization)
     }
 
     // ==================== Content 内容 ====================
+    // Deferred work owned by this component, so it dies with it
+    // 本组件拥有的延迟动作，随本组件一起销毁
+    DeferredCall {
+        id: _countRefreshDeferred
+    }
+
+    DeferredCall {
+        id: _horizontalScrollInitDeferred
+    }
+
     Connections {
         function onRowsInserted() { root._refreshItemCount() }
         function onRowsRemoved() { root._refreshItemCount() }

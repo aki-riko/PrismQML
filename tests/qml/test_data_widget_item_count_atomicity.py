@@ -83,10 +83,15 @@ def test_delayed_reconciliation_rechecks_the_explicit_model_count():
     """Queued reconciliation must preserve a reliable model count.
 
     延迟收敛不得用过期视图状态覆盖可靠模型计数。
+
+    延迟动作还必须通过随宿主销毁的 DeferredCall 排队，不能用 Qt.callLater——
+    后者在组件销毁后仍会执行，导致「延迟回调在失效上下文中求值」。
     """
     source = DATA_WIDGET_CORE.read_text(encoding="utf-8")
 
-    assert "Qt.callLater(function() { root._autoItemCount = root._immediateModelItemCount() })" in source
+    assert "_countRefreshDeferred.call(_publishDeferredItemCount)" in source
+    assert "root._autoItemCount = root._immediateModelItemCount()" in source
+    assert "Qt.callLater(_publishDeferredItemCount)" not in source
     assert "Qt.callLater(function() { root._autoItemCount = listView.count })" not in source
 
 
