@@ -22,9 +22,7 @@ InputCore {
     property int maximumLength: 32767
     property bool clearButtonEnabled: true
     // Optional input filtering 可选输入过滤
-    // 例如: validator: IntValidator { bottom: 0; top: 99999 }
-    //       validator: DoubleValidator { ... }
-    //       validator: RegularExpressionValidator { regularExpression: /.../ }
+    // 例如: validator: IntValidator { bottom: 0; top: 99999 } / DoubleValidator / RegularExpressionValidator
     property var validator: null
     // Example: 例如: inputMethodHints: Qt.ImhDigitsOnly (软键盘 + IME 提示)
     property int inputMethodHints: Qt.ImhNone
@@ -41,18 +39,15 @@ InputCore {
     property var extraSeparators: []      // Extra separator chars for split/paste 额外分隔符
     property var validateTag: null        // Optional function(text)->bool 校验回调
     property var tagColors: ({})          // Optional {tagText: color} outline map 按标签描边
-    // Tag-mode only: show the magnifier button that expands all suggestions 仅标签模式: 显示展开全部建议的搜索按钮
-    property bool showSearchButton: true
-    // Tag-mode only: default icon for every tag 仅标签模式: 标签默认图标
-    property string tagIcon: ""
+    property bool showSearchButton: true  // Tag-mode: magnifier button 仅标签模式: 展开全部建议的按钮
+    property string tagIcon: ""           // Tag-mode: default tag icon 仅标签模式: 标签默认图标
     property var textInput: loader.item ? loader.item.textInput : null
 
     // ==================== Internal Props 内部属性 ====================
     property bool _syncing: false  // Prevent a sync loop 防止同步循环
 
     // ==================== Readonly State 只读状态 ====================
-    // 透传 TextInput 状态属性,避免调用方写 lineEdit.textInput.cursorPosition
-    // 这种 2 级链 (textInput 在 Loader 异步加载时短暂为 null,2 级链会报错)
+    // 透传 TextInput 状态 (Loader 异步加载时 textInput 可能为 null, 故用 1 级三元)
     readonly property int cursorPosition: textInput ? textInput.cursorPosition : 0
     readonly property int selectionStart: textInput ? textInput.selectionStart : 0
     readonly property int selectionEnd: textInput ? textInput.selectionEnd : 0
@@ -88,71 +83,9 @@ InputCore {
     function setAlignment(align) { if (textInput) textInput.horizontalAlignment = align }
 
     // ==================== Tag Methods 标签方法 ====================
-    // These forward to the tag-mode implementation (TagLineEdit) 以下转发到标签模式实现
-    // Return false when the current inputType is not type_tag 非标签模式时返回 false
-    //
-    // 🔴 必须走 `editActionTarget` 而不是 `loader.item`：tag 模式下 loader.item 是
-    //    外层包壳 Item（见 LineEditVariants.tagComponent），真正的 TagLineEdit
-    //    通过该 Item 的 `editActionTarget` 暴露。直接调 loader.item.addTag 是不存在的。
-    //    Use editActionTarget, not loader.item: the tag component wraps TagLineEdit
-    //    in an outer Item, and only editActionTarget points at the real control.
-
-    // Add a tag by text 按文本添加标签
-    function addTag(tagText, icon) {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.addTag(tagText, icon) : false
-    }
-
-    // Remove the last typed char / clear input text 清空输入文本
-    function clear() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.clear() : false
-    }
-
-    // Remove every tag 清空全部标签
-    function clearTags() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.clearTags() : false
-    }
-
-    // Expand all suggestions without typing 不输入也展开全部候选
-    // Business code calls this on focus to show every option immediately 业务侧在获得焦点时调用即可弹出全部候选
-    function showAllSuggestions() {
-        return (inputType === Enums.input.type_tag && editActionTarget
-                && editActionTarget.showAllSuggestions)
-            ? editActionTarget.showAllSuggestions() : false
-    }
-
-    // Standard text-editing commands 标准文本编辑命令
-    function selectAll() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.selectAll() : false
-    }
-
-    function undo() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.undo() : false
-    }
-
-    function redo() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.redo() : false
-    }
-
-    function copy() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.copy() : false
-    }
-
-    function cut() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.cut() : false
-    }
-
-    function paste() {
-        return (inputType === Enums.input.type_tag && editActionTarget)
-            ? editActionTarget.paste() : false
-    }
+    function addTag(tagText, icon) { return tagForwarder.addTag(tagText, icon) }
+    function clearTags() { return tagForwarder.clearTags() }
+    function showAllSuggestions() { return tagForwarder.showAllSuggestions() }
 
     // ==================== Size 尺寸 ====================
     focusTarget: textInput
@@ -163,8 +96,7 @@ InputCore {
     _folderDropTarget: control
     _folderDropWritable: !readOnly && inputType === Enums.input.type_normal
 
-    // Override InputCore content size 覆盖InputCore内容尺寸
-    // Content calculated size based on inputType 根据inputType计算内容尺寸
+    // Override InputCore content size 按 inputType 计算内容尺寸
     contentWidth: {
         switch (inputType) {
             case Enums.input.type_label: return Enums.controlSize.lineEditLabelWidth
@@ -196,8 +128,7 @@ InputCore {
         }
     }
 
-    // Animate the content width that drives both visible and implicit width
-    // 对同时驱动可见宽度与隐式宽度的内容宽度执行动画
+    // Animate the content width that drives both visible and implicit width 动画化内容宽度
     Behavior on contentWidth {
         enabled: _isSearch && collapsible
         NumberAnimation { duration: Enums.duration.medium; easing.type: Easing.OutCubic }
@@ -209,11 +140,16 @@ InputCore {
         lineEditControl: control
     }
 
+    // Tag-only API forwarding, kept out of the entry 标签专属 API 转发, 不占入口篇幅
+    LineEditInternal.LineEditTagForwarder {
+        id: tagForwarder
+        host: control
+    }
+
     // Dynamic loader 动态加载器
     Loader {
         id: loader
-        // Keep embedded controls above InputCore's focus interaction layer.
-        // 让输入内容与内嵌按钮高于 InputCore 焦点交互层，保证真实鼠标命中。
+        // Keep embedded controls above InputCore's focus interaction layer 高于基类焦点交互层
         z: Enums.zIndex.inputControls
         anchors.fill: parent
         sourceComponent: {
@@ -238,7 +174,7 @@ InputCore {
         }
     }
 
-    // Inner component syncs out to the public text property 内部组件 → 外部 text 属性同步 (用户输入时触发)
+    // Inner component syncs out to the public text property 内部组件 → 外部 text 同步
     Connections {
         function onTextChanged() {
             if (!control._syncing && loader.item && control.text !== loader.item.text) {
@@ -250,5 +186,4 @@ InputCore {
 
         target: loader.item
     }
-
 }

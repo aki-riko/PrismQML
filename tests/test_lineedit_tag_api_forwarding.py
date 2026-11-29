@@ -98,9 +98,11 @@ def _picker(app, theme):
 
 FORWARDED_METHODS = [
     "addTag",
-    "clear",
     "clearTags",
     "showAllSuggestions",
+    # Standard edit commands stay on InputCore; they must still be reachable.
+    # 标准编辑命令沿用 InputCore，但仍必须可达。
+    "clear",
     "selectAll",
     "undo",
     "redo",
@@ -112,7 +114,7 @@ FORWARDED_METHODS = [
 
 @pytest.mark.parametrize("method", FORWARDED_METHODS)
 def test_tag_methods_are_forwarded(app, theme, method):
-    """九个标签方法 + showAllSuggestions 必须可从门面调用。"""
+    """标签方法 + 标准编辑命令都必须可从门面调用。"""
     _engine, picker = _picker(app, theme)
     meta = picker.metaObject()
     names = {
@@ -120,6 +122,63 @@ def test_tag_methods_are_forwarded(app, theme, method):
         for index in range(meta.methodCount())
     }
     assert method in names, f"LineEditCore 未转发方法 {method}()"
+
+
+def test_standard_edit_commands_are_not_shadowed():
+    """clear/selectAll/undo/redo/copy/cut/paste 不得在门面重新声明。
+
+    这些命令属于 `InputCore`，由它经 `editActionTarget` 分发；两种模式都覆盖。
+    在 `LineEditCore` 重新声明会遮蔽基类实现，普通模式下静默失效
+    （实测 `clear()` 返回 false 且文本不变）。
+    """
+    path = (
+        ROOT
+        / "prismqml"
+        / "PrismQML"
+        / "controls"
+        / "inputs"
+        / "LineEdit"
+        / "LineEditCore.qml"
+    )
+    source = path.read_text(encoding="utf-8")
+    for command in (
+        "clear",
+        "selectAll",
+        "undo",
+        "redo",
+        "copy",
+        "cut",
+        "paste",
+    ):
+        assert f"function {command}(" not in source, (
+            f"LineEditCore 不得重新声明 {command}()：会遮蔽 InputCore 的分发实现"
+        )
+
+
+def test_normal_mode_edit_commands_still_work(app, theme):
+    """行为验证：普通模式下 clear() 必须真的清空文本。
+
+    这是遮蔽回归的真实用例 —— 只断言「方法存在」会漏掉「方法存在但静默失效」。
+    门面重新声明 `clear()` 后它走了 tag 分支，普通模式返回 false 且文本不动。
+    """
+    del theme
+    qml = """
+    import QtQuick
+    import PrismQML as Fluent
+
+    Fluent.LineEdit {
+        objectName: "le"
+        text: "hello world"
+    }
+    """
+    engine, root = _load_qml(app, qml, "lineedit_normal_clear")
+    expression = QQmlExpression(engine.rootContext(), root, "clear()")
+    result = expression.evaluate()
+    value = result[0] if isinstance(result, tuple) else result
+    assert value is True, f"普通模式 clear() 应返回 true，实际 {value!r}"
+    assert root.property("text") == "", (
+        f"普通模式 clear() 后 text 应为空，实际 {root.property('text')!r}"
+    )
 
 
 def test_show_search_button_property_forwarded(app, theme):
@@ -194,6 +253,37 @@ def test_show_all_suggestions_returns_true_when_suggestions_exist(app, theme):
     assert value is True, (
         f"空输入下 showAllSuggestions() 应返回 true（表示有候选可展示），实际 {value!r}"
     )
+
+
+def test_tag_add_and_clear_really_change_tags(app, theme):
+    """行为验证：tag 模式下 addTag/clearTags 必须真的改动 tags。
+
+    上一版只断言方法存在，漏掉了「存在但没接通」的假通过；这里用真实
+    tags 列表的增删来锁定转发链路。
+    """
+    del theme
+    qml = """
+    import QtQuick
+    import PrismQML as Fluent
+
+    Fluent.LineEdit {
+        objectName: "picker"
+        inputType: Fluent.Enums.input.type_tag
+        tags: ["alpha"]
+        suggestions: ["alpha", "beta"]
+    }
+    """
+    engine, root = _load_qml(app, qml, "lineedit_tag_mutate")
+
+    def evaluate(expr):
+        result = QQmlExpression(engine.rootContext(), root, expr).evaluate()
+        return result[0] if isinstance(result, tuple) else result
+
+    assert evaluate("tags.length") == 1
+    assert evaluate("addTag('beta')") is True, "addTag 必须返回 true 并真的添加标签"
+    assert evaluate("tags.length") == 2, "addTag 之后 tags 应增加"
+    assert evaluate("clearTags()") is True, "clearTags 必须返回 true"
+    assert evaluate("tags.length") == 0, "clearTags 之后 tags 应清空"
 
 
 def test_variants_forwards_new_properties():
