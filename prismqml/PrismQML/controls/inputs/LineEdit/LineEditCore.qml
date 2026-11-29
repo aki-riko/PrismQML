@@ -45,8 +45,7 @@ InputCore {
     property bool showSearchButton: true
     // Tag-mode only: default icon for every tag 仅标签模式: 标签默认图标
     property string tagIcon: ""
-    // Tag-mode only: keep tags on one row and scroll horizontally when they overflow
-    // 仅标签模式: 标签保持单行, 溢出时横向滚动而不是换行增高
+    // Tag-mode only: one row + horizontal scroll instead of wrapping 仅标签模式: 单行横向滚动不换行
     property bool singleLine: false
     property var textInput: loader.item ? loader.item.textInput : null
 
