@@ -852,7 +852,7 @@
   "gallery_d222587118255cbd": "Chengdu",
   "gallery_127f9ed8b1424cd5": "DRY: descarga simulada ",
   "gallery_f72b83eaba1cc7f0": "Aparición gradual",
-  "gallery_087b36f7897ea738": "Flyout: 6 animaciones, pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modo modal",
+  "gallery_3b2b147ef97fec5b": "Flyout: 6 animaciones, animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modo modal",
   "gallery_1671919a8d15b42a": "Horizontal básico (5 puntos)",
   "gallery_205dfc7ce8cd7288": "Enviado correctamente",
   "gallery_7a0249c9221b1e73": "refactor: organizar modelo de datos de Timeline",

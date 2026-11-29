@@ -118,7 +118,7 @@ Window {
         target: anchor
         modal: false
         duration: Enums.duration.persistent
-        animationType: Enums.flyout.dropDown
+        animationType: Enums.flyout.animation_drop_down
     }
 }
 """

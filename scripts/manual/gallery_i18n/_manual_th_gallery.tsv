@@ -274,7 +274,7 @@
 274	Flyout แบบดรอปดาวน์
 275	มีเฉพาะปุ่ม OK
 276	สำเร็จ
-277	Flyout - แอนิเมชัน 6 แบบ: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + โหมดโมดัล
+277	Flyout - แอนิเมชัน 6 แบบ: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + โหมดโมดัล
 278	คอมโพเนนต์ป๊อปอัปอื่น
 279	ปล่อยกระดาษโปรย
 280	คลิกโอเวอร์เลย์เพื่อปิด

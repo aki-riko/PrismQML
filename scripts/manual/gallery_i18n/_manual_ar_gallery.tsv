@@ -274,7 +274,7 @@
 274	Flyout منسدل
 275	زر OK فقط
 276	نجاح
-277	Flyout - ‏6 حركات: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + وضع مشروط
+277	Flyout - ‏6 حركات: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + وضع مشروط
 278	مكونات منبثقة أخرى
 279	إطلاق قصاصات الاحتفال
 280	انقر على الطبقة المتراكبة للإغلاق

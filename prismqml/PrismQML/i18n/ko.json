@@ -852,7 +852,7 @@
   "gallery_d222587118255cbd": "청두",
   "gallery_127f9ed8b1424cd5": "DRY: 다운로드 시뮬레이션 ",
   "gallery_f72b83eaba1cc7f0": "페이드 인",
-  "gallery_087b36f7897ea738": "Flyout - 애니메이션 6종: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + 모달 모드",
+  "gallery_3b2b147ef97fec5b": "Flyout - 애니메이션 6종: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + 모달 모드",
   "gallery_1671919a8d15b42a": "가로 기본형(점 5개)",
   "gallery_205dfc7ce8cd7288": "제출에 성공했습니다",
   "gallery_7a0249c9221b1e73": "refactor: Timeline 데이터 모델 정리",

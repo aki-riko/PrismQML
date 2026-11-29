@@ -274,7 +274,7 @@
 274	Panel rozwijany
 275	Tylko przycisk OK
 276	Powodzenie
-277	Flyout — 6 animacji: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + tryb modalny
+277	Flyout — 6 animacji: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + tryb modalny
 278	Inne komponenty wyskakujące
 279	Uruchom konfetti
 280	Kliknij nakładkę, aby zamknąć

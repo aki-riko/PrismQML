@@ -274,7 +274,7 @@
 274	Drop-down flyout
 275	OK button only
 276	Success
-277	Flyout - 6 animations: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modal mode
+277	Flyout - 6 animations: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modal mode
 278	Other popup components
 279	Launch confetti
 280	Click the overlay to close

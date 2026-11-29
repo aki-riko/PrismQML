@@ -274,7 +274,7 @@
 274	Dropdown-Flyout
 275	Nur OK-Schaltfläche
 276	Erfolg
-277	Flyout – 6 Animationen: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modaler Modus
+277	Flyout – 6 Animationen: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modaler Modus
 278	Weitere Popup-Komponenten
 279	Konfetti starten
 280	Zum Schließen auf die Überlagerung klicken

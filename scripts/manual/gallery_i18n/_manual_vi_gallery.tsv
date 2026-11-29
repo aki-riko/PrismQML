@@ -274,7 +274,7 @@
 274	Flyout thả xuống
 275	Chỉ có nút OK
 276	Thành công
-277	Flyout - 6 hiệu ứng: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + chế độ modal
+277	Flyout - 6 hiệu ứng: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + chế độ modal
 278	Các thành phần bật lên khác
 279	Khởi chạy pháo giấy
 280	Nhấp vào lớp phủ để đóng

@@ -23,7 +23,7 @@ Item {
     property bool deleteOnClose: false
     property bool modal: true
     property int tipType: Enums.tip.type_flyout
-    property int animationType: Enums.flyout.pullUp
+    property int animationType: Enums.flyout.animation_pull_up
     property int anchorPosition: Enums.teachingTip.anchor_bottom
     property string primaryButtonText: ""
     property string secondaryButtonText: ""

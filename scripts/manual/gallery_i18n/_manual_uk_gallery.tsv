@@ -274,7 +274,7 @@
 274	Розкривний Flyout
 275	Лише кнопка OK
 276	Успіх
-277	Flyout - 6 анімацій: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + модальний режим
+277	Flyout - 6 анімацій: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + модальний режим
 278	Інші спливні компоненти
 279	Запустити конфеті
 280	Натисніть накладку, щоб закрити

@@ -274,7 +274,7 @@
 274	Riquadro a discesa
 275	Solo pulsante OK
 276	Operazione riuscita
-277	Flyout - 6 animazioni: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modalità modale
+277	Flyout - 6 animazioni: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modalità modale
 278	Altri componenti popup
 279	Avvia coriandoli
 280	Fai clic sulla sovrapposizione per chiudere

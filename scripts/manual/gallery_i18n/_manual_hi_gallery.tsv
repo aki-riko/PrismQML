@@ -274,7 +274,7 @@
 274	ड्रॉप-डाउन Flyout
 275	केवल OK बटन
 276	सफल
-277	Flyout - 6 एनिमेशन: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + मोडल मोड
+277	Flyout - 6 एनिमेशन: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + मोडल मोड
 278	अन्य पॉपअप घटक
 279	कंफ़ेटी चलाएँ
 280	बंद करने के लिए ओवरले पर क्लिक करें

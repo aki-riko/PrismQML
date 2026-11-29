@@ -274,7 +274,7 @@
 274	Выпадающая панель
 275	Только кнопка ОК
 276	Успех
-277	Flyout — 6 анимаций: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + модальный режим
+277	Flyout — 6 анимаций: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + модальный режим
 278	Другие всплывающие компоненты
 279	Запустить конфетти
 280	Нажмите на затемнение, чтобы закрыть

@@ -274,7 +274,7 @@
 274	Açılır panel
 275	Yalnızca Tamam düğmesi
 276	Başarılı
-277	Flyout - 6 animasyon: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + kalıcı mod
+277	Flyout - 6 animasyon: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + kalıcı mod
 278	Diğer açılır bileşenler
 279	Konfeti başlat
 280	Kapatmak için kaplamaya tıklayın

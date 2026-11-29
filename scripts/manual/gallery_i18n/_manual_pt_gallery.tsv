@@ -274,7 +274,7 @@
 274	Painel suspenso
 275	Somente botão OK
 276	Sucesso
-277	Flyout - 6 animações: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + modo modal
+277	Flyout - 6 animações: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + modo modal
 278	Outros componentes pop-up
 279	Lançar confete
 280	Clique na sobreposição para fechar

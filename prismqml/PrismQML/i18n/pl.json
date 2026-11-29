@@ -852,7 +852,7 @@
   "gallery_d222587118255cbd": "Chengdu",
   "gallery_127f9ed8b1424cd5": "DRY: symulowane pobieranie ",
   "gallery_f72b83eaba1cc7f0": "Pojawianie",
-  "gallery_087b36f7897ea738": "Flyout — 6 animacji: pullUp/dropDown/slideLeft/slideRight/fadeIn/none + tryb modalny",
+  "gallery_3b2b147ef97fec5b": "Flyout — 6 animacji: animation_pull_up/animation_drop_down/animation_slide_left/animation_slide_right/animation_fade_in/animation_none + tryb modalny",
   "gallery_1671919a8d15b42a": "Poziomy podstawowy (5 punktów)",
   "gallery_205dfc7ce8cd7288": "Wysłano pomyślnie",
   "gallery_7a0249c9221b1e73": "refactor: uporządkuj model danych Timeline",

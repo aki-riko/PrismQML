@@ -14,6 +14,6 @@ TipPopup {
     
     // Flyout specific properties Flyout特有属性
     // animationType is defined in TipPopup 已在TipPopup中定义
-    // Supports: pullUp / dropDown / slideLeft / slideRight / fadeIn / none 支持: pullUp / dropDown / slideLeft / slideRight / fadeIn / none
+    // Supports Enums.flyout: animation_pull_up / animation_drop_down / animation_slide_left / animation_slide_right / animation_fade_in / animation_none 支持 Enums.flyout 上述动画类型
 
 }
