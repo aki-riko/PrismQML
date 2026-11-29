@@ -302,3 +302,73 @@ def test_variants_forwards_new_properties():
     assert "showSearchButton: variants.lineEditControl.showSearchButton" in text
     assert "tagIcon: variants.lineEditControl.tagIcon" in text
 
+
+def test_size_helper_reads_its_own_loader_item():
+    """LineEditSizeHelper 必须读自己的 loaderItem，不能写 host.loaderItem。
+
+    `loaderItem` 是 helper 的 required property，`host`（LineEditCore）上
+    **没有**这个属性，`host.loaderItem` 恒为 undefined —— 于是永远返回
+    inputHeightCompact，多行标签停留在单行高度、溢出框外
+    （2026-11-29 实测：tagsFlow 三行 108px，输入框仍 28px）。
+    """
+    path = (
+        ROOT
+        / "prismqml"
+        / "PrismQML"
+        / "controls"
+        / "inputs"
+        / "LineEdit"
+        / "_internal"
+        / "LineEditSizeHelper.qml"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "var loaded = loaderItem" in text, (
+        "必须读本对象的 loaderItem"
+    )
+    # 只检查代码行的误用，注释里说明历史是允许的
+    code_lines = [
+        line for line in text.splitlines()
+        if not line.lstrip().startswith("//")
+    ]
+    code = "\n".join(code_lines)
+    assert "host.loaderItem" not in code, (
+        "host 上没有 loaderItem 属性，写 host.loaderItem 恒为 undefined"
+    )
+
+
+def test_tag_height_grows_with_wrapped_rows(app, theme):
+    """行为验证：多行标签时输入框高度必须随之增高。
+
+    窄框放 11 个中文标签必然换行，高度应显著高于单行（36px 左右）。
+    修复前无论多少标签都恒为单行高度（2026-11-29 实测 28px）。
+    """
+    del theme
+    qml = """
+    import QtQuick
+    import PrismQML as Fluent
+
+    Item {
+        width: 340
+        height: 600
+
+        Fluent.LineEdit {
+            objectName: "probe"
+            width: 300
+            inputType: Fluent.Enums.input.type_tag
+            suggestions: ["a", "b", "c"]
+            allowCustomTags: false
+            tags: ["大区", "门派", "等级", "宠物", "金钱", "侠行",
+                   "侠行周", "资历", "通宝", "科举", "快照计时"]
+        }
+    }
+    """
+    engine, root = _load_qml(app, qml, "lineedit_height_grow")
+    target = root.findChild(object, "probe")
+    assert target is not None, "找不到被测 LineEdit"
+    height = float(target.property("height"))
+
+    # 单行高度是 36（inputHeight），2 行起应超过 60
+    assert height > 60, (
+        f"11 个中文标签在 300px 宽下必然换行，高度应显著高于单行 36px，实际 {height}"
+    )
+

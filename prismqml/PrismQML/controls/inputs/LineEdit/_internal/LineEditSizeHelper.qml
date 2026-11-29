@@ -40,8 +40,15 @@ QtObject {
 
     // Tag mode grows to fit the wrapped tag rows, never below the compact height.
     // 标签模式随标签换行增高，不低于紧凑高度。
-    readonly property int contentHeight: {
-        var loaded = host.loaderItem
+    readonly property real contentHeight: {
+        // 🔴 必须读本对象自己的 `loaderItem`，不能写 `host.loaderItem`：
+        //    `loaderItem` 是这里的 required property，而 `host`（LineEditCore）
+        //    上**没有**这个属性，`host.loaderItem` 恒为 undefined。
+        //    后果：永远走 falsy 分支返回 inputHeightCompact，于是多行标签停留在
+        //    单行高度、标签溢出到框外（2026-11-29 实测：tagsFlow 三行 108px，
+        //    输入框仍只有 28px）。
+        //    Read this object's own `loaderItem`; `host` has no such property.
+        var loaded = loaderItem
         switch (host.inputType) {
             case Enums.input.type_label:
                 return Enums.controlSize.inputHeightLabel
