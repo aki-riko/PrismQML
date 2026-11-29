@@ -39,14 +39,18 @@ SCENE_URL = QUrl.fromLocalFile(
 # (ColorOverlay, its source proxy and two ShaderEffectSource each, -12) and each
 # gains one host Item (+3). 971 -> 962：三个表头排序图标不再建立离屏着色层
 # （各含 ColorOverlay、源代理与两个 ShaderEffectSource，-12），各多一个宿主 Item（+3）。
-# 962 -> 968: DataWidgetCore now defers its item-count reconcile and horizontal-scroll
-# initialization through two DeferredCall owners (each: 1 QtObject + 1 Timer + 1 now,
-# +3). This replaced Qt.callLater(), whose callback survived component destruction and
-# then threw inside an invalid QML context ("_immediateModelItemCount is not a function").
 # 962 -> 968：DataWidgetCore 改用两个 DeferredCall 承载项目计数与横向滚动初始化
 # （各含 1 个 QtObject + 1 个 Timer + 1 个 now 信号，+3）。它替代了 Qt.callLater()：
 # 后者在组件销毁后仍会执行回调，并在失效的 QML 上下文中抛错。
-EXPECTED_NORMAL_OBJECTS = 968
+# 968 -> 983：TableWidget 新增表头列拖拽重排（columnsMovable，默认关闭）。
+# 每个表头格 +5：一个 DragHandler（内含 xAxis/yAxis 两个轴对象）与一条落点插入线
+# Rectangle；3 列共 +15。实测拆解（2026-11-29）：
+#   * 移除落点插入线 → 980（-3，每列 -1）；
+#   * DragHandler 每列各占 4 个对象（handler 本体 + 两个轴 + 内部），3 列 +12。
+# ⚠️ 该占用**与 columnsMovable 取值无关**：DragHandler 必须是可视项的**直接子项**
+#    才参与手势识别，经 Loader 孵化实测收不到任何 active（真实鼠标事件验证），
+#    因此无法按开关零成本门控，只能常驻 `enabled` 门控。
+EXPECTED_NORMAL_OBJECTS = 983
 SCENE_SOURCE = b"""
 import QtQuick
 import QtQuick.Window

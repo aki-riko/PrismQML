@@ -52,6 +52,19 @@ DataWidgetCore {
     // Edit 编辑
     property bool editable: false
 
+    // Column drag reorder 列拖拽重排
+    // true 时表头可按住拖动重排列序。引擎**只发信号、不改 `columns`**：
+    // 消费方的 `columns` 往往是 JS 计算绑定（如按视图模型动态拼装），
+    // 由引擎直接赋值会静默打断该绑定，此后再也不会跟随数据更新。
+    property bool columnsMovable: false
+    // Drag threshold before a press turns into a reorder 按下转重排的位移阈值
+    property int columnDragThreshold: 6
+    // 正在拖拽的源列下标（-1 表示未拖拽），供表头渲染拖拽态
+    property int _columnDragSourceIndex: -1
+    // 拖拽过程中的目标落点下标（-1 表示未拖拽）
+    property int _columnDragTargetIndex: -1
+    readonly property bool _columnDragging: _columnDragSourceIndex >= 0
+
     // Pagination 分页
     property bool showPagination: false
     property int currentPage: 1
@@ -97,10 +110,57 @@ DataWidgetCore {
     signal itemSelectionChanged()
     signal sortChanged(int column, int order)
     signal customContextMenuRequested(point pos)  // Context menu signal 右键菜单信号
+    // Columns reordered by header drag 表头拖拽重排完成的信号
+    // 参数是**列下标**（不是列键）。消费方在这里重排自己的 `columns`；
+    // 引擎不代劳，以免打断调用方的计算绑定。
+    signal columnsReordered(int from, int to)
 
     // ==================== Internal Methods 内部方法 ====================
     function _listOrEmpty(value) {
         return value && typeof value.length === "number" ? value : []
+    }
+
+    // Column drag reorder orchestration 列拖拽重排编排
+    // 表头委托只上报「按下/位移/松手」，落点钳制与提交都收在这里，
+    // 避免每个列头各写一遍边界规则。
+    function _beginColumnDrag(index) {
+        if (!columnsMovable) return
+        if (index < 0 || index >= _safeColumns.length) return
+        _columnDragSourceIndex = index
+        _columnDragTargetIndex = index
+    }
+
+    // 把源列中心点按位移换算成目标列下标（按累计像素宽定位，兼容列宽不等）
+    function _updateColumnDragTarget(sourceIndex, translationX) {
+        if (!_columnDragging) return
+        var widths = _columnPixelWidths || []
+        var count = _safeColumns.length
+        if (count <= 0 || widths.length < count) return
+        var centerX = 0
+        for (var i = 0; i < sourceIndex; i++) centerX += widths[i] || 0
+        centerX += (widths[sourceIndex] || 0) / 2 + translationX
+        var cursorX = 0
+        var target = count - 1
+        for (var column = 0; column < count; column++) {
+            var width = widths[column] || 0
+            if (centerX < cursorX + width) {
+                target = column
+                break
+            }
+            cursorX += width
+        }
+        target = Math.max(0, Math.min(count - 1, target))
+        if (target !== _columnDragTargetIndex) _columnDragTargetIndex = target
+    }
+
+    function _finishColumnDrag(commit) {
+        var from = _columnDragSourceIndex
+        var to = _columnDragTargetIndex
+        _columnDragSourceIndex = -1
+        _columnDragTargetIndex = -1
+        if (!commit) return
+        if (from < 0 || to < 0 || from === to) return
+        columnsReordered(from, to)
     }
 
     function _calcRowCount() {
