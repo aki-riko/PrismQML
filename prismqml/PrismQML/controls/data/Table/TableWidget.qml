@@ -8,6 +8,7 @@ import "../../menus/"
 import "../../navigation/"
 import "_internal" as TableInternal
 import "_internal/TableDataController.js" as TableDataController
+import "_internal/TableColumnWidth.js" as TableColumnWidth
 import QtQuick  // After library import: unprefixed native types stay unshadowed 置于库import后:去前缀后保原生类型不被库覆盖
 
 // TableWidget - Fluent style table widget 表格控件
@@ -53,15 +54,13 @@ DataWidgetCore {
     property bool editable: false
 
     // Column drag reorder 列拖拽重排
-    // true 时表头可按住拖动重排列序。引擎**只发信号、不改 `columns`**：
-    // 消费方的 `columns` 往往是 JS 计算绑定（如按视图模型动态拼装），
-    // 由引擎直接赋值会静默打断该绑定，此后再也不会跟随数据更新。
+    // true 时表头可按住拖动重排列序。引擎**只发信号、不改 `columns`**：消费方的 `columns`
+    // 往往是 JS 计算绑定，由引擎直接赋值会静默打断该绑定，此后再不跟随数据更新。
+    // 编排逻辑见 _internal/TableColumnDragController.qml。
     property bool columnsMovable: false
-    // Drag threshold before a press turns into a reorder 按下转重排的位移阈值
-    property int columnDragThreshold: 6
-    // 正在拖拽的源列下标（-1 表示未拖拽），供表头渲染拖拽态
+    property int columnDragThreshold: 6  // 按下转重排的位移阈值
+    // 拖拽源列 / 落点列下标（-1 表示未拖拽），供表头渲染拖拽态
     property int _columnDragSourceIndex: -1
-    // 拖拽过程中的目标落点下标（-1 表示未拖拽）
     property int _columnDragTargetIndex: -1
     readonly property bool _columnDragging: _columnDragSourceIndex >= 0
 
@@ -120,48 +119,13 @@ DataWidgetCore {
         return value && typeof value.length === "number" ? value : []
     }
 
-    // Column drag reorder orchestration 列拖拽重排编排
-    // 表头委托只上报「按下/位移/松手」，落点钳制与提交都收在这里，
-    // 避免每个列头各写一遍边界规则。
-    function _beginColumnDrag(index) {
-        if (!columnsMovable) return
-        if (index < 0 || index >= _safeColumns.length) return
-        _columnDragSourceIndex = index
-        _columnDragTargetIndex = index
-    }
-
-    // 把源列中心点按位移换算成目标列下标（按累计像素宽定位，兼容列宽不等）
+    // Column drag reorder orchestration lives in _internal/TableColumnDragController.qml.
+    // 列拖拽重排编排见 _internal/TableColumnDragController.qml。
+    function _beginColumnDrag(index) { columnDragController.begin(index) }
     function _updateColumnDragTarget(sourceIndex, translationX) {
-        if (!_columnDragging) return
-        var widths = _columnPixelWidths || []
-        var count = _safeColumns.length
-        if (count <= 0 || widths.length < count) return
-        var centerX = 0
-        for (var i = 0; i < sourceIndex; i++) centerX += widths[i] || 0
-        centerX += (widths[sourceIndex] || 0) / 2 + translationX
-        var cursorX = 0
-        var target = count - 1
-        for (var column = 0; column < count; column++) {
-            var width = widths[column] || 0
-            if (centerX < cursorX + width) {
-                target = column
-                break
-            }
-            cursorX += width
-        }
-        target = Math.max(0, Math.min(count - 1, target))
-        if (target !== _columnDragTargetIndex) _columnDragTargetIndex = target
+        columnDragController.updateTarget(sourceIndex, translationX)
     }
-
-    function _finishColumnDrag(commit) {
-        var from = _columnDragSourceIndex
-        var to = _columnDragTargetIndex
-        _columnDragSourceIndex = -1
-        _columnDragTargetIndex = -1
-        if (!commit) return
-        if (from < 0 || to < 0 || from === to) return
-        columnsReordered(from, to)
-    }
+    function _finishColumnDrag(commit) { columnDragController.finish(commit) }
 
     function _calcRowCount() {
         if (!tableData) return 0
@@ -173,123 +137,35 @@ DataWidgetCore {
         return 0
     }
 
-    function _recomputeColumnWidths() {
-        var safeColumns = _safeColumns || []
-        var widths = []
-        for (var i = 0; i < safeColumns.length; i++) {
-            widths.push(_computeColumnWidth(safeColumns[i]))
+    // Column width resolution lives in _internal/TableColumnWidth.js 列宽计算见子模块
+    function _columnWidthContext() {
+        return {
+            "tableData": tableData,
+            "hostRowCount": root.rowCount,
+            "hostWidth": root.width,
+            "viewportWidth": root._columnViewportWidth
         }
-        // After autoWidth, scale columns up proportionally if total < container width 自适应列宽 (autoWidth) 算完后, 如果总宽 < 表格容器宽, 按比例放大到铺满,
-        // 避免出现"右侧大片空白"的视觉缺陷。
-        // 如果总宽 > 容器宽, 保持原值, DataWidgetCore 会启用横向滚动。
-        // 只在所有列都没显式 width (即都是 autoWidth) 时拉伸, 业务设了固定 width 的列尊重原值。
-        var allAuto = safeColumns.length > 0
-        for (var k = 0; k < safeColumns.length; k++) {
-            var c = safeColumns[k] || {}
-            var explicitWidth = (c.autoWidth === false) || (c.width !== undefined && c.width !== null)
-            if (explicitWidth) { allAuto = false; break }
-        }
-        if (allAuto && root.width > 0) {
-            var sum = 0
-            for (var s = 0; s < widths.length; s++) sum += widths[s]
-            var avail = root._columnViewportWidth
-            if (sum > 0 && sum < avail) {
-                var scale = avail / sum
-                for (var t = 0; t < widths.length; t++) widths[t] = Math.floor(widths[t] * scale)
-            }
-        }
-        _columnPixelWidths = widths
     }
 
-    // Default measureWidth: string-cast rowData[role], estimate by char width 默认 measureWidth: 取 rowData[role] 转字符串, 按字符宽度估算
-    // 中文(Unicode > 127) 14px, 英文/数字 8px, 不含 padding (引擎层 cellPadding 统一加)。
-    // 业务不显式提供 measureWidth 时, 所有列自动按内容自适应。
+    function _recomputeColumnWidths() {
+        _columnPixelWidths = TableColumnWidth.computeColumnWidths(
+            _safeColumns, _columnWidthContext())
+    }
+
     function _defaultMeasureWidth(role) {
-        return function(rowData) {
-            if (!rowData) return 0
-            var v = rowData[role]
-            if (v === undefined || v === null) return 0
-            // Array values (e.g. income/expense lists): estimate by JSON length 数组类型 (例如 income/expense [{amount, kind}, ...]): 按 JSON 字符长度估算
-            // 这只是兜底, 业务通常会显式给货币列写 measureWidth
-            var s = (typeof v === 'object') ? JSON.stringify(v) : String(v)
-            var w = 0
-            for (var k = 0; k < s.length; k++) {
-                var ch = s.charCodeAt(k)
-                w += ch > 127 ? 14 : 8
-            }
-            return w
-        }
+        return TableColumnWidth.defaultMeasureWidth(role)
     }
 
     function _computeColumnWidth(col) {
-        if (!col) col = {}
-        // autoWidth 决策:
-        // - 业务显式 col.autoWidth = true/false → 走业务设置
-        // - 否则: 没写 width 就默认 autoWidth (引擎按内容自适应);
-        //         写了 width 尊重业务 (老代码不破坏视觉)
-        var autoOn
-        if (typeof col.autoWidth === 'boolean') {
-            autoOn = col.autoWidth
-        } else {
-            autoOn = (col.width === undefined || col.width === null)
-        }
-        if (autoOn) {
-            var measure = (typeof col.measureWidth === 'function')
-                          ? col.measureWidth
-                          : _defaultMeasureWidth(col.role)
-            var sampleSize = col.widthSampleSize || 100
-            var minW = col.minWidth || 60
-            var maxW = col.maxWidth || 600
-            // autoWidth 列默认两侧合计 32px padding (左右各 16, 跟主流表格库一致)
-            // 防止内容贴边视觉缺陷, 业务可显式 col.cellPadding = N 覆盖
-            var pad = (typeof col.cellPadding === 'number') ? col.cellPadding : 32
-            var n = Math.min(sampleSize, _rowCountForMeasure())
-            // Header text width as the minimum baseline (no clipping of long titles) 算表头文字本身宽度作为最小基线 (列名比内容长时不至于截断)
-            var headerText = String(col.text || "")
-            var headerW = 0
-            for (var hi = 0; hi < headerText.length; hi++) {
-                var hc = headerText.charCodeAt(hi)
-                headerW += hc > 127 ? 14 : 8
-            }
-            var max = Math.max(0, headerW)
-            for (var r = 0; r < n; r++) {
-                var rowData = _getRowForMeasure(r)
-                if (!rowData) continue
-                try {
-                    var px = measure(rowData)
-                    if (typeof px === 'number' && px > max) max = px
-                } catch (e) {
-                    console.warn("TableWidget._computeColumnWidth: measureWidth threw:", e)
-                }
-            }
-            // Clamp after adding padding so short columns stay above minW 加 padding 后再 clamp, 避免短内容列下溢到 minW 之下
-            return Math.max(minW, Math.min(max + pad, maxW))
-        }
-        // Static width: <1 ratio, >=1px, default 0.15 静态宽度: < 1 比例, >= 1 像素, 缺省 0.15
-        var w = col.width || 0.15
-        return w < 1 ? root._columnViewportWidth * w : w
+        return TableColumnWidth.computeColumnWidth(col, _columnWidthContext())
     }
 
     function _rowCountForMeasure() {
-        if (!tableData) return 0
-        if (typeof tableData.length === 'number') return tableData.length
-        // SqlListModel 提供 count() slot, 比直接调 rowCount(QModelIndex) 在 QML 端更稳
-        if (typeof tableData.count === 'function') {
-            try { return tableData.count() } catch (e) {}
-        }
-        if (typeof tableData.rowCount === 'function') {
-            try { return tableData.rowCount() } catch (e) {}
-        }
-        // Last fallback: base DataWidgetCore rowCount property 最后 fallback: 走基类 DataWidgetCore 的 rowCount property
-        if (typeof root.rowCount === 'number' && root.rowCount > 0) return root.rowCount
-        return 0
+        return TableColumnWidth.rowCountForMeasure(tableData, root.rowCount)
     }
 
     function _getRowForMeasure(idx) {
-        if (!tableData) return null
-        if (typeof tableData.length === 'number') return tableData[idx]
-        if (typeof tableData.getRow === 'function') return tableData.getRow(idx)
-        return null
+        return TableColumnWidth.rowForMeasure(tableData, idx)
     }
 
     // Selection and row identity helpers 选择与行身份辅助方法
@@ -452,6 +328,12 @@ DataWidgetCore {
     headerContent: contentLayer.headerContent
 
     // ==================== Content 内容 ====================
+    // Header drag reorder orchestration, kept out of the entry 表头拖拽编排, 不占入口篇幅
+    TableInternal.TableColumnDragController {
+        id: columnDragController
+        host: root
+    }
+
     TableInternal.TableWidgetContent {
         id: contentLayer
         table: root

@@ -50,7 +50,10 @@ SCENE_URL = QUrl.fromLocalFile(
 # ⚠️ 该占用**与 columnsMovable 取值无关**：DragHandler 必须是可视项的**直接子项**
 #    才参与手势识别，经 Loader 孵化实测收不到任何 active（真实鼠标事件验证），
 #    因此无法按开关零成本门控，只能常驻 `enabled` 门控。
-EXPECTED_NORMAL_OBJECTS = 983
+# 983 -> 984：TableWidget 把拖拽编排抽到 `_internal/TableColumnDragController.qml`
+# （+1 个 QtObject），使入口从 459 行回到 341 行、重新落回 400 行架构预算内。
+# 该控制器不持有拖拽状态（源/目标下标仍在表格上供表头绑定），只承载落点换算与提交。
+EXPECTED_NORMAL_OBJECTS = 984
 SCENE_SOURCE = b"""
 import QtQuick
 import QtQuick.Window
