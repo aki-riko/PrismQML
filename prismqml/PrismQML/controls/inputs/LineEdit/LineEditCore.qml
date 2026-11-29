@@ -41,6 +41,10 @@ InputCore {
     property var extraSeparators: []      // Extra separator chars for split/paste 额外分隔符
     property var validateTag: null        // Optional function(text)->bool 校验回调
     property var tagColors: ({})          // Optional {tagText: color} outline map 按标签描边
+    // Tag-mode only: show the magnifier button that expands all suggestions 仅标签模式: 显示展开全部建议的搜索按钮
+    property bool showSearchButton: true
+    // Tag-mode only: default icon for every tag 仅标签模式: 标签默认图标
+    property string tagIcon: ""
     property var textInput: loader.item ? loader.item.textInput : null
 
     // ==================== Internal Props 内部属性 ====================
@@ -82,6 +86,67 @@ InputCore {
 
     // Set alignment 设置对齐方式
     function setAlignment(align) { if (textInput) textInput.horizontalAlignment = align }
+
+    // ==================== Tag Methods 标签方法 ====================
+    // These forward to the tag-mode implementation (TagLineEdit) 以下转发到标签模式实现
+    // Return false when the current inputType is not type_tag 非标签模式时返回 false
+
+    // Add a tag by text 按文本添加标签
+    function addTag(tagText, icon) {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.addTag(tagText, icon) : false
+    }
+
+    // Remove the last typed char / clear input text 清空输入文本
+    function clear() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.clear() : false
+    }
+
+    // Remove every tag 清空全部标签
+    function clearTags() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.clearTags() : false
+    }
+
+    // Expand all suggestions without typing 不输入也展开全部候选
+    // Business code calls this on focus to show every option immediately 业务侧在获得焦点时调用即可弹出全部候选
+    function showAllSuggestions() {
+        return (inputType === Enums.input.type_tag && loader.item
+                && loader.item.showAllSuggestions)
+            ? loader.item.showAllSuggestions() : false
+    }
+
+    // Standard text-editing commands 标准文本编辑命令
+    function selectAll() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.selectAll() : false
+    }
+
+    function undo() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.undo() : false
+    }
+
+    function redo() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.redo() : false
+    }
+
+    function copy() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.copy() : false
+    }
+
+    function cut() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.cut() : false
+    }
+
+    function paste() {
+        return (inputType === Enums.input.type_tag && loader.item)
+            ? loader.item.paste() : false
+    }
 
     // ==================== Size 尺寸 ====================
     focusTarget: textInput

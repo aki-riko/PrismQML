@@ -89,6 +89,12 @@ InputCore {
     function cut() { return keyboardController.cut() }
     function paste() { return keyboardController.paste() }
 
+    // Expand every suggestion even when the input is empty 输入为空时也展开全部候选
+    // Callers (and LineEditCore.showAllSuggestions) use this for "focus opens the full list"
+    function showAllSuggestions() {
+        return keyboardController.showAllSuggestions()
+    }
+
     // ==================== Internal Methods 内部方法 ====================
     // Remove one tag and publish the same signals as the close button 删除单个标签并发送与关闭按钮相同的信号
     function _removeTagAt(index) {

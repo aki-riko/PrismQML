@@ -106,6 +106,10 @@ Item {
                 extraSeparators: variants.lineEditControl.extraSeparators
                 validateTag: variants.lineEditControl.validateTag
                 tagColors: variants.lineEditControl.tagColors
+                // Forwarded so callers can hide the search button or set a tag icon
+                // 透传，供调用方隐藏搜索按钮或设置标签图标
+                showSearchButton: variants.lineEditControl.showSearchButton
+                tagIcon: variants.lineEditControl.tagIcon
                 enabled: variants.lineEditControl.enabled
                 transparentBackground: true
 

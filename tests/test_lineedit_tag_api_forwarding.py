@@ -1,0 +1,175 @@
+# coding: utf-8
+# Copyright 2026 aki-riko
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是PrismQML的一部分，采用MIT许可证授权。
+"""Regression test for LineEdit tag-mode API forwarding.
+
+## 背景
+
+`LineEditCore` 是门面，tag 模式的实际实现是 `TagLineEdit`（经
+`_internal/LineEditVariants.qml` 加载）。历史上门面只转发了
+`tags`/`suggestions`/`allowCustomTags` 与四个信号，**三个能力整层丢失**：
+
+1. `showSearchButton` / `tagIcon` —— 两个属性根本没声明
+2. `addTag` / `clearTags` / `clear` / `selectAll` / `undo` / `redo` /
+   `copy` / `cut` / `paste` —— 九个方法不可达
+3. `showAllSuggestions()` —— 只存在于内部 `keyboardController`，
+   `TagLineEdit` 自己也没上提，业务侧无法实现「聚焦即展开全部候选」
+
+本测试锁住这三组转发，防止后续重构再次丢失。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QUrl
+from PySide6.QtQml import QQmlApplicationEngine
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import prismqml  # noqa: F401  确保资源/导入路径生效
+from prismqml import register_types
+from prismqml.python.core.theme import ThemeManager
+
+
+@pytest.fixture(scope="module")
+def app(qapp):
+    # Reuse the session QApplication 复用会话级 QApplication
+    yield qapp
+
+
+@pytest.fixture(scope="module")
+def theme():
+    # QML 里的 Enums 通过 ThemeManager 上下文属性取值；必须先实例化并
+    # register_types，否则每个 Enums 绑定都会 ReferenceError。
+    manager = ThemeManager()
+    yield manager
+    del manager
+
+
+def _load_qml(app, source: str, name: str):
+    engine = QQmlApplicationEngine()
+    register_types(engine)
+    engine.addImportPath(str(ROOT / "prismqml"))
+
+    tmp = ROOT / "tests" / f"_tmp_{name}.qml"
+    tmp.write_text(source, encoding="utf-8")
+    try:
+        engine.load(QUrl.fromLocalFile(str(tmp)))
+        roots = engine.rootObjects()
+        assert roots, "QML failed to load: " + source
+        return engine, roots[0]
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+TAG_QML = """
+import QtQuick
+import PrismQML as Fluent
+
+Fluent.LineEdit {
+    id: picker
+    objectName: "picker"
+    inputType: Fluent.Enums.input.type_tag
+    placeholderText: "search..."
+    suggestions: ["alpha", "beta", "gamma"]
+    allowCustomTags: false
+    tags: ["alpha"]
+}
+"""
+
+
+def _picker(app, theme):
+    del theme  # 仅为确保 ThemeManager 先于引擎创建 Only to order ThemeManager first
+    engine, root = _load_qml(app, TAG_QML, "lineedit_tag_api")
+    # 引擎必须保持引用，否则对象可能被回收  Keep a reference to the engine
+    # 根对象本身就是 LineEdit：objectName 在 QML 根对象上不一定可查，直接用它。
+    assert root is not None, "QML 根对象为空"
+    return engine, root
+
+
+FORWARDED_METHODS = [
+    "addTag",
+    "clear",
+    "clearTags",
+    "showAllSuggestions",
+    "selectAll",
+    "undo",
+    "redo",
+    "copy",
+    "cut",
+    "paste",
+]
+
+
+@pytest.mark.parametrize("method", FORWARDED_METHODS)
+def test_tag_methods_are_forwarded(app, theme, method):
+    """九个标签方法 + showAllSuggestions 必须可从门面调用。"""
+    _engine, picker = _picker(app, theme)
+    meta = picker.metaObject()
+    names = {
+        meta.method(index).name().data().decode()
+        for index in range(meta.methodCount())
+    }
+    assert method in names, f"LineEditCore 未转发方法 {method}()"
+
+
+def test_show_search_button_property_forwarded(app, theme):
+    """showSearchButton 必须有默认值且可写（原来完全不存在）。"""
+    _engine, picker = _picker(app, theme)
+    value = picker.property("showSearchButton")
+    assert value is not None, "showSearchButton 未转发（读到 None）"
+    assert isinstance(value, bool), f"showSearchButton 应为 bool，实际 {type(value)}"
+
+
+def test_tag_icon_property_forwarded(app, theme):
+    """tagIcon 必须有默认值（空串）且可写。"""
+    _engine, picker = _picker(app, theme)
+    value = picker.property("tagIcon")
+    assert value is not None, "tagIcon 未转发（读到 None）"
+    assert value == "", f"tagIcon 默认应为空串，实际 {value!r}"
+
+
+def test_existing_forwards_still_work(app, theme):
+    """既有转发不能被这次改动破坏。"""
+    _engine, picker = _picker(app, theme)
+    assert picker.property("tags") is not None
+    assert picker.property("suggestions") is not None
+    assert picker.property("allowCustomTags") is False
+
+
+def test_tag_line_edit_declares_show_all_suggestions():
+    """TagLineEdit 必须自己上提 showAllSuggestions（原来只在 keyboardController 上）。"""
+    path = ROOT / "prismqml" / "PrismQML" / "controls" / "inputs" / "LineEdit" / "TagLineEdit.qml"
+    text = path.read_text(encoding="utf-8")
+    assert "function showAllSuggestions()" in text, (
+        "TagLineEdit 缺少 public showAllSuggestions()，"
+        "LineEditCore 的转发会落到空处"
+    )
+    assert "keyboardController.showAllSuggestions()" in text
+
+
+def test_variants_forwards_new_properties():
+    """LineEditVariants 必须把两个新属性透给 TagLineEdit。"""
+    path = (
+        ROOT
+        / "prismqml"
+        / "PrismQML"
+        / "controls"
+        / "inputs"
+        / "LineEdit"
+        / "_internal"
+        / "LineEditVariants.qml"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "showSearchButton: variants.lineEditControl.showSearchButton" in text
+    assert "tagIcon: variants.lineEditControl.tagIcon" in text
+
