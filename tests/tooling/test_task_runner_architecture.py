@@ -15,6 +15,7 @@ CONFIG_MANAGER = ROOT / "prismqml/python/config/config_manager.py"
 CORE_UTILS = ROOT / "prismqml/python/core/utils.py"
 TASK_POOL = ROOT / "prismqml/python/core/_task_pool.py"
 EXIT_GUARD = ROOT / "prismqml/python/core/_task_exit_guard.py"
+BACKENDS = ROOT / "prismqml/python/core/_task_backends.py"
 
 
 def _function_node(path: Path, name: str) -> ast.FunctionDef:
@@ -137,3 +138,45 @@ def test_task_threads_are_joined_before_interpreter_shutdown():
     assert "atexit.register(" in guard_source
     assert "join_task_threads_at_exit" in guard_source
     assert "shutdown(" in guard_source
+
+
+def test_no_python_slot_runs_inside_qt_thread_signal_delivery():
+    """``QThread.finished`` must never reach a plain Python callable directly.
+
+    ``QThread.finished`` 绝不能以 ``DirectConnection`` 直连纯 Python 可调用对象。
+
+    Connecting the plain Python method ``_TaskControl.mark_backend_stopped`` to
+    ``QThread.finished`` with ``DirectConnection`` ran it *inside C++ signal delivery on
+    the worker thread*. Qt therefore requested the GIL while still holding its own
+    connection locks, while the Qt thread held the GIL inside ``signal.connect()`` and
+    waited for those same locks -- a lock-order inversion that deadlocked the process.
+    Two CI shards hung for the whole budget and produced exactly that pair of stacks:
+    the main thread parked in ``QObject.connect`` (``task_runner.py:159
+    _connect_events``) and one more thread with ``<no Python frame>`` waiting for the
+    GIL. The invariant is therefore: the backend is marked stopped from a real Python
+    frame in ``_TaskWorker.execute``, and no Python slot is attached to
+    ``QThread.finished``.
+    把纯 Python 方法 ``_TaskControl.mark_backend_stopped`` 以 ``DirectConnection`` 接到
+    ``QThread.finished``, 会让它在**工作线程的 C++ 信号派发栈内**执行。Qt 因此不得不在仍
+    持有自身连接锁时申请 GIL, 而 Qt 线程正持有 GIL 停在 ``signal.connect()`` 内等待同一把锁
+    ——锁序反转, 死锁进程。两个 CI 分片各卡满整个预算, 产生的正是这一对栈: 主线程停在
+    ``QObject.connect`` (``task_runner.py:159 _connect_events``), 另一线程
+    ``<no Python frame>`` 在等 GIL。因此不变量是: 后端由 ``_TaskWorker.execute`` 在真实
+    Python 栈上标记停止, 且 ``QThread.finished`` 上不得挂任何 Python 槽。
+    """
+    backends = BACKENDS.read_text(encoding="utf-8")
+
+    assert "control.mark_backend_stopped()" in backends, (
+        "后端停止必须由 _TaskWorker.execute 在真实 Python 栈上标记"
+    )
+    assert "_TaskWorker(execution, control)" in backends, (
+        "_TaskWorker 必须持有 control, 以便在 Python 栈上标记后端停止"
+    )
+
+    # Reject any attempt to attach the Python method to QThread.finished again.
+    assert "self._thread.finished.connect(\n            control.mark_backend_stopped" not in (
+        backends
+    ), "不得把纯 Python 方法以 DirectConnection 接到 QThread.finished"
+    assert "control.mark_backend_stopped,\n            Qt.ConnectionType.DirectConnection" not in (
+        backends
+    ), "不得把纯 Python 方法以 DirectConnection 接到 QThread.finished"

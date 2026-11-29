@@ -74,6 +74,8 @@ class _TaskControl:
 
     def mark_backend_stopped(self) -> None:
         with self._lock:
+            if self._backend_stop_marked:
+                return
             self._backend_stop_marked = True
             callbacks = tuple(self._backend_stop_callbacks)
             self._backend_stop_callbacks.clear()

@@ -91,6 +91,13 @@ class _PoolRunnable(QRunnable):
         """Wait until the pool callable has returned. 等待线程池任务返回。"""
         return self._control.wait_for_backend(timeout_ms)
 
+    def is_finished(self) -> bool:
+        """Report whether the pool callable has finished. 线程池任务是否已结束。"""
+        control = self._control
+        if control is None:
+            return True
+        return control.wait_for_backend(0)
+
     def release(self) -> None:
         """Drop retained Python objects after execution stops. 后端停止后释放 Python 对象。"""
         self._execution = None
@@ -104,9 +111,10 @@ class _TaskWorker(QObject):
 
     finished = Signal()
 
-    def __init__(self, execution: Any) -> None:
+    def __init__(self, execution: Any, control: Any) -> None:
         super().__init__()
         self._execution = execution
+        self._control = control
 
     @Slot()
     def execute(self) -> None:
@@ -114,7 +122,26 @@ class _TaskWorker(QObject):
             self._execution.run()
         finally:
             try:
-                self._execution.release_events_later()
+                # Mark the backend stopped from a real Python frame, never from Qt's
+                # signal stack. 在真实的 Python 栈上标记后端停止, 绝不在 Qt 的信号栈里。
+                #
+                # ``QThread::finished`` used to be connected to the plain Python method
+                # ``control.mark_backend_stopped`` with ``DirectConnection``. That runs a
+                # Python slot *inside C++ signal delivery on the worker thread*, so Qt had
+                # to request the GIL while it still held its own connection locks. The Qt
+                # thread meanwhile held the GIL inside ``signal.connect()`` and waited for
+                # those same locks: a lock-order inversion that deadlocked the process.
+                # The captured CI backtraces are exactly that pair -- the main thread
+                # parked in ``QObject.connect`` (``task_runner.py:159 _connect_events``)
+                # plus one more thread with ``<no Python frame>`` waiting for the GIL.
+                # 曾经把 ``QThread::finished`` 以 ``DirectConnection`` 接到纯 Python 方法
+                # ``control.mark_backend_stopped``: 那会在**工作线程的 C++ 信号派发栈内**
+                # 执行 Python 槽, Qt 于是不得不在仍持有自身连接锁时申请 GIL。与此同时主线程
+                # 正持有 GIL 停在 ``signal.connect()`` 内等待同一把锁——锁序反转, 直接死锁
+                # 进程。CI 捕获的两份栈正是这一对: 主线程停在 ``QObject.connect``
+                # (``task_runner.py:159 _connect_events``), 另一线程 ``<no Python frame>``
+                # 在等 GIL。
+                self._control.mark_backend_stopped()
             finally:
                 self.finished.emit()
 
@@ -124,7 +151,8 @@ class _ThreadBackend:
 
     def __init__(self, execution: Any, handle: QObject, control: Any) -> None:
         self._thread = QThread(handle)
-        self._worker = _TaskWorker(execution)
+        self._worker = _TaskWorker(execution, control)
+        self._execution = execution
         self._lifecycle_lock = threading.Lock()
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.execute)
@@ -133,10 +161,15 @@ class _ThreadBackend:
             Qt.ConnectionType.DirectConnection,
         )
         self._worker.finished.connect(self._worker.deleteLater)
-        self._thread.finished.connect(
-            control.mark_backend_stopped,
-            Qt.ConnectionType.DirectConnection,
-        )
+        # Do NOT connect ``control.mark_backend_stopped`` here. It is plain Python, and a
+        # ``DirectConnection`` from ``QThread::finished`` would run it inside C++ signal
+        # delivery on the worker thread while Qt holds its connection locks, forcing a
+        # GIL request there. ``_TaskWorker.execute`` already marks the backend stopped
+        # from a real Python frame, so no cross-thread GIL hand-off is needed.
+        # 不要在这里连接 ``control.mark_backend_stopped``: 它是纯 Python 方法, 而以
+        # ``DirectConnection`` 从 ``QThread::finished`` 连接会让它在工作线程的 C++ 信号
+        # 派发栈内执行(此时 Qt 仍持有连接锁), 从而在那里申请 GIL。``_TaskWorker.execute``
+        # 已在真实的 Python 栈上标记后端停止, 因此不需要任何跨线程 GIL 交接。
         self._thread.finished.connect(
             handle._relay_backend_stopped,
             Qt.ConnectionType.QueuedConnection,
@@ -155,12 +188,36 @@ class _ThreadBackend:
 
     def wait(self, timeout_ms: Optional[int]) -> bool:
         """Wait for QThread.run() to return completely. 等待 QThread.run() 完全返回。"""
+        thread = self._thread
+        if thread is None:
+            return True
         if timeout_ms is None:
-            return self._thread.wait()
-        return self._thread.wait(timeout_ms)
+            return thread.wait()
+        return thread.wait(timeout_ms)
+
+    def is_finished(self) -> bool:
+        """Report whether the native thread has already finished. 原生线程是否已结束。"""
+        thread = self._thread
+        return thread is None or thread.isFinished()
 
     def release(self) -> None:
-        """Release invalid worker wrapper before the stopped thread. 先释放失效 worker。"""
+        """Drop retained Python objects after execution stops. 后端停止后释放 Python 对象。"""
         with self._lifecycle_lock:
+            execution = self._execution
+            self._execution = None
             self._worker = None
             self._thread = None
+            if execution is not None:
+                # The bridge must be destroyed on the Qt thread, and only after every
+                # queued relay has been delivered. ``release()`` runs from
+                # ``TaskHandle._release_backend``, which is itself queued behind the
+                # relays, so this is that exact point. Destroying it from the worker
+                # instead raced the still-queued relays: a flushed DeferredDelete could
+                # drop ``settled``/``backend_stopped``, so ``TaskHandle.finished`` never
+                # arrived and the persistence queue stayed pending forever.
+                # 事件桥必须在 Qt 线程上、且在所有排队中继派发完毕之后销毁。``release()``
+                # 由 ``TaskHandle._release_backend`` 调用, 而它本身就排在那些中继之后, 正是
+                # 这个时刻。若改在工作线程销毁则会与仍排队的那些中继竞争: 一次
+                # DeferredDelete 冲刷就可能丢弃 ``settled``/``backend_stopped``, 使
+                # ``TaskHandle.finished`` 永不送达, 持久化队列便永远处于 pending。
+                execution.release_events_later()

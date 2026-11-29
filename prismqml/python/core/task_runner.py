@@ -31,6 +31,7 @@ from ._task_execution import (
     current_task,
 )
 from ._task_pool import TaskThreadPool, global_task_pool
+from . import _task_registry as _registry
 from ._task_types import (
     _TaskOutcome,
     PoolSubmitPolicy,
@@ -57,6 +58,9 @@ class TaskHandle(QObject):
     failed = Signal("QVariant")
     cancelled = Signal()
     finished = Signal()
+    # Emitted once the handle actually left the runner's retention set, strictly later
+    # than ``finished``. 句柄真正离开 runner 保留集合后发射, 严格晚于 ``finished``。
+    backendReleased = Signal()
     state_changed = Signal("QVariant")
 
     def __init__(self, control: _TaskControl) -> None:
@@ -196,7 +200,12 @@ class TaskHandle(QObject):
         terminal = self._state in TaskState.terminal_states()
         if self._backend_stopped and terminal and not self._backend_release_scheduled:
             self._backend_release_scheduled = True
-            QTimer.singleShot(0, WeakMethodRelay(self, "_release_backend"))
+            # Release inline from this queued relay: the Qt thread is current and the
+            # backend is known stopped. Queuing it again let a nested wait loop quit first
+            # and strand the handle, with its four signal connections, for later.
+            # 在本次排队中继里直接释放: 当前就是 Qt 线程且后端已知停止。若再排一次队,
+            # 嵌套等待循环可能先退出, 句柄连同四个信号连接就被滞留到之后。
+            self._release_backend()
 
     def _release_backend(self) -> None:
         with self._backend_lock:
@@ -204,6 +213,10 @@ class TaskHandle(QObject):
             if backend is None:
                 return
             if not backend.wait(0):
+                # Retry until the join completes, keeping the guard raised so no second
+                # chain starts; abandoning the last queued retry leaked the handle.
+                # 一直重试到 join 完成; 期间保持该标志以免另起一条链; 丢掉最后一次排队重试
+                # 会让句柄泄漏。
                 QTimer.singleShot(
                     _BACKEND_RELEASE_RETRY_MS,
                     WeakMethodRelay(self, "_release_backend"),
@@ -212,6 +225,10 @@ class TaskHandle(QObject):
             backend.release()
             self._backend = None
             _release_handle(self)
+            # Waiter wakes on the real release, so ``waitForPersistence`` never has to
+            # fall back to its timeout.
+            # 等待方在真正释放时被唤醒, ``waitForPersistence`` 便无需退化成超时兜底。
+            self.backendReleased.emit()
 
     def _discard_unstarted_backend(self) -> None:
         with self._backend_lock:
@@ -222,27 +239,10 @@ class TaskHandle(QObject):
             _release_handle(self)
 
 
-_ACTIVE_HANDLES = {}
-_ACTIVE_HANDLES_LOCK = threading.Lock()
-
-
-def _retain_handle(handle: TaskHandle) -> None:
-    with _ACTIVE_HANDLES_LOCK:
-        _ACTIVE_HANDLES[id(handle)] = handle
-
-
-def _release_handle(handle: TaskHandle) -> None:
-    _release_handle_id(id(handle))
-
-
-def _release_handle_id(handle_id: int) -> None:
-    with _ACTIVE_HANDLES_LOCK:
-        _ACTIVE_HANDLES.pop(handle_id, None)
-
-
-def _active_handles() -> Tuple[TaskHandle, ...]:
-    with _ACTIVE_HANDLES_LOCK:
-        return tuple(_ACTIVE_HANDLES.values())
+_retain_handle = _registry.retain_handle
+_release_handle = _registry.release_handle
+_release_handle_id = _registry.release_handle_id
+_active_handles = _registry.active_handles
 
 
 def _validate_timeout_ms(timeout_ms: Optional[int], label: str) -> None:

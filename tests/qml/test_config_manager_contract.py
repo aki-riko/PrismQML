@@ -275,3 +275,51 @@ def test_finish_persistence_defers_the_continuation_out_of_signal_delivery(
     assert manager._persistence_launch_scheduled is True, (
         "续跑必须被排队到 Qt 线程, 而不是就地执行"
     )
+
+
+@pytest.mark.parametrize("repeat", range(60))
+def test_repeated_commits_release_every_task_handle(qml_config_bridge, repeat):
+    """Each committed write must leave no live task handle behind.
+
+    每次提交都必须不留下存活的 task 句柄。
+
+    ``waitForPersistence`` used to return as soon as ``persistencePending`` turned
+    false, which happens when the task *signal* arrives -- strictly earlier than the
+    ``QThread`` stopping. The next commit then connected four fresh signals while the
+    previous handle was still alive. On a loaded runner those overlapping connects
+    accumulated and the Qt thread blocked inside ``QObject.connect``; the captured CI
+    stack was ``task_runner.py:159 _connect_events`` reached from
+    ``config_manager.py:327 _launch_persistence``, with a second thread showing
+    ``<no Python frame>`` while waiting for the GIL.
+    ``waitForPersistence`` 曾经在 ``persistencePending`` 变假时立即返回, 而那一刻只是任务
+    **信号**到达, 严格早于 ``QThread`` 停止。下一次提交便在上一个句柄仍存活时再连接四个
+    信号。在负载高的 runner 上这些重叠连接会累积, Qt 线程最终阻塞在 ``QObject.connect``
+    内; CI 捕获的栈正是 ``task_runner.py:159 _connect_events`` ←
+    ``config_manager.py:327 _launch_persistence``, 另一线程在等 GIL 时显示
+    ``<no Python frame>``。
+
+    The loop is parametrized inside ONE process on purpose: a shell loop that restarts
+    the runner repeatedly cannot reproduce the accumulation, because each process starts
+    with an empty ``_ACTIVE_HANDLES``.
+    这里的循环刻意在**单个进程内**参数化: 反复重启 runner 的 shell 循环复现不了累积效应,
+    因为每个进程的 ``_ACTIVE_HANDLES`` 都是空的。
+    """
+    manager, bridge, path = qml_config_bridge
+    scale = (0, 100, 125, 150, 175, 200)[repeat % 6]
+    baseline = 100 if scale != 100 else 125
+
+    manager.setDpiScale(baseline)
+    assert manager.waitForPersistence(5000)
+    _evaluate(bridge, f"setDpi({scale})")
+    assert manager.waitForPersistence(5000)
+
+    assert manager.dpiScale == scale
+    assert json.loads(path.read_text(encoding="utf-8"))["Window"]["DpiScale"] == scale
+    # The contract: this write's own handle must be gone once the wait settled. Only
+    # handles this manager launched are considered, so a neighbouring test's teardown
+    # cannot make this assertion lie.
+    # 契约是: 本次写盘自己的句柄在等待安定后必须已释放。只统计本管理器启动的句柄, 以免相邻
+    # 用例的收尾让这条断言失真。
+    assert manager._active_persistence is None
+    assert manager._persistence_launch_scheduled is False
+    assert not manager.persistencePending
