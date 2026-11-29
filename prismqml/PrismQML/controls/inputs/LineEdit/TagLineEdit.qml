@@ -29,11 +29,21 @@ InputCore {
     property var validateTag: null  // Optional function(text)->bool, reject when returns false 可选校验回调,返回false拒绝
     property var tagColors: ({})  // Optional {tagText: colorString} per-tag outline 可选按标签描边颜色映射
     property alias textInput: inputField
+    // Single-line mode: tags never wrap; overflow scrolls horizontally 单行模式: 标签不换行, 溢出横向滚动
+    // When false (default) tags wrap onto multiple rows and the control grows taller
+    // false(默认)时标签换行、控件变高; true 时固定单行、超出部分横向滚动
+    property bool singleLine: false
+    // Horizontal scroll step per wheel notch in single-line mode 单行模式滚轮步进
+    property real scrollStep: 60
 
     // ==================== Internal Props 内部属性 ====================
     property bool _forceShowAll: false  // Force show all items 强制显示全部
+    // Smoothed horizontal scroll position (single-line mode) 单行模式的平滑滚动位置
+    property real _smoothContentX: 0
 
     // ==================== Readonly State 只读状态 ====================
+    // Whether the tag row currently overflows in single-line mode 单行模式下是否溢出
+    readonly property bool _canScroll: singleLine && tagsFlickable.contentWidth > tagsFlickable.width + 0.5
     readonly property var _safeTags:
         tags === null || tags === undefined ? []
         : (typeof tags.length === "number" ? tags : [])
@@ -97,6 +107,31 @@ InputCore {
     function showAllSuggestions() {
         keyboardController.showAllSuggestions()
         return _filteredItems.length > 0
+    }
+
+    // Scroll the tag row to an absolute content x (single-line mode)
+    // 把标签行滚动到指定的内容坐标（单行模式）
+    // Clamped to [0, maxScrollX]; the position is animated by the Behavior below
+    function scrollTo(contentX) {
+        if (!singleLine) return 0
+        var maxX = Math.max(0, tagsFlickable.contentWidth - tagsFlickable.width)
+        _smoothContentX = Math.max(0, Math.min(maxX, contentX))
+        return _smoothContentX
+    }
+
+    // Scroll by a delta (positive = right) 按增量滚动（正数向右）
+    function scrollBy(delta) {
+        return scrollTo(_smoothContentX + delta)
+    }
+
+    // Keep the newly added tag visible 把最新标签滚入可见区域
+    // Called after tags change so the user sees what they just added
+    function scrollToEnd() {
+        return scrollTo(tagsFlickable.contentWidth - tagsFlickable.width)
+    }
+
+    function scrollToStart() {
+        return scrollTo(0)
     }
 
     // ==================== Internal Methods 内部方法 ====================
@@ -189,7 +224,10 @@ InputCore {
 
     // ==================== Size 尺寸 ====================
     implicitWidth: 300
-    implicitHeight: Math.max(Enums.controlSize.inputHeight, tagsFlow.height + Enums.spacing.l)
+    // 单行模式固定一行高度；多行模式随标签行数增高（tagsFlow.height 由内容算出）
+    implicitHeight: singleLine
+        ? Math.max(Enums.controlSize.inputHeight, Enums.spacing.xxxl + Enums.spacing.l)
+        : Math.max(Enums.controlSize.inputHeight, tagsFlow.height + Enums.spacing.l)
     radius: Enums.surfaceRadius(Enums.radius.small)
 
     // ==================== Content 内容 ====================
@@ -200,8 +238,106 @@ InputCore {
         editor: inputField
     }
 
+    // Single-line mode: clip + horizontal smooth scroll. Multi-row mode keeps the
+    // untouched flow layout (no Flickable) so existing callers see no change.
+    // 单行模式：裁剪 + 横向平滑滚动。多行模式保持原有 Flow 布局（不套 Flickable），
+    // 因此既有调用方行为完全不变。
+    Flickable {
+        id: tagsFlickable
+        // Keep tag close buttons above this nested InputCore interaction layer.
+        // 让标签关闭按钮高于当前嵌套 InputCore 的交互层。
+        z: Enums.zIndex.inputControls
+        anchors.left: parent.left
+        anchors.right: rightArea.left
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: control.paddingLeft
+        anchors.rightMargin: control.paddingRight
+        height: Enums.spacing.xxxl
+        visible: control.singleLine
+        clip: true
+        contentWidth: tagsFlowInline.width
+        contentHeight: height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.HorizontalFlick
+        // Wheel only: dragging inside a text field would fight with text selection
+        // 只响应滚轮：在输入框里拖拽会与文本选择冲突
+        interactive: false
+        contentX: control._smoothContentX
+
+        // Smooth animated scrolling 平滑滚动动画
+        Behavior on contentX {
+            NumberAnimation {
+                duration: Enums.duration.medium
+                easing.type: Easing.OutQuart
+            }
+        }
+
+        // Wheel/trackpad horizontal scroll 滚轮与触控板横向滚动
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (event) => {
+                // Prefer horizontal delta (trackpad), fall back to vertical notch
+                // 优先用横向增量（触控板），否则用垂直滚轮刻度
+                var delta = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y)
+                    ? -event.angleDelta.x
+                    : -event.angleDelta.y
+                if (delta === 0) return
+                control.scrollBy(delta / 120 * control.scrollStep)
+                event.accepted = true
+            }
+        }
+
+        // Single-line tag row: LeftToRight flow never wraps, so width == content width
+        // 单行标签行：LeftToRight 不换行，因此 width 即内容总宽
+        Flow {
+            id: tagsFlowInline
+            height: Enums.spacing.xxxl
+            spacing: Enums.spacing.xs
+            flow: Flow.LeftToRight
+            layoutDirection: Qt.LeftToRight
+
+            Repeater {
+                model: control._safeTags
+
+                delegate: Tag {
+                    tagControl: control
+                    tagColor: control.tagColors ? (control.tagColors[modelData] || "") : ""
+                }
+            }
+
+            // Inline editor so typing still works in single-line mode
+            // 单行模式下的内联编辑器，保证仍可输入
+            TextInput {
+                id: inputFieldInline
+                height: Enums.spacing.xxxl
+                width: Math.max(Enums.spacing.xl, contentWidth + Enums.spacing.m)
+                font.family: Enums.fontFamily
+                font.pixelSize: control.fontSize
+                color: Enums.textColor.primary
+                selectionColor: control.selectionColor
+                selectedTextColor: control.selectedTextColor
+                enabled: control.enabled
+                clip: true
+                verticalAlignment: Text.AlignVCenter
+
+                onTextEdited: {
+                    control._forceShowAll = false
+                    keyboardController.resetAfterTextEdit()
+                    if (control._addSplit(text)) text = ""
+                }
+
+                Keys.onPressed: (event) => {
+                    if (keyboardController.handleKey(event)) event.accepted = true
+                }
+            }
+        }
+    }
+
     Flow {
         id: tagsFlow
+        // Hidden in single-line mode: tagsFlickable renders the same content inline
+        // 单行模式下隐藏：由 tagsFlickable 渲染同一批标签
+        visible: !control.singleLine
         // Keep tag close buttons above this nested InputCore interaction layer.
         // 让标签关闭按钮高于当前嵌套 InputCore 的交互层。
         z: Enums.zIndex.inputControls

@@ -53,6 +53,9 @@ QtObject {
             case Enums.input.type_label:
                 return Enums.controlSize.inputHeightLabel
             case Enums.input.type_tag:
+                // Single-line mode keeps a fixed one-row height; overflow scrolls
+                // 单行模式固定一行高度，溢出靠横向滚动而不是增高
+                if (host.singleLine) return Enums.controlSize.inputHeightCompact
                 return Math.max(
                     Enums.controlSize.inputHeightCompact,
                     loaded ? loaded.contentHeight : Enums.controlSize.inputHeightCompact

@@ -372,3 +372,108 @@ def test_tag_height_grows_with_wrapped_rows(app, theme):
         f"11 个中文标签在 300px 宽下必然换行，高度应显著高于单行 36px，实际 {height}"
     )
 
+
+MANY_TAGS = (
+    '["大区", "门派", "等级", "宠物", "金钱", "侠行", '
+    '"侠行周", "资历", "通宝", "科举", "快照计时"]'
+)
+
+
+def _tag_line_edit_qml(extra: str = "") -> str:
+    return f"""
+    import QtQuick
+    import PrismQML as Fluent
+
+    Item {{
+        width: 520
+        height: 500
+
+        Fluent.LineEdit {{
+            objectName: "probe"
+            width: 300
+            inputType: Fluent.Enums.input.type_tag
+            suggestions: ["a"]
+            allowCustomTags: false
+            tags: {MANY_TAGS}
+            {extra}
+        }}
+    }}
+    """
+
+
+def test_single_line_mode_keeps_one_row_height(app, theme):
+    """singleLine 模式：标签不换行，高度固定为一行。
+
+    与默认的多行模式（同样标签会增高到 120）形成对照。
+    """
+    del theme
+    engine, root = _load_qml(app, _tag_line_edit_qml("singleLine: true"), "lineedit_single_row")
+    target = root.findChild(object, "probe")
+    assert target is not None
+
+    height = float(target.property("height"))
+    assert height < 60, (
+        f"singleLine 应固定一行高度（<60），实际 {height}；"
+        "若接近 120 说明仍在换行增高"
+    )
+
+
+def test_single_line_mode_exposes_scroll_api(app, theme):
+    """singleLine 模式必须提供横向滚动 API 且能真正改变滚动位置。"""
+    del theme
+    engine, root = _load_qml(app, _tag_line_edit_qml("singleLine: true"), "lineedit_scroll_api")
+    target = root.findChild(object, "probe")
+
+    def call(expr):
+        value = QQmlExpression(engine.rootContext(), target, expr).evaluate()
+        return value[0] if isinstance(value, tuple) else value
+
+    # 标签总宽远超 300，必然溢出
+    assert call("editActionTarget._canScroll") is True, "内容应溢出，可滚动"
+
+    # 滚到 100
+    assert abs(float(call("editActionTarget.scrollTo(100)")) - 100.0) < 1.0
+    assert abs(float(call("editActionTarget._smoothContentX")) - 100.0) < 1.0
+
+    # 滚到末尾后应大于 100
+    end = float(call("editActionTarget.scrollToEnd()"))
+    assert end > 100.0, f"末尾位置应远大于 100，实际 {end}"
+
+    # 回起点
+    assert float(call("editActionTarget.scrollToStart()")) == 0.0
+    assert float(call("editActionTarget._smoothContentX")) == 0.0
+
+
+def test_multi_row_mode_has_no_forced_single_row():
+    """多行模式（默认）不能被单行逻辑误伤：singleLine 默认必须是 false。"""
+    path = (
+        ROOT
+        / "prismqml"
+        / "PrismQML"
+        / "controls"
+        / "inputs"
+        / "LineEdit"
+        / "LineEditCore.qml"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "property bool singleLine: false" in text, (
+        "singleLine 必须默认 false，保证既有调用方行为不变"
+    )
+
+
+def test_variants_forwards_single_line():
+    """LineEditVariants 必须把 singleLine 透给 TagLineEdit。"""
+    path = (
+        ROOT
+        / "prismqml"
+        / "PrismQML"
+        / "controls"
+        / "inputs"
+        / "LineEdit"
+        / "_internal"
+        / "LineEditVariants.qml"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "singleLine: variants.lineEditControl.singleLine" in text
+
+

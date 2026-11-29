@@ -110,6 +110,7 @@ Item {
                 // 透传，供调用方隐藏搜索按钮或设置标签图标
                 showSearchButton: variants.lineEditControl.showSearchButton
                 tagIcon: variants.lineEditControl.tagIcon
+                singleLine: variants.lineEditControl.singleLine
                 enabled: variants.lineEditControl.enabled
                 transparentBackground: true
 
