@@ -148,10 +148,10 @@ tray_engine_released = tray is None or (
 component_released = button_component is None or not shiboken6.isValid(
     button_component
 )
-# Windows precede engine bindings; see the order contract in the pytest assertion below.
-# 窗口早于引擎绑定；顺序契约见下方 pytest 断言处的说明。
+# Engine bindings precede windows; see the order contract in the pytest assertion below.
+# 引擎绑定早于窗口；顺序契约见下方 pytest 断言处的说明。
 expected_shutdown_order = (
-    ["windows", "surfaces", "bindings", "engine"]
+    ["surfaces", "windows", "bindings", "engine"]
     if enable_tray
     else ["windows", "bindings", "engine"]
 )
@@ -270,18 +270,19 @@ def test_exec_destroys_qml_windows_before_qapplication_teardown(
     assert window_result is not None, output
     assert int(window_result.group(1)) >= minimum_windows
     assert "APP_SHUTDOWN_ENGINE_RELEASED=1" in output
-    # Order contract: windows are torn down BEFORE engine bindings. `_shutdown_app_runtime`
-    # moved `_delete_remaining_qml_windows` ahead of `release_qml_engine_bindings`
-    # (commit dbf1729e) so window destruction still sees a live QML runtime; that commit
-    # did not update this expectation and left these two cases red. Keep this list in
-    # sync with the implementation order — a tray releases its QML surface first because
-    # the surface is engine-owned state that must go before the engine bindings.
-    # 顺序契约：窗口必须早于引擎绑定释放。`_shutdown_app_runtime` 已把
-    # `_delete_remaining_qml_windows` 提前到 `release_qml_engine_bindings` 之前
-    # （提交 dbf1729e），使窗口析构时仍有完整 QML 运行时；该提交未同步此处期望，
-    # 导致这两个用例一直红着。改实现顺序时必须同步本列表。
+    # Order contract: engine bindings are released BEFORE QML windows are destroyed.
+    # `dbf1729e` reversed this (windows first) and it SIGSEGV'd on Linux: a tray binding's
+    # `release_engine()` reaches `PopupWindowCore.forceReset()` → `_popupWindow.hide()`
+    # after that popup window was already destroyed, so the C++ call touched freed memory.
+    # Real crash stack reproduced under WSL + PySide6 6.10.3
+    # (`_system_tray_menu.py:63 in release_engine`). Do not reorder without running the
+    # Linux gate.
+    # 顺序契约：引擎绑定必须先于 QML 窗口销毁。`dbf1729e` 曾把它反成"窗口先"，导致 Linux
+    # 段错误：托盘绑定的 `release_engine()` 会走到 `PopupWindowCore.forceReset()` 的
+    # `_popupWindow.hide()`，而那个弹层窗口已被销毁，C++ 调用访问了已释放内存。
+    # 已在 WSL + PySide6 6.10.3 复现真实崩溃栈。改顺序前必须先跑 Linux 门禁。
     expected_order = (
-        "windows,surfaces,bindings,engine"
+        "surfaces,windows,bindings,engine"
         if enable_tray
         else "windows,bindings,engine"
     )

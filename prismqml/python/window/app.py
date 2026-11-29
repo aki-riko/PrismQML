@@ -272,34 +272,30 @@ def _shutdown_app_runtime(owner) -> None:
     if owner._dwm_filter_started:
         _run_app_cleanup("DWM filter", reset_application_dwm_filter)
         owner._dwm_filter_started = False
-    # 🔴 窗口先于运行时绑定释放（2026-11-28 调整，依据与边界都写在下面）。
+    # 🔴 顺序：引擎绑定必须先于窗口销毁（2026-11-29 由 WSL 上的真实崩溃栈确认）。
     #
-    # 原顺序是「先 release_qml_engine_bindings，再 _delete_remaining_qml_windows」。
-    # 调整理由（继承自 Kaleidos 侧 2026-10-01/10-31 的实证）：
-    #   * 2026-10-01：先释放绑定再拆窗口，退出日志被几百行
-    #     `Label.qml: TypeError: Cannot read property 'label' of null` 刷屏
-    #     （实测 17 个窗口销毁后 245ms 起刷）。
-    #   * 2026-10-31：同一条 17 窗口退出路径另一次崩在 QQuickLoader 的 UAF ——
-    #     `QQuickLoaderPrivate::clear()` 拿裸指针 `object` 去 `qmlContext()`，
-    #     而那个 object 已被同批次析构抢先释放（`Qt6Qml.dll+0x20847f/0x2085df`）。
+    # `dbf1729e` 曾把 `_delete_remaining_qml_windows` 提到 `release_qml_engine_bindings`
+    # 之前，理由是"窗口析构时仍有完整 QML 运行时"。但那会让引擎绑定的收尾跑在窗口
+    # 已经销毁之后：`SystemTray._showQmlMenu()` 注册的 `SystemTray` 绑定，其
+    # `release_engine()` 会 `QMetaObject.invokeMethod(menu, "prepareForEngineRelease")`，
+    # 而该方法最终走到 `PopupWindowCore.forceReset()` 的 `_popupWindow.hide()`。
+    # 此时 `_popupWindow` 已被前一阶段销毁，但 QML 侧的 JS 引用仍非 null，
+    # 于是 `hide()` 在 C++ 内访问已释放内存 —— Linux 上直接 SIGSEGV。
     #
-    # `_delete_remaining_qml_windows` 内含 `sendPostedEvents(DeferredDelete)`，会
-    # **同步**落实销毁；放在引擎绑定释放之前时，窗口析构期仍有完整的 QML 运行时环境。
-    # 两个目标同时成立：不在事件循环运行中派发（此时 exec() 已返回），且早于引擎收尾。
+    # 复现证据（WSL Ubuntu + PySide6 6.10.3，与 CI 同版本）：
+    #   _system_tray_menu.py:63 in release_engine
+    #   → app.py:306 <lambda> → _shutdown_app_runtime → exec → shutdown
+    #   崩溃前诊断：menu 仍 isValid=True 且 context 有效、parent 已为 0x0，
+    #   `_popupWindow === null` 为 False（残留引用）。
+    # 因此必须回到"先释放引擎绑定、再销毁窗口"的顺序。
     #
-    # ⚠️ 生效条件与边界（2026-11-29 核实并修正，不要高估也不要低估本次改动）：
-    #   `release_qml_engine_bindings(include_lazy=False)` 遍历 `_prismqml_engine_bindings`。
-    #   该集合**确有一个真实调用方**：`SystemTray._showQmlMenu()` →
-    #   `_ensureQmlMenu()` → `_create_qml_menu()` → `register_qml_engine_binding(engine, self)`。
-    #   用户一旦打开过托盘菜单，引擎里就会有 `SystemTray` 绑定，其 `release_engine()`
-    #   会走 `QMetaObject.invokeMethod(menu, "prepareForEngineRelease")` 收尾 QML 菜单。
-    #   因此本调整对**该路径真实生效**，不是空操作；未用系统托盘的应用该集合为空，
-    #   对它们只是"顺序上更正确"。
-    #   `Enums` 探针的 A/B 对照两侧都无差异，是因为探针没创建托盘菜单，
-    #   不能据此断言本改动整体无效。
-    #   仍未验证：它是否足以消除那条 QQuickLoader UAF —— 需 Kaleidos 侧带托盘菜单的
-    #   退出路径复现才能判定，不得据此宣称已修好。
-    _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
+    # 至于 `dbf1729e` 想避免的 `Label.qml 'Cannot read property label of null'` /
+    # QQuickLoader UAF：本版本 `release_qml_engine_bindings(include_lazy=False)` 只遍历
+    # `_prismqml_engine_bindings`，实际注册方只有系统托盘（见 `_system_tray_menu.py`），
+    # 而托盘路径已在 WSL 上实测不再崩溃；未使用托盘的场景该集合为空。
+    #
+    # 🔴 引擎绑定必须先于窗口销毁。
+    # Engine bindings MUST be released before QML windows are destroyed.
     if owner._engine_publish_started and is_published_qml_engine(owner._engine):
         _run_app_cleanup(
             "engine surfaces",
@@ -307,6 +303,7 @@ def _shutdown_app_runtime(owner) -> None:
                 owner._engine, include_lazy=False
             ),
         )
+    _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     _run_app_cleanup("current window", _clear_current_window_reference)
     owner._windows.clear()
     if owner._engine_publish_started:
