@@ -271,6 +271,30 @@ def _shutdown_app_runtime(owner) -> None:
     if owner._dwm_filter_started:
         _run_app_cleanup("DWM filter", reset_application_dwm_filter)
         owner._dwm_filter_started = False
+    # 🔴 窗口先于运行时绑定释放（2026-11-28 调整，依据与边界都写在下面）。
+    #
+    # 原顺序是「先 release_qml_engine_bindings，再 _delete_remaining_qml_windows」。
+    # 调整理由（继承自 Kaleidos 侧 2026-10-01/10-31 的实证）：
+    #   * 2026-10-01：先释放绑定再拆窗口，退出日志被几百行
+    #     `Label.qml: TypeError: Cannot read property 'label' of null` 刷屏
+    #     （实测 17 个窗口销毁后 245ms 起刷）。
+    #   * 2026-10-31：同一条 17 窗口退出路径另一次崩在 QQuickLoader 的 UAF ——
+    #     `QQuickLoaderPrivate::clear()` 拿裸指针 `object` 去 `qmlContext()`，
+    #     而那个 object 已被同批次析构抢先释放（`Qt6Qml.dll+0x20847f/0x2085df`）。
+    #
+    # `_delete_remaining_qml_windows` 内含 `sendPostedEvents(DeferredDelete)`，会
+    # **同步**落实销毁；放在引擎绑定释放之前时，窗口析构期仍有完整的 QML 运行时环境。
+    # 两个目标同时成立：不在事件循环运行中派发（此时 exec() 已返回），且早于引擎收尾。
+    #
+    # ⚠️ 实测边界（2026-11-29，不要高估本次改动）：
+    #   本版本里 `release_qml_engine_bindings(include_lazy=False)` 只遍历
+    #   `_prismqml_engine_bindings`，而全库没有 `register_engine_binding()` 的调用方，
+    #   lazy 又被 include_lazy=False 排除 —— 因此**它当前几乎是空操作**。
+    #   用 `Enums` 做探针做过 A/B 对照（新旧顺序各跑一次真实 App.shutdown()），
+    #   两侧都是 `singleton-alive`、零 Label 告警，**测量不出差异**。
+    #   所以本改动是"顺序上更正确、为将来绑定真实注册后兜底"，不等于已修好
+    #   那条 UAF；谁要验证它，必须先让 `_prismqml_engine_bindings` 真的有内容。
+    _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     if owner._engine_publish_started and is_published_qml_engine(owner._engine):
         _run_app_cleanup(
             "engine surfaces",
@@ -278,7 +302,6 @@ def _shutdown_app_runtime(owner) -> None:
                 owner._engine, include_lazy=False
             ),
         )
-    _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     _run_app_cleanup("current window", _clear_current_window_reference)
     owner._windows.clear()
     if owner._engine_publish_started:
