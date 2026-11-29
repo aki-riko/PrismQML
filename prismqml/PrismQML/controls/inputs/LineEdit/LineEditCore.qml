@@ -22,7 +22,9 @@ InputCore {
     property int maximumLength: 32767
     property bool clearButtonEnabled: true
     // Optional input filtering 可选输入过滤
-    // 例如: validator: IntValidator { bottom: 0; top: 99999 } / DoubleValidator / RegularExpressionValidator
+    // 例如: validator: IntValidator { bottom: 0; top: 99999 }
+    //       validator: DoubleValidator { ... }
+    //       validator: RegularExpressionValidator { regularExpression: /.../ }
     property var validator: null
     // Example: 例如: inputMethodHints: Qt.ImhDigitsOnly (软键盘 + IME 提示)
     property int inputMethodHints: Qt.ImhNone
@@ -39,15 +41,18 @@ InputCore {
     property var extraSeparators: []      // Extra separator chars for split/paste 额外分隔符
     property var validateTag: null        // Optional function(text)->bool 校验回调
     property var tagColors: ({})          // Optional {tagText: color} outline map 按标签描边
-    property bool showSearchButton: true  // Tag-mode: magnifier button 仅标签模式: 展开全部建议的按钮
-    property string tagIcon: ""           // Tag-mode: default tag icon 仅标签模式: 标签默认图标
+    // Tag-mode only: show the magnifier button that expands all suggestions 仅标签模式: 显示展开全部建议的搜索按钮
+    property bool showSearchButton: true
+    // Tag-mode only: default icon for every tag 仅标签模式: 标签默认图标
+    property string tagIcon: ""
     property var textInput: loader.item ? loader.item.textInput : null
 
     // ==================== Internal Props 内部属性 ====================
     property bool _syncing: false  // Prevent a sync loop 防止同步循环
 
     // ==================== Readonly State 只读状态 ====================
-    // 透传 TextInput 状态 (Loader 异步加载时 textInput 可能为 null, 故用 1 级三元)
+    // 透传 TextInput 状态属性,避免调用方写 lineEdit.textInput.cursorPosition
+    // 这种 2 级链 (textInput 在 Loader 异步加载时短暂为 null,2 级链会报错)
     readonly property int cursorPosition: textInput ? textInput.cursorPosition : 0
     readonly property int selectionStart: textInput ? textInput.selectionStart : 0
     readonly property int selectionEnd: textInput ? textInput.selectionEnd : 0
@@ -82,7 +87,7 @@ InputCore {
     // Set alignment 设置对齐方式
     function setAlignment(align) { if (textInput) textInput.horizontalAlignment = align }
 
-    // ==================== Tag Methods 标签方法 ====================
+    // Tag-only helpers, delegated to LineEditInternal.LineEditTagForwarder 标签专属方法委托
     function addTag(tagText, icon) { return tagForwarder.addTag(tagText, icon) }
     function clearTags() { return tagForwarder.clearTags() }
     function showAllSuggestions() { return tagForwarder.showAllSuggestions() }
@@ -96,23 +101,9 @@ InputCore {
     _folderDropTarget: control
     _folderDropWritable: !readOnly && inputType === Enums.input.type_normal
 
-    // Override InputCore content size 按 inputType 计算内容尺寸
-    contentWidth: {
-        switch (inputType) {
-            case Enums.input.type_label: return Enums.controlSize.lineEditLabelWidth
-            case Enums.input.type_tag: return Enums.controlSize.lineEditTagWidth
-            default:
-                if (_isSearch && collapsible) return expanded ? expandedWidth : collapsedWidth
-                return Enums.controlSize.inputDefaultWidth
-        }
-    }
-    contentHeight: {
-        switch (inputType) {
-            case Enums.input.type_label: return Enums.controlSize.inputHeightLabel
-            case Enums.input.type_tag: return Math.max(Enums.controlSize.inputHeightCompact, loader.item ? loader.item.contentHeight : Enums.controlSize.inputHeightCompact)
-            default: return Enums.controlSize.inputHeight
-        }
-    }
+    // Content size delegates to _internal/LineEditSizeHelper.qml 内容尺寸委托见子模块
+    contentWidth: sizeHelper.contentWidth
+    contentHeight: sizeHelper.contentHeight
 
     onTextChanged: {
         if (!_syncing && loader.item && loader.item.text !== text) {
@@ -144,6 +135,13 @@ InputCore {
     LineEditInternal.LineEditTagForwarder {
         id: tagForwarder
         host: control
+    }
+
+    // Content sizing rules, kept out of the entry 内容尺寸规则, 不占入口篇幅
+    LineEditInternal.LineEditSizeHelper {
+        id: sizeHelper
+        host: control
+        loaderItem: loader.item
     }
 
     // Dynamic loader 动态加载器

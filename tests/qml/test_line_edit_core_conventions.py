@@ -37,6 +37,7 @@ SOURCE_PATH = (
     / "LineEditCore.qml"
 )
 VARIANTS_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "LineEditVariants.qml"
+SIZE_HELPER_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "LineEditSizeHelper.qml"
 METRICS_PATH = ROOT / "prismqml" / "PrismQML" / "PrismEnums" / "_internal" / "MetricsControlSize.js"
 SCENE_URL = QUrl.fromLocalFile(
     str(ROOT / "tests" / "qml" / "line-edit-core-conventions.qml")
@@ -381,10 +382,12 @@ def test_line_edit_core_tag_select_all_visual_and_clear(qapp):
 def test_line_edit_core_source_conventions_and_width_tokens():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     helper_source = VARIANTS_SOURCE_PATH.read_text(encoding="utf-8")
+    size_source = SIZE_HELPER_SOURCE_PATH.read_text(encoding="utf-8")
     violations = []
     for path, candidate in (
         (SOURCE_PATH, source),
         (VARIANTS_SOURCE_PATH, helper_source),
+        (SIZE_HELPER_SOURCE_PATH, size_source),
     ):
         violations.extend(
             scan_source_text(
@@ -399,8 +402,12 @@ def test_line_edit_core_source_conventions_and_width_tokens():
     assert "LineEditInternal.LineEditVariants {" in source
     assert "required property var lineEditControl" in helper_source
     assert "expandedWidth: Enums.controlSize.inputDefaultWidth" in source
-    assert "Enums.controlSize.lineEditLabelWidth" in source
-    assert "Enums.controlSize.lineEditTagWidth" in source
+    # Width tokens moved to the sizing owner; the entry only delegates.
+    # 宽度 token 已迁移到尺寸所有者，入口只做委托。
+    assert "Enums.controlSize.lineEditLabelWidth" in size_source
+    assert "Enums.controlSize.lineEditTagWidth" in size_source
+    assert "contentWidth: sizeHelper.contentWidth" in source
+    assert "contentHeight: sizeHelper.contentHeight" in source
     metrics = METRICS_PATH.read_text(encoding="utf-8")
     assert "lineEditLabelWidth: 250" in metrics
     assert "lineEditTagWidth: 300" in metrics

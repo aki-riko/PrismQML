@@ -43,71 +43,21 @@ from ._dwm_backdrop import (
     hresult_succeeded as _dwm_hresult_succeeded,
 )
 from ._window_frame_capture import grab_window_frame as _grab_window_frame
+# The QML image provider lives in _acrylic_image_provider; re-exported because it is part
+# of this module's historical public surface.
+# QML 图片提供器位于 _acrylic_image_provider；此处重导出，因为它属于本模块既有的公开面。
+from ._acrylic_image_provider import AcrylicImageProvider as AcrylicImageProvider
 
 # Windows 11 build number threshold Windows 11 版本号阈值
-WIN11_BUILD_THRESHOLD = 22000
-
-def _is_win11() -> bool:
-    """Check if running on Windows 11 检查是否运行在 Windows 11"""
-    if sys.platform != "win32":
-        return False
-    try:
-        return sys.getwindowsversion().build >= WIN11_BUILD_THRESHOLD
-    except AttributeError:
-        return False
-
-
-def _get_dwm_set_attr():
-    """Get DwmSetWindowAttribute function 获取 DwmSetWindowAttribute 函数"""
-    if sys.platform != "win32":
-        return None
-    
-    try:
-        import ctypes
-        from ctypes import wintypes
-        
-        dwmapi = ctypes.windll.dwmapi
-        dwm_set_attr = dwmapi.DwmSetWindowAttribute
-        dwm_set_attr.argtypes = [
-            wintypes.HWND,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.DWORD
-        ]
-        dwm_set_attr.restype = ctypes.HRESULT
-        return dwm_set_attr
-    except (ImportError, AttributeError, OSError) as e:
-        warning(f"Failed to load DWM API: {e}")
-        return None
-
-
-def _get_dwm_get_attr():
-    """Get DwmGetWindowAttribute function 获取 DwmGetWindowAttribute 函数
-
-    回读背板状态专用：窗口重新激活等事件后，DWM 往往**并没有**丢掉背板，
-    此时照旧重写会白白触发一次底色翻转（HDR 下表现为整窗闪烁）。
-    该 API 只读取合成器已提交的属性，不触发 DWM 同步或重绘。
-    """
-    if sys.platform != "win32":
-        return None
-
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        dwmapi = ctypes.windll.dwmapi
-        dwm_get_attr = dwmapi.DwmGetWindowAttribute
-        dwm_get_attr.argtypes = [
-            wintypes.HWND,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.DWORD
-        ]
-        dwm_get_attr.restype = ctypes.HRESULT
-        return dwm_get_attr
-    except (ImportError, AttributeError, OSError) as e:
-        warning(f"Failed to load DWM getter: {e}")
-        return None
+# Platform probes and DWM entry-point binding live in _win_platform_probe; the names
+# below are deliberate re-exports for existing consumers and tests.
+# 平台探测与 DWM 入口绑定位于 _win_platform_probe；下列名字为既有消费者与测试有意重导出。
+from ._win_platform_probe import (  # noqa: E402
+    WIN11_BUILD_THRESHOLD,
+    get_dwm_get_attr as _get_dwm_get_attr,
+    get_dwm_set_attr as _get_dwm_set_attr,
+    is_win11 as _is_win11,
+)
 
 
 class MicaManager(QObject):
@@ -444,44 +394,6 @@ def _publish_acrylic_capture(owner: Any, pixmap: QPixmap, width: int, height: in
     owner.imageReady.emit(image_url)
     debug(f"Acrylic image ready: {width}x{height}")
     return image_url
-
-
-class AcrylicImageProvider(QQuickImageProvider):
-    """
-    Image provider for acrylic blurred background
-    亚克力模糊背景图片提供器
-    
-    Provides blurred screenshot for QML acrylic effect.
-    为 QML 亚克力效果提供模糊截图。
-    """
-    
-    def __init__(self, state: Optional[_AcrylicImageState] = None):
-        super().__init__(QQuickImageProvider.ImageType.Image)
-        self._state = state or _AcrylicImageState()
-    
-    def requestImage(self, id: str, size: QSize, requestedSize: QSize) -> QImage:
-        """Provide the blurred image to QML 向 QML 提供模糊图片"""
-        img = self._state.image()
-        if img is None or img.isNull():
-            placeholder = QImage(1, 1, QImage.Format.Format_ARGB32)
-            placeholder.fill(QColor(0, 0, 0, 0))
-            return placeholder
-        if requestedSize.isValid() and requestedSize.width() > 0 and requestedSize.height() > 0:
-            img = img.scaled(
-                requestedSize,
-                Qt.AspectRatioMode.IgnoreAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        return img
-    
-    def setImage(self, image: QImage):
-        """Set the current blurred image 设置当前模糊图片"""
-        self._state.set_image(image)
-    
-    @property
-    def currentImageId(self) -> int:
-        """Get current image ID for cache busting 获取当前图片ID用于缓存刷新"""
-        return self._state.image_id
 
 
 class AcrylicHelper(QObject):

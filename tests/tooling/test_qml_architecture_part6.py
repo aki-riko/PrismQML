@@ -95,6 +95,62 @@ def test_line_edit_core_keeps_variant_factories_modularized():
     ):
         assert marker not in source
 
+
+def test_line_edit_core_delegates_tag_api_and_sizing():
+    """Tag API and content sizing live in _internal helpers, not the entry.
+
+    标签接口与内容尺寸放在 _internal 子模块，不得堆回入口。
+
+    Both helpers were extracted when the entry exceeded its 190-line budget. The
+    extraction must not silently regress into inline code, and the entry must never
+    re-declare the standard edit commands: InputCore owns them and dispatches through
+    ``editActionTarget``, so shadowing them broke normal-mode clear/selectAll/undo/...
+    （曾实现在入口重复声明，导致普通模式全线静默失效。）
+    """
+    entry = _source(
+        "prismqml/PrismQML/controls/inputs/LineEdit/LineEditCore.qml"
+    )
+    forwarder = _source(
+        "prismqml/PrismQML/controls/inputs/LineEdit/_internal/"
+        "LineEditTagForwarder.qml"
+    )
+    sizing = _source(
+        "prismqml/PrismQML/controls/inputs/LineEdit/_internal/"
+        "LineEditSizeHelper.qml"
+    )
+    source = entry.read_text(encoding="utf-8")
+    forwarder_source = forwarder.read_text(encoding="utf-8")
+    sizing_source = sizing.read_text(encoding="utf-8")
+
+    assert "LineEditInternal.LineEditTagForwarder {" in source
+    assert "LineEditInternal.LineEditSizeHelper {" in source
+    assert "required property var host" in forwarder_source
+    assert "required property var host" in sizing_source
+    assert "contentWidth: sizeHelper.contentWidth" in source
+    assert "contentHeight: sizeHelper.contentHeight" in source
+
+    # Sizing switches must stay in the helper. 尺寸分支必须留在子模块内。
+    for token in ("Enums.controlSize.lineEditLabelWidth",
+                  "Enums.controlSize.lineEditTagWidth"):
+        assert token not in source, f"内容尺寸分支不得回到入口: {token}"
+        assert token in sizing_source
+
+    # Capability-based forwarding: no Enums gate in the forwarder's code.
+    # 转发器用能力检测；代码中不得依赖 Enums（该文件只 import QtQuick），注释说明除外。
+    forwarder_code = [
+        line for line in forwarder_source.splitlines()
+        if not line.strip().startswith(("//", "*", "/*"))
+    ]
+    assert not any("Enums.input.type_tag" in line for line in forwarder_code)
+
+    # Standard edit commands must NOT be re-declared on the entry.
+    # 标准编辑命令绝不能在入口重新声明。
+    for command in ("clear", "selectAll", "undo", "redo", "copy", "cut", "paste"):
+        assert f"function {command}(" not in source, (
+            f"LineEditCore 不得重新声明 {command}()：会遮蔽 InputCore 的分发实现"
+        )
+
+
 def test_line_edit_normal_keeps_hide_timer_modularized():
     entry = _source(
         "prismqml/PrismQML/controls/inputs/LineEdit/LineEditNormal.qml"

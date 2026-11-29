@@ -39,7 +39,14 @@ SCENE_URL = QUrl.fromLocalFile(
 # (ColorOverlay, its source proxy and two ShaderEffectSource each, -12) and each
 # gains one host Item (+3). 971 -> 962：三个表头排序图标不再建立离屏着色层
 # （各含 ColorOverlay、源代理与两个 ShaderEffectSource，-12），各多一个宿主 Item（+3）。
-EXPECTED_NORMAL_OBJECTS = 962
+# 962 -> 968: DataWidgetCore now defers its item-count reconcile and horizontal-scroll
+# initialization through two DeferredCall owners (each: 1 QtObject + 1 Timer + 1 now,
+# +3). This replaced Qt.callLater(), whose callback survived component destruction and
+# then threw inside an invalid QML context ("_immediateModelItemCount is not a function").
+# 962 -> 968：DataWidgetCore 改用两个 DeferredCall 承载项目计数与横向滚动初始化
+# （各含 1 个 QtObject + 1 个 Timer + 1 个 now 信号，+3）。它替代了 Qt.callLater()：
+# 后者在组件销毁后仍会执行回调，并在失效的 QML 上下文中抛错。
+EXPECTED_NORMAL_OBJECTS = 968
 SCENE_SOURCE = b"""
 import QtQuick
 import QtQuick.Window
