@@ -166,20 +166,60 @@ def raise_owned_splash(splash, main) -> None:
     set_window_pos(int(splash.winId()), wintypes.HWND(0), 0, 0, 0, 0, flags)
 
 
+def _disconnect_if_alive(window, slot, label: str) -> None:
+    """Disconnect one frameSwapped slot only while its window is still alive.
+
+    仅当窗口仍然存活时才断开 frameSwapped 槽。
+
+    ``frameSwapped.disconnect()`` on an already-destroyed ``QQuickWindow`` crashes inside
+    libpyside: the bound signal object lives in C++, and the Python-level ``try/except``
+    cannot catch a segmentation fault. Teardown order is not guaranteed across platforms
+    (Linux in particular destroys top-level windows before the Python controller drops its
+    reference), so the liveness check must happen before touching the signal at all.
+    对**已销毁**的 ``QQuickWindow`` 调 ``frameSwapped.disconnect()`` 会在 libpyside 内段错误：
+    绑定信号对象位于 C++ 层，Python 的 ``try/except`` 无法捕获段错误。各平台的析构顺序并无保证
+    （Linux 尤其会在 Python 控制器放下引用之前就销毁顶层窗口），因此必须在触碰信号前先校验存活。
+    """
+    if window is None:
+        return
+    import shiboken6
+
+    if not shiboken6.isValid(window):
+        return
+    try:
+        window.frameSwapped.disconnect(slot)
+    except (AttributeError, RuntimeError, TypeError) as exc:
+        debug(f"FastSplash 关闭解绑{label} frameSwapped 未生效: {type(exc).__name__}: {exc}")
+
+
+def _hide_if_alive(window) -> None:
+    """Hide one window, tolerating teardown races and test doubles.
+
+    隐藏一个窗口，容忍析构竞态与测试替身。
+
+    Like the disconnect above, ``setVisible`` on a destroyed window crashes in C++, so the
+    liveness check comes first. The ``try`` also keeps the historical tolerance for surfaces
+    without a ``setVisible`` (test doubles) and for windows destroyed mid-call.
+    与上面的解绑同理：对已销毁窗口调 ``setVisible`` 会在 C++ 层崩溃，因此先校验存活。
+    ``try`` 同时保留既有容错：允许没有 ``setVisible`` 的测试替身，以及调用中途被销毁的窗口。
+    """
+    import shiboken6
+
+    if window is None or not shiboken6.isValid(window):
+        return
+    try:
+        window.setVisible(False)
+    except (AttributeError, RuntimeError, TypeError) as exc:
+        debug(f"FastSplash 关闭隐藏 splash 未生效: {type(exc).__name__}: {exc}")
+
+
 def close(controller) -> None:
     """Hide the retained QQuickWindow during application teardown."""
     controller._closed = True
     controller._handoff_done = True
     if controller._ready_timer is not None:
         controller._ready_timer.stop()
-    if controller._main_window is not None:
-        try:
-            controller._main_window.frameSwapped.disconnect(controller._on_main_frame)
-        except (AttributeError, RuntimeError, TypeError) as exc:
-            debug(f"FastSplash 关闭解绑主窗口 frameSwapped 未生效: {type(exc).__name__}: {exc}")
+    _disconnect_if_alive(controller._main_window, controller._on_main_frame, "主窗口")
     if controller._splash is not None:
-        try:
-            controller._splash.frameSwapped.disconnect(controller._on_splash_frame)
-            controller._splash.setVisible(False)
-        except (AttributeError, RuntimeError, TypeError) as exc:
-            debug(f"FastSplash 关闭解绑 splash frameSwapped 未生效: {type(exc).__name__}: {exc}")
+        _disconnect_if_alive(controller._splash, controller._on_splash_frame, "splash")
+        _hide_if_alive(controller._splash)
