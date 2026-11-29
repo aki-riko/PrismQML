@@ -134,6 +134,7 @@ class ConfigManager(QObject):
             self._reset_loaded_appearance()
         self._pending_updates = deque()
         self._active_persistence = None
+        self._last_persistence_handle = None
         self._persistence_launch_scheduled = False
         self._runtime_overrides = {}
         self._runtime_request_id = 0
@@ -330,12 +331,31 @@ class ConfigManager(QObject):
             if after_failure is not None:
                 after_failure()
             return False
+        self._install_persistence_handle(
+            handle, current, prepared, after_commit, after_failure
+        )
+        return True
+
+    def _install_persistence_handle(
+        self, handle, current, prepared, after_commit, after_failure
+    ):
+        """Publish one launched handle and wire its completion. 登记已启动的句柄并接好完成回调。
+
+        ``backendReleased`` is connected here because the handle only leaves the runner's
+        retention set after its backend thread truly stops, which is later than
+        ``finished``. Waking waiters on that event keeps ``waitForPersistence``
+        event-driven instead of falling back to its timeout.
+        ``backendReleased`` 必须在此连接: 句柄只有在后端线程真正停止后才会离开 runner 的保留
+        集合, 严格晚于 ``finished``。在该事件上唤醒等待方, 才能让 ``waitForPersistence``
+        保持事件驱动, 而不是退化成超时兜底。
+        """
         self._active_persistence = (
             handle, current, prepared, after_commit, after_failure
         )
+        self._last_persistence_handle = handle
         handle.succeeded.connect(self._publish_persisted_update)
         handle.finished.connect(self._finish_persistence)
-        return True
+        handle.backendReleased.connect(self._wake_waiters)
 
     @Slot("QVariant")
     def _publish_persisted_update(self, _result):
@@ -402,7 +422,7 @@ class ConfigManager(QObject):
             raise TypeError("timeout_ms must be an int or None")
         if timeout_ms is not None and timeout_ms < 0:
             raise ValueError("timeout_ms must be non-negative")
-        if not self.persistencePending:
+        if not self._has_unsettled_persistence():
             return True
         loop = QEventLoop()
         timer = QTimer()
@@ -411,10 +431,39 @@ class ConfigManager(QObject):
         self.persistencePendingChanged.connect(loop.quit)
         if timeout_ms is not None:
             timer.start(timeout_ms)
-        while self.persistencePending and (timeout_ms is None or timer.isActive()):
+        while self._has_unsettled_persistence() and (
+            timeout_ms is None or timer.isActive()
+        ):
             loop.exec()
         self.persistencePendingChanged.disconnect(loop.quit)
-        return not self.persistencePending
+        return not self._has_unsettled_persistence()
+
+    def _wake_waiters(self) -> None:
+        """Wake any waiter once the last handle's release completed. 释放完成后唤醒等待方。"""
+        self.persistencePendingChanged.emit()
+
+    def _has_unsettled_persistence(self) -> bool:
+        """Report whether a write is queued or its handle is still retained.
+
+        报告是否仍有排队写入, 或其句柄仍被保留。
+
+        ``persistencePending`` turns false when the task *signal* arrives, strictly
+        earlier than the handle being dropped from the runner's retention set. Waiting on
+        that retention is what keeps the next write from connecting four fresh signals
+        onto a second live handle.
+        ``persistencePending`` 在任务**信号**到达时就变假, 严格早于句柄离开 runner 的保留
+        集合。等待这份保留消失, 才能阻止下一次写盘在第二个活句柄上再连接四个信号。
+        """
+        if self._pending_updates or self._persistence_launch_scheduled:
+            return True
+        if self._active_persistence is not None:
+            return True
+        handle = self._last_persistence_handle
+        if handle is None:
+            return False
+        from ..core import task_runner
+
+        return any(retained is handle for retained in task_runner._active_handles())
     
     # ==================== QML Properties ====================
     
