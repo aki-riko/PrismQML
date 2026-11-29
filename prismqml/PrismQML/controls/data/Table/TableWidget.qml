@@ -148,8 +148,14 @@ DataWidgetCore {
     }
 
     function _recomputeColumnWidths() {
+        // 🔴 必须读 `columns` 本体，**不能**读 `_safeColumns`（2026-11-30 实测）：
+        //    `_safeColumns` 是 readonly 绑定，在 `onColumnsChanged` 处理器执行期间
+        //    它的绑定**尚未重新求值**，仍指向赋值前的旧数组。用它会算出旧顺序的列宽，
+        //    表现为「拖拽后表头文字换了位置，但列宽还停在原来的列上」。
+        //    实测证据：处理器里 columns=["Bravo","Charlie","Alpha"] 而
+        //    _safeColumns 仍是 ["Alpha","Bravo","Charlie"]。
         _columnPixelWidths = TableColumnWidth.computeColumnWidths(
-            _safeColumns, _columnWidthContext())
+            _listOrEmpty(columns), _columnWidthContext())
     }
 
     function _defaultMeasureWidth(role) {
