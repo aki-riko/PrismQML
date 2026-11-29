@@ -273,14 +273,19 @@ InputCore {
         }
 
         // Wheel/trackpad horizontal scroll 滚轮与触控板横向滚动
+        // Deltas route through WheelEventUtils so system "natural scrolling" and the
+        // repo-wide wheel-delta contract share one normalization
+        // 滚轮增量统一经 WheelEventUtils 归一化，不得在此直接读 angleDelta
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
                 // Prefer horizontal delta (trackpad), fall back to vertical notch
                 // 优先用横向增量（触控板），否则用垂直滚轮刻度
-                var delta = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y)
-                    ? -event.angleDelta.x
-                    : -event.angleDelta.y
+                var horizontal = WheelEventUtils.horizontalDelta(event)
+                var vertical = WheelEventUtils.verticalDelta(event)
+                var delta = Math.abs(horizontal) > Math.abs(vertical)
+                    ? -horizontal
+                    : -vertical
                 if (delta === 0) return
                 control.scrollBy(delta / 120 * control.scrollStep)
                 event.accepted = true
@@ -296,38 +301,14 @@ InputCore {
             flow: Flow.LeftToRight
             layoutDirection: Qt.LeftToRight
 
+            // Only build delegates while this row is the live tag row
+            // 只有单行模式生效时才实例化委托，否则会与多行树重复创建标签
             Repeater {
-                model: control._safeTags
+                model: control.singleLine ? control._safeTags : []
 
                 delegate: Tag {
                     tagControl: control
                     tagColor: control.tagColors ? (control.tagColors[modelData] || "") : ""
-                }
-            }
-
-            // Inline editor so typing still works in single-line mode
-            // 单行模式下的内联编辑器，保证仍可输入
-            TextInput {
-                id: inputFieldInline
-                height: Enums.spacing.xxxl
-                width: Math.max(Enums.spacing.xl, contentWidth + Enums.spacing.m)
-                font.family: Enums.fontFamily
-                font.pixelSize: control.fontSize
-                color: Enums.textColor.primary
-                selectionColor: control.selectionColor
-                selectedTextColor: control.selectedTextColor
-                enabled: control.enabled
-                clip: true
-                verticalAlignment: Text.AlignVCenter
-
-                onTextEdited: {
-                    control._forceShowAll = false
-                    keyboardController.resetAfterTextEdit()
-                    if (control._addSplit(text)) text = ""
-                }
-
-                Keys.onPressed: (event) => {
-                    if (keyboardController.handleKey(event)) event.accepted = true
                 }
             }
         }
@@ -351,58 +332,66 @@ InputCore {
         spacing: Enums.spacing.xs
 
         // Existing tags 已有标签
+        // Yield the model in single-line mode: the inline row owns the delegates
+        // 单行模式下让出 model，由单行那一行持有委托，避免标签重复
         Repeater {
             id: tagsRepeater
-            model: control._safeTags
+            model: control.singleLine ? [] : control._safeTags
 
             delegate: Tag {
                 tagControl: control  // Use different name to avoid shadowing 使用不同名称避免遮蔽
                 tagColor: control.tagColors ? (control.tagColors[modelData] || "") : ""  // Per-tag outline 按标签描边
             }
         }
+    }
 
-        // Input field 输入框
-        TextInput {
-            id: inputField
-            // Fill the row before the first tag, then grow from a caret-sized slot with the text.
-            // 首个标签生成前占满整行；生成后从光标宽度起随输入文本增长。
-            width: control._safeTags.length === 0
+    // Input field 输入框
+    // Declared exactly once and re-parented into the live flow, so the item tree
+    // never holds two TextInputs. The textInput alias stays stable across modes.
+    // 只声明一次并按当前模式重挂载父级：视觉树里始终只有一个输入框，alias 也保持稳定。
+    TextInput {
+        id: inputField
+        parent: control.singleLine ? tagsFlowInline : tagsFlow
+        // Fill the row before the first tag, then grow from a caret-sized slot with the text.
+        // 首个标签生成前占满整行；生成后从光标宽度起随输入文本增长。
+        width: control.singleLine
+            ? Math.max(Enums.spacing.xl, contentWidth + Enums.spacing.m)
+            : (control._safeTags.length === 0
                 ? tagsFlow.width
                 : Math.min(
                     tagsFlow.width,
                     Math.max(Enums.spacing.xl, contentWidth + Enums.spacing.m)
-                )
-            height: Enums.spacing.xxxl
-            font.family: Enums.fontFamily
-            font.pixelSize: control.fontSize
-            color: Enums.textColor.primary
-            selectionColor: control.selectionColor
-            selectedTextColor: control.selectedTextColor
-            enabled: control.enabled
-            clip: true
-            verticalAlignment: Text.AlignVCenter
+                ))
+        height: Enums.spacing.xxxl
+        font.family: Enums.fontFamily
+        font.pixelSize: control.fontSize
+        color: Enums.textColor.primary
+        selectionColor: control.selectionColor
+        selectedTextColor: control.selectedTextColor
+        enabled: control.enabled
+        clip: true
+        verticalAlignment: Text.AlignVCenter
 
-            onActiveFocusChanged: {
-                if (!activeFocus) keyboardController.resetAfterFocusLoss()
-            }
+        onActiveFocusChanged: {
+            if (!activeFocus) keyboardController.resetAfterFocusLoss()
+        }
 
-            onTextEdited: {
-                control._forceShowAll = false  // Reset when typing 输入时重置
-                keyboardController.resetAfterTextEdit()
-                // Paste/typed separators → split into multiple tags 粘贴或输入分隔符时拆分成多个标签
-                // (single-char separator keystroke also routes here; trailing empty segment is dropped)
-                if (control._addSplit(text)) text = ""
-            }
+        onTextEdited: {
+            control._forceShowAll = false  // Reset when typing 输入时重置
+            keyboardController.resetAfterTextEdit()
+            // Paste/typed separators → split into multiple tags 粘贴或输入分隔符时拆分成多个标签
+            // (single-char separator keystroke also routes here; trailing empty segment is dropped)
+            if (control._addSplit(text)) text = ""
+        }
 
-            Keys.onPressed: (event) => {
-                if (keyboardController.handleKey(event)) event.accepted = true
-            }
+        Keys.onPressed: (event) => {
+            if (keyboardController.handleKey(event)) event.accepted = true
+        }
 
-            InputsInternal.InputPlaceholderLabel {
-                anchors.fill: parent
-                text: control.placeholderText
-                visible: !parent.text && !parent.activeFocus && control._safeTags.length === 0
-            }
+        InputsInternal.InputPlaceholderLabel {
+            anchors.fill: parent
+            text: control.placeholderText
+            visible: !parent.text && !parent.activeFocus && control._safeTags.length === 0
         }
     }
 

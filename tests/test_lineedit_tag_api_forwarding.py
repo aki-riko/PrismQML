@@ -373,10 +373,11 @@ def test_tag_height_grows_with_wrapped_rows(app, theme):
     )
 
 
-MANY_TAGS = (
-    '["大区", "门派", "等级", "宠物", "金钱", "侠行", '
-    '"侠行周", "资历", "通宝", "科举", "快照计时"]'
+MANY_TAG_TEXTS = (
+    "大区", "门派", "等级", "宠物", "金钱", "侠行",
+    "侠行周", "资历", "通宝", "科举", "快照计时",
 )
+MANY_TAGS = "[" + ", ".join(f'"{text}"' for text in MANY_TAG_TEXTS) + "]"
 
 
 def _tag_line_edit_qml(extra: str = "") -> str:
@@ -475,5 +476,63 @@ def test_variants_forwards_single_line():
     )
     text = path.read_text(encoding="utf-8")
     assert "singleLine: variants.lineEditControl.singleLine" in text
+
+
+def _visual_descendants(root):
+    """Return every real visual child item below ``root`` 返回真实视觉子项。"""
+    result = []
+    pending = list(root.childItems())
+    while pending:
+        child = pending.pop()
+        result.append(child)
+        pending.extend(child.childItems())
+    return result
+
+
+def test_tag_row_builds_one_tree_in_each_mode(app, theme):
+    """两种模式都必须只存在一棵标签树和一个输入框。
+
+    单行模式最初是「新加一套 Flow/Repeater/TextInput，原树只设 visible: false」，
+    而 visible: false 不销毁对象，于是视觉树里同时有两个 Repeater、两个
+    TextInput，标签数量直接翻倍（2 个标签被数成 4 个）。这里同时约束两种模式，
+    防止任何一侧再把委托堆回去。
+    """
+    del theme
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    for single_line in (False, True):
+        label = "singleLine" if single_line else "multiRow"
+        engine, root = _load_qml(
+            app,
+            _tag_line_edit_qml(f"singleLine: {str(single_line).lower()}"),
+            f"lineedit_one_tree_{label}",
+        )
+        target = root.findChild(object, "probe")
+        assert target is not None, f"{label}: 找不到被测 LineEdit"
+
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        QCoreApplication.processEvents()
+
+        items = _visual_descendants(target)
+        text_inputs = [
+            item
+            for item in items
+            if item.metaObject().className().startswith("QQuickTextInput")
+        ]
+        tag_tokens = [
+            item
+            for item in items
+            if item.metaObject().indexOfProperty("tokenIndex") >= 0
+            and item.metaObject().indexOfProperty("text") >= 0
+        ]
+
+        assert len(text_inputs) == 1, (
+            f"{label}: 视觉树里应恰好 1 个 TextInput，实际 {len(text_inputs)}；"
+            "多出的输入框说明另一模式的编辑器没有被真正销毁"
+        )
+        assert len(tag_tokens) == len(MANY_TAG_TEXTS), (
+            f"{label}: {len(MANY_TAG_TEXTS)} 个标签应生成 {len(MANY_TAG_TEXTS)} 个标签项，"
+            f"实际 {len(tag_tokens)}；翻倍说明两套 Repeater 同时实例化了委托"
+        )
 
 

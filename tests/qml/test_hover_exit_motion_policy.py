@@ -45,6 +45,9 @@ HOVER_MOTION_AUDIT_EXEMPTIONS = {
     "controls/inputs/LineEdit/LineEditCore.qml",
     "controls/inputs/LineEdit/LineEditLabel.qml",
     "controls/inputs/LineEdit/LineEditNormal.qml",
+    # TagLineEdit 的 Behavior on contentX 是单行模式的横向滚动动画，
+    # 不是 hover 进出场动画；它同时有 HoverHandler，会命中审计启发式规则。
+    "controls/inputs/LineEdit/TagLineEdit.qml",
     "controls/inputs/ShortcutEditor.qml",
     "controls/inputs/Toggle/ToggleSwitchIndicator.qml",
     "controls/menus/TreeMenuDelegate.qml",
