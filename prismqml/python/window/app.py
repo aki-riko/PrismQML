@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QGuiApplication, QIcon
 
 from ..core.utils import QML_XHR_ALLOW_FILE_READ_ENV
+from ._application_facade import ApplicationFacadeMixin
 from ._application_icon_runtime import (
     ApplicationIconMixin,
     apply_application_icon_to_window,
@@ -286,14 +287,18 @@ def _shutdown_app_runtime(owner) -> None:
     # **同步**落实销毁；放在引擎绑定释放之前时，窗口析构期仍有完整的 QML 运行时环境。
     # 两个目标同时成立：不在事件循环运行中派发（此时 exec() 已返回），且早于引擎收尾。
     #
-    # ⚠️ 实测边界（2026-11-29，不要高估本次改动）：
-    #   本版本里 `release_qml_engine_bindings(include_lazy=False)` 只遍历
-    #   `_prismqml_engine_bindings`，而全库没有 `register_engine_binding()` 的调用方，
-    #   lazy 又被 include_lazy=False 排除 —— 因此**它当前几乎是空操作**。
-    #   用 `Enums` 做探针做过 A/B 对照（新旧顺序各跑一次真实 App.shutdown()），
-    #   两侧都是 `singleton-alive`、零 Label 告警，**测量不出差异**。
-    #   所以本改动是"顺序上更正确、为将来绑定真实注册后兜底"，不等于已修好
-    #   那条 UAF；谁要验证它，必须先让 `_prismqml_engine_bindings` 真的有内容。
+    # ⚠️ 生效条件与边界（2026-11-29 核实并修正，不要高估也不要低估本次改动）：
+    #   `release_qml_engine_bindings(include_lazy=False)` 遍历 `_prismqml_engine_bindings`。
+    #   该集合**确有一个真实调用方**：`SystemTray._showQmlMenu()` →
+    #   `_ensureQmlMenu()` → `_create_qml_menu()` → `register_qml_engine_binding(engine, self)`。
+    #   用户一旦打开过托盘菜单，引擎里就会有 `SystemTray` 绑定，其 `release_engine()`
+    #   会走 `QMetaObject.invokeMethod(menu, "prepareForEngineRelease")` 收尾 QML 菜单。
+    #   因此本调整对**该路径真实生效**，不是空操作；未用系统托盘的应用该集合为空，
+    #   对它们只是"顺序上更正确"。
+    #   `Enums` 探针的 A/B 对照两侧都无差异，是因为探针没创建托盘菜单，
+    #   不能据此断言本改动整体无效。
+    #   仍未验证：它是否足以消除那条 QQuickLoader UAF —— 需 Kaleidos 侧带托盘菜单的
+    #   退出路径复现才能判定，不得据此宣称已修好。
     _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     if owner._engine_publish_started and is_published_qml_engine(owner._engine):
         _run_app_cleanup(
@@ -312,7 +317,7 @@ def _shutdown_app_runtime(owner) -> None:
     owner._engine = None
 
 
-class App(ApplicationIconMixin):
+class App(ApplicationFacadeMixin, ApplicationIconMixin):
     """
     PrismQML应用入口 PrismQML Application Entry
 
@@ -488,11 +493,6 @@ class App(ApplicationIconMixin):
         if controller is not None:
             controller.update_metadata(**metadata)
 
-    @classmethod
-    def applicationName(cls) -> str:
-        """获取应用名称 Get application name"""
-        return QApplication.applicationName()
-
     @property
     def splash_subtitle(self) -> str:
         """Return the shared default subtitle for all startup surfaces."""
@@ -502,75 +502,6 @@ class App(ApplicationIconMixin):
     def window_size(self) -> tuple[int, int]:
         """Return the shared host window size for all startup surfaces."""
         return (self._window_width, self._window_height)
-
-    @classmethod
-    def setApplicationVersion(cls, version: str) -> None:
-        """设置应用版本 Set application version"""
-        QApplication.setApplicationVersion(version)
-
-    @classmethod
-    def applicationVersion(cls) -> str:
-        """获取应用版本 Get application version"""
-        return QApplication.applicationVersion()
-
-    @classmethod
-    def setOrganizationName(cls, name: str) -> None:
-        """设置组织名称 Set organization name"""
-        QApplication.setOrganizationName(name)
-
-    @classmethod
-    def organizationName(cls) -> str:
-        """获取组织名称 Get organization name"""
-        return QApplication.organizationName()
-
-    @classmethod
-    def topLevelWidgets(cls) -> list:
-        """获取所有顶层 widget Get all top-level widgets"""
-        return QApplication.topLevelWidgets()
-
-    @classmethod
-    def allWidgets(cls) -> list:
-        """获取所有 widget Get all widgets"""
-        return QApplication.allWidgets()
-
-    @classmethod
-    def mouseButtons(cls):
-        """获取当前鼠标按键状态 Get current mouse buttons state"""
-        return QApplication.mouseButtons()
-
-    @classmethod
-    def keyboardModifiers(cls):
-        """获取当前键盘修饰键状态 Get current keyboard modifiers state"""
-        return QApplication.keyboardModifiers()
-
-    @classmethod
-    def installNativeEventFilter(cls, filter_obj) -> None:
-        """安装原生事件过滤器 Install native event filter"""
-        app = QApplication.instance()
-        if app is not None:
-            app.installNativeEventFilter(filter_obj)
-
-    @classmethod
-    def removeNativeEventFilter(cls, filter_obj) -> None:
-        """移除原生事件过滤器 Remove native event filter"""
-        app = QApplication.instance()
-        if app is not None:
-            app.removeNativeEventFilter(filter_obj)
-
-    @classmethod
-    def setFont(cls, font) -> None:
-        """设置应用全局字体 Set application font"""
-        QApplication.setFont(font)
-
-    @classmethod
-    def font(cls):
-        """获取应用全局字体 Get application font"""
-        return QApplication.font()
-
-    @classmethod
-    def setHighDpiScaleFactorRoundingPolicy(cls, policy) -> None:
-        """设置高DPI缩放策略（必须在 App 创建前调用）Set high DPI rounding policy (must call before App creation)"""
-        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(policy)
 
     # ==================== 实例方法 Instance Methods ====================
 
