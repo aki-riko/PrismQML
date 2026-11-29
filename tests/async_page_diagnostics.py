@@ -38,7 +38,9 @@ def loading_exit_state(host, stack, page_transition, circle_transition, overlay)
     )
 
 
-def pump_until_overlay_gone(pump_until, host, stack, page_transition, circle_transition):
+def pump_until_overlay_gone(
+    pump_until, host, stack, page_transition, circle_transition, timeout_ms=3000
+):
     """Wait for the overlay to be destroyed, keeping the last state seen. 等待遮罩销毁并保留最后观测状态。
 
     The state is captured on every poll, so a timeout still reports what held the
@@ -57,5 +59,5 @@ def pump_until_overlay_gone(pump_until, host, stack, page_transition, circle_tra
         )
         return False
 
-    gone = pump_until(overlay_gone)
+    gone = pump_until(overlay_gone, timeout_ms=timeout_ms)
     return gone, f"waited={time.perf_counter() - started:.3f}s {last['state']}"

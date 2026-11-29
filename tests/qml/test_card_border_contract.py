@@ -5,6 +5,7 @@
 """Shared borders on the real CardPage. 真实卡片展示页的统一边框合同。"""
 
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QPointF, QTimer, QUrl
@@ -13,9 +14,16 @@ from PySide6.QtQml import QQmlComponent, QQmlProperty
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 
 from prismqml import Skin, Theme, getSkin, getTheme, setSkin, setTheme
+from prismqml.python.core.logger import info
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# 本用例在 Windows 本地约 0.2s 完成 create；CI 抢 CPU 时会明显变慢。
+# 超过该阈值才记 INFO，避免正常路径刷屏。
+# Locally create() takes ~0.2 s; CI CPU contention slows it down. Only log above this
+# threshold so the normal path stays quiet.
+_SLOW_CREATE_SECONDS = 5.0
 SCENE_SOURCE = b"""
 import QtQuick
 import PrismQML
@@ -184,8 +192,16 @@ def card_page(qapp, qml_engine):
         SCENE_SOURCE, QUrl.fromLocalFile(str(ROOT / "tests/qml/card-border.qml"))
     )
     assert component.status() == QQmlComponent.Status.Ready, component.errors()
+    # create() 是同步 C++ 调用，卡住时 Python 侧超时拦不住，因此记录耗时：
+    # 下一次无声卡死时，日志能证明卡在 create 之前还是之后（v0.8.0.4 门禁 qml-1 分片即卡在此行）。
+    # create() is a synchronous C++ call that no Python timeout can interrupt, so time it:
+    # a future silent hang is then localised to before/after create instead of the fixture line.
+    created_at = perf_counter()
     root = component.create(qml_engine.rootContext())
     assert isinstance(root, QQuickItem)
+    elapsed = perf_counter() - created_at
+    if elapsed >= _SLOW_CREATE_SECONDS:
+        info(f"卡片页 create 偏慢: {elapsed:.3f}s (门禁阈值 {_SLOW_CREATE_SECONDS}s)")
     _pump()
     try:
         yield root, warnings

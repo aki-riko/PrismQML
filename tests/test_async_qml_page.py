@@ -39,6 +39,16 @@ class _Backend(QObject):
         self.completed.emit()
 
 
+# 整窗懒加载用例要跨「圆圈收起 → 遮罩出现 → 页面创建 → 就绪门 → 揭幕」多个异步阶段，
+# CI 分片并发抢占 CPU 时单个阶段实测可达 3 秒以上（见 v0.8.0.4 门禁 python-2 分片日志：
+# 22:53:50.117 建 Home，22:53:53.255 才建 Library）。默认 3 秒预算只够单阶段，故该用例
+# 单独放宽；真正卡死仍由 pyproject 的 faulthandler_timeout=300 兜住并转储调用栈。
+# The whole-window lazy test spans several async stages; a 3 s budget only covers one
+# stage under CI CPU contention, so this test gets a wider budget. Real hangs are still
+# caught by faulthandler_timeout=300, which dumps stacks instead of waiting silently.
+_WINDOW_STAGE_TIMEOUT_MS = 15000
+
+
 def _pump_until(predicate, timeout_ms=3000):
     loop = QEventLoop()
     poll = QTimer()
@@ -224,7 +234,8 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
     try:
         window.show()
         assert _pump_until(
-            lambda: window._window.property("stackedWidget") is not None
+            lambda: window._window.property("stackedWidget") is not None,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
         )
         stack = window._window.property("stackedWidget")
         page_container = window._find_child_by_name("page_1")
@@ -281,7 +292,8 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
 
         assert _pump_until(
             lambda: circle_transition.property("running")
-            and circle_transition.property("collapsing")
+            and circle_transition.property("collapsing"),
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
         )
         assert window._window.property("_pythonLoading") is False
         assert window._window.findChild(QObject, "loadingOverlay") is None
@@ -290,7 +302,8 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
         assert page_container.property("visible") is False
 
         assert _pump_until(
-            lambda: window._window.findChild(QObject, "loadingOverlay") is not None
+            lambda: window._window.findChild(QObject, "loadingOverlay") is not None,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
         )
         loading_overlay = window._window.findChild(QObject, "loadingOverlay")
         circle_frame = loading_overlay.findChild(QObject, "qmlPageCircleFrame")
@@ -308,10 +321,21 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
         assert page_container.property("visible") is False
 
         assert _pump_until(
-            lambda: 1 in window._pages and window._pages[1].is_ready
+            lambda: 1 in window._pages and window._pages[1].is_ready,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
+        ), (
+            f"pages={sorted(window._pages)} "
+            f"ready={[i for i, p in window._pages.items() if p.is_ready]} "
+            f"loading={window._window.property('_pythonLoading')} "
+            f"stackIndex={stack.property('currentIndex')} "
+            f"displayIndex={stack.property('_displayIndex')} "
+            f"pendingIndex={stack.property('_pendingLazySwitchIndex')}"
         )
         assert loading_seen
-        assert _pump_until(lambda: any(circle_expansion_seen)), (
+        assert _pump_until(
+            lambda: any(circle_expansion_seen),
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
+        ), (
             f"signals={circle_expansion_seen} "
             f"page={page_transition.property('active')}/"
             f"{page_transition.property('collapsed')}/"
@@ -327,18 +351,23 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
             f"size={page_container.width()}x{page_container.height()} "
             f"loading={window._window.property('_pythonLoading')}"
         )
-        assert _pump_until(lambda: loading_overlay.property("finishing"))
+        assert _pump_until(
+            lambda: loading_overlay.property("finishing"),
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
+        )
         assert animation_loading_states == []
         assert animation_finished == []
         capture_page_state()
         assert page_states[-1] == (True, 1.0, 0.0)
         overlay_gone, last_state = pump_until_overlay_gone(
             _pump_until,
-            window._window, stack, page_transition, circle_transition
+            window._window, stack, page_transition, circle_transition,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
         )
         assert overlay_gone, last_state
         assert _pump_until(
-            lambda: page_transition.property("active") is False
+            lambda: page_transition.property("active") is False,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
         )
         assert circle_transition.property("collapsing") is False
         expected_phases = [
@@ -358,7 +387,8 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
             window._window.currentPageChanged.emit(target_index)
             assert _pump_until(
                 lambda expected=animation_finished_count + 1:
-                len(animation_finished) >= expected
+                len(animation_finished) >= expected,
+                timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
             ), (
                 f"circleSignals={circle_phase_signals} "
                 f"animationStates={animation_loading_states} "
