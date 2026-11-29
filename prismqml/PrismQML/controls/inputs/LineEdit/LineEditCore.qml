@@ -90,62 +90,68 @@ InputCore {
     // ==================== Tag Methods 标签方法 ====================
     // These forward to the tag-mode implementation (TagLineEdit) 以下转发到标签模式实现
     // Return false when the current inputType is not type_tag 非标签模式时返回 false
+    //
+    // 🔴 必须走 `editActionTarget` 而不是 `loader.item`：tag 模式下 loader.item 是
+    //    外层包壳 Item（见 LineEditVariants.tagComponent），真正的 TagLineEdit
+    //    通过该 Item 的 `editActionTarget` 暴露。直接调 loader.item.addTag 是不存在的。
+    //    Use editActionTarget, not loader.item: the tag component wraps TagLineEdit
+    //    in an outer Item, and only editActionTarget points at the real control.
 
     // Add a tag by text 按文本添加标签
     function addTag(tagText, icon) {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.addTag(tagText, icon) : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.addTag(tagText, icon) : false
     }
 
     // Remove the last typed char / clear input text 清空输入文本
     function clear() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.clear() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.clear() : false
     }
 
     // Remove every tag 清空全部标签
     function clearTags() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.clearTags() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.clearTags() : false
     }
 
     // Expand all suggestions without typing 不输入也展开全部候选
     // Business code calls this on focus to show every option immediately 业务侧在获得焦点时调用即可弹出全部候选
     function showAllSuggestions() {
-        return (inputType === Enums.input.type_tag && loader.item
-                && loader.item.showAllSuggestions)
-            ? loader.item.showAllSuggestions() : false
+        return (inputType === Enums.input.type_tag && editActionTarget
+                && editActionTarget.showAllSuggestions)
+            ? editActionTarget.showAllSuggestions() : false
     }
 
     // Standard text-editing commands 标准文本编辑命令
     function selectAll() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.selectAll() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.selectAll() : false
     }
 
     function undo() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.undo() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.undo() : false
     }
 
     function redo() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.redo() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.redo() : false
     }
 
     function copy() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.copy() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.copy() : false
     }
 
     function cut() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.cut() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.cut() : false
     }
 
     function paste() {
-        return (inputType === Enums.input.type_tag && loader.item)
-            ? loader.item.paste() : false
+        return (inputType === Enums.input.type_tag && editActionTarget)
+            ? editActionTarget.paste() : false
     }
 
     // ==================== Size 尺寸 ====================

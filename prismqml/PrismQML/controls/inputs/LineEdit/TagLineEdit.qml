@@ -91,8 +91,12 @@ InputCore {
 
     // Expand every suggestion even when the input is empty 输入为空时也展开全部候选
     // Callers (and LineEditCore.showAllSuggestions) use this for "focus opens the full list"
+    // Returns true when there is something to show; false otherwise.
+    // 返回 true 表示确实有候选可展示。底层 controller 方法本身没有返回值，
+    // 直接 return 它会得到 undefined，调用方无法判断是否生效。
     function showAllSuggestions() {
-        return keyboardController.showAllSuggestions()
+        keyboardController.showAllSuggestions()
+        return _filteredItems.length > 0
     }
 
     // ==================== Internal Methods 内部方法 ====================

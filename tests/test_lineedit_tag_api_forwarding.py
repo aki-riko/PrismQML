@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QUrl
-from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -147,7 +147,11 @@ def test_existing_forwards_still_work(app, theme):
 
 
 def test_tag_line_edit_declares_show_all_suggestions():
-    """TagLineEdit 必须自己上提 showAllSuggestions（原来只在 keyboardController 上）。"""
+    """TagLineEdit 必须自己上提 showAllSuggestions（原来只在 keyboardController 上）。
+
+    并且必须**返回布尔**：底层 `keyboardController.showAllSuggestions()` 没有
+    return 语句，直接 `return` 它会得到 undefined，调用方无法判断是否生效。
+    """
     path = ROOT / "prismqml" / "PrismQML" / "controls" / "inputs" / "LineEdit" / "TagLineEdit.qml"
     text = path.read_text(encoding="utf-8")
     assert "function showAllSuggestions()" in text, (
@@ -155,6 +159,41 @@ def test_tag_line_edit_declares_show_all_suggestions():
         "LineEditCore 的转发会落到空处"
     )
     assert "keyboardController.showAllSuggestions()" in text
+    # 必须有明确的 bool 返回，不能裸 return 无返回值的内部方法
+    assert "return _filteredItems.length > 0" in text, (
+        "showAllSuggestions 必须返回 bool；"
+        "底层 keyboardController 方法没有 return，裸转发会得到 undefined"
+    )
+
+
+def test_show_all_suggestions_returns_true_when_suggestions_exist(app, theme):
+    """行为验证：空输入时调用应真的展开全部候选并返回 true。
+
+    这条是上一版遗漏的关键用例 —— 只断言「方法存在」会漏掉
+    「方法存在但永远返回 undefined」这种假通过（2026-11-29 实测踩到）。
+    """
+    del theme
+    qml = """
+    import QtQuick
+    import PrismQML as Fluent
+
+    Fluent.LineEdit {
+        id: picker
+        objectName: "picker"
+        inputType: Fluent.Enums.input.type_tag
+        placeholderText: "search..."
+        suggestions: ["alpha", "beta", "gamma", "delta"]
+        allowCustomTags: false
+        tags: []
+    }
+    """
+    engine, root = _load_qml(app, qml, "lineedit_show_all")
+    expression = QQmlExpression(engine.rootContext(), root, "showAllSuggestions()")
+    result = expression.evaluate()
+    value = result[0] if isinstance(result, tuple) else result
+    assert value is True, (
+        f"空输入下 showAllSuggestions() 应返回 true（表示有候选可展示），实际 {value!r}"
+    )
 
 
 def test_variants_forwards_new_properties():
