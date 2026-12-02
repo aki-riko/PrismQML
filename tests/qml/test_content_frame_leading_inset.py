@@ -177,6 +177,11 @@ def _assert_inset(window, expected: float) -> None:
     assert _wait_for(lambda: window.property("contentLeadingInset") == expected), (
         window.property("contentLeadingInset")
     )
+    # The surface moves by exactly the declared width in frame coordinates. The
+    # content area keeps its one-border offset, so the border lands on the last
+    # column of the declared strip, just outside the remaining content, as before.
+    # 表面在内容框坐标中恰好移动声明宽度；内容区保留一个边框宽度的偏移，
+    # 因此描边落在声明条带最后一列，紧贴其余内容外侧，与原几何一致。
     assert background.x() == expected
     assert border.x() == expected
     frame = background.parentItem()
