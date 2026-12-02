@@ -14,9 +14,16 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Matches scripts/test_process.py so a wedged shard reports the same code whichever
+# layer ends it. 与 scripts/test_process.py 一致, 卡死分片无论由哪层结束都报告同一码。
+TEST_SHARD_TIMEOUT_EXIT_CODE = 124
+# After SIGKILL the OS still needs a moment to reap the process; never block on it.
+# 发出强制终止后系统仍需片刻回收进程; 绝不在此阻塞。
+WEDGED_SHARD_KILL_GRACE_SECONDS = 30
 DEFAULT_TIMEOUT_SECONDS = 1200
 DEFAULT_SUPERVISOR_TIMEOUT_SECONDS = 1500
 # Serial shards run one file at a time so their scenes cannot leak into a neighbour.
@@ -32,7 +39,21 @@ DEFAULT_SERIAL_TIMEOUT_SECONDS = 900
 LOGGER = logging.getLogger("prismqml.test_shards")
 SHARD_LAYOUT = (
     ("python", ROOT / "tests", 2),
-    ("qml", ROOT / "tests" / "qml", 4),
+    # Two QML shards, not four. Each QML shard builds dozens of QQuickWindows and runs its
+    # own nested QEventLoops; running four alongside two Python shards kept six Qt processes
+    # competing for the connection locks documented in ``_task_backends.py``. Both the
+    # v0.8.0.4 and 0.8.1.0 gates then lost whole shards to that contention -- the stall
+    # moved between unrelated tests each run (``component.create()``, language switching,
+    # ``TaskHandle._release_backend``) and never reproduced standalone. Halving the fan-out
+    # removes the contention instead of merely reporting it faster; the item watchdog
+    # covers the remaining exposure.
+    # 只开两个 QML 分片而非四个。每个 QML 分片都会建几十个 QQuickWindow 并运行自己的嵌套
+    # QEventLoop; 四个 QML 分片加两个 Python 分片意味着六个 Qt 进程争抢
+    # ``_task_backends.py`` 记录过的那些连接锁。v0.8.0.4 与 0.8.1.0 门禁都因此整片丢失 -
+    # 卡点每轮在不同用例间漂移(``component.create()``、语言切换、
+    # ``TaskHandle._release_backend``), 单独运行则从不复现。减半扇出是消除竞争, 而不只是
+    # 更快地报告它; 残余风险由用例看门狗兜住。
+    ("qml", ROOT / "tests" / "qml", 2),
     ("tooling", ROOT / "tests" / "tooling", 2),
 )
 SERIAL_RUNTIME_FILES = (
@@ -333,15 +354,51 @@ def _start_shards(shards: tuple[tuple[str, tuple[str, ...]], ...], timeout: int)
             stderr=subprocess.STDOUT,
             text=True,
         )
-        processes.append((name, process, log_file, log_path))
+        processes.append(
+            (name, process, log_file, log_path, monotonic() + timeout)
+        )
         LOGGER.info("分片已启动: %s, 日志: %s", name, log_path)
     return processes
 
 
+def _terminate_overdue_shard(process: subprocess.Popen) -> None:
+    """Kill a shard that outlived its own budget. 终止超出自身预算的分片。
+
+    Everything inside the child is GIL-dependent: faulthandler's ``exit=True`` abort and
+    the item watchdog both need the interpreter to run, so neither can act while the main
+    thread sits in a non-releasing C++ destructor. serial-runtime-11 proved it -- the
+    faulthandler dump printed at 300s and the process still ran to its 900s outer budget.
+    This outer deadline runs in the supervisor process, which is never blocked, and is
+    therefore the only layer that actually ends a wedged shard.
+    子进程内的一切都依赖 GIL: faulthandler 的 ``exit=True`` 中止与用例看门狗都需要解释器
+    执行, 因此主线程停在不会主动释放 GIL 的 C++ 析构里时两者都无法动作。
+    serial-runtime-11 已证明这点 -- faulthandler 在 300 秒打印了转储, 进程仍跑到 900 秒
+    外层预算。这里的外层期限跑在 supervisor 进程里, 它从不会被阻塞, 因而是唯一能真正
+    结束卡死分片的一层。
+    """
+    if process.poll() is not None:
+        return
+    LOGGER.error("分片超出外层期限, 强制终止: pid=%s", process.pid)
+    process.kill()
+    try:
+        process.wait(timeout=WEDGED_SHARD_KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        LOGGER.error("分片在终止后仍未退出: pid=%s", process.pid)
+
+
 def _finish_shards(processes) -> int:
     failures = []
-    for name, process, log_file, log_path in processes:
-        return_code = process.wait()
+    for name, process, log_file, log_path, deadline in processes:
+        try:
+            remaining = max(0.0, deadline - monotonic())
+            return_code = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            _terminate_overdue_shard(process)
+            # Report the supervisor's timeout code regardless of the kill result, so the
+            # log blames the wedged shard rather than a leftover platform status.
+            # 无论终止结果如何都报告 supervisor 的超时码, 让日志归因于卡死分片,
+            # 而不是遗留的平台状态码。
+            return_code = TEST_SHARD_TIMEOUT_EXIT_CODE
         log_file.close()
         LOGGER.info("分片完成: %s, exit=%s", name, return_code)
         # Record durations for successful shards only: a timed-out log is truncated at

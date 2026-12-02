@@ -363,7 +363,12 @@ def test_nested_qt_runtime_matrix_is_isolated_after_parallel_shards():
 
     assert len(actual) == len(set(actual))
     assert set(actual) == expected
-    assert len([name for name, _paths in shards if name.startswith("qml-")]) == 4
+    # Two QML shards keep at most four Qt processes in the first phase. Four QML shards
+    # plus two Python shards cost whole shards to Qt connection-lock contention in both
+    # the v0.8.0.4 and 0.8.1.0 gates; see run_test_shards.SHARD_LAYOUT.
+    # 两个 QML 分片让第一阶段最多只有四个 Qt 进程。四个 QML 分片加两个 Python 分片曾让
+    # v0.8.0.4 与 0.8.1.0 门禁因 Qt 连接锁竞争整片丢失; 详见 run_test_shards.SHARD_LAYOUT。
+    assert len([name for name, _paths in shards if name.startswith("qml-")]) == 2
     assert serial == [
         (
             'serial-runtime-1',

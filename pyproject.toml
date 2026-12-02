@@ -89,13 +89,24 @@ markers = [
 ]
 addopts = [
     "-p", "scripts._test_support.pytest_boundary",
+    "-p", "scripts._test_support.pytest_item_watchdog",
     "--disable-plugin-autoload",
 ]
 cache_dir = ".artifacts/python/pytest-cache"
 pythonpath = ["."]
-# Dump every thread's stack and exit once a single test passes 300s (slowest seen: 66s),
-# so an intermittent hang leaves its call site instead of a silent 1200s shard timeout.
-# 单个用例超过 300 秒(实测最慢 66 秒)即转储全部线程栈并退出, 让偶发卡死留下调用点,
-# 而不是静默等满 1200 秒分片超时。
+# Dump every thread's stack once a single test passes 300s (slowest seen: 66s) so an
+# intermittent hang leaves its call site. ``faulthandler_exit_on_timeout`` alone is not
+# enough on Windows: the terminating work still has to run on the watchdog thread, which
+# loses the race whenever the main thread is parked inside a Qt event loop or a QObject
+# connection lock. Registered shards then burned the full 1200s outer budget twice
+# (v0.8.0.4 and 0.8.1.0 gates) with the dump already printed. The bundled
+# ``pytest_item_watchdog`` plugin adds an independent thread that calls ``os._exit(70)``,
+# so a stranded item fails fast with a distinct exit code instead.
+# 单个用例超过 300 秒(实测最慢 66 秒)即转储全部线程栈, 让偶发卡死留下调用点。
+# 仅靠 ``faulthandler_exit_on_timeout`` 在 Windows 上不够: 终止动作仍需看门狗线程执行,
+# 而主线程深陷 Qt 事件循环或 QObject 连接锁时该线程抢不到执行机会。分片门禁因此两次
+# (v0.8.0.4 与 0.8.1.0)在已打印转储的情况下耗满 1200 秒外层预算。内置的
+# ``pytest_item_watchdog`` 插件用独立线程调用 ``os._exit(70)``, 让搁浅用例快速失败并
+# 留下可区分的退出码。
 faulthandler_timeout = 300
 faulthandler_exit_on_timeout = true

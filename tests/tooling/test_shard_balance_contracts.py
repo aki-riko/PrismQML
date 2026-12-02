@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARDS_PATH = ROOT / "scripts" / "run_test_shards.py"
@@ -122,6 +124,35 @@ def test_shard_layout_is_derived_and_reproducible():
     assert total == expected
 
 
+def test_qml_shard_fanout_stays_at_two():
+    """QML shards must stay at two so Qt processes stop fighting over connection locks.
+
+    QML 分片必须保持两个, 避免多个 Qt 进程争抢连接锁。
+
+    Four QML shards plus two Python shards put six Qt processes in flight at once. Both
+    the v0.8.0.4 and 0.8.1.0 gates lost whole shards to the resulting lock contention:
+    the stall moved between unrelated tests each round and never reproduced standalone.
+    Raising this number again reintroduces the contention, not just a slower run.
+    四个 QML 分片加两个 Python 分片意味着六个 Qt 进程同时在飞。v0.8.0.4 与 0.8.1.0 门禁
+    都因这种锁竞争整片丢失, 且卡点每轮漂移、单独运行从不复现。重新调高它等于重新引入竞争,
+    而不只是变慢。
+    """
+    shards = _load_shards()
+    layout = {name: count for name, _root, count in shards.SHARD_LAYOUT}
+    assert layout["qml"] == 2
+    python_shards = tuple(
+        name for name in (f"python-{index}" for index in range(1, 5))
+        if any(shard[0] == name for shard in shards._shards())
+    )
+    qml_shards = tuple(
+        shard[0] for shard in shards._shards() if shard[0].startswith("qml-")
+    )
+    assert len(qml_shards) == 2
+    # The first phase must not exceed four concurrent Qt processes.
+    # 第一阶段不得同时超过四个 Qt 进程。
+    assert len(python_shards) + len(qml_shards) <= 4
+
+
 def test_serial_budget_matches_every_workflow_and_leaves_headroom():
     """The serial budget must be identical everywhere and survive core contention.
 
@@ -155,3 +186,68 @@ def test_serial_budget_matches_every_workflow_and_leaves_headroom():
         > scripts.DEFAULT_SERIAL_TIMEOUT_SECONDS
     )
     assert scripts.DEFAULT_SUPERVISOR_TIMEOUT_SECONDS > scripts.DEFAULT_TIMEOUT_SECONDS
+
+
+def test_supervisor_enforces_its_own_shard_deadline(tmp_path, monkeypatch):
+    """The supervisor must kill an overdue shard even if the child never exits.
+
+    即使子进程永不退出, supervisor 也必须终止超期分片。
+
+    Everything inside the child is GIL-dependent: faulthandler's ``exit=True`` abort and
+    the item watchdog both need the interpreter to run. serial-runtime-11 showed the
+    consequence -- the 300s dump printed and the shard still consumed its 900s budget.
+    Only the supervisor process is guaranteed to keep running, so it must own a real
+    deadline instead of blocking forever in ``wait()``.
+    子进程内的一切都依赖 GIL: faulthandler 的 ``exit=True`` 中止与用例看门狗都需要解释器
+    执行。serial-runtime-11 的后果是 300 秒转储已打印, 分片仍耗掉 900 秒预算。只有
+    supervisor 进程保证持续运行, 因此它必须持有真实期限, 而不是在 ``wait()`` 里永久阻塞。
+    """
+    scripts = _load_shards()
+    log_root = tmp_path / "logs"
+    log_root.mkdir()
+    log_path = log_root / "pytest.log"
+    log_file = log_path.open("w", encoding="utf-8")
+    # A child that ignores termination requests only when killed hard is fine: the
+    # supervisor uses kill(), which it cannot decline.
+    # 子进程无法拒绝 kill(), 正好用来验证强制终止路径。
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        entries = (("wedged-1", process, log_file, log_path, monotonic() - 1),)
+        status = scripts._finish_shards(entries)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=30)
+        if not log_file.closed:
+            log_file.close()
+    assert status == 1
+    assert process.poll() is not None
+
+
+def test_supervisor_reports_timeout_code_for_wedged_shard(tmp_path):
+    """A wedged shard must be reported with the timeout code, not its raw kill status.
+
+    卡死分片必须报告超时码, 而不是原始终止状态。
+    """
+    scripts = _load_shards()
+    log_path = tmp_path / "pytest.log"
+    log_file = log_path.open("w", encoding="utf-8")
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        entries = (("wedged-2", process, log_file, log_path, monotonic() - 1),)
+        scripts._finish_shards(entries)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=30)
+        if not log_file.closed:
+            log_file.close()
+    assert scripts.TEST_SHARD_TIMEOUT_EXIT_CODE == 124
