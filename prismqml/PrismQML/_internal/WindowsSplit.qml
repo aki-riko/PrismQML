@@ -25,6 +25,7 @@ NavigationWindowCore {
 
  windowTitle: "Window"
  titleBarHeight: Enums.window.titleBarHeight
+ _contentLeadingInsetSupported: true
 
  Component.onCompleted: {
  logTime("Window ready, lazyLoading: " + lazyLoading)
@@ -100,6 +101,7 @@ NavigationWindowCore {
  anchors.bottom: parent.bottom
  backgroundColor: window.contentBgColor
  cornerRadius: window.contentCornerRadius
+ leadingInset: window.contentLeadingInset
  paperOriginX: window.navCompactWidth
  paperOriginY: window.titleBarHeight
  

@@ -9,6 +9,7 @@ import "_internal/NavigationWindowLoading.js" as NavigationWindowLoading
 import "_internal/NavigationWindowRouting.js" as NavigationWindowRouting
 import "_internal/NavigationSplashRouting.js" as NavigationSplashRouting
 import "_internal/NavigationWindowMica.js" as NavigationWindowMica
+import "_internal/PageBackdropInset.js" as PageBackdropInset
 
 // NavigationWindowCore - Base class for navigation windows 导航窗口基类
 // Provides common navigation logic for all navigation windows 为所有导航窗口提供公共导航逻辑
@@ -48,6 +49,8 @@ WindowsCore {
     // ==================== Internal Props 内部属性 ====================
     // Splash instance owned by the shared loader. 由通用加载器持有的欢迎页实例。
     property var _splashInstance: null
+    // Set by shells whose ContentFrame honours contentLeadingInset. 内容框会响应让位的窗口壳置 true。
+    property bool _contentLeadingInsetSupported: false
     property bool _micaBackdropReady: false
     property bool _pythonLoading: false
     property int _pythonPendingIndex: -1
@@ -83,6 +86,10 @@ WindowsCore {
     readonly property color contentBgColor: _micaTransparent
         ? Enums.stateColor.contentBgTransparent
         : Enums.stateColor.contentBg
+    // Width the current page asks the content frame to leave to the transparent Mica backdrop.
+    // 当前页请求内容框让给窗口云母背板的宽度；仅在云母真正透明时生效。
+    readonly property real contentLeadingInset: _micaTransparent && _contentLeadingInsetSupported
+        ? PageBackdropInset.declaredInset(stackedWidget ? stackedWidget.currentWidget : null) : 0
     readonly property int contentCornerRadius: Enums.surfaceRadius(Enums.radius.large)
     readonly property var _safeNavigationItems:
         navigationItems === null || navigationItems === undefined ? []

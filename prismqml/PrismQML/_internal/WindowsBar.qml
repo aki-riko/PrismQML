@@ -17,6 +17,11 @@ NavigationWindowCore {
     property var pageSources: []
     property bool _startupContentStarted: false
 
+    // The compact layout swaps the side bar for a bottom tab bar, so nothing to step aside for.
+    // 紧凑布局用底部标签栏替代侧栏，不让位。
+    _contentLeadingInsetSupported:
+        !(typeof PlatformInfo !== "undefined" && PlatformInfo && PlatformInfo.isCompact)
+
     windowTitle: ""
     titleBarHeight: Enums.spacing.xxxl * 2
     titleBarLeftMargin: Enums.spacing.xxl

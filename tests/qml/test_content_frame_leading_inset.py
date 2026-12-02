@@ -1,0 +1,267 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+"""Content frame leading backdrop inset contracts. 内容框左侧背板让位合同。
+
+A page may declare ``prismqmlLeadingBackdropInset`` to let the window Mica show
+behind its leading strip (for example an in-page secondary navigation rail).
+The frame surface steps aside only while Mica is really transparent; pages
+that declare nothing, or windows without Mica, keep the exact old geometry.
+页面可声明 ``prismqmlLeadingBackdropInset``，让窗口云母透到其左侧条带后方
+（例如页内第二列导航）。仅在云母真正透明时内容框表面才让位；未声明的页面、
+无云母的窗口保持原有几何不变。
+"""
+
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QEventLoop,
+    QObject,
+    Property,
+    QTimer,
+    QUrl,
+    Slot,
+)
+from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+import prismqml.python.window as window_module
+from prismqml import Skin, Theme, register_types, setSkin, setTheme
+from windows_split_conventions_shared import INTERNAL_PATH, ROOT
+
+SCENE_URL = QUrl.fromLocalFile(str(INTERNAL_PATH / "content-frame-leading-inset.qml"))
+PAGE_INSET = 48
+
+
+class _FakeNativeWindow(QObject):
+    @Slot(QObject, result=bool)
+    def finalizeAttach(self, _window):
+        return True
+
+    @Slot(QObject, result=bool)
+    def detach(self, _window):
+        return True
+
+
+class _MicaManager(QObject):
+    def __init__(self, supported: bool):
+        super().__init__()
+        self._supported = supported
+
+    @Property(bool, constant=True)
+    def isMicaSupported(self) -> bool:
+        return self._supported
+
+    @Slot(QObject, bool, bool, result=bool)
+    def setMicaEffect(self, _window, _enabled, _dark) -> bool:
+        return True
+
+    @Slot(QObject, bool, result=bool)
+    def setWindowCorner(self, _window, _rounded) -> bool:
+        return True
+
+
+def _scene(shell: str, extra: str = "") -> bytes:
+    return f"""
+import QtQuick
+import PrismQML
+import "." as Internal
+
+Internal.{shell} {{
+    width: 760
+    height: 540
+    visible: true
+    splashEnabled: false
+    micaEnabled: true
+    shadowMode: Enums.windowShadow.mode_none
+    {extra}
+
+    Item {{
+        objectName: "plainPage"
+    }}
+
+    Item {{
+        objectName: "insetPage"
+        property real prismqmlLeadingBackdropInset: {PAGE_INSET}
+    }}
+
+    Item {{
+        objectName: "wrappedPageHost"
+        Item {{
+            objectName: "wrappedPage"
+            property real prismqmlLeadingBackdropInset: {PAGE_INSET}
+        }}
+    }}
+
+    Item {{
+        objectName: "invalidPage"
+        property real prismqmlLeadingBackdropInset: -10
+    }}
+}}
+""".encode("utf-8")
+
+
+def _pump(milliseconds: int = 20) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
+
+
+def _wait_for(predicate, timeout_ms: int = 2400) -> bool:
+    elapsed = 0
+    while elapsed < timeout_ms:
+        if predicate():
+            return True
+        _pump()
+        elapsed += 20
+    return predicate()
+
+
+def _create(monkeypatch, source: bytes, mica_supported: bool):
+    engine = QQmlApplicationEngine()
+    native_window = _FakeNativeWindow(engine)
+    monkeypatch.setattr(window_module, "get_native_window_hook", lambda: native_window)
+    warnings: list[str] = []
+    engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+    engine.addImportPath(str(ROOT / "prismqml"))
+    register_types(engine)
+    mica = _MicaManager(mica_supported)
+    engine.rootContext().setContextProperty("MicaManager", mica)
+    component = QQmlComponent(engine)
+    component.setData(source, SCENE_URL)
+    assert component.status() == QQmlComponent.Status.Ready, [
+        e.toString() for e in component.errors()
+    ]
+    window = component.create(engine.rootContext())
+    assert isinstance(window, QQuickWindow), [e.toString() for e in component.errors()]
+    assert _wait_for(lambda: window.property("stackedWidget") is not None)
+    stack = window.property("stackedWidget")
+    assert _wait_for(lambda: stack.property("count") == 4)
+    return engine, component, window, warnings, mica
+
+
+def _make_mica_transparent(window) -> None:
+    """Drive the real native-hook path until the backdrop commits. 走真实路径直到背板提交。"""
+    window.nativeHookReady.emit()
+    assert _wait_for(lambda: window.property("_micaBackdropReady") is True)
+    assert window.property("_micaTransparent") is True
+
+
+def _dispose(engine, component, window) -> None:
+    window.setVisible(False)
+    window.deleteLater()
+    component.deleteLater()
+    engine.collectGarbage()
+    engine.clearComponentCache()
+    engine.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    _pump()
+
+
+def _frame_layers(window):
+    background = window.findChild(QQuickItem, "contentFrameBackground")
+    border = window.findChild(QQuickItem, "contentFrameBorder")
+    assert background is not None and border is not None
+    return background, border
+
+
+def _select(window, index: int) -> None:
+    window.setProperty("currentIndex", index)
+    stack = window.property("stackedWidget")
+    assert _wait_for(lambda: stack.property("_displayIndex") == index)
+
+
+def _assert_inset(window, expected: float) -> None:
+    background, border = _frame_layers(window)
+    assert _wait_for(lambda: window.property("contentLeadingInset") == expected), (
+        window.property("contentLeadingInset")
+    )
+    assert background.x() == expected
+    assert border.x() == expected
+    frame = background.parentItem()
+    assert background.width() == frame.width() - expected
+
+
+def _run_switch_contract(monkeypatch, shell: str, extra: str = "") -> None:
+    setTheme(Theme.LIGHT)
+    setSkin(Skin.FLUENT)
+    engine, component, window, warnings, _mica = _create(
+        monkeypatch, _scene(shell, extra), mica_supported=True
+    )
+    try:
+        # Before the backdrop commits nothing steps aside. 背板提交前不让位。
+        _select(window, 1)
+        _assert_inset(window, 0)
+
+        _make_mica_transparent(window)
+        _assert_inset(window, PAGE_INSET)
+
+        # Pages without a declaration keep the old geometry. 未声明页保持原几何。
+        _select(window, 0)
+        _assert_inset(window, 0)
+
+        # A page wrapped one level down (Python container, Loader) is still read.
+        # 下一层包装的页面（Python 容器、Loader）同样可读到。
+        _select(window, 2)
+        _assert_inset(window, PAGE_INSET)
+
+        # Invalid declarations never move the frame. 非法声明不移动内容框。
+        _select(window, 3)
+        _assert_inset(window, 0)
+
+        # Turning Mica off drops the inset at once. 关闭云母立即取消让位。
+        _select(window, 1)
+        _assert_inset(window, PAGE_INSET)
+        window.setProperty("micaEnabled", False)
+        _assert_inset(window, 0)
+        assert warnings == []
+    finally:
+        _dispose(engine, component, window)
+
+
+def test_bar_window_steps_aside_only_for_declared_pages_under_mica(monkeypatch, qapp):
+    _run_switch_contract(monkeypatch, "WindowsBar")
+
+
+def test_split_window_steps_aside_only_for_declared_pages_under_mica(monkeypatch, qapp):
+    _run_switch_contract(monkeypatch, "WindowsSplit")
+
+
+def test_no_mica_support_keeps_frame_in_place(monkeypatch, qapp):
+    setTheme(Theme.LIGHT)
+    setSkin(Skin.FLUENT)
+    engine, component, window, warnings, _mica = _create(
+        monkeypatch, _scene("WindowsBar"), mica_supported=False
+    )
+    try:
+        window.nativeHookReady.emit()
+        _select(window, 1)
+        _pump(100)
+        assert window.property("_micaTransparent") is False
+        _assert_inset(window, 0)
+        assert warnings == []
+    finally:
+        _dispose(engine, component, window)
+
+
+def test_outlined_skin_keeps_frame_in_place(monkeypatch, qapp):
+    setTheme(Theme.LIGHT)
+    setSkin(Skin.FLUENT)
+    engine, component, window, warnings, _mica = _create(
+        monkeypatch, _scene("WindowsBar"), mica_supported=True
+    )
+    try:
+        _make_mica_transparent(window)
+        _select(window, 1)
+        _assert_inset(window, PAGE_INSET)
+        for skin in (Skin.VINTAGE_TICKET, Skin.NEOBRUTALISM):
+            setSkin(skin)
+            _assert_inset(window, 0)
+            setSkin(Skin.FLUENT)
+            _make_mica_transparent(window)
+            _assert_inset(window, PAGE_INSET)
+        assert warnings == []
+    finally:
+        setSkin(Skin.FLUENT)
+        _dispose(engine, component, window)

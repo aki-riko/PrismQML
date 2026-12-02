@@ -27,6 +27,11 @@ Item {
     readonly property bool _asynchronousPageLoaderEnabled:
         typeof PrismQmlAsynchronousPageLoaderEnabled === "undefined" ||
         PrismQmlAsynchronousPageLoaderEnabled
+    // Forward the target's backdrop inset once it is shown (see PageBackdropInset.js).
+    // 目标页显示后转发其背板让位宽度（见 PageBackdropInset.js）。
+    readonly property real prismqmlLeadingBackdropInset: pageReady && contentItem
+        && typeof contentItem.prismqmlLeadingBackdropInset === "number"
+        ? contentItem.prismqmlLeadingBackdropInset : 0
 
     // ==================== Signals 信号 ====================
     signal pageLoaded()

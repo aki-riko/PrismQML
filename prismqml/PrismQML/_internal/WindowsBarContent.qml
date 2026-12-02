@@ -129,6 +129,8 @@ Item {
             ? Enums.transparent
             : (root.hostWindow ? root.hostWindow.contentBgColor : Enums.stateColor.contentBg)
         cornerRadius: root.hostWindow ? root.hostWindow.contentCornerRadius : Enums.radius.large
+        leadingInset: root.hostWindow && typeof root.hostWindow.contentLeadingInset === "number"
+            ? root.hostWindow.contentLeadingInset : 0
         ticketPaperEnabled: !root._usesWindowTicketPaper
         paperOriginX: root._compactNav ? 0 : navigationBar.width
         paperOriginY: root._windowPaperOriginY

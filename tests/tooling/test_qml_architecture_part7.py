@@ -432,3 +432,70 @@ def test_viewport_loader_defers_creation_until_layout_settles():
     # 不得复用 ViewportCulling：其 inViewport 在判定前即为 true。
     assert "ViewportCulling {" not in source
     assert "viewportLoaderPlaceholderHeight" in source
+
+
+def test_content_frame_leading_inset_stays_gated_and_single_sourced():
+    """页面左侧背板让位：协议名单一来源、只在云母透明时生效、内容区不随表面移动。
+
+    A page declares ``prismqmlLeadingBackdropInset`` so Mica can show behind its
+    in-page rail. Reading the declaration lives in PageBackdropInset.js only;
+    the window gates it on ``_micaTransparent`` so pages and skins without Mica
+    keep the old geometry; ContentFrame moves only its surface layers.
+    """
+    script = _source("prismqml/PrismQML/_internal/PageBackdropInset.js").read_text(
+        encoding="utf-8"
+    )
+    assert ".pragma library" in script
+    assert 'var PROPERTY = "prismqmlLeadingBackdropInset"' in script
+    assert "isFinite(value) && value > 0" in script
+
+    core = _source("prismqml/PrismQML/NavigationWindowCore.qml").read_text(
+        encoding="utf-8"
+    )
+    assert 'import "_internal/PageBackdropInset.js" as PageBackdropInset' in core
+    assert "property bool _contentLeadingInsetSupported: false" in core
+    assert (
+        "readonly property real contentLeadingInset: "
+        "_micaTransparent && _contentLeadingInsetSupported" in core
+    )
+
+    frame = _source("prismqml/PrismQML/_internal/ContentFrame.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "property real leadingInset: 0" in frame
+    assert frame.count("anchors.leftMargin: root._leadingInset") == 2
+    assert 'objectName: "contentFrameBackground"' in frame
+    assert 'objectName: "contentFrameBorder"' in frame
+    assert "patternOriginX: root.paperOriginX + root._leadingInset" in frame
+
+    bar = _source("prismqml/PrismQML/_internal/WindowsBar.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "_contentLeadingInsetSupported:" in bar
+    assert "PlatformInfo.isCompact" in bar
+    split = _source("prismqml/PrismQML/_internal/WindowsSplit.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "_contentLeadingInsetSupported: true" in split
+    assert "leadingInset: window.contentLeadingInset" in split
+    bar_content = _source(
+        "prismqml/PrismQML/_internal/WindowsBarContent.qml"
+    ).read_text(encoding="utf-8")
+    assert "root.hostWindow.contentLeadingInset" in bar_content
+
+    host = _source("prismqml/PrismQML/_internal/AsyncQmlPageHost.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "readonly property real prismqmlLeadingBackdropInset: pageReady" in host
+
+    # Nobody else may read the declaration directly. 其他文件不得直接读取该声明。
+    readers = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in QML_ROOT.rglob("*")
+        if path.suffix in (".qml", ".js")
+        and "prismqmlLeadingBackdropInset" in path.read_text(encoding="utf-8")
+    )
+    assert readers == [
+        "prismqml/PrismQML/_internal/AsyncQmlPageHost.qml",
+        "prismqml/PrismQML/_internal/PageBackdropInset.js",
+    ]

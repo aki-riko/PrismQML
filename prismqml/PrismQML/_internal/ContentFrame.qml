@@ -20,6 +20,10 @@ Item {
     property bool ticketPaperEnabled: true
     property real paperOriginX: 0
     property real paperOriginY: 0
+    // Leading width where the frame surface steps aside so the window backdrop
+    // shows through; the content area still spans the full width.
+    // 内容框表面在左侧让出的宽度，让窗口背板透出；内容区仍铺满整宽。
+    property real leadingInset: 0
     // Explicit context is used by a window surface that has been reparented.
     // 普通内容自动继承最近范围；窗口表面重挂后可显式传入上下文。
     property var skinContext: null
@@ -35,6 +39,10 @@ Item {
     readonly property var _prismSkinScopeContext: skinContext || null
     readonly property int _effectiveRadius: _skin.surfaceRadius(cornerRadius)
     readonly property real _effectiveBorderWidth: _skin.surfaceBorderWidth(_skin.border.thin)
+    // Invalid or negative input yields nothing; the inset never exceeds the frame.
+    // 非法或负值不让位；让位宽度不超过内容框本身。
+    readonly property real _leadingInset: isFinite(leadingInset) && leadingInset > 0
+        ? Math.min(leadingInset, width) : 0
 
     // ==================== Internal Props 内部属性 ====================
     readonly property var _nearestSkinContext: skinContext
@@ -46,14 +54,16 @@ Item {
     // Background. 背景。
     Rectangle {
         id: background
+        objectName: "contentFrameBackground"
         anchors.fill: parent
+        anchors.leftMargin: root._leadingInset
         color: root.backgroundColor
         radius: root._effectiveRadius
 
         TicketPaper {
             anchors.fill: parent
             skinContext: root.effectiveSkinContext
-            patternOriginX: root.paperOriginX
+            patternOriginX: root.paperOriginX + root._leadingInset
             patternOriginY: root.paperOriginY
             visible: root.ticketPaperEnabled && root._skin.isVintageTicket
         }
@@ -80,8 +90,10 @@ Item {
     // Border canvas. 边框画布。
     Canvas {
         id: borderCanvas
+        objectName: "contentFrameBorder"
         anchors.fill: parent
-        
+        anchors.leftMargin: root._leadingInset
+
         onPaint: {
             var ctx = getContext("2d")
             var w = width, h = height, r = root._effectiveRadius

@@ -76,6 +76,19 @@ If the target root has additional first-frame content that is also incubated
 become `true` before emitting `page_ready`. Targets without the property still
 use Loader Ready as their readiness condition.
 
+A page with its own secondary navigation rail on the leading edge may declare
+`property real prismqmlLeadingBackdropInset` on its root (in pixels, usually the
+rail width). While Mica is really transparent, `WindowsBar` and `WindowsSplit`
+move the content frame's background and border aside by that width, so a rail
+with a transparent background shows the window Mica. The page content area
+still spans the full width and its layout does not change. The frame keeps its
+old geometry when the value is missing or not positive, Mica is disabled or
+unavailable, the backdrop has not committed yet, an outlined skin
+(Neobrutalism, Vintage Ticket) or Neumorphism is active, or the compact layout
+is in use. A page can read the host window's `contentLeadingInset` to tell
+whether the inset is in effect, and keep the rail's opaque background as the
+fallback when it is not.
+
 ## Skin & Theme
 
 | Name | Description |

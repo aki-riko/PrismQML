@@ -425,6 +425,65 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
         _dispose_window(window)
 
 
+def test_python_window_reads_leading_backdrop_inset_through_async_page(qapp, tmp_path):
+    """Python 窗口经 page_N 容器与 AsyncQmlPageHost 两层仍读得到页面声明的让位宽度。"""
+    page_path = tmp_path / "InsetTargetPage.qml"
+    page_path.write_text(
+        """
+import QtQuick
+Item {
+    property var backend: null
+    property real prismqmlLeadingBackdropInset: 48
+}
+""",
+        encoding="utf-8",
+    )
+
+    class IsolatedWindow(Window):
+        _GENERATED_QML_CACHE_DIR = tmp_path / "window-qml"
+
+    window = IsolatedWindow(window_type=WindowType.BAR)
+    window.setSplashEnabled(False)
+    window.addPage(_plain_page, "Home", "Home")
+    window.addPage(lambda: AsyncQmlPage(page_path), "Inset", "Inset")
+
+    try:
+        window.show()
+        assert _pump_until(
+            lambda: window._window.property("stackedWidget") is not None,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
+        )
+        stack = window._window.property("stackedWidget")
+        window._window.setProperty("currentIndex", 1)
+        window._window.currentPageChanged.emit(1)
+        assert _pump_until(
+            lambda: 1 in window._pages and window._pages[1].is_ready
+            and stack.property("_displayIndex") == 1,
+            timeout_ms=_WINDOW_STAGE_TIMEOUT_MS,
+        )
+        host = window._pages[1]._qml_host
+        assert host.property("prismqmlLeadingBackdropInset") == 48
+
+        background = window._window.findChild(QQuickItem, "contentFrameBackground")
+        assert background is not None
+        # The offscreen window never commits a Mica backdrop. 离屏窗口不会提交云母背板。
+        assert window._window.property("_micaTransparent") is False
+        assert window._window.property("contentLeadingInset") == 0
+        assert background.x() == 0
+
+        # Simulate a committed backdrop to exercise the real page chain.
+        # 模拟背板已提交，走真实页面链路。
+        window._window.setProperty("_micaBackdropReady", True)
+        assert window._window.property("_micaTransparent") is True
+        assert _pump_until(lambda: background.x() == 48)
+        assert window._window.property("contentLeadingInset") == 48
+        window._window.setProperty("currentIndex", 0)
+        window._window.currentPageChanged.emit(0)
+        assert _pump_until(lambda: background.x() == 0, timeout_ms=_WINDOW_STAGE_TIMEOUT_MS)
+    finally:
+        _dispose_window(window)
+
+
 # ==================== 就绪兜底（2026-11-02）====================
 # 背景：遮罩只由 page_ready / page_failed 释放。对「页面建出来了、既不报错
 # 也永不就绪」此前没有任何超时，_pythonLoading 永远为 true、遮罩永久停留
