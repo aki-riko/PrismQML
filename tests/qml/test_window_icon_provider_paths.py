@@ -85,17 +85,41 @@ def _source_for(path: Path, source_kind: str) -> str:
 
 
 def _dispose_scene(qapp, engine, component, root, provider) -> None:
-    """Dispose QML objects in dependency order. 按依赖顺序销毁 QML 对象。"""
-    root.setProperty("source", "")
-    qapp.processEvents()
-    root.deleteLater()
-    component.deleteLater()
-    engine.collectGarbage()
-    engine.clearComponentCache()
-    engine.deleteLater()
+    """Dispose QML objects in dependency order. 按依赖顺序销毁 QML 对象。
+
+    Each step is guarded with ``shiboken6.isValid``: a deferred timer inside WindowIcon
+    can fire between two ``processEvents`` calls and free a wrapper, and touching an
+    invalid PySide wrapper is what produced the 0xC0000005 crash and the silient 900s
+    hang seen in serial-runtime-11. Guards turn those into plain skipping.
+    每一步都用 ``shiboken6.isValid`` 守卫: WindowIcon 内的延迟计时器可能在两次
+    ``processEvents`` 之间触发并释放某个包装对象, 而触碰失效的 PySide 包装对象正是
+    serial-runtime-11 中 0xC0000005 崩溃与 900 秒静默卡死的成因。守卫把它们变成普通跳过。
+    """
+    if shiboken6.isValid(root):
+        root.setProperty("source", "")
+    _flush(qapp)
+    if shiboken6.isValid(root):
+        root.deleteLater()
+    if shiboken6.isValid(component):
+        component.deleteLater()
+    if shiboken6.isValid(engine):
+        engine.collectGarbage()
+        engine.clearComponentCache()
+        engine.deleteLater()
+    _flush(qapp)
+    assert not shiboken6.isValid(provider)
+
+
+def _flush(qapp) -> None:
+    """Deliver deferred deletes without running the event loop. 投递延迟删除且不跑事件循环。
+
+    ``processEvents()`` alone can start a QML timer that owns the next object we are
+    about to delete, so the deferred deletes are posted explicitly first.
+    仅靠 ``processEvents()`` 会启动拥有下一个待删对象的 QML 计时器, 因此先显式投递
+    延迟删除。
+    """
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
-    assert not shiboken6.isValid(provider)
 
 
 def _wait_for(predicate, timeout_ms: int = 500) -> bool:

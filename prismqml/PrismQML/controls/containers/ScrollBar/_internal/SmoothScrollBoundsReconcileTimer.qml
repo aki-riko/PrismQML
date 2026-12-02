@@ -20,6 +20,11 @@ Timer {
     interval: Enums.duration.instant
     repeat: false
     onTriggered: {
+        // The owning helper can already be gone when a pending tick lands during
+        // teardown; calling into it then raises a TypeError that fails the warning gate.
+        // 析构期间待处理的 tick 落地时，宿主 helper 可能已销毁；此时调用它会抛
+        // TypeError 并让警告门禁失败。
+        if (!scrollHelper) return
         if (verticalAxis) scrollHelper._reconcileVerticalBounds()
         else scrollHelper._reconcileHorizontalBounds()
     }

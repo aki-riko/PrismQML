@@ -20,6 +20,11 @@ Timer {
 
     // ==================== Content 内容 ====================
     onTriggered: {
+        // A tick can land after the owning helper was destroyed during teardown; the
+        // binding then yields undefined and calling into it raises a TypeError.
+        // 析构期间 tick 可能在宿主 helper 销毁后落地；绑定随即变成 undefined，
+        // 调用它会抛 TypeError。
+        if (!scrollHelper) return
         if (verticalAxis) scrollHelper._bounceBackV()
         else scrollHelper._bounceBackH()
         scrollHelper._releaseBounceTimer(verticalAxis, bounceTimer)
