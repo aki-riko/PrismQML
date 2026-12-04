@@ -20,7 +20,16 @@ NavigationView {
 }
 ```
 
-`ToggleNavigationBar` 不继承该基类，**点击时会自己更新 `currentIndex`**（无需 `onItemClicked` 接线）。这会覆盖调用方写在它上面的普通内联绑定，所以外部若要让状态反向驱动它，必须用 `Binding` 元素 —— 详见本文末的「选中索引的绑定约定」一节。
+`ToggleNavigationBar` 与 `NavigationView` 一样是**受控型**：点击只发 `itemClicked(index)`，不自写 `currentIndex`，页内独立使用时必须接线回写：
+
+```qml
+ToggleNavigationBar {
+    model: navigationItems
+    onItemClicked: (index) => currentIndex = index
+}
+```
+
+分组头的点击只切换展开、绝不切页，因此不需要额外处理。
 
 **② `titleBarHeight` 默认等于窗口标题栏高度。** 页内没有标题栏，不归零就会白白留出顶部空白（实测 48px，条目整体被压低）：
 
@@ -121,8 +130,14 @@ w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
 两者共用 `items` 模型（`{ key, text, icon }` 或纯字符串）与 `currentIndex`，默认横向排列：
 
 ```qml
-Fluent.SegmentedControl { items: ["常规", "外观", "高级"] }
-Fluent.Pivot { items: [{ key: "docs", text: "文档" }, { key: "img", text: "图片" }] }
+Fluent.SegmentedControl {
+    items: ["常规", "外观", "高级"]
+    onItemClicked: (index, byUser) => currentIndex = index
+}
+Fluent.Pivot {
+    items: [{ key: "docs", text: "文档" }, { key: "img", text: "图片" }]
+    onItemClicked: (index, byUser) => currentIndex = index
+}
 ```
 
 `orientation: Qt.Vertical` 改为纵向堆叠，指示器从底部细条变成贴左边缘的竖条：
@@ -131,6 +146,7 @@ Fluent.Pivot { items: [{ key: "docs", text: "文档" }, { key: "img", text: "图
 Fluent.SegmentedControl {
     orientation: Qt.Vertical
     items: ["General", "Appearance", "Advanced"]
+    onItemClicked: (index, byUser) => currentIndex = index
 }
 ```
 
@@ -148,7 +164,10 @@ Fluent.SelectorBar {
         { key: "activity", text: "活动", icon: "History" },
         { key: "about", text: "关于" }
     ]
-    onItemClicked: (index, byUser) => view.push(pages[index])
+    onItemClicked: (index, byUser) => {
+        currentIndex = index
+        view.push(pages[index])
+    }
 }
 ```
 
@@ -161,8 +180,8 @@ Fluent.SelectorBar {
 | `pillAnimationEnabled` | 是否动画滑动胶囊；时长与曲线同标签页切换（`Enums.duration.slow` + `OutCubic`）。首次就位不带动画，之后每次选中都滑动 |
 | `scrollDuration` | 程序化平移时长，默认 `Enums.duration.scroll`（与 TabBar / 滚动区一致） |
 | `scrollable / maxScrollOffset / scrollOffset` | 只读：横向溢出与当前滚动位置 |
-| `itemClicked(index, byUser)` | 用户点击（`byUser` 为 `true`）；编程式选中不发出 |
-| `currentItemChanged(key)` | 选中键变化 |
+| `itemClicked(index, byUser)` | 用户点击请求，**不改** `currentIndex`；编程式选中不发出 |
+| `currentItemChanged(key)` | 选中键变化（任何来源，含编程式与回写） |
 | `setCurrentIndex(idx) / setCurrentItem(key)` | 编程式选中；越界或未知键被忽略 |
 | `addItem(key, text, icon) / getCurrentKey()` | 追加项 / 取当前键 |
 | `revealCurrent()` | 把选中项滚入可视区（选中变化时自动调用，按最小滚动量并优先对齐单元格边界） |
@@ -197,6 +216,26 @@ Fluent.TabWidget {
 ```
 
 纵向形态的行为：标签行占满列宽、**行高取行高**（`tabWidth` 若设置则作为行高）、标题过长省略、关闭按钮贴右、拖拽沿纵轴重排、添加按钮落在列尾、溢出沿 Y 轴滚动。列宽默认取 `Enums.controlSize.tabBarVerticalWidth`，可用公开属性 `stripWidth` 覆盖（横向的对应属性是 `tabBarHeight`，`TabWidget` 也代理了 `stripWidth`）。
+
+### TabBar 受控、TabWidget 自管
+
+`TabBar` 是**受控型**：点击与拖拽松手都只发信号，选中由宿主回写。拖拽后宿主需要先重排 `tabs`，再把 `currentIndex` 设为落点 `to`：
+
+```qml
+Fluent.TabBar {
+    tabs: ["Alpha", "Bravo", "Charlie"]
+    movable: true
+    onTabClicked: (index) => currentIndex = index
+    onTabsReordered: (from, to) => {
+        var next = tabs.slice()
+        next.splice(to, 0, next.splice(from, 1)[0])
+        tabs = next
+        currentIndex = to
+    }
+}
+```
+
+`TabWidget` 是**唯一例外**：它的内容区直接读自己的 `currentIndex`，所以点击与拖拽后由它自己选中，宿主不用写回写处理。需要完全受控请直接用 `TabBar`。
 
 ## CommandPalette 命令面板
 
@@ -238,56 +277,67 @@ Fluent.VerticalPipsPager { count: 4 }
 
 ## 选中索引的绑定约定
 
-导航类控件分成两类，区别在于**点击时谁负责改 `currentIndex`**。写错了就会出现"点完之后外部状态再也驱动不了控件"的隐蔽 bug。
+导航类控件分成两类，区别在于**点击时谁负责改 `currentIndex`**。
 
 ### 两类控件
 
 | 类别 | 控件 | 点击行为 |
 |------|------|----------|
-| **受控型** | `NavigationBar`、`NavigationView` | 只发 `itemClicked(index)`，**从不自写** `currentIndex`。宿主必须回灌 |
-| **自更新型** | `ToggleNavigationBar`、`Pivot`、`SegmentedControl`、`SelectorBar`、`TabBar`、`FilterBar` | 点击时**自己写** `currentIndex`，同时发 `itemClicked` |
+| **受控型** | `NavigationBar`、`NavigationView`、`ToggleNavigationBar`、`BottomTabBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar` | 只发请求信号，**从不自写**索引。宿主必须回写 |
+| **自管型** | `TabWidget` | 点击后自己选中，宿主不用回写（内容区直接读它自己的索引） |
 
-自更新型的写法对独立使用很方便（不用接线），但它**会打断调用方写在控件上的普通内联绑定**——QML 的绑定一旦被赋值就永久失效。之后外部再怎么改状态，控件都停在用户最后点的那一项上。
+受控型控件**从不**在内联绑定上做命令式赋值，所以调用方写 `currentIndex: 外部状态` 是安全的，绑定不会被点击打断。
 
-真实症状：切换页面后导航仍高亮旧项、指示器停在错误位置、甚至留下没有指示器的"白色幽灵行"。
+`FilterBar` 有两套请求信号：单选监听 `itemClicked(index)`，多选监听 `selectionRequested(indices)`（携带切换后的新数组）。`indexChanged` / `selectionChanged` 是**状态变化通知**，只在值真的变了时发出，不再由点击直接触发。
 
 ### 正确写法
 
-**外部状态要驱动控件时，用 `Binding` 元素，不要用内联绑定：**
+**A. 独立使用、没有外部状态**——在请求信号里回写自己：
 
 ```qml
-Fluent.SelectorBar {
-    id: viewBar
-    items: ["总览", "活动", "关于"]
-    onItemClicked: (index) => appState.view = index
-}
-
-// ✅ 绑定写在 Binding 元素里：控件自写 currentIndex 后，
-//    外部状态下一次变化仍能重新接管。
-Binding {
-    target: viewBar
-    property: "currentIndex"
-    value: appState.view
+Fluent.SegmentedControl {
+    items: [{ key: "a", text: "甲" }, { key: "b", text: "乙" }]
+    onItemClicked: (index, byUser) => currentIndex = index
 }
 ```
 
-不要这样写：
+**B. 有外部状态**——内联绑定 + 在请求信号里改外部状态：
 
 ```qml
 Fluent.SelectorBar {
-    currentIndex: appState.view   // ❌ 被用户点击覆盖后永久失效
+    currentIndex: appState.view
+    onItemClicked: (index, byUser) => appState.view = index
 }
 ```
 
-**只做展示、不需要外部反向驱动的场景**，内联绑定没问题——控件自己维护索引就够了。
+**C. FilterBar 多选**——宿主写回 `selectedIndices`：
 
-### 为什么不用组件内建自动复原
+```qml
+Fluent.FilterBar {
+    exclusive: false
+    selectedIndices: appState.filters
+    onSelectionRequested: (indices) => appState.filters = indices
+}
+```
 
-`Binding.RestoreBindingOrValue` 看起来能自动复原，但实测它会连带回滚**独立使用**时的点击结果（没有外部绑定也会被还原成旧值），因此控件内部无法两全。`QML` 也没有公开 API 查询某个属性上是否挂了外部绑定。所以这件事只能由调用方用 `Binding` 元素显式表达"我要保持控制权"。
+内联绑定现在是安全的，**不再需要 `Binding` 元素**。已有的 `Binding` 写法仍然正确，不必改。
 
-### 参考
+### 历史说明
 
-本仓库的窗口外壳就是这么接 `ToggleNavigationBar` 的（`WindowsFilled.qml`），修复前的内联绑定导致过 SplitWindow 导航残留幽灵行的缺陷。
+0.8.1.0 及之前，这 6 个控件（`ToggleNavigationBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar`）点击时自己写索引，导致调用方的内联绑定被打断——典型症状是 SplitWindow 导航残留的"白色幽灵行"。从本版起统一改为受控型。
+
+### 从 0.8.1.0 迁移
+
+| 控件 | 原来靠控件自己切换的，现在要加什么 |
+|------|-------------------------------------|
+| `SegmentedControl` / `SelectorBar` / `Pivot` | `onItemClicked: (index, byUser) => currentIndex = index` |
+| `TabBar` | `onTabClicked: (index) => currentIndex = index`；拖拽另加 `onTabsReordered` 里重排后 `currentIndex = to` |
+| `ToggleNavigationBar` | `onItemClicked: (index) => currentIndex = index` |
+| `FilterBar` 单选 | `onItemClicked: (index) => currentIndex = index`；`indexChanged` 不再随点击发出 |
+| `FilterBar` 多选 | `onSelectionRequested: (indices) => selectedIndices = indices`；`selectionChanged` 不再随点击发出 |
+| `TabWidget` | 不用改（唯一自管型） |
+
+已有的 `Binding` 元素写法可以保留：它在两种语义下都正确，只是不再必要。
 
 ## 皮肤适配
 

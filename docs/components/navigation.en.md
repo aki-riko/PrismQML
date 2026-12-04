@@ -20,7 +20,16 @@ NavigationView {
 }
 ```
 
-`ToggleNavigationBar` does not derive from that base and **updates `currentIndex` on its own** when clicked (no `onItemClicked` wiring needed). That overwrites any plain inline binding the caller placed on it, so external state must drive it through a `Binding` element — see [Selection-index binding contract](#selection-index-binding-contract) below.
+`ToggleNavigationBar` is **controlled** just like `NavigationView`: a click only emits `itemClicked(index)` and never writes `currentIndex`, so standalone use inside a page must wire the write-back. See [Selection-index binding contract](#selection-index-binding-contract) below:
+
+```qml
+ToggleNavigationBar {
+    model: navigationItems
+    onItemClicked: (index) => currentIndex = index
+}
+```
+
+Clicking a group header only toggles it and never switches pages, so it needs no extra handling.
 
 **② `titleBarHeight` defaults to the window title-bar height.** A page has no title bar, so leaving it alone reserves dead space at the top (measured at 48px, which pushes every row down):
 
@@ -121,8 +130,14 @@ Expansion state lives in the internal `_expandedGroups` property, keyed by group
 Both share the `items` model (`{ key, text, icon }` or plain strings) and `currentIndex`, and lay out horizontally by default:
 
 ```qml
-Fluent.SegmentedControl { items: ["General", "Appearance", "Advanced"] }
-Fluent.Pivot { items: [{ key: "docs", text: "Documents" }, { key: "img", text: "Images" }] }
+Fluent.SegmentedControl {
+    items: ["General", "Appearance", "Advanced"]
+    onItemClicked: (index, byUser) => currentIndex = index
+}
+Fluent.Pivot {
+    items: [{ key: "docs", text: "Documents" }, { key: "img", text: "Images" }]
+    onItemClicked: (index, byUser) => currentIndex = index
+}
 ```
 
 `orientation: Qt.Vertical` stacks the cells and turns the bottom underline into a bar pinned to the left edge:
@@ -131,6 +146,7 @@ Fluent.Pivot { items: [{ key: "docs", text: "Documents" }, { key: "img", text: "
 Fluent.SegmentedControl {
     orientation: Qt.Vertical
     items: ["General", "Appearance", "Advanced"]
+    onItemClicked: (index, byUser) => currentIndex = index
 }
 ```
 
@@ -149,7 +165,10 @@ Fluent.SelectorBar {
         { key: "activity", text: "Activity", icon: "History" },
         { key: "about", text: "About" }
     ]
-    onItemClicked: (index, byUser) => view.push(pages[index])
+    onItemClicked: (index, byUser) => {
+        currentIndex = index
+        view.push(pages[index])
+    }
 }
 ```
 
@@ -162,8 +181,8 @@ Fluent.SelectorBar {
 | `pillAnimationEnabled` | Whether the pill slides; timing and curve match the tab switch (`Enums.duration.slow` + `OutCubic`). The initial placement never animates, every later selection does |
 | `scrollDuration` | Programmatic pan duration, defaults to `Enums.duration.scroll` (same as TabBar / scroll areas) |
 | `scrollable / maxScrollOffset / scrollOffset` | Read-only: horizontal overflow and the current scroll position |
-| `itemClicked(index, byUser)` | User click (`byUser` is `true`); programmatic selection never emits it |
-| `currentItemChanged(key)` | Selected key changed |
+| `itemClicked(index, byUser)` | User click request; it does **not** change `currentIndex`. Programmatic selection never emits it |
+| `currentItemChanged(key)` | Selected key changed (any source, including programmatic and write-back) |
 | `setCurrentIndex(idx) / setCurrentItem(key)` | Programmatic selection; out-of-range or unknown values are ignored |
 | `addItem(key, text, icon) / getCurrentKey()` | Append an item / read the current key |
 | `revealCurrent()` | Scroll the selected cell into view (also runs on selection change; minimal scroll, cell-boundary aligned) |
@@ -200,6 +219,26 @@ Fluent.TabWidget {
 ```
 
 Vertical behaviour: rows fill the column width and take the **row height** (`tabWidth`, when set, becomes the row height), long titles elide, the close button sits at the trailing edge, drag reordering runs along the column, the add button lands at the end of the column, and overflow scrolls on Y. The column width defaults to `Enums.controlSize.tabBarVerticalWidth` and can be overridden with the public `stripWidth` property (the horizontal counterpart is `tabBarHeight`; `TabWidget` proxies `stripWidth` too).
+
+### TabBar is controlled, TabWidget manages its own
+
+`TabBar` is **controlled**: clicks and drag release only emit signals, and the host writes the selection back. After a drag the host first reorders `tabs`, then sets `currentIndex` to the drop position `to`:
+
+```qml
+Fluent.TabBar {
+    tabs: ["Alpha", "Bravo", "Charlie"]
+    movable: true
+    onTabClicked: (index) => currentIndex = index
+    onTabsReordered: (from, to) => {
+        var next = tabs.slice()
+        next.splice(to, 0, next.splice(from, 1)[0])
+        tabs = next
+        currentIndex = to
+    }
+}
+```
+
+`TabWidget` is the **single exception**: its content area reads its own `currentIndex`, so it selects on click and drag itself and the host writes no handler. Use `TabBar` directly when a fully controlled strip is required.
 
 ## CommandPalette
 
@@ -241,56 +280,67 @@ Supports paging buttons and visible-count limits.
 
 ## Selection-index binding contract
 
-Navigation controls fall into two classes, differing in **who writes `currentIndex` on click**. Wiring them the wrong way produces a quiet bug: once the user clicks, external state can no longer drive the control.
+Navigation controls fall into two classes, differing in **who writes `currentIndex` on click**.
 
 ### The two classes
 
 | Class | Controls | Click behaviour |
 |-------|----------|-----------------|
-| **Controlled** | `NavigationBar`, `NavigationView` | Only emits `itemClicked(index)`; **never writes** `currentIndex`. The host must push it back |
-| **Self-updating** | `ToggleNavigationBar`, `Pivot`, `SegmentedControl`, `SelectorBar`, `TabBar`, `FilterBar` | Writes `currentIndex` itself on click, and also emits `itemClicked` |
+| **Controlled** | `NavigationBar`, `NavigationView`, `ToggleNavigationBar`, `BottomTabBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar` | Only emits request signals; **never writes** the index. The host must push it back |
+| **Self-managing** | `TabWidget` | Selects itself on click; the host writes nothing (its content area reads its own index) |
 
-Self-updating is convenient for standalone use (no wiring needed), but it **destroys any plain inline binding the caller put on the control** — a QML binding is permanently lost once the property is assigned. From then on the control stays latched on whatever the user last clicked, no matter what the external state does.
+Controlled controls **never** make a declarative assignment on the property, so `currentIndex: externalState` is safe and the binding survives a click.
 
-Real symptoms: a nav still highlighting the old row after a page switch, an indicator parked in the wrong place, or a white "ghost" row with no indicator behind it.
+`FilterBar` exposes two request signals: single-select listens to `itemClicked(index)`, multi-select listens to `selectionRequested(indices)` carrying the toggled array. `indexChanged` / `selectionChanged` are **state notifications** that fire only when the value really changes, and no longer fire directly from a click.
 
 ### The correct wiring
 
-**When external state must drive the control, use a `Binding` element instead of an inline binding:**
+**A. Standalone use with no external state** — write the index back in the request handler:
 
 ```qml
-Fluent.SelectorBar {
-    id: viewBar
-    items: ["Overview", "Activity", "About"]
-    onItemClicked: (index) => appState.view = index
-}
-
-// ✅ The binding lives in a Binding element: after the control writes
-//    currentIndex itself, the next external change still takes over.
-Binding {
-    target: viewBar
-    property: "currentIndex"
-    value: appState.view
+Fluent.SegmentedControl {
+    items: [{ key: "a", text: "One" }, { key: "b", text: "Two" }]
+    onItemClicked: (index, byUser) => currentIndex = index
 }
 ```
 
-Do not write this:
+**B. With external state** — inline binding plus a state update in the request handler:
 
 ```qml
 Fluent.SelectorBar {
-    currentIndex: appState.view   // ❌ permanently lost after the first click
+    currentIndex: appState.view
+    onItemClicked: (index, byUser) => appState.view = index
 }
 ```
 
-**Display-only use needs no external reverse driving** — an inline binding is fine there; the control maintains the index by itself.
+**C. FilterBar multi-select** — the host writes `selectedIndices` back:
 
-### Why the component cannot restore the binding automatically
+```qml
+Fluent.FilterBar {
+    exclusive: false
+    selectedIndices: appState.filters
+    onSelectionRequested: (indices) => appState.filters = indices
+}
+```
 
-`Binding.RestoreBindingOrValue` looks like it would, but measurement shows it also rolls back the click result in **standalone** use (with no external binding, the value is restored to the stale one), so a control cannot satisfy both semantics internally. QML also exposes no public API to ask whether a property currently carries an external binding. The caller therefore expresses "I keep control" explicitly with a `Binding` element.
+Inline bindings are now safe and a `Binding` element is **no longer required**. Existing `Binding` wiring still works and does not need changing.
 
-### Reference
+### History
 
-This repository's window shell wires `ToggleNavigationBar` exactly that way (`WindowsFilled.qml`); before the fix, the inline binding there caused a ghost nav row in SplitWindow.
+Up to and including 0.8.1.0 these six controls (`ToggleNavigationBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar`) wrote their own index on click, which broke the caller's inline binding — typically surfacing as the ghost nav row left behind by SplitWindow. From this version on they are all controlled.
+
+### Migrating from 0.8.1.0
+
+| Control | What to add where the control used to switch itself |
+|---------|----------------------------------------------------|
+| `SegmentedControl` / `SelectorBar` / `Pivot` | `onItemClicked: (index, byUser) => currentIndex = index` |
+| `TabBar` | `onTabClicked: (index) => currentIndex = index`; for drag also reorder in `onTabsReordered`, then `currentIndex = to` |
+| `ToggleNavigationBar` | `onItemClicked: (index) => currentIndex = index` |
+| `FilterBar` single-select | `onItemClicked: (index) => currentIndex = index`; `indexChanged` no longer fires on click |
+| `FilterBar` multi-select | `onSelectionRequested: (indices) => selectedIndices = indices`; `selectionChanged` no longer fires on click |
+| `TabWidget` | Nothing — it is the only self-managing control |
+
+Existing `Binding` elements may stay: they are correct under both semantics, they are just no longer necessary.
 
 ## Skin adaptation
 
