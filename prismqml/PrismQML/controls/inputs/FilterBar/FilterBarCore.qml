@@ -67,6 +67,15 @@ Rectangle {
     signal indexChanged(int index)  // Renamed to avoid conflict with currentIndex property 重命名避免与属性冲突
 
     // ==================== Public Methods 公开方法 ====================
+    // Normalize a selection payload to an array; null/undefined become empty.
+    // 把选中载荷归一化为数组; null/undefined 归为空数组。
+    function _normalizeIndices(value) {
+        if (value === null || value === undefined) return []
+        if (typeof value.length !== "number") return []
+        if (typeof value === "string") return []
+        return value
+    }
+
     // Parse item data - auto detect icon/text 解析选项数据 - 自动识别图标/文本
     // Returns: { icon: string, text: string }
     function parseItem(data) {
@@ -119,9 +128,13 @@ Rectangle {
     color: getContainerColor()
     opacity: enabled ? 1.0 : 0.5
     onCurrentIndexChanged: indexChanged(currentIndex)
-    // The payload must be the new value: the readonly mirror is still latched on the
-    // previous array within this frame. 载荷必须是新值: 同一帧内只读镜像还停在旧数组。
-    onSelectedIndicesChanged: selectionChanged(selectedIndices)
+    // Notify with a normalized copy of the incoming value. Using the readonly mirror
+    // would report the previous array (it is still latched within this frame), while
+    // passing the raw value would leak null to listeners. Hosts that assign null get
+    // an empty selection, matching _safeSelectedIndices.
+    // 用规范化后的入参发通知: 只读镜像在同一帧内还停在旧数组, 而原样传值会把 null
+    // 泄漏给监听方。宿主赋 null 时按空集处理, 与 _safeSelectedIndices 一致。
+    onSelectedIndicesChanged: selectionChanged(_normalizeIndices(selectedIndices))
 
     // ==================== Content 内容 ====================
     FilterBarInternal.FilterBarContent {

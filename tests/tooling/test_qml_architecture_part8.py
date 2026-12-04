@@ -90,7 +90,8 @@ def test_filter_bar_content_never_writes_selection():
     """FilterBarContent 只上报请求；变化通知改由 FilterBarCore 随属性发出。
 
     通知的载荷必须是新值：只读镜像在同一帧内还停在旧数组，用它会让监听方
-    总是读到上一次的选中集合。
+    总是读到上一次的选中集合。同时载荷要经过归一化，宿主赋 null 时不能把
+    null 泄漏给监听方。
     """
     content = _source(FILTER_BAR + "_internal/FilterBarContent.qml").read_text(
         encoding="utf-8"
@@ -108,7 +109,13 @@ def test_filter_bar_content_never_writes_selection():
     core = _source(FILTER_BAR + "FilterBarCore.qml").read_text(encoding="utf-8")
     assert "signal selectionRequested(var indices)" in core
     assert "onCurrentIndexChanged: indexChanged(currentIndex)" in core
-    assert "onSelectedIndicesChanged: selectionChanged(selectedIndices)" in core
+    assert (
+        "onSelectedIndicesChanged: selectionChanged(_normalizeIndices(selectedIndices))"
+        in core
+    ), "变化通知必须携带归一化后的新值"
+    normalizer = _function_body(core, "function _normalizeIndices(value) {")
+    assert "value === null || value === undefined" in normalizer
+    assert "return []" in normalizer
 
     entry = _source(FILTER_BAR + "FilterBar.qml").read_text(encoding="utf-8")
     for documented in (

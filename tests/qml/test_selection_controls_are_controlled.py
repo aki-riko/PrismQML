@@ -14,15 +14,12 @@ state notifications: they fire whenever the value really changes, no matter who
 changed it.
 """
 
-import time
 from pathlib import Path
 
-import pytest
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
     QEventLoop,
-    QObject,
     QPoint,
     QPointF,
     QTimer,
@@ -37,6 +34,8 @@ from prismqml import configure_qml_environment, register_types
 
 
 ROOT = Path(__file__).resolve().parents[2]
+# setData() only uses this as the component URL base; no file is read from it.
+# setData() 只把它当组件 URL 基准, 不会去读这个文件。
 SCENE_URL = QUrl.fromLocalFile(str(Path(__file__).resolve().parent / "selection-controlled.qml"))
 
 
@@ -44,15 +43,6 @@ def _pump(milliseconds: int = 12) -> None:
     loop = QEventLoop()
     QTimer.singleShot(milliseconds, loop.quit)
     loop.exec()
-
-
-def _wait_for(predicate, timeout_ms: int = 2500) -> bool:
-    deadline = time.monotonic() + timeout_ms / 1000
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        _pump(10)
-    return predicate()
 
 
 def _create_scene(qapp, source: str):
@@ -463,6 +453,11 @@ Item {
     property var selectionLog: []
     property var requestLog: []
 
+    // Clearing the selection through the same property the host would write.
+    // 用宿主会写的那条属性清空选中集。
+    property bool nullRequest: false
+    onNullRequestChanged: if (nullRequest) state.multi = null
+
     FilterBarCore {
         objectName: "exclusive"
         x: 40
@@ -532,6 +527,14 @@ def test_filter_bar_clicks_only_request(qapp):
         _pump(120)
         assert _variant_list(multi.property("selectedIndices")) == [0, 1]
         assert _log(root, "selectionLog")[-1] == [0, 1]
+
+        # 5) Assigning null must notify with an empty selection, never with null:
+        #    hosts commonly reset the property and listeners index into the payload.
+        #    宿主把选中集清成 null 时, 通知必须给空数组而不是 null。
+        root.setProperty("nullRequest", True)
+        _pump(120)
+        assert multi.property("selectedIndices") is None, "场景未把选中集清成 null"
+        assert _log(root, "selectionLog")[-1] == [], _log(root, "selectionLog")[-1]
 
         assert [w for w in warnings if "currentIndex" in w] == [], warnings
     finally:
