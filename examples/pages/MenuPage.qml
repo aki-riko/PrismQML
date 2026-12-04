@@ -446,11 +446,13 @@ Item {
                                     ]
                                     onTabClosed: (index) => { removeTab(index); apiStatus.text = Fluent.Translator.tr("gallery_2ef467443bfc1d59") + index }
                                     onTabAddClicked: { addTab(Fluent.Translator.tr("gallery_7b545b05f46129d5", Fluent.Translator._v) + (count() + 1), ""); apiStatus.text = Fluent.Translator.tr("gallery_d58198f696132ad1", Fluent.Translator._v) }
+                                    onTabClicked: (index) => currentIndex = index
                                     onCurrentChanged: (index) => apiStatus.text = Fluent.Translator.tr("gallery_b63e5b2e2fde167a") + index
                                     onTabsReordered: (from, to) => {
                                         var reordered = tabs.slice()
                                         reordered.splice(to, 0, reordered.splice(from, 1)[0])
                                         tabs = reordered
+                                        currentIndex = to
                                     }
                                 }
                                 Rectangle {

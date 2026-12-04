@@ -312,10 +312,8 @@ Item {
 
         enabled: tabItem._tabEnabled
         acceptedButtons: Qt.LeftButton
-        onTapped: {
-            host.currentIndex = index
-            host.tabClicked(index)
-        }
+        // Request only: the host writes currentIndex back. 只请求, 索引由宿主回写。
+        onTapped: host.tabClicked(index)
     }
 
     TapHandler {
@@ -360,8 +358,9 @@ Item {
                 host._dragVisualIndex = -1
                 host._dragSourceOffsetX = 0
                 if (from !== to && from >= 0 && to >= 0) {
+                    // Request only: the host reorders tabs and moves the selection.
+                    // 只请求: 宿主重排 tabs 并自行移动选中项。
                     owner.tabsReordered(from, to)
-                    owner.currentIndex = to
                 }
             }
         }

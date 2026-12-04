@@ -88,11 +88,14 @@ Widget {
 
     // ==================== Signals 信号 ====================
     signal currentChanged(int index)  // Current tab changed 当前标签改变
+    // Request only: the host writes currentIndex back 只请求, 索引由宿主回写
     signal tabClicked(int index)  // Tab clicked 标签点击
     signal tabClosed(int index)  // Tab close requested 标签关闭请求
     signal tabAddClicked()  // Add button clicked 添加按钮点击
     signal tabDoubleClicked(int index)  // Tab double clicked 标签双击
     signal tabContextMenuRequested(int index, point position)  // Tab context menu request 标签上下文菜单请求
+    // Request only: the host reorders tabs then moves the selection to the drop
+    // 只请求: 宿主重排 tabs 后自行把选中项移到落点
     signal tabsReordered(int from, int to)  // Tabs reordered via drag 拖拽重排
 
     // ==================== Public Methods 公开方法 ====================

@@ -9,6 +9,9 @@ import "_internal"
 // TabWidget - Fluent tabs with independent page content Fluent 标签与独立页面内容
 // TabBar owns tab interaction; TabWidget only composes the page area.
 // TabBar 负责标签交互，TabWidget 只组合页面区域。
+// TabWidget manages its own selection on click and drag; use TabBar directly when
+// a fully controlled strip is required.
+// TabWidget 自行处理点击与拖拽后的选中；需要完全受控时请直接用 TabBar。
 Widget {
     id: control
 
@@ -99,12 +102,23 @@ Widget {
     }
 
     Connections {
-        function onTabClicked(index) { control.tabClicked(index) }
+        // TabWidget owns click/drag selection: TabContentPages reads its own
+        // currentIndex, so making it fully controlled would force every host to
+        // write a handler. Use TabBar directly for the fully controlled contract.
+        // TabWidget 自行处理点击与拖拽后的选中: 内容区直接读它自己的索引, 纯受控会让
+        // 每个宿主都多写一套回写。需要完全受控请直接用 TabBar。
+        function onTabClicked(index) {
+            tabBar.setCurrentIndex(index)
+            control.tabClicked(index)
+        }
         function onTabClosed(index) { control.tabClosed(index) }
         function onTabAddClicked() { control.tabAddClicked() }
         function onTabDoubleClicked(index) { control.tabDoubleClicked(index) }
         function onTabContextMenuRequested(index, position) { control.tabContextMenuRequested(index, position) }
-        function onTabsReordered(from, to) { control.tabsReordered(from, to) }
+        function onTabsReordered(from, to) {
+            control.tabsReordered(from, to)
+            tabBar.setCurrentIndex(to)
+        }
 
         target: tabBar
     }

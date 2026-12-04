@@ -60,3 +60,28 @@ def test_segmented_selector_pivot_delegates_never_write_current_index():
         assert "currentItemChanged(" not in setter, relative
         assert source.count("currentItemChanged(item.key)") == 1, relative
         assert "onCurrentIndexChanged:" in source, relative
+
+
+def test_tab_item_never_writes_current_index():
+    """TabItem 的点击与拖拽松手都只上报；TabWidget 自己回写两处。
+
+    TabWidget 是唯一例外：内容区直接读它自己的索引，纯受控会让每个宿主都多写
+    一套回写。它必须「先改索引再转发点击、先转发重排再改索引」。
+    """
+    tab_item = _source(NAVIGATION + "_internal/TabItem.qml").read_text(encoding="utf-8")
+    assert "currentIndex =" not in tab_item
+    assert "host.tabClicked(index)" in tab_item
+    assert "owner.tabsReordered(from, to)" in tab_item
+
+    tab_widget = _source(NAVIGATION + "TabWidget.qml").read_text(encoding="utf-8")
+    # The Connections block owns exactly two write-backs: click then drag.
+    connections = _function_body(tab_widget, "Connections {")
+    assert connections.count("tabBar.setCurrentIndex(") == 2, connections
+    # Click writes the index before forwarding; drag forwards before writing.
+    assert connections.index("function onTabClicked") < connections.index(
+        "tabBar.setCurrentIndex(index)"
+    )
+    assert connections.index("control.tabsReordered(from, to)") < connections.index(
+        "tabBar.setCurrentIndex(to)"
+    )
+

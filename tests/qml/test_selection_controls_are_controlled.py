@@ -145,6 +145,14 @@ def _rows(control: QQuickItem, name: str) -> list[list]:
     return [list(entry) for entry in raw]
 
 
+def _flat(control: QQuickItem, name: str) -> list:
+    """Read a flat QML array property as a plain Python list."""
+    value = control.property(name)
+    if value is None:
+        return []
+    return list(value.toVariant() if hasattr(value, "toVariant") else value)
+
+
 def test_segmented_selector_pivot_clicks_only_request(qapp):
     """分段 / 选择条 / Pivot：真实点击只发请求，不写 currentIndex。"""
     source = """
@@ -287,6 +295,151 @@ Item {
         _pump(400)
         for control in (segmented, selector, pivot):
             assert control.property("currentIndex") == 0
+
+        assert [w for w in warnings if "currentIndex" in w] == [], warnings
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+TAB_SCENE = """
+import QtQuick
+import PrismQML
+
+Item {
+    id: root
+
+    width: 640
+    height: 220
+
+    Item { id: state; objectName: "state"; property int external: 0 }
+
+    property int clickedCount: 0
+    property int lastClickedIndex: -1
+    property int reorderedFrom: -2
+    property int reorderedTo: -2
+    property int reorderCount: 0
+    property var changedLog: []
+
+    __CONTROL__ {
+        objectName: "tabs"
+        x: 20
+        y: 20
+        width: 420
+        movable: true
+        tabs: ["Alpha", "Bravo", "Charlie"]
+        currentIndex: state.external
+        onTabClicked: (index) => {
+            root.clickedCount++
+            root.lastClickedIndex = index
+        }
+        onCurrentChanged: (index) => root.changedLog.push(index)
+        onTabsReordered: (from, to) => {
+            root.reorderCount++
+            root.reorderedFrom = from
+            root.reorderedTo = to
+            var next = tabs.slice()
+            next.splice(to, 0, next.splice(from, 1)[0])
+            tabs = next
+        }
+    }
+}
+"""
+
+
+def _tab_delegates(control: QQuickItem) -> list[QQuickItem]:
+    found: list[QQuickItem] = []
+    pending = [control]
+    while pending:
+        node = pending.pop(0)
+        for child in node.childItems():
+            if child.metaObject().className().startswith("TabItem"):
+                found.append(child)
+            else:
+                pending.append(child)
+    found.sort(key=lambda item: item.property("index"))
+    return found
+
+
+def _drag_tab(window: QQuickWindow, first: QQuickItem, second: QQuickItem) -> None:
+    """Drag the first tab onto the second one (same sequence as the drag regression)."""
+    start = first.mapToItem(window.contentItem(), QPointF(first.width() / 2, first.height() / 2))
+    end = second.mapToItem(window.contentItem(), QPointF(second.width() / 2, second.height() / 2))
+    start_point = QPoint(round(start.x()), round(start.y()))
+    end_point = QPoint(round(end.x()), round(end.y()))
+    middle_point = QPoint(
+        round((start.x() + end.x()) / 2), round((start.y() + end.y()) / 2)
+    )
+    QTest.mouseMove(window, start_point)
+    QTest.mousePress(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start_point
+    )
+    QTest.mouseMove(window, middle_point, 10)
+    QTest.mouseMove(window, end_point, 10)
+    QTest.mouseRelease(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end_point
+    )
+    _pump(200)
+
+
+def test_tab_bar_click_and_drag_only_request(qapp):
+    """独立 TabBar：点击与拖拽松手都只发信号，不写 currentIndex。"""
+    engine, component, window, root, warnings = _create_scene(
+        qapp, TAB_SCENE.replace("__CONTROL__", "TabBar")
+    )
+    try:
+        state = _find(root, "state")
+        tabs = _find(root, "tabs")
+        cells = _tab_delegates(tabs)
+        assert len(cells) == 3, "TabItem count"
+
+        # 1) Clicking the third tab requests only.
+        _click(window, cells[2])
+        assert root.property("clickedCount") == 1
+        assert root.property("lastClickedIndex") == 2
+        assert tabs.property("currentIndex") == 0, "点击写了 currentIndex"
+        assert _flat(root, "changedLog") == [], "currentChanged 在点击时发了"
+
+        # 2) External state drives the index and notifies.
+        state.setProperty("external", 2)
+        _pump(120)
+        assert tabs.property("currentIndex") == 2, "内联绑定被点击打断"
+        assert _flat(root, "changedLog") == [2]
+
+        # 3) Drag reorders to position 1; the index stays at 2.
+        cells = _tab_delegates(tabs)
+        _drag_tab(window, cells[0], cells[1])
+        assert root.property("reorderCount") == 1, "拖拽未上报重排"
+        assert root.property("reorderedFrom") == 0
+        assert root.property("reorderedTo") == 1
+        assert tabs.property("currentIndex") == 2, "拖拽写了 currentIndex"
+
+        assert [w for w in warnings if "currentIndex" in w] == [], warnings
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_tab_widget_still_selects_on_click_and_drag(qapp):
+    """TabWidget 是唯一例外：点击与拖拽后由它自己写 currentIndex。"""
+    engine, component, window, root, warnings = _create_scene(
+        qapp, TAB_SCENE.replace("__CONTROL__", "TabWidget")
+    )
+    try:
+        tabs = _find(root, "tabs")
+        cells = _tab_delegates(tabs)
+        assert len(cells) == 3, "TabItem count"
+
+        # 1) A real click selects the tab and notifies.
+        _click(window, cells[2])
+        _pump(80)
+        assert tabs.property("currentIndex") == 2, "TabWidget 点击后未选中"
+        assert root.property("lastClickedIndex") == 2
+        assert 2 in _flat(root, "changedLog"), _flat(root, "changedLog")
+
+        # 2) Drag reorders the model and TabWidget moves the selection to the drop.
+        cells = _tab_delegates(tabs)
+        _drag_tab(window, cells[0], cells[1])
+        assert root.property("reorderCount") == 1, "拖拽未上报重排"
+        assert tabs.property("currentIndex") == 1, "TabWidget 拖拽后未选中落点"
 
         assert [w for w in warnings if "currentIndex" in w] == [], warnings
     finally:
