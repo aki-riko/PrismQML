@@ -53,6 +53,18 @@ Window {
 
     function toggleGroupAt(index) { bar.toggleGroup(index) }
 
+    function bottomGeometry() {
+        var out = []
+        // Bottom rows are appended after the top model, so their global index
+        // is model.length + local index.
+        for (var i = 0; i < bar.bottomItems.length; i++) {
+            var item = bar._getItemAt(bar.model.length + i)
+            if (!item) { out.push({"text": "<missing>", "height": -1}); continue }
+            out.push({"text": item.text, "height": item.height, "y": item.y})
+        }
+        return out
+    }
+
     ToggleNavigationBar {
         id: bar
         anchors.fill: parent
@@ -62,6 +74,12 @@ Window {
             {"text": "Child A1", "parent": "Group A"},
             {"text": "Child A2", "parent": "Group A"},
             {"text": "Tail"}
+        ]
+        // Bottom rows cover the extracted bottom list; without them that
+        // component never instantiates and its context errors stay invisible.
+        bottomItems: [
+            {"text": "page_5", "key": "page_5", "selectable": true},
+            {"text": "User", "selectable": false}
         ]
     }
 }
@@ -94,6 +112,18 @@ def main() -> int:
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     configure_qml_environment()
     engine = QQmlApplicationEngine()
+    # Any QML warning is a failure. A ReferenceError like a missing `Enums`
+    # import leaves the row looking fine while it silently renders wrong, so a
+    # values-only assertion can pass over a broken component.
+    # 任何 QML 警告都算失败。缺 import 造成的 ReferenceError 会让行看起来正常却画错,
+    # 只断言数值的探针会直接放过这种损坏的组件。
+    qml_warnings = []
+
+    def _on_warnings(warnings):
+        for warning in warnings:
+            qml_warnings.append(warning.toString())
+
+    engine.warnings.connect(_on_warnings)
     register_types(engine)
     component = QQmlComponent(engine)
     component.setData(SCENE, QUrl.fromLocalFile(str(ROOT / "tests" / "qml" / "toggle-group-probe.qml")))
@@ -145,10 +175,26 @@ def main() -> int:
         rows = _py(window.rowGeometry())
         expect("recollected_visible", [r["text"] for r in rows if r.get("visible")],
                lambda v: v == ["Home", "Group A", "Tail"])
+
+        # The pinned bottom list must actually instantiate and lay out.
+        # 固定底部列表必须真正实例化并完成布局。
+        bottom = _py(window.bottomGeometry()) or []
+        expect("bottom_rows", [r["text"] for r in bottom],
+               lambda v: v == ["page_5", "User"])
+        expect("bottom_heights_positive", [r["height"] for r in bottom],
+               lambda v: bool(v) and all(h > 0 for h in v))
     finally:
         window.close()
         window.deleteLater()
         _pump(50)
+
+    # Warnings are collected last so every component has been instantiated.
+    # 最后再检查警告, 确保所有组件都已实例化。
+    if qml_warnings:
+        print("\nQML_WARNINGS:")
+        for line in qml_warnings:
+            print(" -", line)
+        failures.append("qml_warnings")
 
     if failures:
         print("\nFAILURES:", ", ".join(failures))

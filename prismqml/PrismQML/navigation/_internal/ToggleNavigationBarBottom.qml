@@ -4,6 +4,9 @@
 // This file is part of PrismQML, licensed under MIT.
 
 import QtQuick
+// Enums lives on the root module, so "../.." is required to resolve it.
+// Enums 在根模块上, 必须用 "../.." 才能解析到。
+import "../.."
 import ".."
 import "."
 import "NavigationLayout.js" as NavigationLayout
