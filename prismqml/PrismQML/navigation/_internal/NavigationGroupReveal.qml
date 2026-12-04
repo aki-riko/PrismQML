@@ -25,6 +25,11 @@ QtObject {
     // it is true. 是否有显形过程在进行; 宿主在此期间暂停滚动渐隐。
     readonly property bool running: rowCount > 0 || revealTimer.running
     readonly property int rowCount: pendingRows.length
+    // Hosts AND this into the fade binding (`active: enabled && !suspendFade`).
+    // Writing the fade's `active` directly would permanently break the host's
+    // `scrollFadeEnabled` binding. 宿主把它并进渐隐绑定; 直接写渐隐的 active 会永久
+    // 打断宿主的 scrollFadeEnabled 绑定。
+    property bool suspendFade: false
 
     // ==================== Internal Props 内部属性 ====================
     // Rows waiting for the displacement pass before they fade in
@@ -72,7 +77,7 @@ QtObject {
         // transition effect, so it steps aside while rows are still travelling.
         // 分组一打开内容高度就跳到终值, 新子行一出生就落在底部渐隐带里, 于是出现即发灰。
         // 渐隐是"下面还有内容"的提示而非过渡效果, 因此行还在移动期间先让位。
-        if (host.scrollFadeHost) host.scrollFadeHost.active = false
+        control.suspendFade = true
         pendingRows.push(row)
         revealTimer.restart()
     }
@@ -89,14 +94,10 @@ QtObject {
         // Restore on the next tick: flipping the fade in the same frame as the
         // reveal would recolour rows before their landing frame is painted.
         // 下一拍再恢复: 与显形同帧翻转会在落位帧上屏前先给行重新上色。
-        if (host.scrollFadeHost) restoreTimer.restart()
+        restoreTimer.restart()
     }
 
     // Applies the pending fade restore one frame after the rows land.
     // 在行落位后一帧再应用渐隐恢复。
-    function _restoreFade() {
-        if (host.scrollFadeHost) {
-            host.scrollFadeHost.active = host.scrollFadeEnabled
-        }
-    }
+    function _restoreFade() { control.suspendFade = false }
 }

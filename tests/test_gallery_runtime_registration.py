@@ -145,10 +145,10 @@ def test_gallery_navigation_order_matches_page_sources():
         ("gallery_0d720eeea26466dd", "IconPage.qml"),
         ("gallery_6d23f04b26967d64", "ContainerPage.qml"),
         ("gallery_fb5640f8e12e3337", "CardPage.qml"),
+        ("gallery_8cb443ab83797881", "ChartPage.qml"),
         ("gallery_e72622fe470d04bc", "NavigationPage.qml"),
         ("gallery_4ce4cafdd0561280", "MenuPage.qml"),
         ("gallery_85f05ecc2a4f3f5d", "CarouselPage.qml"),
-        ("gallery_8cb443ab83797881", "ChartPage.qml"),
         ("gallery_8b2106ca13719cb2", "FeedbackPage.qml"),
         ("gallery_8829dbcbcfce6e54", "EffectsPage.qml"),
         ("gallery_1b0049fcfd4163fe", "AIAssistantPage.qml"),
@@ -157,9 +157,16 @@ def test_gallery_navigation_order_matches_page_sources():
 
     navigation_source = _qml_property_array(source, "navItems")
     page_source = _qml_property_array(source, "pagePaths")
-    translation_keys = re.findall(
-        r'Fluent\.Translator\.tr\("([^"]+)"', navigation_source
-    )
+    # Group headers own no page slot, so they are left out of the pairing: the
+    # n-th page row must open the n-th page source.
+    # 分组头不占页面槽位, 不参与配对: 第 n 个页面行必须打开第 n 个页面源。
+    translation_keys = [
+        match.group(1)
+        for line in navigation_source.splitlines()
+        if '"isGroup": true' not in line
+        for match in [re.search(r'Fluent\.Translator\.tr\("([^"]+)"', line)]
+        if match
+    ]
     page_names = re.findall(r'pages/([^"]+\.qml)', page_source)
 
     expected_page_names = [page_name for _, page_name in expected_navigation]

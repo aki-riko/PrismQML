@@ -306,7 +306,7 @@ NavigationPanelCore {
         id: scrollFade
         objectName: "navigationViewScrollFade"
         flickable: topFlickable
-        active: control.scrollFadeEnabled
+        active: control.scrollFadeEnabled && !groupReveal.suspendFade
         itemHeight: Enums.controlSize.navItemHeight + Enums.controlSize.navItemSpacing
         itemCount: topRep.count
     }

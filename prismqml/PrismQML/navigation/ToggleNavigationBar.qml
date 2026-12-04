@@ -245,7 +245,7 @@ Item {
         id: scrollFade
         objectName: "toggleNavigationBarScrollFade"
         flickable: topFlickable
-        active: control.scrollFadeEnabled
+        active: control.scrollFadeEnabled && !groupReveal.suspendFade
         itemHeight: Enums.controlSize.buttonHeight + Enums.spacing.xs
         itemCount: topRep.count
     }

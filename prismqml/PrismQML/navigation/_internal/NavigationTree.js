@@ -277,15 +277,19 @@ function expandedForModel(rows, modelIndex) {
     return row ? row.expanded : false
 }
 
-// Accumulated y of a model index among visible rows, or 0 when it has no slot
-// 模型下标在可见行中的累计 y, 未占用槽位时返回 0
+// Accumulated y of a model index among visible rows, or 0 when it has no row.
+// A hidden row reports the y it would occupy, so the next visible row lands on
+// exactly the same spot and hidden entries leave no gap.
+// 模型下标在可见行中的累计 y, 没有对应行时返回 0。隐藏行返回它本应占据的 y,
+// 使下一可见行恰好落在同一位置, 隐藏项不留空隙。
 function rowYForModel(rows, modelIndex, itemHeight, itemSpacing) {
     var list = safeList(rows)
     var y = 0
     for (var i = 0; i < list.length; i++) {
         var row = list[i]
-        if (!row || row.visible === false) continue
+        if (!row) continue
         if (row.modelIndex === modelIndex) return y
+        if (row.visible === false) continue
         y += itemHeight + itemSpacing
     }
     return 0

@@ -217,11 +217,26 @@ def _descendants(item: QQuickItem):
         yield child
         yield from _descendants(child)
 
+def _is_component(item: QQuickItem, component_name: str) -> bool:
+    """Match the QML type or any base type. 匹配 QML 类型本身或任一基类型。
+
+    Shells may wrap a public delegate in an internal subtype (NavigationViewRow
+    extends NavigationViewItem), so the outermost class name alone is not enough.
+    外壳可能把公开委托包成内部子类型 (NavigationViewRow 继承 NavigationViewItem),
+    只看最外层类名会漏掉。
+    """
+    meta = item.metaObject()
+    while meta is not None:
+        if component_name in meta.className():
+            return True
+        meta = meta.superClass()
+    return False
+
 def _component_items(root: QQuickItem, component_name: str):
     return [
         item
         for item in _descendants(root)
-        if component_name in item.metaObject().className()
+        if _is_component(item, component_name)
     ]
 
 def _indicator_visual(indicator: QQuickItem):
