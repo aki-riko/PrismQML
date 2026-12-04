@@ -20,7 +20,7 @@ NavigationView {
 }
 ```
 
-`ToggleNavigationBar` 不继承该基类，它会自己更新 `currentIndex`，无需接线。
+`ToggleNavigationBar` 不继承该基类，**点击时会自己更新 `currentIndex`**（无需 `onItemClicked` 接线）。这会覆盖调用方写在它上面的普通内联绑定，所以外部若要让状态反向驱动它，必须用 `Binding` 元素 —— 详见本文末的「选中索引的绑定约定」一节。
 
 **② `titleBarHeight` 默认等于窗口标题栏高度。** 页内没有标题栏，不归零就会白白留出顶部空白（实测 48px，条目整体被压低）：
 
@@ -183,6 +183,59 @@ Fluent.VerticalPipsPager { count: 4 }
 ```
 
 支持翻页按钮、可见数量限制。
+
+## 选中索引的绑定约定
+
+导航类控件分成两类，区别在于**点击时谁负责改 `currentIndex`**。写错了就会出现"点完之后外部状态再也驱动不了控件"的隐蔽 bug。
+
+### 两类控件
+
+| 类别 | 控件 | 点击行为 |
+|------|------|----------|
+| **受控型** | `NavigationBar`、`NavigationView` | 只发 `itemClicked(index)`，**从不自写** `currentIndex`。宿主必须回灌 |
+| **自更新型** | `ToggleNavigationBar`、`Pivot`、`SegmentedControl`、`SelectorBar`、`TabBar`、`FilterBar` | 点击时**自己写** `currentIndex`，同时发 `itemClicked` |
+
+自更新型的写法对独立使用很方便（不用接线），但它**会打断调用方写在控件上的普通内联绑定**——QML 的绑定一旦被赋值就永久失效。之后外部再怎么改状态，控件都停在用户最后点的那一项上。
+
+真实症状：切换页面后导航仍高亮旧项、指示器停在错误位置、甚至留下没有指示器的"白色幽灵行"。
+
+### 正确写法
+
+**外部状态要驱动控件时，用 `Binding` 元素，不要用内联绑定：**
+
+```qml
+Fluent.SelectorBar {
+    id: viewBar
+    items: ["总览", "活动", "关于"]
+    onItemClicked: (index) => appState.view = index
+}
+
+// ✅ 绑定写在 Binding 元素里：控件自写 currentIndex 后，
+//    外部状态下一次变化仍能重新接管。
+Binding {
+    target: viewBar
+    property: "currentIndex"
+    value: appState.view
+}
+```
+
+不要这样写：
+
+```qml
+Fluent.SelectorBar {
+    currentIndex: appState.view   // ❌ 被用户点击覆盖后永久失效
+}
+```
+
+**只做展示、不需要外部反向驱动的场景**，内联绑定没问题——控件自己维护索引就够了。
+
+### 为什么不用组件内建自动复原
+
+`Binding.RestoreBindingOrValue` 看起来能自动复原，但实测它会连带回滚**独立使用**时的点击结果（没有外部绑定也会被还原成旧值），因此控件内部无法两全。`QML` 也没有公开 API 查询某个属性上是否挂了外部绑定。所以这件事只能由调用方用 `Binding` 元素显式表达"我要保持控制权"。
+
+### 参考
+
+本仓库的窗口外壳就是这么接 `ToggleNavigationBar` 的（`WindowsFilled.qml`），修复前的内联绑定导致过 SplitWindow 导航残留幽灵行的缺陷。
 
 ## 皮肤适配
 

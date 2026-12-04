@@ -20,7 +20,7 @@ NavigationView {
 }
 ```
 
-`ToggleNavigationBar` does not derive from that base and updates `currentIndex` on its own, so it needs no wiring.
+`ToggleNavigationBar` does not derive from that base and **updates `currentIndex` on its own** when clicked (no `onItemClicked` wiring needed). That overwrites any plain inline binding the caller placed on it, so external state must drive it through a `Binding` element — see [Selection-index binding contract](#selection-index-binding-contract) below.
 
 **② `titleBarHeight` defaults to the window title-bar height.** A page has no title bar, so leaving it alone reserves dead space at the top (measured at 48px, which pushes every row down):
 
@@ -186,6 +186,59 @@ Fluent.VerticalPipsPager { count: 4 }
 ```
 
 Supports paging buttons and visible-count limits.
+
+## Selection-index binding contract
+
+Navigation controls fall into two classes, differing in **who writes `currentIndex` on click**. Wiring them the wrong way produces a quiet bug: once the user clicks, external state can no longer drive the control.
+
+### The two classes
+
+| Class | Controls | Click behaviour |
+|-------|----------|-----------------|
+| **Controlled** | `NavigationBar`, `NavigationView` | Only emits `itemClicked(index)`; **never writes** `currentIndex`. The host must push it back |
+| **Self-updating** | `ToggleNavigationBar`, `Pivot`, `SegmentedControl`, `SelectorBar`, `TabBar`, `FilterBar` | Writes `currentIndex` itself on click, and also emits `itemClicked` |
+
+Self-updating is convenient for standalone use (no wiring needed), but it **destroys any plain inline binding the caller put on the control** — a QML binding is permanently lost once the property is assigned. From then on the control stays latched on whatever the user last clicked, no matter what the external state does.
+
+Real symptoms: a nav still highlighting the old row after a page switch, an indicator parked in the wrong place, or a white "ghost" row with no indicator behind it.
+
+### The correct wiring
+
+**When external state must drive the control, use a `Binding` element instead of an inline binding:**
+
+```qml
+Fluent.SelectorBar {
+    id: viewBar
+    items: ["Overview", "Activity", "About"]
+    onItemClicked: (index) => appState.view = index
+}
+
+// ✅ The binding lives in a Binding element: after the control writes
+//    currentIndex itself, the next external change still takes over.
+Binding {
+    target: viewBar
+    property: "currentIndex"
+    value: appState.view
+}
+```
+
+Do not write this:
+
+```qml
+Fluent.SelectorBar {
+    currentIndex: appState.view   // ❌ permanently lost after the first click
+}
+```
+
+**Display-only use needs no external reverse driving** — an inline binding is fine there; the control maintains the index by itself.
+
+### Why the component cannot restore the binding automatically
+
+`Binding.RestoreBindingOrValue` looks like it would, but measurement shows it also rolls back the click result in **standalone** use (with no external binding, the value is restored to the stale one), so a control cannot satisfy both semantics internally. QML also exposes no public API to ask whether a property currently carries an external binding. The caller therefore expresses "I keep control" explicitly with a `Binding` element.
+
+### Reference
+
+This repository's window shell wires `ToggleNavigationBar` exactly that way (`WindowsFilled.qml`); before the fix, the inline binding there caused a ghost nav row in SplitWindow.
 
 ## Skin adaptation
 
