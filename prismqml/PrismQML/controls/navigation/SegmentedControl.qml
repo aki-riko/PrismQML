@@ -33,6 +33,7 @@ Rectangle {
         : (typeof items.length === "number" ? items : [])
     
     // ==================== Signals 信号 ====================
+    // Click only requests; the host writes currentIndex back 点击只请求, 索引由宿主回写
     signal itemClicked(int index, bool byUser)
     signal currentItemChanged(string key)
 
@@ -43,9 +44,6 @@ Rectangle {
 
         // Only update the index; one handler drives geometry to avoid duplicate interruption 只修改索引，由统一handler驱动几何以免双发打断动画
         currentIndex = idx
-
-        var item = repeater.itemAt(idx)
-        if (item) currentItemChanged(item.key)
     }
 
     // ==================== Internal Methods 内部方法 ====================
@@ -125,7 +123,10 @@ Rectangle {
     onItemsChanged: slideSyncTimer.schedule(false)
     onWidthChanged: slideSyncTimer.schedule(false)
     onOrientationChanged: slideSyncTimer.schedule(false)
-    onCurrentIndexChanged: slideSyncTimer.schedule(true)
+    onCurrentIndexChanged: {
+        slideSyncTimer.schedule(true)
+        var item = repeater.itemAt(currentIndex); if (item) currentItemChanged(item.key)
+    }
 
     // ==================== Content 内容 ====================
     NavigationInternal.SegmentedSelectedBackground {

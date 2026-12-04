@@ -44,11 +44,10 @@ Item {
         icon: pivotItem.itemIcon
         iconSize: pivotItem.host.iconSize
 
+        // Request only: the host writes currentIndex back. 只请求, 索引由宿主回写。
         onClicked: {
-            if (index !== pivotItem.host.currentIndex) {
-                pivotItem.host.setCurrentIndex(index)
+            if (index !== pivotItem.host.currentIndex)
                 pivotItem.host.itemClicked(index, true)
-            }
         }
     }
 }

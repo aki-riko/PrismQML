@@ -141,8 +141,8 @@ Item {
                     description: "SegmentedControl / Pivot"
                     Column {
                         spacing: Fluent.Enums.spacing.l
-                        ComponentCard { label: "SegmentedControl"; SegmentedControl { items: [Fluent.Translator.tr("gallery_96198518dab609f0", Fluent.Translator._v), Fluent.Translator.tr("gallery_5f04a01fe105bb4d", Fluent.Translator._v), Fluent.Translator.tr("gallery_74b97119bee5c66d", Fluent.Translator._v)] } }
-                        ComponentCard { label: "Pivot"; Pivot { items: [Fluent.Translator.tr("gallery_5c55a67935af8f45", Fluent.Translator._v), Fluent.Translator.tr("gallery_2687ccdbb1d2288a", Fluent.Translator._v), Fluent.Translator.tr("gallery_d24c10d37db0feea", Fluent.Translator._v), Fluent.Translator.tr("gallery_c20f7618d330a854", Fluent.Translator._v)] } }
+                        ComponentCard { label: "SegmentedControl"; SegmentedControl { items: [Fluent.Translator.tr("gallery_96198518dab609f0", Fluent.Translator._v), Fluent.Translator.tr("gallery_5f04a01fe105bb4d", Fluent.Translator._v), Fluent.Translator.tr("gallery_74b97119bee5c66d", Fluent.Translator._v)]; onItemClicked: (index, byUser) => currentIndex = index } }
+                        ComponentCard { label: "Pivot"; Pivot { items: [Fluent.Translator.tr("gallery_5c55a67935af8f45", Fluent.Translator._v), Fluent.Translator.tr("gallery_2687ccdbb1d2288a", Fluent.Translator._v), Fluent.Translator.tr("gallery_d24c10d37db0feea", Fluent.Translator._v), Fluent.Translator.tr("gallery_c20f7618d330a854", Fluent.Translator._v)]; onItemClicked: (index, byUser) => currentIndex = index } }
                     }
                 }
             }
@@ -168,7 +168,10 @@ Item {
                                     { key: "settings", text: Fluent.Translator.tr("gallery_df3d58c7d84b85f2", Fluent.Translator._v), icon: "Settings" },
                                     { key: "about", text: Fluent.Translator.tr("gallery_52d25a9e30ba94f1", Fluent.Translator._v) }
                                 ]
-                                onItemClicked: (index, byUser) => selectorStatus.text = Fluent.Translator.tr("gallery_efd79829280946de") + index
+                                onItemClicked: (index, byUser) => {
+                                    currentIndex = index
+                                    selectorStatus.text = Fluent.Translator.tr("gallery_efd79829280946de") + index
+                                }
                                 onCurrentItemChanged: (key) => selectorStatus.text = Fluent.Translator.tr("gallery_3b2ee82dd97c5c96") + key
                             }
                         }
@@ -194,6 +197,7 @@ Item {
                                     { key: "activity", text: Fluent.Translator.tr("gallery_9e9bead81498b898", Fluent.Translator._v) },
                                     { key: "about", text: Fluent.Translator.tr("gallery_52d25a9e30ba94f1", Fluent.Translator._v) }
                                 ]
+                                onItemClicked: (index, byUser) => currentIndex = index
                             }
                         }
 
@@ -213,6 +217,7 @@ Item {
                                     { key: "about", text: Fluent.Translator.tr("gallery_52d25a9e30ba94f1", Fluent.Translator._v) },
                                     { key: "extra", text: Fluent.Translator.tr("gallery_d79888094569b2a3", Fluent.Translator._v) }
                                 ]
+                                onItemClicked: (index, byUser) => currentIndex = index
                             }
                         }
                     }

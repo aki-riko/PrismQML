@@ -48,6 +48,7 @@ Item {
     readonly property var idlePill: control.vertical ? horizontalPill : verticalPill
 
     // ==================== Signals 信号 ====================
+    // Click only requests; the host writes currentIndex back 点击只请求, 索引由宿主回写
     signal itemClicked(int index, bool byUser)
     signal currentItemChanged(string key)
 
@@ -59,9 +60,6 @@ Item {
         // Only update the index; the pill owns its own geometry 只修改索引, 胶囊自持几何
         currentIndex = idx
         pillSyncTimer.schedule(true)
-
-        var item = activeRepeater.itemAt(idx)
-        if (item) currentItemChanged(item.key)
     }
 
     function setCurrentItem(key) {
@@ -173,6 +171,7 @@ Item {
     onCurrentIndexChanged: {
         pillSyncTimer.schedule(true)
         revealCurrent()
+        var item = activeRepeater.itemAt(currentIndex); if (item) currentItemChanged(item.key)
     }
 
     // ==================== Content 内容 ====================

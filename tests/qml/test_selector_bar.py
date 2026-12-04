@@ -89,6 +89,7 @@ Item {
         y: 20
         items: root.sampleItems
         onItemClicked: (index, byUser) => {
+            currentIndex = index
             root.clickCount++
             root.lastIndex = index
             root.lastByUser = byUser
@@ -103,6 +104,7 @@ Item {
         y: 140
         width: 200
         items: root.sampleItems
+        onItemClicked: (index, byUser) => currentIndex = index
     }
 
     SelectorBar {
@@ -112,6 +114,7 @@ Item {
         y: 20
         orientation: Qt.Vertical
         items: root.sampleItems
+        onItemClicked: (index, byUser) => currentIndex = index
     }
 }
 """

@@ -112,11 +112,10 @@ Item {
     // TapHandler for click 使用TapHandler处理点击
     TapHandler {
         id: tapHandler
+        // Request only: the host writes currentIndex back. 只请求, 索引由宿主回写。
         onTapped: {
-            if (index !== selectorBar.currentIndex) {
-                selectorBar.setCurrentIndex(index)
+            if (index !== selectorBar.currentIndex)
                 selectorBar.itemClicked(index, true)
-            }
         }
     }
 }

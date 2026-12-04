@@ -336,6 +336,7 @@ ExampleCard {
                     SegmentedControl {
                         orientation: Qt.Vertical
                         items: ["General", "Appearance", "Advanced"]
+                        onItemClicked: (index, byUser) => currentIndex = index
                     }
                 }
 
@@ -348,6 +349,7 @@ ExampleCard {
                             { "key": "appearance", "text": Fluent.Translator.tr("gallery_86a63f23a076b11e", Fluent.Translator._v) },
                             { "key": "advanced", "text": Fluent.Translator.tr("gallery_d6e61888b07853ea", Fluent.Translator._v) }
                         ]
+                        onItemClicked: (index, byUser) => currentIndex = index
                     }
                 }
             }

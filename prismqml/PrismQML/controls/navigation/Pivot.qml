@@ -26,8 +26,7 @@ Item {
     property int _prevIndex: -1
     property bool _initialized: false
     readonly property bool vertical: orientation === Qt.Vertical
-    readonly property var _safeItems:
-        items === null || items === undefined ? []
+    readonly property var _safeItems: items === null || items === undefined ? []
         : (typeof items.length === "number" ? items : [])
     // Only the matching strip owns delegates; the idle one is fed an empty model.
     // 只有匹配方向的条带持有委托, 闲置条带模型为空。
@@ -35,6 +34,7 @@ Item {
     readonly property var repeater: control.vertical ? verticalPivotRepeater : horizontalPivotRepeater
     
     // ==================== Signals 信号 ====================
+    // Click only requests; the host writes currentIndex back 点击只请求, 索引由宿主回写
     signal itemClicked(int index, bool byUser)
     signal currentItemChanged(string key)
 
@@ -48,9 +48,6 @@ Item {
 
         // Only update the index; one handler drives geometry to avoid duplicate interruption 只修改索引，由统一handler驱动几何以免双发打断动画
         currentIndex = idx
-
-        var item = repeater.itemAt(idx)
-        if (item) currentItemChanged(item.key)
     }
 
     // ==================== Internal Methods 内部方法 ====================
@@ -149,7 +146,10 @@ Item {
 
     Component.onCompleted: indicatorSyncTimer.restart()
     onItemsChanged: indicatorSyncTimer.restart()
-    onCurrentIndexChanged: _updateIndicatorWithAnimation()
+    onCurrentIndexChanged: {
+        _updateIndicatorWithAnimation(); var item = repeater.itemAt(currentIndex)
+        if (item) currentItemChanged(item.key)
+    }
     onOrientationChanged: indicatorSyncTimer.restart()
     onWidthChanged: {
         if (_initialized && !navIndicator.running) {

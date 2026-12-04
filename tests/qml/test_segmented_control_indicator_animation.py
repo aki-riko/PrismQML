@@ -77,6 +77,7 @@ Window {
         ]
         onItemClicked: function(index, byUser) {
             if (!byUser) return
+            currentIndex = index
             root.itemClickedCount++
             root.lastClickedIndex = index
         }
