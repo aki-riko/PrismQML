@@ -58,6 +58,12 @@ Item {
         !control._bottomItemActive
             && control.currentIndex >= 0
             && control.currentIndex < control._safeModel.length)
+    // Indicator clips at the viewport bottom, so overflow while tracking a top
+    // item never leaks into the pinned zone. The removed opaque bottomCover fell
+    // back to opaque Enums.backgroundColor under Mica's transparent host colour.
+    // 指示器裁到视口底边, 跟踪顶部项时溢出不会漏进固定项区。已移除的实色 bottomCover
+    // 在 Mica 透明宿主色下回退成不透明的 Enums.backgroundColor, 刷出整宽色带。
+    readonly property real _indicatorClipBottom: topFlickable.y + topFlickable.height
 
     // ==================== Signals 信号 ====================
     signal itemClicked(int index)
@@ -165,16 +171,31 @@ Item {
         color: control.backgroundColor
     }
     
-    // Sliding indicator (shared vertical sticky base) 滑动指示器（统一垂直粘滞基类）
-    SlidingIndicator {
-        id: slidingIndicator
-        orientation: Qt.Vertical
-        z: Enums.zIndex.content  // Below bottom cover 低于底部遮盖层
-        radius: Enums.radius.small
-        visible: (control._safeModel.length + control._safeBottomItems.length) > 0
-            && control._indicatorVisible
-        // Keep the capsule in lockstep with the item it marks 胶囊与所标记的项锁步渐隐
-        opacity: control._selectedItemFade
+    // Sliding indicator inside a clip container 滑动指示器（置于裁剪容器内）
+    // The container keeps control-coordinate geometry: full height while a bottom
+    // item is tracked or an animation runs, else clipped to the viewport bottom.
+    // 容器保持控件坐标系几何: 跟踪底部项或动画中 → 全高(胶囊要能到达底部区), 否则
+    // 裁到视口底边。
+    Item {
+        id: indicatorClip
+
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: (control._bottomItemActive || slidingIndicator.running)
+            ? control.height
+            : control._indicatorClipBottom
+        clip: true
+
+        SlidingIndicator {
+            id: slidingIndicator
+            orientation: Qt.Vertical
+            radius: Enums.radius.small
+            visible: (control._safeModel.length + control._safeBottomItems.length) > 0
+                && control._indicatorVisible
+            // Keep the capsule in lockstep with the item it marks 胶囊与所标记的项锁步渐隐
+            opacity: control._selectedItemFade
+        }
     }
 
     // Edge fade state shared by the items and the indicator 导航项与指示器共用的渐隐状态
@@ -280,24 +301,15 @@ Item {
     }
     
     // Bottom fixed items 底部固定项
-    // Background to cover indicator when scrolling 滚动时遮盖指示器的背景
-    Rectangle {
-        id: bottomCover
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: bottomLayout.height + Enums.spacing.xs * 2
-        color: control.backgroundColor.a > 0 ? control.backgroundColor : Enums.backgroundColor
-        z: Enums.zIndex.controls  // Above indicator 高于指示器
-    }
-    
+    // 原 bottomCover 遮盖已移除: 指示器改由 indicatorClip 按 _indicatorClipBottom 裁剪,
+    // 不再依赖颜色遮盖(Mica 下遮盖色不透明, 会在面板底部刷出一条整宽色带)。
     Item {
         id: bottomLayout
         height: NavigationLayout.contentHeight(
             control._safeBottomItems,
             Enums.controlSize.buttonHeight,
             Enums.spacing.xs)
-        z: Enums.zIndex.controls + 1  // Above cover and indicator 高于遮盖层和指示器
+        z: Enums.zIndex.controls + 1  // Above the indicator 高于指示器
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
