@@ -92,14 +92,18 @@ public:
     // pageQmlUrl: 页面 QML 文件路径(本地路径或 qrc/file url); 空则为纯功能导航项。
     // selectable: false=纯功能项(点击只触发回调不切页, 如底部 User 头像)。
     // visible: false=保留页面索引但不在导航呈现层显示。
+    // parentText: 父分组项文本(空=顶层项)。子项会自动排到父项之后, 形成就地展开的层级;
+    //   分组只影响呈现层, 页面索引语义不变。
     // 返回页面索引。必须在 show() 之前调用。
     int addPage(const QString &pageQmlUrl, const QString &icon,
                 const QString &text, NavPosition position = NavPosition::Top,
-                bool selectable = true, bool visible = true);
+                bool selectable = true, bool visible = true,
+                const QString &parentText = QString());
     int addTranslatedPage(const QString &pageQmlUrl, const QString &icon,
                           const QString &translationKey,
                           NavPosition position = NavPosition::Top,
-                          bool selectable = true, bool visible = true);
+                          bool selectable = true, bool visible = true,
+                          const QString &parentText = QString());
 
     // setSplash - 配置启动画面 (镜像 Python setSplash)。show() 前调用。
     // 默认开启, icon/title 空则回退 windowIcon/windowTitle。enabled=false 禁用。
@@ -144,6 +148,9 @@ private:
         NavPosition position;
         bool selectable = true;  // false=纯功能项(不切换页面, 如User头像), 仅触发回调
         bool visible = true;    // false=保留页面索引但不在导航呈现层显示
+        // parentText: 父分组项文本(空=顶层项)。分组只影响导航呈现层,
+        // 页面索引语义保持不变; 子项会自动排到父项之后。
+        QString parentText;
     };
 
     QQmlEngine *m_engine;

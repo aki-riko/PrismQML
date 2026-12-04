@@ -114,6 +114,13 @@ int main(int argc, char **argv) {
     // 隐藏项仍保留页面索引, 但不在导航栏呈现: visible=false
     w.addPage("pages/HiddenPage.qml", "Page", "隐藏页面", NavPosition::Bottom,
               /*selectable=*/true, /*visible=*/false);
+    // 分组: 把子项挂到父分组项下面 (就地展开, 缩进一级)。
+    // parentText 是父分组项的文本; 分组只影响呈现层, 页面索引语义不变。
+    w.addPage("", "Folder", "内容管理");
+    w.addPage("pages/ArticlePage.qml", "Document", "文章", NavPosition::Top,
+              /*selectable=*/true, /*visible=*/true, /*parentText=*/"内容管理");
+    w.addPage("pages/CommentPage.qml", "Comment", "评论", NavPosition::Top,
+              /*selectable=*/true, /*visible=*/true, /*parentText=*/"内容管理");
     w.show();
     return app.exec();
 }

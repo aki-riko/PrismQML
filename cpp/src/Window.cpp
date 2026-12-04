@@ -120,12 +120,13 @@ QString Window::qmlComponentName(WindowType type) {
 // addPage - 添加导航项 + 页面 (镜像 Python addPage), 必须在 show() 前
 int Window::addPage(const QString &pageQmlUrl, const QString &icon,
                     const QString &text, NavPosition position, bool selectable,
-                    bool visible) {
+                    bool visible, const QString &parentText) {
     if (m_built) {
         qWarning() << "prism::Window: addPage 必须在 show() 之前调用";
         return -1;
     }
-    NavItem item{pageQmlUrl, icon, text, false, position, selectable, visible};
+    NavItem item{pageQmlUrl, icon, text, false, position, selectable, visible,
+                 parentText};
     if (position == NavPosition::Bottom)
         m_bottomNavItems.append(item);
     else
@@ -136,12 +137,13 @@ int Window::addPage(const QString &pageQmlUrl, const QString &icon,
 int Window::addTranslatedPage(const QString &pageQmlUrl, const QString &icon,
                               const QString &translationKey,
                               NavPosition position, bool selectable,
-                              bool visible) {
+                              bool visible, const QString &parentText) {
     if (m_built) {
         qWarning() << "prism::Window: addTranslatedPage 必须在 show() 之前调用";
         return -1;
     }
-    NavItem item{pageQmlUrl, icon, translationKey, true, position, selectable, visible};
+    NavItem item{pageQmlUrl, icon, translationKey, true, position, selectable,
+                 visible, parentText};
     if (position == NavPosition::Bottom)
         m_bottomNavItems.append(item);
     else
@@ -198,6 +200,9 @@ void Window::handleCaptionActionTriggered() {
 // 把导航项拼成 QML 数组字面量。底部项额外带 selectable 字段(镜像 Python:
 // 底部项 selectable 控制是否切页, false=纯功能项如 User 头像); visible 保留
 // 页面索引但控制导航呈现层是否显示。
+// 顶部项刻意不带 key(对齐 Python): 带上会让公开的 currentKey 从项文本变成
+// page_N, 属可感知行为变更。parent 只表达分组关系, 不改变扁平下标与页面槽位的
+// 一一对应 —— 页面索引语义保持原样。
 QString Window::navItemsJson(const QList<NavItem> &items, int indexOffset, bool isBottom) const {
     QStringList parts;
     for (int i = 0; i < items.size(); ++i) {
@@ -212,9 +217,8 @@ QString Window::navItemsJson(const QList<NavItem> &items, int indexOffset, bool 
                          .arg(it.selectable ? QStringLiteral("true") : QStringLiteral("false"))
                          .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
         } else {
-            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"key\": \"page_%3\", \"visible\": %4 }")
-                         .arg(textQml, escapeQml(it.icon))
-                         .arg(indexOffset + i)
+            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"parent\": \"%3\", \"visible\": %4 }")
+                         .arg(textQml, escapeQml(it.icon), escapeQml(it.parentText))
                          .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
         }
     }
