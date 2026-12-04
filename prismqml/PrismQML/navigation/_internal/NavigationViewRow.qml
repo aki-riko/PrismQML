@@ -43,13 +43,11 @@ NavigationViewItem {
 
     onRowSlotChanged: host._syncRowReveal(control, rowSlot)
 
-    Behavior on _revealFactor {
-        enabled: host.groupAnimationEnabled
-        NumberAnimation {
-            duration: Enums.duration.ultraFast
-            easing.type: Easing.OutCubic
-        }
-    }
+    // No fade-in here on purpose: the scroll fade is suspended while rows
+    // travel, so there is nothing to blend against and a fade here would only
+    // read as a grey flash over the first frames.
+    // 这里刻意不做淡入: 行移动期间滚动渐隐已暂停, 无从混合, 淡入只会表现为开头几帧
+    // 发灰闪烁。
 
     visible: itemVisible
     width: itemVisible ? parent.width : 0

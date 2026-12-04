@@ -20,6 +20,12 @@ QtObject {
     // ==================== Required Props 必需属性 ====================
     required property var host  // NavigationView / ToggleNavigationBar
 
+    // ==================== Public Props 公开属性 ====================
+    // Whether a reveal pass is in flight; hosts suspend the scroll fade while
+    // it is true. 是否有显形过程在进行; 宿主在此期间暂停滚动渐隐。
+    readonly property bool running: rowCount > 0 || revealTimer.running
+    readonly property int rowCount: pendingRows.length
+
     // ==================== Internal Props 内部属性 ====================
     // Rows waiting for the displacement pass before they fade in
     // 等待位移结束后再显形的行
@@ -33,6 +39,14 @@ QtObject {
         interval: Enums.duration.fast
         repeat: false
         onTriggered: control.flush()
+    }
+    // One frame after the reveal so the landing frame is painted first.
+    // 显形之后一帧, 让落位帧先上屏。
+    property Timer restoreTimer: Timer {
+        objectName: "navigationGroupRevealRestoreTimer"
+        interval: Enums.duration.none
+        repeat: false
+        onTriggered: control._restoreFade()
     }
 
     // ==================== Public Methods 公开方法 ====================
@@ -52,6 +66,13 @@ QtObject {
             row._revealFactor = 0
             return
         }
+        // Content height jumps to its final value the moment a group opens, so
+        // a brand-new child is born inside the bottom fade band and would show
+        // up already dimmed. The fade is a "there is more below" hint, not a
+        // transition effect, so it steps aside while rows are still travelling.
+        // 分组一打开内容高度就跳到终值, 新子行一出生就落在底部渐隐带里, 于是出现即发灰。
+        // 渐隐是"下面还有内容"的提示而非过渡效果, 因此行还在移动期间先让位。
+        if (host.scrollFadeHost) host.scrollFadeHost.active = false
         pendingRows.push(row)
         revealTimer.restart()
     }
@@ -62,6 +83,20 @@ QtObject {
         pendingRows = []
         for (var i = 0; i < rows.length; i++) {
             if (rows[i]) rows[i]._revealFactor = 1
+        }
+        // Rows have landed, so the "more below" hint is meaningful again.
+        // 行已落位, "下面还有内容"的提示重新变得有意义。
+        // Restore on the next tick: flipping the fade in the same frame as the
+        // reveal would recolour rows before their landing frame is painted.
+        // 下一拍再恢复: 与显形同帧翻转会在落位帧上屏前先给行重新上色。
+        if (host.scrollFadeHost) restoreTimer.restart()
+    }
+
+    // Applies the pending fade restore one frame after the rows land.
+    // 在行落位后一帧再应用渐隐恢复。
+    function _restoreFade() {
+        if (host.scrollFadeHost) {
+            host.scrollFadeHost.active = host.scrollFadeEnabled
         }
     }
 }

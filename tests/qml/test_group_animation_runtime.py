@@ -37,7 +37,11 @@ import PrismQML
 Window {
     id: win
     width: 420
-    height: 600
+    // Deliberately short: expanding must cross the scrollable threshold, which
+    // is exactly where the bottom fade band switches on and used to grey out
+    // freshly revealed rows.
+    // 刻意做矮: 展开必须跨过可滚动阈值, 那正是底部渐隐带打开、曾经让新显形行发灰的地方。
+    height: 300
     // Layout must actually run: NavigationView derives the top Flickable height
     // from its anchored bottom row, which stays 0 while the window is hidden.
     // 布局必须真正跑起来: NavigationView 的顶部 Flickable 高度由锚定的底部行推导,
@@ -51,7 +55,7 @@ Window {
     property real rowHeight: Enums.controlSize.navItemHeight
     property real rowSpacing: Enums.controlSize.navItemSpacing
     property real collapsedTailY: rowHeight + rowSpacing
-    property real expandedTailY: 3 * rowHeight + 3 * rowSpacing
+    property real expandedTailY: 4 * rowHeight + 4 * rowSpacing
 
     function toggleGroupAt(index) { view.toggleGroup(index) }
 
@@ -91,15 +95,35 @@ Window {
             if (rows[i].text !== label) continue
             var item = view.itemAt(rows[i].modelIndex)
             if (!item) return "noitem"
-            return "op=" + item.opacity + " reveal=" + item._revealFactor
-                + " vis=" + item.visible + " slot=" + item.rowSlot
+            return "op=" + item.opacity + " vis=" + item.visible
                 + " y=" + item.y + " h=" + item.height
         }
         return "norow"
     }
 
     function fadeDebug() {
-        return "reveal=" + revealFactor("Child A") + " schema=" + rowDebug("Child A")
+        return rowDebug("Child A")
+    }
+
+    // Rows inside the viewport that are dimmed. A group expand must not produce
+    // any of these: the bottom fade band would otherwise grey out rows the
+    // moment they are born, which reads as flicker.
+    // 视口内被压暗的行。分组展开不得产生这种行: 否则底部渐隐带会让行一出生就发灰,
+    // 表现为闪烁。
+    function dimmedInsideViewport() {
+        var out = []
+        var rows = view._displayRows
+        var fade = view.scrollFadeHost
+        var viewH = fade.flickable.height
+        var contentY = fade.flickable.contentY
+        for (var i = 0; i < rows.length; i++) {
+            var item = view.itemAt(rows[i].modelIndex)
+            if (!item || !item.visible) continue
+            var top = item.y - contentY
+            if (top + item.height <= 0 || top >= viewH) continue
+            if (item.opacity < 0.99) out.push(rows[i].text)
+        }
+        return out.join(",")
     }
 
     NavigationView {
@@ -111,14 +135,19 @@ Window {
             {"text": "Group", "isGroup": true},
             {"text": "Child A", "parent": "Group"},
             {"text": "Child B", "parent": "Group"},
-            {"text": "Tail"}
+            {"text": "Child C", "parent": "Group"},
+            {"text": "Tail"},
+            {"text": "Tail2"},
+            {"text": "Tail3"},
+            {"text": "Tail4"},
+            {"text": "Tail5"}
         ]
         // A pinned bottom row is required here: the top Flickable derives its
         // height from bottomLayout.y, so with no bottom items it collapses to
         // zero and the scroll fade would drive every row to zero opacity.
         // 这里必须有固定底部项: 顶部 Flickable 的高度由 bottomLayout.y 推导,
         // 没有底部项时它塌成 0, 滚动渐隐会把每一行都压成完全透明。
-        bottomItems: [{"text": "page_4", "key": "page_4"}]
+        bottomItems: [{"text": "page_10", "key": "page_10"}]
     }
 }
 """
@@ -173,12 +202,29 @@ def main() -> int:
         expect("tail_start_below_header", tail_before, lambda v: v == collapsed_y,
                f"expected={collapsed_y}")
 
-        # Expand, then sample the Tail row while it is being displaced.
+        # Expand, then sample the Tail row while it is being displaced. Every
+        # frame is also checked for dimmed rows inside the viewport: that is the
+        # flicker this contract exists to prevent.
+        # Sampling stops once the row has arrived, because the scroll fade
+        # legitimately resumes afterwards and dims rows that have settled near
+        # the bottom edge.
+        # 展开并采样 Tail 行被挤动的过程。每一帧同时检查视口内是否有被压暗的行:
+        # 那正是本契约要防的闪烁。行一旦落位就停止采样, 因为之后滚动渐隐会正常恢复,
+        # 把停靠在下边缘附近的行压暗。
         window.toggleGroupAt(0)
         samples = []
-        for _ in range(8):
+        flicker_frames = []
+        for index in range(12):
             _pump(18)
-            samples.append(window.rowY("Tail"))
+            current = window.rowY("Tail")
+            samples.append(current)
+            if current >= expanded_y:
+                break
+            dimmed = window.dimmedInsideViewport()
+            if dimmed:
+                flicker_frames.append(f"frame{index}:[{dimmed}]")
+        expect("no_dimmed_rows_during_expand", flicker_frames,
+               lambda v: v == [])
 
         # The row must be seen strictly between its start and its final slot.
         # 该行必须被观测到处于起止位置之间, 即真的在移动。
@@ -189,8 +235,8 @@ def main() -> int:
         expect("tail_travel_seen_on_frames", len(moving), lambda v: v >= 1,
                f"samples={samples}")
 
-        # The revealed child must fade in rather than snap to full opacity.
-        # 显形的子行应当是淡入, 而不是瞬间满不透明。
+        # The revealed row must end up fully opaque.
+        # 显形的行最终必须完全不透明。
         _pump(200)
         expect("child_visible_after_settle", window.rowOpacity("Child A"),
                lambda v: v is not None and v > 0.99)

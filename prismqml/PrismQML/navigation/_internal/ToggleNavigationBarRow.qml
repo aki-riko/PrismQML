@@ -46,13 +46,9 @@ ToggleNavigationBarItem {
 
     onRowSlotChanged: host._syncRowReveal(control, rowSlot)
 
-    Behavior on _revealFactor {
-        enabled: host.groupAnimationEnabled
-        NumberAnimation {
-            duration: Enums.duration.ultraFast
-            easing.type: Easing.OutCubic
-        }
-    }
+    // No fade-in here on purpose: the scroll fade is suspended while rows
+    // travel, so a fade here would only read as a grey flash over the first
+    // frames. 这里刻意不做淡入: 行移动期间滚动渐隐已暂停, 淡入只会表现为开头几帧发灰。
 
     visible: itemVisible
     text: modelData ? (modelData.text || "") : ""
