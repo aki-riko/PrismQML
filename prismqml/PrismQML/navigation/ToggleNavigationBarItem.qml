@@ -16,6 +16,11 @@ Item {
     property string text: ""
     property string icon: ""
     property bool selected: false
+    // Grouping support 分组支持
+    property bool hasChildren: false  // Row owns child rows 该行拥有子行
+    property bool expanded: false  // Children are currently shown 子行当前可见
+    property int depth: 0  // Nesting depth, 0 for top-level rows 嵌套深度, 顶层为 0
+    property int indentPerLevel: Enums.spacing.xl  // Indent per nesting level 每层缩进
 
     // ==================== Readonly State 只读状态 ====================
     readonly property bool hovered: hoverHandler.hovered
@@ -29,6 +34,9 @@ Item {
 
     // ==================== Signals 信号 ====================
     signal clicked()
+    // Emitted when a group row asks to toggle its children
+    // 分组行请求切换子行时发射
+    signal expandToggled()
 
     height: Enums.controlSize.buttonHeight
 
@@ -48,6 +56,8 @@ Item {
         anchors.leftMargin: Enums.spacing.m
         anchors.verticalCenter: parent.verticalCenter
         spacing: control.icon !== "" && control.text !== "" ? Enums.spacing.s : 0
+        // Nested rows indent from the same origin 嵌套行以同一原点缩进
+        transform: Translate { x: control.depth * control.indentPerLevel }
 
         Icon {
             icon: control.icon
@@ -66,9 +76,31 @@ Item {
         }
     }
 
+    // Expand chevron for group rows 分组行的展开箭头
+    // Anchored to the row so indentation cannot push it out of view.
+    // 锚到整行, 避免缩进把它推出可视区。
+    Icon {
+        id: expandChevron
+
+        objectName: "toggleNavigationBarItemExpandChevron"
+        anchors.right: parent.right
+        anchors.rightMargin: Enums.spacing.m
+        anchors.verticalCenter: parent.verticalCenter
+        icon: Enums.icon.chevron_down
+        iconSize: Enums.iconSize.s
+        color: control.selected ? Enums.accentForeground : Enums.textColor.primary
+        visible: control.hasChildren
+        rotation: control.expanded ? 0 : -90
+    }
+
     HoverHandler { id: hoverHandler; cursorShape: Qt.PointingHandCursor }
     TapHandler {
         id: tapHandler
-        onTapped: control.clicked()
+        onTapped: {
+            // A group row toggles its children; leaves keep the plain click path.
+            // 分组行切换子行; 叶子行保持原有点击路径。
+            if (control.hasChildren) control.expandToggled()
+            else control.clicked()
+        }
     }
 }

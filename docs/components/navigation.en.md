@@ -64,6 +64,48 @@ The pane's own menu button expands and collapses the same instance, so no contro
 
 A top strip is deliberately out of `paneDisplayMode`'s scope: that belongs to the window shell, and `WindowsBar` currently hosts it with `NavigationBar`.
 
+### Grouping and in-place expansion
+
+`NavigationView` and `ToggleNavigationBar` can collect items into collapsible groups. Expanding a group inserts its children **in place** below the parent row, indented one level.
+
+Grouping is independent of page slots: the model stays a **flat list** whose index still maps one-to-one to the `page_N` container, and grouping is expressed only by each item's `parent` field (the parent row's `text`). Adding groups therefore never changes any page-index semantics.
+
+```qml
+Fluent.NavigationView {
+    model: [
+        { "text": "Home" },
+        { "text": "Content" },                                   // group header
+        { "text": "Articles", "parent": "Content", "icon": ... },
+        { "text": "Comments", "parent": "Content", "icon": ... },
+        { "text": "Settings" }
+    ]
+}
+```
+
+On the Python side, pass `parent=...` to `addPage`:
+
+```python
+window.addPage(None, "Home", "Home")
+window.addPage(None, "Folder", "Content")
+window.addPage(ArticlePage, "Document", "Articles", parent="Content")
+window.addPage(CommentPage, "Comment", "Comments", parent="Content")
+window.addPage(SettingsPage, "Settings", "Settings")
+```
+
+Behaviour and limits:
+
+| Behaviour | Detail |
+|---|---|
+| Collapsed | Children take no display slot; the parent row shows an expand chevron |
+| Expanded | Children follow the parent row indented one level; clicking the parent again collapses them |
+| Depth cap | `NavigationTree.MAX_DEPTH = 3`; deeper rows are not rendered (they stay in the model) |
+| Orphans | A `parent` that names no existing row renders as a top-level row instead of vanishing |
+| Self-reference / cycles | Cut automatically; recursion cannot loop |
+| Hidden parent | Children still belong to it and collapse with it |
+| Compact mode | The icon bar does not indent; `NavigationViewItem` hides its chevron in compact mode |
+
+Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`. On `ToggleNavigationBar` a group-row click only toggles expansion and never switches pages; leaf rows keep their existing behaviour.
+
 ## SegmentedControl / Pivot
 
 Both share the `items` model (`{ key, text, icon }` or plain strings) and `currentIndex`, and lay out horizontally by default:

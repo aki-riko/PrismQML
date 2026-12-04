@@ -19,6 +19,11 @@ Item {
     property bool selected: false
     property bool compact: false  // Compact mode (icon only) 紧凑模式
     property bool selectable: true  // Whether item can be selected 是否可选中
+    // Grouping support 分组支持
+    property bool hasChildren: false  // Row owns child rows 该行拥有子行
+    property bool expanded: false  // Children are currently shown 子行当前可见
+    property int depth: 0  // Nesting depth, 0 for top-level rows 嵌套深度, 顶层为 0
+    property int indentPerLevel: Enums.spacing.xl  // Indent per nesting level 每层缩进
 
     // Tooltip support 工具提示支持
     property string toolTipText: ""
@@ -59,6 +64,9 @@ Item {
 
     // ==================== Signals 信号 ====================
     signal clicked()
+    // Emitted when a group row asks to toggle its children
+    // 分组行请求切换子行时发射
+    signal expandToggled()
     signal _toolTipTimersCanceled()
 
     // ==================== Public Methods 公开方法 ====================
@@ -138,6 +146,11 @@ Item {
         anchors.leftMargin: (Enums.controlSize.navPanelCompactWidth - Enums.controlSize.navPanelPaddingH * 2 - Enums.iconSize.xl) / 2
         anchors.verticalCenter: parent.verticalCenter
         spacing: Enums.spacing.l
+        // Nested rows indent from the same origin; compact mode never indents
+        // because it renders icons only. 嵌套行以同一原点缩进; 紧凑模式只画图标, 不缩进。
+        transform: Translate {
+            x: control.compact ? 0 : control.depth * control.indentPerLevel
+        }
         
         Loader {
             anchors.verticalCenter: parent.verticalCenter
@@ -236,13 +249,35 @@ Item {
         }
     }
     
+    // Expand chevron for group rows 分组行的展开箭头
+    // Anchored to the row instead of the content Row so indentation cannot push
+    // it out of view. 锚到整行而非内容 Row, 避免缩进把它推出可视区。
+    Icon {
+        id: expandChevron
+
+        objectName: "navigationViewItemExpandChevron"
+        anchors.right: parent.right
+        anchors.rightMargin: Enums.spacing.m
+        anchors.verticalCenter: parent.verticalCenter
+        icon: Enums.icon.chevron_down
+        iconSize: Enums.iconSize.s
+        color: control._navItemContentColor
+        visible: control.hasChildren && !control.compact
+        rotation: control.expanded ? 0 : -90
+    }
+
     // Mouse interaction 鼠标交互
     MouseArea {
         id: mouseArea
         anchors.fill: parent
         enabled: control.enabled
         hoverEnabled: true
-        onClicked: control.clicked()
+        onClicked: {
+            // A group row toggles its children; leaves keep the plain click path.
+            // 分组行切换子行; 叶子行保持原有点击路径。
+            if (control.hasChildren) control.expandToggled()
+            else control.clicked()
+        }
     }
 
     Loader {

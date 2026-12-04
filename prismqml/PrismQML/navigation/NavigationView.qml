@@ -7,6 +7,7 @@ import ".."
 import "../controls/icons"
 import "_internal"
 import "_internal/NavigationLayout.js" as NavigationLayout
+import "_internal/NavigationTree.js" as NavigationTree
 
 // NavigationView - Fluent Design expandable sidebar navigation (Window style) Fluent 可展开侧边导航 (Window 风格)
 // Horizontal layout (icon+text), supports expand/collapse
@@ -40,6 +41,10 @@ NavigationPanelCore {
     // ==================== Internal Props 内部属性 ====================
     // Maps key to page index for bottom page items
     property var _bottomPageIndexMap: ({})
+    // Expanded group texts; a group is keyed by its item text, which is how the
+    // model expresses parenthood. 展开的分组文本集合; 分组以项文本为键, 与模型的
+    // parent 字段同一套标识。
+    property var _expandedGroups: ({})
 
     // ==================== Readonly State 只读状态 ====================
     readonly property bool isCompact: !isExpanded
@@ -62,6 +67,13 @@ NavigationPanelCore {
     readonly property int itemCount: topRepeater ? topRepeater.count : 0
     readonly property int bottomItemCount: bottomRepeater ? bottomRepeater.count : 0
     readonly property int compactButtonWidth: Enums.controlSize.navPanelCompactWidth - Enums.controlSize.navPanelPaddingH * 2
+    // Display rows derived from the flat model plus the expanded group set. With
+    // no grouping this reproduces the model one-to-one, in order, so every
+    // existing index-based behaviour is unchanged.
+    // 由扁平模型与展开集合派生的显示行。没有分组时与模型逐项同序一致, 因此既有的
+    // 一切按下标工作的行为都不变。
+    readonly property var _displayRows:
+        NavigationTree.buildRows(control._safeModel, control._expandedGroups)
     // Selected item fade value; pinned bottom items are outside the scroller 选中项的渐隐值; 底部固定项不在滚动区内, 不参与渐隐。
     readonly property real _selectedItemFade: scrollFade.selectionOpacity(
         control._getItemAt(control.currentIndex),
@@ -119,6 +131,31 @@ NavigationPanelCore {
         } else if (mode === Enums.navigation.pane_left_minimal) {
             isExpanded = isPaneOpen
         }
+    }
+
+    // Whether a model index currently occupies a display row, and at what depth.
+    // Display-row lookups live in NavigationTree so both shells share one path.
+    // 判断模型下标当前是否占据显示行及所在深度; 查询实现放在 NavigationTree 供两个外壳共用。
+    function _rowDepthOf(modelIndex) {
+        return NavigationTree.depthForModel(control._displayRows, modelIndex)
+    }
+
+    // Whether the model index owns children 判断模型下标是否拥有子项
+    function _ownsChildren(modelIndex) {
+        return NavigationTree.ownsChildrenForModel(control._displayRows, modelIndex)
+    }
+
+    // Whether the model index is currently expanded 判断模型下标是否处于展开态
+    function _isExpandedRow(modelIndex) {
+        return NavigationTree.expandedForModel(control._displayRows, modelIndex)
+    }
+
+    // Toggle a group open or closed 切换分组展开状态
+    function toggleGroup(modelIndex) {
+        var item = control._safeModel[modelIndex]
+        if (!item) return
+        control._expandedGroups = NavigationTree.toggledGroups(
+            control._expandedGroups, item.text)
     }
 
     onItemCountChanged: Qt.callLater(control._initIndicatorPosition)
@@ -279,8 +316,10 @@ NavigationPanelCore {
         Item {
             id: topLayout
             width: control.isCompact ? control.compactButtonWidth : topFlickable.width
-            height: NavigationLayout.contentHeight(
-                control._safeModel,
+            // Only rows that actually occupy a display slot contribute spacing.
+            // 只有真正占据显示槽位的行才贡献高度与间距。
+            height: NavigationTree.rowsHeight(
+                control._displayRows,
                 Enums.controlSize.navItemHeight,
                 Enums.controlSize.navItemSpacing)
 
@@ -289,16 +328,21 @@ NavigationPanelCore {
                 model: control._safeModel
 
                 delegate: NavigationViewItem {
-                    readonly property bool itemVisible: !modelData || modelData.visible !== false
+                    // A model row is visible when it holds a display slot; grouped
+                    // children only take a slot while their group is expanded.
+                    // 模型行在当前占据显示槽位时可见; 分组子项只在所属分组展开时占槽位。
+                    readonly property int rowDepth: control._rowDepthOf(index)
+                    readonly property bool rowSlot: rowDepth >= 0
+                    readonly property bool itemVisible:
+                        (!modelData || modelData.visible !== false) && rowSlot
 
                     visible: itemVisible
                     width: itemVisible ? parent.width : 0
-                    // Explicit coordinates keep visible items contiguous around hidden entries.
-                    // 显式坐标让隐藏项前后的可见项保持连续。
+                    // Explicit coordinates keep rows contiguous around hidden entries.
+                    // 显式坐标让隐藏项前后的行保持连续。
                     height: itemVisible ? implicitHeight : 0
-                    y: NavigationLayout.itemY(
-                        control._safeModel,
-                        index,
+                    y: NavigationTree.rowYForModel(
+                        control._displayRows, index,
                         Enums.controlSize.navItemHeight,
                         Enums.controlSize.navItemSpacing)
                     text: modelData ? (modelData.text || "") : ""
@@ -309,9 +353,13 @@ NavigationPanelCore {
                     toolTipPosition: Enums.position.right
                     selected: itemVisible && index === control.currentIndex
                     compact: control.isCompact
+                    depth: rowSlot ? rowDepth : 0
+                    hasChildren: control._ownsChildren(index)
+                    expanded: control._isExpandedRow(index)
                     opacity: scrollFade.opacityAt(y, height)
 
                     onClicked: control._onItemClicked(index, false)
+                    onExpandToggled: control.toggleGroup(index)
                 }
             }
         }

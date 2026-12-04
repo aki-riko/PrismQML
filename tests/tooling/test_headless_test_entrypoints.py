@@ -116,6 +116,10 @@ STANDALONE_QML_RUNTIME_CASES = (
     (Path("tests/qml/test_splash_component_routing.py"), 20),
     (Path("tests/qml/test_timeline_virtual_shadow_padding.py"), 15),
     (Path("tests/qml/test_window_restore_visible_state.py"), 15),
+    (Path("tests/qml/test_navigation_tree_logic.py"), 15),
+    (Path("tests/qml/test_navigation_group_runtime.py"), 20),
+    (Path("tests/qml/test_toggle_navigation_group_runtime.py"), 20),
+    (Path("tests/qml/test_python_group_contract.py"), 30),
     # Inspects sibling scene-graph nodes rather than screen pixels, so it runs
     # headless. 检查兄弟场景图节点而非屏幕像素, 故可无界面运行。
     (Path("scripts/manual/close_unmasked_siblings_probe.py"), 20),

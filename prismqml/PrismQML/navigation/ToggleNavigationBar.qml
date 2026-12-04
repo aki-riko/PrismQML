@@ -7,6 +7,7 @@ import ".."
 import "../controls/navigation/_internal"
 import "_internal"
 import "_internal/NavigationLayout.js" as NavigationLayout
+import "_internal/NavigationTree.js" as NavigationTree
 
 // ToggleNavigationBar - Navigation bar with toggle buttons 切换按钮导航栏
 // Mutually exclusive selection with sliding indicator 互斥选中带滑动指示器
@@ -39,6 +40,9 @@ Item {
 
     // Maps key to page index for bottom page items 将 key 映射到页面索引，用于底部页面项
     property var _bottomPageIndexMap: ({})
+    // Expanded group texts, keyed by item text (same identity the model's
+    // `parent` field uses). 展开的分组文本集合, 以项文本为键, 与模型 parent 字段同一标识。
+    property var _expandedGroups: ({})
     property bool _skipIndicatorAnimation: false
     property int _refreshTrigger: 0
     // Hide the shared indicator when the selected page has no visible nav item.
@@ -64,6 +68,11 @@ Item {
     // 指示器裁到视口底边, 跟踪顶部项时溢出不会漏进固定项区。已移除的实色 bottomCover
     // 在 Mica 透明宿主色下回退成不透明的 Enums.backgroundColor, 刷出整宽色带。
     readonly property real _indicatorClipBottom: topFlickable.y + topFlickable.height
+    // Display rows derived from the flat model plus the expanded group set. With
+    // no grouping this reproduces the model one-to-one, in order.
+    // 由扁平模型与展开集合派生的显示行。没有分组时与模型逐项同序一致。
+    readonly property var _displayRows:
+        NavigationTree.buildRows(control._safeModel, control._expandedGroups)
 
     // ==================== Signals 信号 ====================
     signal itemClicked(int index)
@@ -74,6 +83,36 @@ Item {
     function smoothScrollBy(delta) { topScrollBehavior.scrollBy(delta) }
 
     // ==================== Internal Methods 内部方法 ====================
+    // Display-row lookups live in NavigationTree so both navigation shells share
+    // one implementation. 显示行查询放在 NavigationTree, 两个导航外壳共用一份实现。
+    function _rowDepthOf(modelIndex) {
+        return NavigationTree.depthForModel(control._displayRows, modelIndex)
+    }
+
+    function _ownsChildren(modelIndex) {
+        return NavigationTree.ownsChildrenForModel(control._displayRows, modelIndex)
+    }
+
+    function _isExpandedRow(modelIndex) {
+        return NavigationTree.expandedForModel(control._displayRows, modelIndex)
+    }
+
+    // Accumulated y of a model row among the visible display rows
+    // 模型行在可见显示行中的累计 y
+    function _rowYOf(modelIndex) {
+        return NavigationTree.rowYForModel(
+            control._displayRows, modelIndex,
+            Enums.controlSize.buttonHeight, Enums.spacing.xs)
+    }
+
+    // Toggle a group open or closed 切换分组展开状态
+    function toggleGroup(modelIndex) {
+        var item = control._safeModel[modelIndex]
+        if (!item) return
+        control._expandedGroups = NavigationTree.toggledGroups(
+            control._expandedGroups, item.text)
+    }
+
     function _getItemAt(globalIndex) {
         if (globalIndex < 0) return null
         if (globalIndex < _safeModel.length) {
@@ -81,7 +120,7 @@ Item {
         }
         var bottomIndex = globalIndex - _safeModel.length
         if (bottomIndex < _safeBottomItems.length) {
-            return bottomRep.itemAt(bottomIndex)
+            return bottomLayout.repeater.itemAt(bottomIndex)
         }
         return null
     }
@@ -122,7 +161,7 @@ Item {
         Qt.callLater(function() {
             for (var i = 0; i < _safeBottomItems.length; i++) {
                 if (_safeBottomItems[i] && _safeBottomItems[i].key === key) {
-                    var item = bottomRep.itemAt(i)
+                    var item = bottomLayout.repeater.itemAt(i)
                     control._indicatorVisible = !!item && (!item.modelData || item.modelData.visible !== false)
                     if (!control._indicatorVisible) {
                         _bottomItemActive = false
@@ -234,8 +273,10 @@ Item {
         Item {
             id: topLayout
             width: parent.width
-            height: NavigationLayout.contentHeight(
-                control._safeModel,
+            // Only rows that actually occupy a display slot contribute spacing.
+            // 只有真正占据显示槽位的行才贡献高度与间距。
+            height: NavigationTree.rowsHeight(
+                control._displayRows,
                 Enums.controlSize.buttonHeight,
                 Enums.spacing.xs)
             
@@ -251,9 +292,15 @@ Item {
                     required property int index
                     required property var modelData
 
+                    // A model row is visible when it holds a display slot; grouped
+                    // children only take a slot while their group is expanded.
+                    // 模型行在当前占据显示槽位时可见; 分组子项只在所属分组展开时占槽位。
+                    readonly property int rowDepth: control._rowDepthOf(index)
+                    readonly property bool rowSlot: rowDepth >= 0
                     // For objectName lookup and external reads 供 objectName 定位与外部读取
                     readonly property string itemText: text
-                    readonly property bool itemVisible: !modelData || modelData.visible !== false
+                    readonly property bool itemVisible:
+                        (!modelData || modelData.visible !== false) && rowSlot
 
                     visible: itemVisible
                     text: modelData ? (modelData.text || "") : ""
@@ -264,13 +311,13 @@ Item {
                         ? (control.fillWidth ? topLayout.width : contentWidth)
                         : 0
                     height: itemVisible ? Enums.controlSize.buttonHeight : 0
-                    y: NavigationLayout.itemY(
-                        control._safeModel,
-                        index,
-                        Enums.controlSize.buttonHeight,
-                        Enums.spacing.xs)
+                    y: control._rowYOf(index)
+                    depth: rowSlot ? rowDepth : 0
+                    hasChildren: control._ownsChildren(index)
+                    expanded: control._isExpandedRow(index)
                     opacity: scrollFade.opacityAt(y, height)
 
+                    onExpandToggled: control.toggleGroup(index)
                     onClicked: {
                         control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
                         control.currentIndex = topNavItem.index
@@ -303,12 +350,13 @@ Item {
     // Bottom fixed items 底部固定项
     // 原 bottomCover 遮盖已移除: 指示器改由 indicatorClip 按 _indicatorClipBottom 裁剪,
     // 不再依赖颜色遮盖(Mica 下遮盖色不透明, 会在面板底部刷出一条整宽色带)。
-    Item {
+    ToggleNavigationBarBottom {
         id: bottomLayout
-        height: NavigationLayout.contentHeight(
-            control._safeBottomItems,
-            Enums.controlSize.buttonHeight,
-            Enums.spacing.xs)
+        host: control
+        items: control._safeBottomItems
+        currentIndex: control.currentIndex
+        fillWidth: control.fillWidth
+        pageIndexMap: control._bottomPageIndexMap
         z: Enums.zIndex.controls + 1  // Above the indicator 高于指示器
         anchors.bottom: parent.bottom
         anchors.left: parent.left
@@ -316,54 +364,6 @@ Item {
         anchors.bottomMargin: Enums.spacing.xs
         anchors.leftMargin: Enums.spacing.xs
         anchors.rightMargin: Enums.spacing.xs
-        
-        Repeater {
-            id: bottomRep
-            model: control._safeBottomItems
-            
-            onItemAdded: Qt.callLater(control._updateIndicator)
-            
-            delegate: ToggleNavigationBarItem {
-                id: bottomNavItem
-
-                required property int index
-                required property var modelData
-
-                readonly property int globalIndex: control._safeModel.length + index
-                // For objectName lookup and external reads 供 objectName 定位与外部读取
-                readonly property string itemText: text
-                readonly property bool itemSelectable: !modelData || modelData.selectable !== false
-                readonly property bool itemVisible: !modelData || modelData.visible !== false
-
-                visible: itemVisible
-                text: modelData ? (modelData.text || "") : ""
-                icon: modelData ? (modelData.icon || "") : ""
-                width: itemVisible
-                    ? (control.fillWidth ? bottomLayout.width : contentWidth)
-                    : 0
-                height: itemVisible ? Enums.controlSize.buttonHeight : 0
-                y: NavigationLayout.itemY(
-                    control._safeBottomItems,
-                    index,
-                    Enums.controlSize.buttonHeight,
-                    Enums.spacing.xs)
-
-                // Bottom page items use key to find page index 底部页面项通过 key 查找页面索引来判断渲染状态
-                selected: {
-                    if (!itemVisible) return false
-                    var item = control._safeBottomItems[index]
-                    var hasKey = item && item.key !== undefined
-                    var isSelectable = item && item.selectable !== false
-                    if (hasKey && isSelectable) {
-                        // Page item: check if current page matches key 页面项：检查当前页面是否匹配 key
-                        return control.currentIndex === control._bottomPageIndexMap[item.key]
-                    }
-                    return false  // Function items are never selected 功能项永不选中
-                }
-
-                // Always emit signal, let window handle page switch 始终发送信号，让窗口组件处理页面切换
-                onClicked: control.bottomItemClicked(bottomNavItem.index)
-            }
-        }
+        onItemClicked: (index) => control.bottomItemClicked(index)
     }
 }

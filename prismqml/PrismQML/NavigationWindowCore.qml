@@ -254,7 +254,9 @@ WindowsCore {
             "text": text || "",
             "selectedIcon": selectedIcon || icon || "",
             "key": text || ("page_" + _safeNavigationItems.length),
-            "parentKey": parent || "",
+            // Group link only; the flat list order still owns page slots.
+            // 仅表示分组关系; 页面槽位仍由扁平列表顺序决定。
+            "parent": parent || "",
             "isTransparent": isTransparent || false,
             "visible": visible !== false
         }

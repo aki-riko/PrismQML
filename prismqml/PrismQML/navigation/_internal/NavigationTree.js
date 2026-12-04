@@ -1,0 +1,306 @@
+// NavigationTree - Flat model to display rows for grouped navigation
+// Copyright 2026 aki-riko
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+
+.pragma library
+
+// NavigationTree - Pure helpers for grouped navigation rows 分组导航行纯逻辑
+//
+// The model stays a flat list whose index is the page slot. Group links ride on
+// each item's `parent` field (the parent item's text). Display rows are a
+// derived view: a flat list renders exactly the model itself, so layouts and
+// page indices keep their existing meaning.
+// 模型始终保持扁平, 下标即页面槽位。分组关系挂在每项的 `parent` 字段(父项文本)上。
+// 显示行是派生的视图: 没有分组时渲染结果与模型完全一致, 布局与页面索引语义不变。
+
+var MAX_DEPTH = 3
+
+function safeList(items) {
+    if (items === null || items === undefined) return []
+    return typeof items.length === "number" ? items : []
+}
+
+function isVisible(item) {
+    return !!item && item.visible !== false
+}
+
+function parentOf(item) {
+    if (!item || item.parent === null || item.parent === undefined) return ""
+    return String(item.parent)
+}
+
+function textOf(item) {
+    if (!item || item.text === null || item.text === undefined) return ""
+    return String(item.text)
+}
+
+// Build parentText -> [modelIndex] map 构建父文本到子模型下标列表的映射
+function childMap(items) {
+    var list = safeList(items)
+    var map = {}
+    for (var index = 0; index < list.length; index++) {
+        var parent = parentOf(list[index])
+        if (parent === "") continue
+        if (!map[parent]) map[parent] = []
+        map[parent].push(index)
+    }
+    return map
+}
+
+// Model indices that are grouped under `text` 归属到 text 之下的模型下标
+function childrenOf(items, text, map) {
+    var index = map || childMap(items)
+    return index[String(text)] || []
+}
+
+// Whether the item owns any child 判断该项是否有子项
+function hasChildren(items, item) {
+    return parentOf(item) !== "" ? false : childrenOf(items, textOf(item)).length > 0
+}
+
+// Resolve the parent item for a text, ignoring visibility. A group header may
+// itself be a child, so this must search every item, not just top-level ones.
+// Group ownership must also not depend on visibility, otherwise a hidden header
+// silently drops its children out of the navigation. An empty target never
+// resolves: null entries stringify to "" and must not act as parents.
+// 按文本解析父项, 不因父项隐藏或父项自身也是子项而失效; 分组头本身可以嵌套。
+// 空文本永不解析: null 条目会字符串化成空串, 不能让它冒充父项。
+function parentItemOf(items, text) {
+    var list = safeList(items)
+    var target = String(text)
+    if (target === "") return null
+    for (var index = 0; index < list.length; index++) {
+        var item = list[index]
+        if (item && textOf(item) === target) return item
+    }
+    return null
+}
+
+// Whether the text names an existing top-level parent item 判断文本是否为现存顶层父项
+function isKnownParent(items, text) {
+    return parentItemOf(items, text) !== null
+}
+
+// An item is a root row when it has no parent, when its parent is missing, or
+// when it names itself. Orphaned and self-referencing children stay visible
+// instead of disappearing from navigation.
+// 没有父项、父项不存在、或指向自身时按根行处理, 避免孤儿项与自引用项从导航里消失。
+function isRootRow(items, item) {
+    var parent = parentOf(item)
+    if (parent === "") return true
+    if (parent === textOf(item)) return true
+    return !isKnownParent(items, parent)
+}
+
+function depthOf(items, item) {
+    var list = safeList(items)
+    var guard = 0
+    var current = item
+    var depth = 0
+    while (guard < MAX_DEPTH) {
+        var parent = parentOf(current)
+        if (parent === "") return depth
+        var found = parentItemOf(list, parent)
+        if (!found) return depth
+        current = found
+        depth += 1
+        guard += 1
+    }
+    return depth
+}
+
+// Build display rows from the flat model and the expanded group set.
+// `ancestors` guards the recursion: a cyclic `parent` chain would otherwise
+// re-append the same subtree forever.
+// 依据扁平模型与展开分组集合构建显示行。ancestors 用于防环, 否则成环的 parent
+// 链会无限重复同一子树。
+function buildRows(items, expandedKeys) {
+    var list = safeList(items)
+    // Name the input `openGroups` so the per-row booleans below cannot shadow it.
+    // 把入参命名为 openGroups, 避免下方每行的布尔值把它覆盖掉。
+    var openGroups = expandedKeys || {}
+    var rows = []
+    // One shared parent map keeps the whole traversal O(n) instead of O(n^2).
+    // The name must not shadow the loop index below.
+    // 共用一份父映射, 让整次遍历保持 O(n) 而非 O(n^2)。变量名不能与下方循环下标重名。
+    var parentMap = childMap(list)
+
+    function appendChildren(parentText, depth, ancestors) {
+        if (depth >= MAX_DEPTH) return
+        var childIndices = childrenOf(list, parentText, parentMap)
+        for (var i = 0; i < childIndices.length; i++) {
+            var modelIndex = childIndices[i]
+            var item = list[modelIndex]
+            var childText = textOf(item)
+            // Skip rows that would re-enter an ancestor or point at themselves.
+            // 跳过会重新进入祖先或指向自身的行。
+            if (ancestors[childText]) continue
+            var ownsChildren = childrenOf(list, childText, parentMap).length > 0
+            var isExpanded = ownsChildren && openGroups[childText] === true
+            rows.push({
+                "modelIndex": modelIndex,
+                "depth": depth,
+                "hasChildren": ownsChildren,
+                "expanded": isExpanded,
+                "text": childText,
+                "icon": (item && item.icon) || "",
+                "parent": parentOf(item),
+                "visible": isVisible(item)
+            })
+            if (isExpanded) {
+                var nextAncestors = {}
+                for (var key in ancestors) nextAncestors[key] = true
+                nextAncestors[childText] = true
+                appendChildren(childText, depth + 1, nextAncestors)
+            }
+        }
+    }
+
+    for (var index = 0; index < list.length; index++) {
+        var item = list[index]
+        if (!isRootRow(list, item)) continue
+        var rootText = textOf(item)
+        var ownsChildren = childrenOf(list, rootText, parentMap).length > 0
+        var expanded = ownsChildren && openGroups[rootText] === true
+        rows.push({
+            "modelIndex": index,
+            "depth": 0,
+            "hasChildren": ownsChildren,
+            "expanded": expanded,
+            "text": rootText,
+            "icon": (item && item.icon) || "",
+            "parent": parentOf(item),
+            "visible": isVisible(item)
+        })
+        if (expanded) {
+            var rootAncestors = {}
+            rootAncestors[rootText] = true
+            appendChildren(rootText, 1, rootAncestors)
+        }
+    }
+    return rows
+}
+
+// Rows that take part in presentation 参与呈现的显示行
+function visibleRows(rows) {
+    var list = safeList(rows)
+    var result = []
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].visible !== false) result.push(list[i])
+    }
+    return result
+}
+
+// Display row position of a model index, or -1 模型下标对应的显示行位置, 找不到返回 -1
+function rowIndexForModel(rows, modelIndex) {
+    var list = safeList(rows)
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].modelIndex === modelIndex) return i
+    }
+    return -1
+}
+
+// Display row for a model index, or null 模型下标对应的显示行, 找不到返回 null
+function rowForModel(rows, modelIndex) {
+    var position = rowIndexForModel(rows, modelIndex)
+    return position >= 0 ? safeList(rows)[position] : null
+}
+
+// Depth of a model index, or -1 when it holds no display slot
+// 模型下标的显示深度, 未占用显示槽位时返回 -1
+function depthForModel(rows, modelIndex) {
+    var row = rowForModel(rows, modelIndex)
+    return row ? row.depth : -1
+}
+
+// Whether a model index owns children 模型下标是否拥有子项
+function ownsChildrenForModel(rows, modelIndex) {
+    var row = rowForModel(rows, modelIndex)
+    return row ? row.hasChildren : false
+}
+
+// Whether a model index is expanded 模型下标是否处于展开态
+function expandedForModel(rows, modelIndex) {
+    var row = rowForModel(rows, modelIndex)
+    return row ? row.expanded : false
+}
+
+// Accumulated y of a model index among visible rows, or 0 when it has no slot
+// 模型下标在可见行中的累计 y, 未占用槽位时返回 0
+function rowYForModel(rows, modelIndex, itemHeight, itemSpacing) {
+    var list = safeList(rows)
+    var y = 0
+    for (var i = 0; i < list.length; i++) {
+        var row = list[i]
+        if (!row || row.visible === false) continue
+        if (row.modelIndex === modelIndex) return y
+        y += itemHeight + itemSpacing
+    }
+    return 0
+}
+
+// Total height of the visible rows 可见行总高度
+function rowsHeight(rows, itemHeight, itemSpacing) {
+    var list = safeList(rows)
+    var count = 0
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].visible !== false) count += 1
+    }
+    return count > 0 ? count * itemHeight + (count - 1) * itemSpacing : 0
+}
+
+// Toggle a group key in the expanded set, returning a new set
+// 在展开集合中切换一个分组键, 返回新集合
+function toggledGroups(expandedKeys, key) {
+    var next = {}
+    var source = expandedKeys || {}
+    for (var existing in source) {
+        if (source[existing] === true) next[existing] = true
+    }
+    var target = String(key)
+    if (target === "") return next
+    if (next[target]) delete next[target]
+    else next[target] = true
+    return next
+}
+
+// Model index of a display row position, or -1 显示行位置对应的模型下标
+function modelIndexForRow(rows, rowIndex) {
+    var list = safeList(rows)
+    if (rowIndex < 0 || rowIndex >= list.length) return -1
+    return list[rowIndex] ? list[rowIndex].modelIndex : -1
+}
+
+// Ancestor texts of an item, nearest first 某项的祖先文本, 由近及远
+function ancestorTexts(items, item, maxDepth) {
+    var list = safeList(items)
+    var limit = maxDepth === undefined ? MAX_DEPTH : maxDepth
+    var result = []
+    var current = item
+    var guard = 0
+    var seen = {}
+    while (guard < limit) {
+        var parent = parentOf(current)
+        if (parent === "") break
+        // A self-reference or a cycle would otherwise walk forever.
+        // 自引用或成环必须在这里截断, 否则会一直走下去。
+        var own = textOf(current)
+        if (parent === own || seen[parent]) break
+        seen[parent] = true
+        var found = parentItemOf(list, parent)
+        if (!found) break
+        result.push(parent)
+        current = found
+        guard += 1
+    }
+    return result
+}
+
+// Expanded set that reveals the item, derived from its ancestors 由祖先推导出需展开的集合
+function expandedSetFor(items, item) {
+    var ancestors = ancestorTexts(items, item)
+    var result = {}
+    for (var i = 0; i < ancestors.length; i++) result[ancestors[i]] = true
+    return result
+}

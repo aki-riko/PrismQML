@@ -64,6 +64,48 @@ Fluent.NavigationView {
 
 顶栏（Top）形态不在 `paneDisplayMode` 范围内：那是窗口外壳的职责，`WindowsBar` 当前用 `NavigationBar` 承载。
 
+### 分组与就地展开
+
+`NavigationView` 与 `ToggleNavigationBar` 支持把导航项收进可折叠的分组里，展开时子项**就地插入**在父项下方并缩进一级。
+
+分组与页面槽位是两件事：模型始终是**扁平列表**，下标依旧一一对应页面容器 `page_N`，分组关系只由每项的 `parent` 字段（父项的 `text`）表达。因此加分组不会改变任何页面索引语义。
+
+```qml
+Fluent.NavigationView {
+    model: [
+        { "text": "首页" },
+        { "text": "内容管理" },                                  // 分组头
+        { "text": "文章", "parent": "内容管理", "icon": ... },
+        { "text": "评论", "parent": "内容管理", "icon": ... },
+        { "text": "设置" }
+    ]
+}
+```
+
+Python 侧的窗口用 `addPage(..., parent=...)`：
+
+```python
+window.addPage(None, "Home", "首页")
+window.addPage(None, "Folder", "内容管理")
+window.addPage(ArticlePage, "Document", "文章", parent="内容管理")
+window.addPage(CommentPage, "Comment", "评论", parent="内容管理")
+window.addPage(SettingsPage, "Settings", "设置")
+```
+
+约定与边界：
+
+| 行为 | 说明 |
+|---|---|
+| 折叠 | 子项不占显示槽位，父项行显示展开箭头 |
+| 展开 | 子项插在父项之后，缩进一级；再点父项行收起 |
+| 层级上限 | `NavigationTree.MAX_DEPTH = 3`，超出部分不会渲染（仍留在模型里） |
+| 孤儿项 | `parent` 指向不存在的项时按顶层行显示，不会凭空消失 |
+| 自引用 / 成环 | 自动截断，不会无限递归 |
+| 隐藏父项 | 子项仍归属该父项，折叠时随父项一起收起 |
+| 紧凑模式 | 图标栏不缩进；`NavigationViewItem` 的箭头在紧凑模式下隐藏 |
+
+展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。`ToggleNavigationBar` 的分组行点击只切换展开，不会切页；叶子行行为与原来一致。
+
 ## SegmentedControl / Pivot 分段控件与透视导航
 
 两者共用 `items` 模型（`{ key, text, icon }` 或纯字符串）与 `currentIndex`，默认横向排列：

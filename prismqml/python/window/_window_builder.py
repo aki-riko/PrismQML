@@ -182,14 +182,27 @@ class WindowBuilderMixin:
             )
         return loaded_window
 
+    @staticmethod
+    def _navigation_item_payload(item, icon: str) -> dict:
+        """Serialize one navigation item with its group link. 序列化单个导航项及其分组关系。
+
+        Deliberately carries no `key`: the top list never had one, and adding it
+        would change the public `currentKey` value from the item text to `page_N`.
+        Grouping is expressed only through `parent`, matched against item text.
+        刻意不写入 key: 顶部列表本来就没有 key, 补上会让公开的 currentKey 从文本
+        变成 page_N, 属于可感知行为变更; 分组关系只通过 parent 表达, 按项文本匹配。
+        """
+        return {
+            "text": item.text,
+            "icon": icon,
+            "parent": str(getattr(item, "parent_key", "") or ""),
+            "visible": bool(getattr(item, "visible", True)),
+        }
+
     def _build_navigation_items_data(self) -> list[dict]:
         """Build top navigation data for initial-property injection. 构建顶部导航初始属性数据。"""
         return [
-            {
-                "text": item.text,
-                "icon": self._resolve_icon_path(item.icon),
-                "visible": bool(getattr(item, "visible", True)),
-            }
+            self._navigation_item_payload(item, self._resolve_icon_path(item.icon))
             for item in self._nav_items
         ]
 
@@ -365,7 +378,7 @@ class WindowBuilderMixin:
         esc = self._escape_qml
         return ", ".join(
             [
-                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
+                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "parent": "{esc(str(getattr(item, "parent_key", "") or ""))}", "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
                 for item in self._nav_items
             ]
         )

@@ -72,7 +72,13 @@ _WINDOW_TYPE_QML_NAMES = {
 
 
 class NavigationItem:
-    """导航项配置"""
+    """导航项配置
+
+    导航项始终以**扁平列表**保存：`_nav_items` / `_bottom_nav_items` 的下标就是
+    页面容器 `page_N` 的下标，也是 `WindowCore` 页面索引的唯一来源。分组关系用
+    `parent_key` 表达，绝不允许把子项嵌进父项的列表里，否则页面槽位、懒加载队列
+    和预热索引会整体错位。
+    """
 
     def __init__(
         self,
@@ -80,6 +86,7 @@ class NavigationItem:
         icon: str = "",
         page_class: Optional[Type] = None,
         visible: bool = True,
+        parent: str = "",
     ):
         """
         Args:
@@ -87,11 +94,13 @@ class NavigationItem:
             icon: 图标名称（Icon）
             page_class: 页面类（需要接受parent参数）
             visible: 是否在导航呈现层显示
+            parent: 父分组项文本（空字符串表示顶层项）
         """
         self.text = text
         self.icon = icon
         self.page_class = page_class
         self.visible = bool(visible)
+        self.parent_key = parent or ""
         self.page_getter = None
         self._page_instance = None
 
@@ -475,6 +484,7 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         selectedIcon: str = "",
         selectable: bool = True,
         visible: bool = True,
+        parent: str = "",
     ) -> int:
         """添加页面或功能项并返回所选导航列表中的局部索引。
 
@@ -485,12 +495,15 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             position: "top" 或 "bottom"
             selectedIcon: 选中态图标
             selectable: 是否允许选中；visible: 是否在导航呈现层显示
+            parent: 父分组项的文本或 key；留空表示顶层项。分组只是呈现层
+                关系，子项仍然获得自己的页面槽位，索引语义不变。
         Returns: top 或 bottom 列表内的局部索引
         """
         item = _make_navigation_item(interface, icon, text)
         item.selected_icon = selectedIcon
         item.selectable = selectable
         item.visible = bool(visible)
+        item.parent_key = parent or ""
         items = self._bottom_nav_items if position == "bottom" else self._nav_items
         items.append(item)
         return len(items) - 1
