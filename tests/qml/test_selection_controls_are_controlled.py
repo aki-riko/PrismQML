@@ -444,3 +444,124 @@ def test_tab_widget_still_selects_on_click_and_drag(qapp):
         assert [w for w in warnings if "currentIndex" in w] == [], warnings
     finally:
         _dispose_scene(engine, component, window)
+
+
+FILTER_SCENE = """
+import QtQuick
+import PrismQML
+
+Item {
+    id: root
+
+    width: 760
+    height: 260
+
+    Item { id: state; objectName: "state"; property int single: 0; property var multi: [0] }
+
+    property var clickLog: []
+    property var indexLog: []
+    property var selectionLog: []
+    property var requestLog: []
+
+    FilterBarCore {
+        objectName: "exclusive"
+        x: 40
+        y: 40
+        items: ["All", "Home", {"icon": "Image", "text": "Pictures"}]
+        currentIndex: state.single
+        onItemClicked: (index) => root.clickLog.push(index)
+        onIndexChanged: (index) => root.indexLog.push(index)
+    }
+
+    FilterBarCore {
+        objectName: "multi"
+        x: 40
+        y: 120
+        exclusive: false
+        items: ["All", {"icon": "Image", "text": "Pictures"}, "Web"]
+        selectedIndices: state.multi
+        onItemClicked: (index) => root.clickLog.push(1000 + index)
+        onSelectionRequested: (indices) => root.requestLog.push(indices)
+        onSelectionChanged: (indices) => root.selectionLog.push(indices)
+    }
+}
+"""
+
+
+def test_filter_bar_clicks_only_request(qapp):
+    """FilterBar：单选与多选点击都只发请求，变化通知随属性值发出。"""
+    engine, component, window, root, warnings = _create_scene(qapp, FILTER_SCENE)
+    try:
+        state = _find(root, "state")
+        exclusive = _find(root, "exclusive")
+        multi = _find(root, "multi")
+
+        exclusive_cells = _filter_cells(exclusive)
+        multi_cells = _filter_cells(multi)
+        assert len(exclusive_cells) == 3, "单选委托数量"
+        assert len(multi_cells) == 3, "多选委托数量"
+
+        # 1) Single-select click requests only, and repeats on the same cell.
+        _click(window, exclusive_cells[2])
+        assert exclusive.property("currentIndex") == 0, "单选点击写了 currentIndex"
+        assert _flat(root, "indexLog") == [], "indexChanged 在点击时发了"
+
+        _click(window, exclusive_cells[2])
+        assert _flat(root, "clickLog") == [2, 2], "单选重复点击未重复请求"
+
+        # 2) External state drives the single selection and notifies.
+        state.setProperty("single", 2)
+        _pump(120)
+        assert exclusive.property("currentIndex") == 2, "内联绑定被点击打断"
+        assert _flat(root, "indexLog") == [2], _flat(root, "indexLog")
+
+        # 3) Multi-select click requests the toggled array, index untouched.
+        before_selection = len(_log(root, "selectionLog"))
+        _click(window, multi_cells[1])
+        assert _variant_list(multi.property("selectedIndices")) == [0], (
+            "多选点击写了 selectedIndices"
+        )
+        requests = [list(value) for value in root.property("requestLog").toVariant()]
+        assert requests == [[0, 1]], requests
+        assert len(_log(root, "selectionLog")) == before_selection, (
+            "selectionChanged 在点击时发了"
+        )
+
+        # 4) External state drives the multi selection and notifies.
+        state.setProperty("multi", [0, 1])
+        _pump(120)
+        assert _variant_list(multi.property("selectedIndices")) == [0, 1]
+        assert _log(root, "selectionLog")[-1] == [0, 1]
+
+        assert [w for w in warnings if "currentIndex" in w] == [], warnings
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def _filter_cells(control: QQuickItem) -> list[QQuickItem]:
+    found: list[QQuickItem] = []
+    pending = [control]
+    while pending:
+        node = pending.pop(0)
+        for child in node.childItems():
+            if child.metaObject().indexOfProperty("parsedData") >= 0:
+                found.append(child)
+            else:
+                pending.append(child)
+    found.sort(key=lambda item: item.property("index"))
+    return found
+
+
+def _variant_list(value) -> list:
+    raw = value.toVariant() if hasattr(value, "toVariant") else value
+    return list(raw) if raw is not None else []
+
+
+def _log(control: QQuickItem, name: str) -> list:
+    """Read a QML log array as a list of plain Python lists."""
+    raw = control.property(name)
+    if raw is None:
+        return []
+    values = raw.toVariant() if hasattr(raw, "toVariant") else raw
+    return [list(value) for value in values]
+

@@ -363,7 +363,7 @@ Item {
                                 width: 80
                                 topPadding: Enums.spacing.s
                             }
-                            FilterBar { items: ["All", "Apps", "Document", "Web", "People", "IMG"]; currentIndex: 2 }
+                            FilterBar { items: ["All", "Apps", "Document", "Web", "People", "IMG"]; currentIndex: 2; onItemClicked: (index) => currentIndex = index }
                         }
                         Row {
                             spacing: Enums.spacing.l
@@ -375,7 +375,7 @@ Item {
                                 width: 80
                                 topPadding: Enums.spacing.s
                             }
-                            FilterBar { items: ["Home", "Apps", "Document", "Globe", "People", "Image"]; currentIndex: 0 }
+                            FilterBar { items: ["Home", "Apps", "Document", "Globe", "People", "Image"]; currentIndex: 0; onItemClicked: (index) => currentIndex = index }
                         }
                         Row {
                             spacing: Enums.spacing.l
@@ -395,6 +395,7 @@ Item {
                                     { icon: "Globe", text: Fluent.Translator.tr("gallery_005074b65962188c", Fluent.Translator._v) }
                                 ]
                                 currentIndex: 1
+                                onItemClicked: (index) => currentIndex = index
                             }
                         }
                         Row {
@@ -416,6 +417,7 @@ Item {
                                     { icon: "MusicNote1", text: Fluent.Translator.tr("gallery_db95142124934467", Fluent.Translator._v) }
                                 ]
                                 selectedIndices: [0, 1]
+                                onSelectionRequested: (indices) => selectedIndices = indices
                             }
                         }
                     }

@@ -171,21 +171,14 @@ Item {
                         enabled: filterControl.enabled
 
                         onClicked: {
-                            if (filterControl.exclusive) {
-                                if (filterControl.currentIndex !== filterItem.index) {
-                                    filterControl.currentIndex = filterItem.index
-                                    filterControl.indexChanged(filterItem.index)
-                                }
-                            } else {
-                                var idx = filterControl._safeSelectedIndices.indexOf(filterItem.index)
-                                var newIndices = filterControl._safeSelectedIndices.slice()
-                                if (idx >= 0) {
-                                    newIndices.splice(idx, 1)
-                                } else {
-                                    newIndices.push(filterItem.index)
-                                }
-                                filterControl.selectedIndices = newIndices
-                                filterControl.selectionChanged(newIndices)
+                            // Request only: the host writes the selection back.
+                            // 只请求: 选中态由宿主回写。
+                            if (!filterControl.exclusive) {
+                                var indices = filterControl._safeSelectedIndices.slice()
+                                var at = indices.indexOf(filterItem.index)
+                                if (at >= 0) indices.splice(at, 1)
+                                else indices.push(filterItem.index)
+                                filterControl.selectionRequested(indices)
                             }
                             filterControl.itemClicked(filterItem.index)
                         }

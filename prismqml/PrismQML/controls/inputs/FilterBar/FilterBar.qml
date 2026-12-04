@@ -20,7 +20,8 @@ FilterBarCore {
     // - enabled: true
     
     // Signals inherited 信号继承
-    // - itemClicked(int index)
-    // - selectionChanged(var indices)
-    // - currentIndexChanged(int index)
+    // - itemClicked(int index)            请求: 用户点击某项, 不改 currentIndex
+    // - selectionRequested(var indices)   请求: 多选点击, 携带切换后的新数组
+    // - indexChanged(int index)           变化通知: 单选索引真的变了(任何来源)
+    // - selectionChanged(var indices)     变化通知: 多选数组真的变了(任何来源)
 }

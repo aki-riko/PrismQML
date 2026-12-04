@@ -85,3 +85,38 @@ def test_tab_item_never_writes_current_index():
         "tabBar.setCurrentIndex(to)"
     )
 
+
+def test_filter_bar_content_never_writes_selection():
+    """FilterBarContent 只上报请求；变化通知改由 FilterBarCore 随属性发出。
+
+    通知的载荷必须是新值：只读镜像在同一帧内还停在旧数组，用它会让监听方
+    总是读到上一次的选中集合。
+    """
+    content = _source(FILTER_BAR + "_internal/FilterBarContent.qml").read_text(
+        encoding="utf-8"
+    )
+    for forbidden in (
+        "currentIndex =",
+        "selectedIndices =",
+        "indexChanged(",
+        "selectionChanged(",
+    ):
+        assert forbidden not in content, forbidden
+    assert "filterControl.selectionRequested(indices)" in content
+    assert "filterControl.itemClicked(filterItem.index)" in content
+
+    core = _source(FILTER_BAR + "FilterBarCore.qml").read_text(encoding="utf-8")
+    assert "signal selectionRequested(var indices)" in core
+    assert "onCurrentIndexChanged: indexChanged(currentIndex)" in core
+    assert "onSelectedIndicesChanged: selectionChanged(selectedIndices)" in core
+
+    entry = _source(FILTER_BAR + "FilterBar.qml").read_text(encoding="utf-8")
+    for documented in (
+        "itemClicked(int index)",
+        "selectionRequested(var indices)",
+        "indexChanged(int index)",
+        "selectionChanged(var indices)",
+    ):
+        assert documented in entry, documented
+
+

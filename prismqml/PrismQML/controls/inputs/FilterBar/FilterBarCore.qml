@@ -56,7 +56,13 @@ Rectangle {
     }
 
     // ==================== Signals 信号 ====================
+    // Request only: the host writes currentIndex back 只请求, 单选索引由宿主回写
     signal itemClicked(int index)
+    // Request only: the payload is the toggled multi-select array, host writes it back
+    // 多选点击请求, 参数是切换后的新数组, 宿主写回 selectedIndices
+    signal selectionRequested(var indices)
+    // State notifications: fire whenever the value really changes, from any source
+    // 状态变化通知: 只要值真的变了就发, 不管是谁改的
     signal selectionChanged(var indices)
     signal indexChanged(int index)  // Renamed to avoid conflict with currentIndex property 重命名避免与属性冲突
 
@@ -112,6 +118,10 @@ Rectangle {
     // Appearance 外观
     color: getContainerColor()
     opacity: enabled ? 1.0 : 0.5
+    onCurrentIndexChanged: indexChanged(currentIndex)
+    // The payload must be the new value: the readonly mirror is still latched on the
+    // previous array within this frame. 载荷必须是新值: 同一帧内只读镜像还停在旧数组。
+    onSelectedIndicesChanged: selectionChanged(selectedIndices)
 
     // ==================== Content 内容 ====================
     FilterBarInternal.FilterBarContent {

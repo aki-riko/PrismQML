@@ -66,6 +66,7 @@ Window {
             {"icon": "Image", "text": "Pictures"}
         ]
         currentIndex: 0
+        onItemClicked: (index) => currentIndex = index
     }
 
     FilterBarCore {
@@ -76,6 +77,7 @@ Window {
         exclusive: false
         items: ["All", {"icon": "Image", "text": "Pictures"}, "Web"]
         selectedIndices: [0]
+        onSelectionRequested: (indices) => selectedIndices = indices
     }
 }
 """
