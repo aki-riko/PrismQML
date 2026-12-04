@@ -29,6 +29,9 @@ Item {
     property bool scrollRailEnabled: true
     // Let touch and mouse drag scroll the list 允许触摸与鼠标拖拽滚动列表
     property bool dragScrollEnabled: true
+    // Animate group expand/collapse row movement and reveal
+    // 分组的展开/收起是否有行位移与显形动画
+    property bool groupAnimationEnabled: true
 
     // ==================== Internal Props 内部属性 ====================
     readonly property var _safeModel:
@@ -54,6 +57,9 @@ Item {
     
     // Scroll offset for real-time indicator tracking 指示器实时跟踪的滚动偏移
     property real _scrollOffset: topFlickable.contentY
+    // Exposed to the extracted row delegate, which owns the row opacity math.
+    // 暴露给抽出的行委托, 由它负责行透明度计算。
+    readonly property var scrollFadeHost: scrollFade
 
     // ==================== Readonly State 只读状态 ====================
     // 选中项的渐隐值; 底部固定项不在滚动区内, 不参与渐隐。
@@ -102,6 +108,9 @@ Item {
 
     // Route a top row click: group headers only toggle, page rows switch.
     // 顶部行点击路由: 分组头只切换展开, 页面行切换页面。
+    // Route a row's reveal: appearing rows wait for their neighbours to clear,
+    // disappearing rows hide at once. 出现的行等相邻行让开, 消失的行立即隐藏。
+    function _syncRowReveal(row, hasSlot) { groupReveal.route(row, hasSlot) }
     function _handleRowClicked(modelIndex, pageIndex) {
         if (pageIndex < 0) return control.toggleGroup(modelIndex)
         control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
@@ -242,6 +251,14 @@ Item {
         itemCount: topRep.count
     }
 
+    // Reveal rows once the displacement pass has settled, sharing one
+    // implementation with NavigationView.
+    // 位移动画结束后显形, 与 NavigationView 共用同一实现。
+    NavigationGroupReveal {
+        id: groupReveal
+        host: control
+    }
+
     // Passive hover, steals no delegate TapHandler events 被动悬停探测, 不抢委托的 TapHandler 事件
     HoverHandler { id: hostHover }
     
@@ -281,47 +298,10 @@ Item {
                 
                 onItemAdded: Qt.callLater(function() { control._updateIndicator(false) })
                 
-                delegate: ToggleNavigationBarItem {
-                    id: topNavItem
-
-                    required property int index
-                    required property var modelData
-
-                    // A model row is visible when it holds a display slot; grouped
-                    // children only take a slot while their group is expanded.
-                    // 模型行在当前占据显示槽位时可见; 分组子项只在所属分组展开时占槽位。
-                    readonly property int rowDepth: control._rowDepthOf(index)
-                    readonly property bool rowSlot: rowDepth >= 0
-                    // Selection and routing both work in page space, so a group
-                    // header can sit in the model without owning a page.
-                    // 选中与路由都走页面索引, 因此分组头可以留在模型里而不持有页面。
-                    readonly property int pageIndex:
-                        NavigationTree.pageIndexForModelIndex(control._safeModel, index)
-                    // For objectName lookup and external reads 供 objectName 定位与外部读取
-                    readonly property string itemText: text
-                    readonly property bool itemVisible:
-                        (!modelData || modelData.visible !== false) && rowSlot
-
-                    visible: itemVisible
-                    text: modelData ? (modelData.text || "") : ""
-                    icon: modelData ? (modelData.icon || "") : ""
-                    selected: itemVisible && pageIndex >= 0
-                        && pageIndex === control.currentIndex
-
-                    width: itemVisible
-                        ? (control.fillWidth ? topLayout.width : contentWidth)
-                        : 0
-                    height: itemVisible ? Enums.controlSize.buttonHeight : 0
-                    y: NavigationTree.rowYForModel(
-                        control._displayRows, index,
-                        Enums.controlSize.buttonHeight, Enums.spacing.xs)
-                    depth: rowSlot ? rowDepth : 0
-                    hasChildren: control._ownsChildren(index)
-                    expanded: control._isExpandedRow(index)
-                    opacity: scrollFade.opacityAt(y, height)
-
-                    onExpandToggled: control.toggleGroup(index)
-                    onClicked: control._handleRowClicked(index, pageIndex)
+                delegate: ToggleNavigationBarRow {
+                    host: control
+                    fadeSource: control.scrollFadeHost
+                    rowWidth: control.fillWidth ? topLayout.width : implicitWidth
                 }
             }
         }

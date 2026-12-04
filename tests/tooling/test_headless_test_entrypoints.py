@@ -122,6 +122,7 @@ STANDALONE_QML_RUNTIME_CASES = (
     (Path("tests/qml/test_python_group_contract.py"), 30),
     (Path("tests/qml/test_page_less_groups_runtime.py"), 20),
     (Path("tests/qml/test_gallery_group_model.py"), 15),
+    (Path("tests/qml/test_group_animation_runtime.py"), 25),
     # Inspects sibling scene-graph nodes rather than screen pixels, so it runs
     # headless. 检查兄弟场景图节点而非屏幕像素, 故可无界面运行。
     (Path("scripts/manual/close_unmasked_siblings_probe.py"), 20),

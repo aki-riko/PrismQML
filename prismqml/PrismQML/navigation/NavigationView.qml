@@ -33,6 +33,9 @@ NavigationPanelCore {
     property bool scrollRailEnabled: true
     // Let touch and mouse drag scroll the list 允许触摸与鼠标拖拽滚动列表
     property bool dragScrollEnabled: true
+    // Animate group expand/collapse row movement and reveal
+    // 分组的展开/收起是否有行位移与显形动画
+    property bool groupAnimationEnabled: true
     // Show item names beside the compact pane on hover 紧凑面板悬停时在右侧显示导航项名称
     property bool showCompactItemToolTips: true
     // Delay before a compact item tooltip appears 紧凑项提示显示前的延迟
@@ -74,6 +77,11 @@ NavigationPanelCore {
     // 一切按下标工作的行为都不变。
     readonly property var _displayRows:
         NavigationTree.buildRows(control._safeModel, control._expandedGroups)
+    // Exposed to the extracted row delegate, which owns the row opacity math.
+    // Read lazily there through `fadeSource`, so creation order is irrelevant.
+    // 暴露给抽出的行委托, 由它负责行透明度计算。委托通过 fadeSource 延迟读取,
+    // 因此创建顺序无关。
+    readonly property var scrollFadeHost: scrollFade
     // Selected item fade value; pinned bottom items are outside the scroller 选中项的渐隐值; 底部固定项不在滚动区内, 不参与渐隐。
     readonly property real _selectedItemFade: scrollFade.selectionOpacity(
         control._getItemAt(control.currentIndex),
@@ -160,6 +168,11 @@ NavigationPanelCore {
 
     // Page slot owned by a model row, or -1 for group headers
     // 模型行持有的页面槽位; 分组头返回 -1
+    // Route a row's reveal: appearing rows wait for their neighbours to clear,
+    // disappearing rows hide at once so they never linger over a moved row.
+    // 路由行的显形: 出现的行等相邻行让开, 消失的行立即隐藏以免压在移动后的行上。
+    function _syncRowReveal(row, hasSlot) { groupReveal.route(row, hasSlot) }
+
     function _pageIndexOf(modelIndex) {
         return NavigationTree.pageIndexForModelIndex(control._safeModel, modelIndex)
     }
@@ -279,6 +292,15 @@ NavigationPanelCore {
         }
     }
     
+    // Reveal rows once the displacement pass has settled, sharing one
+    // implementation with ToggleNavigationBar.
+    // 位移动画结束后显形, 与 ToggleNavigationBar 共用同一实现。
+    NavigationGroupReveal {
+        id: groupReveal
+
+        host: control
+    }
+
     // Edge fade state shared by the items and the indicator 导航项与指示器共用的渐隐状态
     NavigationScrollFade {
         id: scrollFade
@@ -333,50 +355,9 @@ NavigationPanelCore {
                 id: topRep
                 model: control._safeModel
 
-                delegate: NavigationViewItem {
-                    // A model row is visible when it holds a display slot; grouped
-                    // children only take a slot while their group is expanded.
-                    // 模型行在当前占据显示槽位时可见; 分组子项只在所属分组展开时占槽位。
-                    readonly property int rowDepth: control._rowDepthOf(index)
-                    readonly property bool rowSlot: rowDepth >= 0
-                    readonly property bool itemVisible:
-                        (!modelData || modelData.visible !== false) && rowSlot
-                    // Selection and routing both work in page space, so a group
-                    // header can sit in the model without owning a page.
-                    // 选中与路由都走页面索引, 因此分组头可以留在模型里而不持有页面。
-                    readonly property int pageIndex: control._pageIndexOf(index)
-                    readonly property bool isGroupRow: pageIndex < 0
-
-                    visible: itemVisible
-                    width: itemVisible ? parent.width : 0
-                    // Explicit coordinates keep rows contiguous around hidden entries.
-                    // 显式坐标让隐藏项前后的行保持连续。
-                    height: itemVisible ? implicitHeight : 0
-                    y: NavigationTree.rowYForModel(
-                        control._displayRows, index,
-                        Enums.controlSize.navItemHeight,
-                        Enums.controlSize.navItemSpacing)
-
-                    text: modelData ? (modelData.text || "") : ""
-                    icon: modelData ? (modelData.icon || "") : ""
-                    toolTipText: control.showCompactItemToolTips && control.isCompact
-                        ? text : ""
-                    toolTipShowDelay: control.compactItemToolTipShowDelay
-                    toolTipPosition: Enums.position.right
-                    selected: itemVisible && !isGroupRow && pageIndex === control.currentIndex
-                    compact: control.isCompact
-                    depth: rowSlot ? rowDepth : 0
-                    hasChildren: control._ownsChildren(index)
-                    expanded: control._isExpandedRow(index)
-                    opacity: scrollFade.opacityAt(y, height)
-
-                    onClicked: {
-                        // A group header only toggles; it owns no page to switch to.
-                        // 分组头只切换展开, 它没有可切换的页面。
-                        if (isGroupRow) control.toggleGroup(index)
-                        else control._onItemClicked(pageIndex, false)
-                    }
-                    onExpandToggled: control.toggleGroup(index)
+                delegate: NavigationViewRow {
+                    host: control
+                    fadeSource: control.scrollFadeHost
                 }
             }
         }

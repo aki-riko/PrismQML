@@ -316,6 +316,11 @@ function toggledGroups(expandedKeys, key) {
     return next
 }
 
+// Reveal factor used when a row does not animate 不动画时的显形因子
+function instantReveal(hasSlot) {
+    return hasSlot === true ? 1 : 0
+}
+
 // Model index of a display row position, or -1 显示行位置对应的模型下标
 function modelIndexForRow(rows, rowIndex) {
     var list = safeList(rows)

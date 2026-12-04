@@ -530,6 +530,41 @@ def test_navigation_panel_keeps_indicator_timers_modularized():
     assert "host._initIndicatorPosition()" in init_source
     assert "\n    Timer {" not in source
 
+def test_extracted_navigation_rows_own_the_fade_and_reveal():
+    """抽出的分组行委托必须独占渐隐与显形两段动画。
+
+    Both shells hand their rows to these delegates, so the scroll-fade binding
+    and the staged reveal have exactly one owner. Losing either here would make
+    the two sidebars drift apart.
+    两个外壳都把行交给这些委托, 因此滚动渐隐绑定与分段显形各有唯一归属。任一缺失都会
+    让两个侧边栏渐行渐远。
+    """
+    for relative in (
+        "prismqml/PrismQML/navigation/_internal/NavigationViewRow.qml",
+        "prismqml/PrismQML/navigation/_internal/ToggleNavigationBarRow.qml",
+    ):
+        entry = _source(relative)
+        assert entry.exists(), relative
+        source = entry.read_text(encoding="utf-8")
+        # Scroll fade is still the single owner of row opacity.
+        # 滚动渐隐仍是行透明度的唯一归属。
+        assert "fadeSource.opacityAt(y, height) * _revealFactor" in source, relative
+        # The reveal waits for the displacement pass, so text never overlaps.
+        # 显形等待位移阶段结束, 文字不会重叠。
+        assert "_revealFactor" in source, relative
+        assert "onRowSlotChanged: host._syncRowReveal(" in source, relative
+        assert "Behavior on y {" in source, relative
+        assert "enabled: host.groupAnimationEnabled" in source, relative
+        # The Repeater injects these; without them the delegate cannot resolve
+        # its own row.
+        # Repeater 注入这两个属性; 缺少时委托无法解析自身所在行。
+        assert "required property int index" in source, relative
+        assert "required property var modelData" in source, relative
+        # Group rows are page-less, so selection must be page-space only.
+        # 分组行不持有页面, 选中必须只按页面索引判断。
+        assert "pageIndex" in source, relative
+
+
 def test_sidebars_share_one_scroll_fade_implementation():
     """三种侧边栏共用同一份渐隐实现, 且渐隐参数只来自 Enums。
 
@@ -564,8 +599,15 @@ def test_sidebars_share_one_scroll_fade_implementation():
         # itemCount 必须绑定 Repeater, 否则绑定会锁死在 Repeater 尚空的首次求值。
         # Bind the Repeater or the binding latches on its empty first pass.
         assert "itemCount: topRep.count" in source, relative
-        assert "opacity: scrollFade.opacityAt(y, height)" in source, relative
-        # 指示器位于视口之外, 必须由选中项的渐隐驱动才能锁步。
+        # The per-row opacity binding now lives in the extracted row delegates,
+        # which the shells own; the contract follows it to its real owner rather
+        # than duplicating the expression back into every shell.
+        # 逐行透明度绑定现已移入抽出的行委托; 合同随实现迁到真实所有者, 不再要求外壳
+        # 重复同一表达式。
+        if relative.endswith(("ToggleNavigationBar.qml", "NavigationView.qml")):
+            assert "scrollFadeHost: scrollFade" in source, relative
+        else:
+            assert "opacity: scrollFade.opacityAt(y, height)" in source, relative        # 指示器位于视口之外, 必须由选中项的渐隐驱动才能锁步。
         # The indicator is outside the viewport; drive it from the item's fade.
         assert "scrollFade.selectionOpacity(" in source, relative
         # 每个宿主都要有真实视口, 否则溢出项被裁且无法触达。

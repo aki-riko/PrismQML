@@ -108,6 +108,31 @@ def _wait(predicate, timeout_ms=2000):
     return predicate()
 
 
+def _wait_stable(window, reads, label, timeout_ms=2000, settle=3):
+    """Wait until a sampled value stops changing.
+
+    Group expand/collapse animates row geometry, so an immediate read can catch
+    rows mid-travel.
+    分组展开/收起会让行几何动起来, 立即读一次可能取到移动中的行。
+    """
+    previous = None
+    stable = 0
+    waited = 0
+    while waited < timeout_ms:
+        current = reads()
+        if current == previous:
+            stable += 1
+            if stable >= settle:
+                return current
+        else:
+            stable = 0
+            previous = current
+        _pump(20)
+        waited += 20
+    print(f"WARN not stable: {label} = {previous}")
+    return previous
+
+
 def main() -> int:
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     configure_qml_environment()
@@ -165,9 +190,16 @@ def main() -> int:
         expect("child_depth",
                [r for r in rows if r["text"] == "Child A1"][0]["depth"],
                lambda v: v == 1)
-        expanded_ys = [r["y"] for r in rows if r.get("visible")]
-        expect("expanded_ordered", expanded_ys,
-               lambda v: v == sorted(v) and len(set(v)) == len(v))
+        # Sampled only after the displacement animation has settled, because
+        # expand/collapse animates row geometry.
+        # 只在位移动画稳定后采样, 因为展开/收起会让行几何动起来。
+        expanded_ys = _wait_stable(
+            window,
+            lambda: tuple(r["y"] for r in _py(window.rowGeometry()) if r.get("visible")),
+            "expanded_ys",
+        )
+        expect("expanded_ordered", list(expanded_ys),
+               lambda v: list(v) == sorted(v) and len(set(v)) == len(v))
 
         window.toggleGroupAt(1)
         _wait(lambda: not any(r.get("text") == "Child A1" and r.get("visible")
