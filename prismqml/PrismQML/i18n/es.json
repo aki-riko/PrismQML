@@ -367,7 +367,7 @@
   "gallery_f63bc03b6f334002": "Horizontal · degradado · rebote",
   "gallery_6cc070864e568c6b": "Tipo de ventana",
   "gallery_6245bfb449a7e29a": "Actual: ",
-  "gallery_7b0b7388ec0c5902": "Visualización de datos",
+  "gallery_7b0b7388ec0c5902": "Datos",
   "gallery_a611629f3acb875b": "DRY: falló la entrega a la instalación",
   "gallery_963916ba956b4ff3": "Gráfico de líneas",
   "gallery_a4888ea5661fa13a": "Diagrama de cajas: con valores atípicos",
@@ -1183,5 +1183,8 @@
   "gallery_60fcddc9934b1909": "Primer nivel",
   "gallery_7f794680f7947c64": "Segundo nivel",
   "gallery_dc3b9930c0ba4a58": "Tercer nivel",
-  "gallery_81fe4cbeb1ff4404": "Arrastra el control superior para expandir o cerrar; hasta tres niveles"
+  "gallery_81fe4cbeb1ff4404": "Arrastra el control superior para expandir o cerrar; hasta tres niveles",
+  "gallery_bd0935ebd5850f3c": "Básicos",
+  "gallery_41fa43b860e11173": "Navegación",
+  "gallery_9c7a9fcee92fb1ab": "Más"
 }

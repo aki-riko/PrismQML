@@ -68,34 +68,42 @@ A top strip is deliberately out of `paneDisplayMode`'s scope: that belongs to th
 
 `NavigationView` and `ToggleNavigationBar` can collect items into collapsible groups. Expanding a group inserts its children **in place** below the parent row, indented one level.
 
-Grouping is independent of page slots: the model stays a **flat list** whose index still maps one-to-one to the `page_N` container, and grouping is expressed only by each item's `parent` field (the parent row's `text`). Adding groups therefore never changes any page-index semantics.
+**Group headers own no page slot.** The engine handles this automatically: page indices are allocated only to page-bearing rows, and headers are skipped entirely. Inserting a header therefore never renumbers an existing page, and no placeholder pages are needed.
 
 ```qml
 Fluent.NavigationView {
     model: [
-        { "text": "Home" },
-        { "text": "Content" },                                   // group header
-        { "text": "Articles", "parent": "Content", "icon": ... },
-        { "text": "Comments", "parent": "Content", "icon": ... },
-        { "text": "Settings" }
+        { "text": "Content", "isGroup": true },                // header, no page
+        { "text": "Articles", "parent": "Content", "icon": ... }, // page 0
+        { "text": "Comments", "parent": "Content", "icon": ... }, // page 1
+        { "text": "Settings" }                                   // page 2
     ]
 }
 ```
 
-On the Python side, pass `parent=...` to `addPage`:
+On the Python side use `addGroup` together with `addPage(parent=...)`:
 
 ```python
-window.addPage(None, "Home", "Home")
-window.addPage(None, "Folder", "Content")
+window.addGroup("Content", "Folder")
 window.addPage(ArticlePage, "Document", "Articles", parent="Content")
 window.addPage(CommentPage, "Comment", "Comments", parent="Content")
 window.addPage(SettingsPage, "Settings", "Settings")
+```
+
+C++ mirrors this exactly:
+
+```cpp
+w.addGroup("Content", "Folder");
+w.addPage("pages/Article.qml", "Document", "Articles", NavPosition::Top,
+          true, true, "Content");
 ```
 
 Behaviour and limits:
 
 | Behaviour | Detail |
 |---|---|
+| Group header | `isGroup: true`; owns no page slot, clicking only toggles it |
+| Page index | Counts non-group rows only, mapping one-to-one to `page_N` containers |
 | Collapsed | Children take no display slot; the parent row shows an expand chevron |
 | Expanded | Children follow the parent row indented one level; clicking the parent again collapses them |
 | Depth cap | `NavigationTree.MAX_DEPTH = 3`; deeper rows are not rendered (they stay in the model) |
@@ -104,7 +112,9 @@ Behaviour and limits:
 | Hidden parent | Children still belong to it and collapse with it |
 | Compact mode | The icon bar does not indent; `NavigationViewItem` hides its chevron in compact mode |
 
-Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`. On `ToggleNavigationBar` a group-row click only toggles expansion and never switches pages; leaf rows keep their existing behaviour.
+Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`.
+
+> **Why it works this way**: the page stack's `count` is exactly `pageSources.length`, and `pageSources[index]` *is* the page index. If a header occupied a model position but not a page, every later page would resolve to its neighbour. Letting headers "take a model row but no page slot", with one index conversion on each side, is the only shape that leaves existing page routing untouched.
 
 ## SegmentedControl / Pivot
 

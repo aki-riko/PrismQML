@@ -104,6 +104,14 @@ public:
                           NavPosition position = NavPosition::Top,
                           bool selectable = true, bool visible = true,
                           const QString &parentText = QString());
+    // addGroup - Add a page-less group header. 添加不占页面槽位的分组头。
+    // The header renders as an expandable row and click only toggles it: page
+    // indices are allocated to page-bearing rows only, so inserting a header
+    // never renumbers an existing page.
+    // 分组头渲染成可展开的行, 点击只切换它: 页面索引只分配给携带页面的行, 因此插入
+    // 表头不会让任何既有页面重新编号。
+    int addGroup(const QString &text, const QString &icon = QString(),
+                 NavPosition position = NavPosition::Top, bool visible = true);
 
     // setSplash - 配置启动画面 (镜像 Python setSplash)。show() 前调用。
     // 默认开启, icon/title 空则回退 windowIcon/windowTitle。enabled=false 禁用。
@@ -151,6 +159,8 @@ private:
         // parentText: 父分组项文本(空=顶层项)。分组只影响导航呈现层,
         // 页面索引语义保持不变; 子项会自动排到父项之后。
         QString parentText;
+        // isGroup: 分组头不持有页面槽位, 页面索引只分配给非分组行。
+        bool isGroup = false;
     };
 
     QQmlEngine *m_engine;
@@ -195,6 +205,9 @@ private:
     static QString escapeQml(const QString &text);
     static QString qmlTextExpression(const QString &text, bool translated);
     static QString qmlComponentName(WindowType type);
+    // Count page-bearing rows; group headers hold no page slot.
+    // 统计携带页面的行数; 分组头不占页面槽位。
+    static int pageSlotCount(const QList<NavItem> &items);
     QString navItemsJson(const QList<NavItem> &items, int indexOffset, bool isBottom = false) const;
 };
 

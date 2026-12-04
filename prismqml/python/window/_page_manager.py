@@ -18,6 +18,7 @@ from PySide6.QtQuick import QQuickItem
 
 from ..core.logger import debug, exception, warning, info
 from ._managed_page_lifecycle import ManagedPageLifecycleMixin
+from ._nav_slots import page_items
 from ._page_layout import (
     _PAGE_SIZE_BIND_DELAY_MS,
     _PAGE_SIZE_RETRY_DELAY_MS,
@@ -144,7 +145,12 @@ class PageManagerMixin(PagePrewarmMixin, ManagedPageLifecycleMixin):
         return False
 
     def _resolve_sync_page_target(self, index: int, profile):
-        all_items = self._nav_items + self._bottom_nav_items
+        # `index` is a page slot, so group headers must be skipped rather than
+        # consumed. Top items own slots 0..N-1 and bottom items continue after.
+        # index 是页面槽位, 因此分组头要被跳过而不是占用。顶部项持有 0..N-1,
+        # 底部项接着往下排。
+        top_items = page_items(self._nav_items)
+        all_items = top_items + page_items(self._bottom_nav_items)
         if index >= len(all_items):
             profile("索引越界")
             return _NO_PAGE_TARGET, None
@@ -335,7 +341,9 @@ class PageManagerMixin(PagePrewarmMixin, ManagedPageLifecycleMixin):
             self._start_loading_overlay(index)
 
     def _resolve_async_page_target(self, index: int):
-        all_items = self._nav_items + self._bottom_nav_items
+        # Same page-slot view as the sync path: group headers hold no slot.
+        # 与同步路径同一口径: 分组头不占页面槽位。
+        all_items = page_items(self._nav_items) + page_items(self._bottom_nav_items)
         if index >= len(all_items):
             return _NO_PAGE_TARGET, None
         item = all_items[index]

@@ -70,7 +70,8 @@ def test_gallery_catalogs_cover_every_supported_language():
     # Feedback 页重复对话框、桌面通知展示移除，但加载页/启动画面/提示图标保留：917 - 19 = 898。
     # 设置页新增懒加载展示形式卡片（标题 + 说明）：898 + 2 = 900。
     # 容器页新增底部弹层展示（标题、说明、打开按钮、再叠一层、三层标题）：900 + 7 = 907。
-    assert gallery_i18n.validate_catalogs() == 907
+    # 画廊主导航新增 3 个分组头（基础组件、数据展示、导航与交互；更多功能已有同名 key）：907 + 3 = 910。
+    assert gallery_i18n.validate_catalogs() == 910
 
 
 def test_gallery_sources_have_no_inline_untranslated_literals():

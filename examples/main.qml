@@ -55,21 +55,29 @@ QtObject {
     }
     
     // Navigation item config 导航项配置
+    // Group headers (`isGroup`) own no page slot: the page list below stays
+    // exactly the same, and the engine allocates page indices to page-bearing
+    // rows only. 分组头 isGroup 不占页面槽位: 下方页面列表完全不变, 引擎只把页面
+    // 索引分配给携带页面的行。
     property var navItems: [
-        { "text": Fluent.Translator.tr("gallery_ad1c50c9367c756d", Fluent.Translator._v), "icon": iconPath("CursorClick") },
-        { "text": Fluent.Translator.tr("gallery_2087c777c06fefe5", Fluent.Translator._v), "icon": iconPath("Keyboard") },
-        { "text": Fluent.Translator.tr("gallery_1d0fd5f9336d9103", Fluent.Translator._v), "icon": iconPath("Tag") },
-        { "text": Fluent.Translator.tr("gallery_0d720eeea26466dd", Fluent.Translator._v), "icon": iconPath("Icons") },
-        { "text": Fluent.Translator.tr("gallery_6d23f04b26967d64", Fluent.Translator._v), "icon": iconPath("LayoutRowFour") },
-        { "text": Fluent.Translator.tr("gallery_fb5640f8e12e3337", Fluent.Translator._v), "icon": iconPath("CardUI") },
-        { "text": Fluent.Translator.tr("gallery_e72622fe470d04bc", Fluent.Translator._v), "icon": iconPath("CompassNorthwest") },
-        { "text": Fluent.Translator.tr("gallery_4ce4cafdd0561280", Fluent.Translator._v), "icon": iconPath("Navigation") },
-        { "text": Fluent.Translator.tr("gallery_85f05ecc2a4f3f5d", Fluent.Translator._v), "icon": iconPath("SlideMultiple") },
-        { "text": Fluent.Translator.tr("gallery_8cb443ab83797881", Fluent.Translator._v), "icon": iconPath("DataPie") },
-        { "text": Fluent.Translator.tr("gallery_8b2106ca13719cb2", Fluent.Translator._v), "icon": iconPath("Alert") },
-        { "text": Fluent.Translator.tr("gallery_8829dbcbcfce6e54", Fluent.Translator._v), "icon": iconPath("Sparkle") },
-        { "text": Fluent.Translator.tr("gallery_1b0049fcfd4163fe", Fluent.Translator._v), "icon": iconPath("Bot") },
-        { "text": Fluent.Translator.tr("gallery_736cff237d7d9255", Fluent.Translator._v), "icon": iconPath("ArrowSync") }
+        { "text": Fluent.Translator.tr("gallery_bd0935ebd5850f3c", Fluent.Translator._v), "icon": iconPath("LayoutRowFour"), "isGroup": true },
+        { "text": Fluent.Translator.tr("gallery_ad1c50c9367c756d", Fluent.Translator._v), "icon": iconPath("CursorClick"), "parent": Fluent.Translator.tr("gallery_bd0935ebd5850f3c", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_2087c777c06fefe5", Fluent.Translator._v), "icon": iconPath("Keyboard"), "parent": Fluent.Translator.tr("gallery_bd0935ebd5850f3c", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_1d0fd5f9336d9103", Fluent.Translator._v), "icon": iconPath("Tag"), "parent": Fluent.Translator.tr("gallery_bd0935ebd5850f3c", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_0d720eeea26466dd", Fluent.Translator._v), "icon": iconPath("Icons"), "parent": Fluent.Translator.tr("gallery_bd0935ebd5850f3c", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_7b0b7388ec0c5902", Fluent.Translator._v), "icon": iconPath("DataPie"), "isGroup": true },
+        { "text": Fluent.Translator.tr("gallery_6d23f04b26967d64", Fluent.Translator._v), "icon": iconPath("LayoutRowFour"), "parent": Fluent.Translator.tr("gallery_7b0b7388ec0c5902", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_fb5640f8e12e3337", Fluent.Translator._v), "icon": iconPath("CardUI"), "parent": Fluent.Translator.tr("gallery_7b0b7388ec0c5902", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_8cb443ab83797881", Fluent.Translator._v), "icon": iconPath("DataPie"), "parent": Fluent.Translator.tr("gallery_7b0b7388ec0c5902", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_41fa43b860e11173", Fluent.Translator._v), "icon": iconPath("Navigation"), "isGroup": true },
+        { "text": Fluent.Translator.tr("gallery_e72622fe470d04bc", Fluent.Translator._v), "icon": iconPath("CompassNorthwest"), "parent": Fluent.Translator.tr("gallery_41fa43b860e11173", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_4ce4cafdd0561280", Fluent.Translator._v), "icon": iconPath("Navigation"), "parent": Fluent.Translator.tr("gallery_41fa43b860e11173", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_85f05ecc2a4f3f5d", Fluent.Translator._v), "icon": iconPath("SlideMultiple"), "parent": Fluent.Translator.tr("gallery_41fa43b860e11173", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_9c7a9fcee92fb1ab", Fluent.Translator._v), "icon": iconPath("Sparkle"), "isGroup": true },
+        { "text": Fluent.Translator.tr("gallery_8b2106ca13719cb2", Fluent.Translator._v), "icon": iconPath("Alert"), "parent": Fluent.Translator.tr("gallery_9c7a9fcee92fb1ab", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_8829dbcbcfce6e54", Fluent.Translator._v), "icon": iconPath("Sparkle"), "parent": Fluent.Translator.tr("gallery_9c7a9fcee92fb1ab", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_1b0049fcfd4163fe", Fluent.Translator._v), "icon": iconPath("Bot"), "parent": Fluent.Translator.tr("gallery_9c7a9fcee92fb1ab", Fluent.Translator._v) },
+        { "text": Fluent.Translator.tr("gallery_736cff237d7d9255", Fluent.Translator._v), "icon": iconPath("ArrowSync"), "parent": Fluent.Translator.tr("gallery_9c7a9fcee92fb1ab", Fluent.Translator._v) }
     ]
     
     property var bottomNavItems: [

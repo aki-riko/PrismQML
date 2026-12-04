@@ -151,6 +151,23 @@ int Window::addTranslatedPage(const QString &pageQmlUrl, const QString &icon,
     return m_navItems.size() + m_bottomNavItems.size() - 1;
 }
 
+// addGroup - 添加不占页面槽位的分组头 (镜像 Python addGroup), 必须在 show() 前
+int Window::addGroup(const QString &text, const QString &icon,
+                     NavPosition position, bool visible) {
+    if (m_built) {
+        qWarning() << "prism::Window: addGroup 必须在 show() 之前调用";
+        return -1;
+    }
+    NavItem item{QString(), icon, text, false, position, /*selectable=*/false,
+                 visible, /*parentText=*/QString()};
+    item.isGroup = true;
+    if (position == NavPosition::Bottom)
+        m_bottomNavItems.append(item);
+    else
+        m_navItems.append(item);
+    return m_navItems.size() + m_bottomNavItems.size() - 1;
+}
+
 void Window::setSplash(bool enabled, const QString &icon,
                        const QString &title, const QString &subtitle) {
     m_splashEnabled = enabled;
@@ -186,10 +203,13 @@ void Window::onCaptionActionTriggered(std::function<void()> cb) {
 
 // NavBridge 转发的 QML bottomItemClicked 信号: 触发用户注册的回调。
 // QML 传的 index 是底部数组内的局部索引(0-based within bottomNavigationItems),
-// 转成全局索引(顶部项数 + 局部)再回调, 与 addPage 返回值坐标系一致, 供用户比对。
+// 转成全局页面索引(顶部页面槽位数 + 局部)再回调, 与 addPage 返回值坐标系一致。
+// 顶部只计携带页面的行; 分组头不占页面槽位。
+// The global offset is the top page-slot count, not the top list length:
+// group headers hold no page slot.
 void Window::handleBottomItemClicked(int localIndex) {
     if (m_onBottomItemClicked)
-        m_onBottomItemClicked(m_navItems.size() + localIndex);
+        m_onBottomItemClicked(pageSlotCount(m_navItems) + localIndex);
 }
 
 void Window::handleCaptionActionTriggered() {
@@ -201,10 +221,13 @@ void Window::handleCaptionActionTriggered() {
 // 底部项 selectable 控制是否切页, false=纯功能项如 User 头像); visible 保留
 // 页面索引但控制导航呈现层是否显示。
 // 顶部项刻意不带 key(对齐 Python): 带上会让公开的 currentKey 从项文本变成
-// page_N, 属可感知行为变更。parent 只表达分组关系, 不改变扁平下标与页面槽位的
-// 一一对应 —— 页面索引语义保持原样。
+// page_N, 属可感知行为变更。parent 与 isGroup 只表达分组关系, 不改变扁平下标与
+// 页面槽位的对应 —— 页面索引只分配给非分组行。
 QString Window::navItemsJson(const QList<NavItem> &items, int indexOffset, bool isBottom) const {
     QStringList parts;
+    // Page slots count non-group rows only, so a header never shifts a key.
+    // 页面槽位只统计非分组行, 因此表头不会挤动任何 key。
+    int pageSlot = indexOffset;
     for (int i = 0; i < items.size(); ++i) {
         const NavItem &it = items.at(i);
         const QString textQml = it.translated
@@ -213,16 +236,30 @@ QString Window::navItemsJson(const QList<NavItem> &items, int indexOffset, bool 
         if (isBottom) {
             parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"key\": \"page_%3\", \"selectable\": %4, \"visible\": %5 }")
                          .arg(textQml, escapeQml(it.icon))
-                         .arg(indexOffset + i)
+                         .arg(pageSlot)
                          .arg(it.selectable ? QStringLiteral("true") : QStringLiteral("false"))
                          .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
         } else {
-            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"parent\": \"%3\", \"visible\": %4 }")
+            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"parent\": \"%3\", \"isGroup\": %4, \"visible\": %5 }")
                          .arg(textQml, escapeQml(it.icon), escapeQml(it.parentText))
+                         .arg(it.isGroup ? QStringLiteral("true") : QStringLiteral("false"))
                          .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
         }
+        if (!it.isGroup)
+            pageSlot += 1;
     }
     return parts.join(QStringLiteral(", "));
+}
+
+// 统计携带页面的行数 (分组头不占页面槽位)
+// Count page-bearing rows; group headers hold no page slot.
+int Window::pageSlotCount(const QList<NavItem> &items) {
+    int count = 0;
+    for (const auto &item : items) {
+        if (!item.isGroup)
+            count += 1;
+    }
+    return count;
 }
 
 void Window::setWindowTitle(const QString &title) {
@@ -314,11 +351,15 @@ void Window::build() {
     const QString component = qmlComponentName(m_type);
 
     // 顶部导航项索引 0..N-1, 底部导航项索引接续 (与 page_N 容器一致)
+    // indexOffset 用页面槽位数而非列表长度: 分组头不占页面槽位。
+    // indexOffset uses the page-slot count, not the list length: headers hold
+    // no page slot.
+    const int topPageSlots = pageSlotCount(m_navItems);
     const QString navJson = navItemsJson(m_navItems, 0);
-    const QString bottomJson = navItemsJson(m_bottomNavItems, m_navItems.size(), /*isBottom=*/true);
+    const QString bottomJson = navItemsJson(m_bottomNavItems, topPageSlots, /*isBottom=*/true);
 
-    // 为每个导航项生成 page_N 占位容器 (镜像 _window_builder page_items)
-    const int total = m_navItems.size() + m_bottomNavItems.size();
+    // 为每个携带页面的行生成 page_N 占位容器 (镜像 _window_builder page_items)
+    const int total = topPageSlots + pageSlotCount(m_bottomNavItems);
     QString pagesQml;
     for (int i = 0; i < total; ++i) {
         pagesQml += QStringLiteral(
@@ -557,12 +598,33 @@ void NavBridge::onCloseRequested() {
 void Window::ensurePageCreated(int index) {
     if (m_pages.contains(index))
         return;
-    const int topN = m_navItems.size();
+    // `index` is a page slot: group headers are skipped, not consumed.
+    // index 是页面槽位: 分组头被跳过而不是占用。
+    const int topPageSlots = pageSlotCount(m_navItems);
     const NavItem *item = nullptr;
-    if (index < topN)
-        item = &m_navItems[index];
-    else if (index - topN < m_bottomNavItems.size())
-        item = &m_bottomNavItems[index - topN];
+    if (index < topPageSlots) {
+        int slot = 0;
+        for (int i = 0; i < m_navItems.size(); ++i) {
+            if (m_navItems.at(i).isGroup)
+                continue;
+            if (slot == index) {
+                item = &m_navItems[i];
+                break;
+            }
+            slot += 1;
+        }
+    } else {
+        int slot = topPageSlots;
+        for (int i = 0; i < m_bottomNavItems.size(); ++i) {
+            if (m_bottomNavItems.at(i).isGroup)
+                continue;
+            if (slot == index) {
+                item = &m_bottomNavItems[i];
+                break;
+            }
+            slot += 1;
+        }
+    }
     if (!item || item->pageQmlUrl.isEmpty())
         return;  // 纯功能项无页面
 

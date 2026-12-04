@@ -74,10 +74,13 @@ _WINDOW_TYPE_QML_NAMES = {
 class NavigationItem:
     """导航项配置
 
-    导航项始终以**扁平列表**保存：`_nav_items` / `_bottom_nav_items` 的下标就是
-    页面容器 `page_N` 的下标，也是 `WindowCore` 页面索引的唯一来源。分组关系用
-    `parent_key` 表达，绝不允许把子项嵌进父项的列表里，否则页面槽位、懒加载队列
-    和预热索引会整体错位。
+    导航项始终以**扁平列表**保存，分组关系用 `parent_key` 表达，绝不允许把子项
+    嵌进父项的列表里。
+
+    分组头（`is_group=True`）是一个**不占用页面槽位**的导航行：页面索引只由
+    携带页面的项依次分配，因此插入分组头不会让任何既有页面重新编号。窗口外壳
+    在导航侧使用模型下标、在页面侧使用页面索引，两者由 QML 侧 NavigationTree
+    自动换算，调用方不需要手工维护空占位页。
     """
 
     def __init__(
@@ -87,6 +90,7 @@ class NavigationItem:
         page_class: Optional[Type] = None,
         visible: bool = True,
         parent: str = "",
+        is_group: bool = False,
     ):
         """
         Args:
@@ -95,12 +99,14 @@ class NavigationItem:
             page_class: 页面类（需要接受parent参数）
             visible: 是否在导航呈现层显示
             parent: 父分组项文本（空字符串表示顶层项）
+            is_group: 是否为分组头；分组头只做展开/收起，不持有页面槽位
         """
         self.text = text
         self.icon = icon
         self.page_class = page_class
         self.visible = bool(visible)
         self.parent_key = parent or ""
+        self.is_group = bool(is_group)
         self.page_getter = None
         self._page_instance = None
 
@@ -166,6 +172,7 @@ class WindowCloseEvent:
 from ._window_builder import WindowBuilderMixin
 from ._window_init import initialize_splash_state, initialize_window_state
 from ._page_manager import PageManagerMixin
+from ._nav_slots import page_count, page_items
 from ._window_compat import WindowCompatMixin
 from ._window_show import (
     ensure_initial_pages,
@@ -475,6 +482,36 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
 
     # ==================== 导航项 ====================
 
+    def addGroup(
+        self,
+        text: str,
+        icon: str = "",
+        position: str = "top",
+        visible: bool = True,
+    ) -> int:
+        """添加一个分组头并返回其在导航列表中的局部索引。
+
+        分组头不持有页面槽位：`page_N` 容器、页面索引与懒加载队列都按「携带页面
+        的行」依次分配，因此插入分组头不会让任何既有页面重新编号。外壳会把它渲染
+        成可展开的行，点击只展开/收起，不切换页面。
+
+        Args:
+            text: 分组头文本，同时作为子项 `parent` 的匹配键
+            icon: 图标名称或图片路径
+            position: "top" 或 "bottom"
+            visible: 是否在导航呈现层显示
+        Returns: top 或 bottom 列表内的局部索引
+        """
+        item = _make_navigation_item(None, icon, text)
+        item.selected_icon = ""
+        item.selectable = False
+        item.visible = bool(visible)
+        item.parent_key = ""
+        item.is_group = True
+        items = self._bottom_nav_items if position == "bottom" else self._nav_items
+        items.append(item)
+        return len(items) - 1
+
     def addPage(
         self,
         interface: Optional[Union[Type, Any]],
@@ -495,8 +532,8 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             position: "top" 或 "bottom"
             selectedIcon: 选中态图标
             selectable: 是否允许选中；visible: 是否在导航呈现层显示
-            parent: 父分组项的文本或 key；留空表示顶层项。分组只是呈现层
-                关系，子项仍然获得自己的页面槽位，索引语义不变。
+            parent: 父分组头的文本；留空表示顶层项。分组头请先用 `addGroup`
+                创建，子项挂上去后仍各自持有独立的页面槽位。
         Returns: top 或 bottom 列表内的局部索引
         """
         item = _make_navigation_item(interface, icon, text)
@@ -504,6 +541,7 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         item.selectable = selectable
         item.visible = bool(visible)
         item.parent_key = parent or ""
+        item.is_group = False
         items = self._bottom_nav_items if position == "bottom" else self._nav_items
         items.append(item)
         return len(items) - 1
@@ -527,7 +565,7 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         Args:
             interface: 页面类
         """
-        for i, item in enumerate(self._nav_items):
+        for i, item in enumerate(page_items(self._nav_items)):
             if item.page_class == interface:
                 self.setCurrentIndex(i)
                 return
@@ -541,8 +579,13 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
 
         之前同步走 `_ensure_page_created` 阻塞主线程 100~150ms,
         用户感知为'卡顿'。
+
+        `index` 是页面槽位，分组头不占位，因此统计时要把分组头排除。
+        index 是页面槽位; 分组头不占位, 统计时必须排除。
         """
-        total_count = len(self._nav_items) + len(self._bottom_nav_items)
+        total_count = page_count(self._nav_items) + page_count(
+            self._bottom_nav_items
+        )
         if 0 <= index < total_count:
             self._request_page_navigation(index, switch_immediately=True)
 

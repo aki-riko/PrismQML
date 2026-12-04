@@ -367,7 +367,7 @@
   "gallery_f63bc03b6f334002": "Horizontaal · verloop · stuiteren",
   "gallery_6cc070864e568c6b": "Venstertype",
   "gallery_6245bfb449a7e29a": "Huidig: ",
-  "gallery_7b0b7388ec0c5902": "Gegevensweergave",
+  "gallery_7b0b7388ec0c5902": "Gegevens",
   "gallery_a611629f3acb875b": "DRY: overdracht aan installatie mislukt",
   "gallery_963916ba956b4ff3": "Lijndiagram",
   "gallery_a4888ea5661fa13a": "Boxplot - met uitschieters",
@@ -1183,5 +1183,8 @@
   "gallery_60fcddc9934b1909": "Eerste niveau",
   "gallery_7f794680f7947c64": "Tweede niveau",
   "gallery_dc3b9930c0ba4a58": "Derde niveau",
-  "gallery_81fe4cbeb1ff4404": "Sleep de bovenste greep om uit te vouwen of te sluiten; maximaal drie niveaus"
+  "gallery_81fe4cbeb1ff4404": "Sleep de bovenste greep om uit te vouwen of te sluiten; maximaal drie niveaus",
+  "gallery_bd0935ebd5850f3c": "Basis",
+  "gallery_41fa43b860e11173": "Navigatie",
+  "gallery_9c7a9fcee92fb1ab": "Meer"
 }

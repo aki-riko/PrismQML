@@ -367,7 +367,7 @@
   "gallery_f63bc03b6f334002": "Horizontal · gradiente · quique",
   "gallery_6cc070864e568c6b": "Tipo de janela",
   "gallery_6245bfb449a7e29a": "Atual: ",
-  "gallery_7b0b7388ec0c5902": "Exibição de dados",
+  "gallery_7b0b7388ec0c5902": "Dados",
   "gallery_a611629f3acb875b": "DRY: falha na entrega para instalação",
   "gallery_963916ba956b4ff3": "Gráfico de linhas",
   "gallery_a4888ea5661fa13a": "Gráfico de caixa - com valores discrepantes",
@@ -1183,5 +1183,8 @@
   "gallery_60fcddc9934b1909": "Primeiro nível",
   "gallery_7f794680f7947c64": "Segundo nível",
   "gallery_dc3b9930c0ba4a58": "Terceiro nível",
-  "gallery_81fe4cbeb1ff4404": "Arraste a alça superior para expandir ou fechar; até três níveis"
+  "gallery_81fe4cbeb1ff4404": "Arraste a alça superior para expandir ou fechar; até três níveis",
+  "gallery_bd0935ebd5850f3c": "Básico",
+  "gallery_41fa43b860e11173": "Navegação",
+  "gallery_9c7a9fcee92fb1ab": "Mais"
 }

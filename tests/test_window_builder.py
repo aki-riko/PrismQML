@@ -443,8 +443,10 @@ def test_generated_qml_helpers_render_navigation_contract():
     bottom = builder._render_bottom_items_qml()
 
     assert top == (
-        '{ "text": "Top \\"one\\"", "icon": "icon://home", "visible": true }, '
-        '{ "text": "Top two", "icon": "icon://settings", "visible": false }'
+        '{ "text": "Top \\"one\\"", "icon": "icon://home", '
+        '"parent": "", "isGroup": false, "visible": true }, '
+        '{ "text": "Top two", "icon": "icon://settings", '
+        '"parent": "", "isGroup": false, "visible": false }'
     )
     assert bottom == (
         '{ "text": "Default", "icon": "icon://info", '
@@ -452,6 +454,51 @@ def test_generated_qml_helpers_render_navigation_contract():
         '{ "text": "Action", "icon": "icon://run", '
         '"key": "page_3", "selectable": false, "visible": true }'
     )
+
+
+def test_group_headers_do_not_consume_page_slots():
+    """分组头不占页面槽位: 插入表头不能让既有页面重新编号。"""
+    from prismqml.python.window._nav_slots import (
+        page_count,
+        page_index_for_model_index,
+        model_index_for_page_index,
+    )
+    from prismqml.python.window._window_builder import WindowBuilderMixin
+    from prismqml.python.window.window_core import NavigationItem
+
+    header = NavigationItem("Header", "Folder", is_group=True)
+    item_a = NavigationItem("A")
+    item_b = NavigationItem("B")
+    item_c = NavigationItem("C")
+    items = [header, item_a, item_b, item_c]
+
+    # Page slot per model row: the header owns none. 分组头不持有页面槽位。
+    assert [page_index_for_model_index(items, i) for i in range(4)] == [-1, 0, 1, 2]
+    assert page_count(items) == 3
+    assert model_index_for_page_index(items, 0) == 1
+    assert model_index_for_page_index(items, 2) == 3
+    assert model_index_for_page_index(items, 9) == -1
+
+    # Containers, keys and serialization must all follow the page-slot view.
+    # 容器、key 与序列化都必须跟随页面槽位视图。
+    builder = WindowBuilderMixin()
+    builder._nav_items = [header, item_a, item_b]
+    builder._bottom_nav_items = [item_c]
+
+    pages = builder._render_page_containers_qml()
+    # Header + A + B on top and C on the bottom means 3 page-bearing rows total.
+    # 顶部为表头 + A + B, 底部为 C, 合计 3 个携带页面的行。
+    assert pages.count('objectName: "page_') == 3
+    assert 'objectName: "page_3"' not in pages
+
+    bottom = builder._render_bottom_items_qml()
+    # Two top rows carry pages, so the bottom page slot is page_2.
+    # 顶部只有两行携带页面, 因此底部页面槽位是 page_2。
+    assert '"key": "page_2"' in bottom
+
+    top = builder._render_navigation_items_qml()
+    assert '"isGroup": true' in top
+    assert top.count('"isGroup": false') == 2
 
 
 def test_generated_page_containers_keep_structure():

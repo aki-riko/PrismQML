@@ -19,6 +19,7 @@ from ._generated_qml_cache import (
     GENERATED_WINDOW_QML_CACHE_DIR,
     write_generated_qml,
 )
+from ._nav_slots import page_count, page_items
 from ..runtime import prepare_window_engine
 from ._caption_action_builder import build_caption_action_template_values
 from ._splash_builder import build_splash_properties, build_splash_template_values
@@ -196,6 +197,10 @@ class WindowBuilderMixin:
             "text": item.text,
             "icon": icon,
             "parent": str(getattr(item, "parent_key", "") or ""),
+            # A group header owns no page slot; the shells route clicks and
+            # selection through page indices, so marking it is all that is needed.
+            # 分组头不持有页面槽位; 外壳按页面索引路由点击与选中, 因此标记它即可。
+            "isGroup": bool(getattr(item, "is_group", False)),
             "visible": bool(getattr(item, "visible", True)),
         }
 
@@ -208,16 +213,19 @@ class WindowBuilderMixin:
 
     def _build_bottom_items_data(self) -> list[dict]:
         """Build bottom navigation data for initial-property injection. 构建底部导航初始属性数据。"""
-        nav_count = len(self._nav_items)
+        # Bottom page slots continue after the page-bearing top rows, so group
+        # headers in the top list must not shift them.
+        # 底部页面槽位接在「携带页面的顶部行」之后, 因此顶部列表里的分组头不能挤动它们。
+        nav_page_count = page_count(self._nav_items)
         return [
             {
                 "text": item.text,
                 "icon": self._resolve_icon_path(item.icon),
-                "key": f"page_{nav_count + index}",
+                "key": f"page_{nav_page_count + index}",
                 "selectable": bool(getattr(item, "selectable", True)),
                 "visible": bool(getattr(item, "visible", True)),
             }
-            for index, item in enumerate(self._bottom_nav_items)
+            for index, item in enumerate(page_items(self._bottom_nav_items))
         ]
 
     @staticmethod
@@ -270,8 +278,12 @@ class WindowBuilderMixin:
         if not pages.isValid() or not pages.canAppend():
             raise RuntimeError("Static window root does not expose appendable pages")
 
-        page_count = len(self._nav_items) + len(self._bottom_nav_items)
-        for index in range(page_count):
+        # One container per page-bearing row; group headers get none.
+        # 每个携带页面的行一个容器; 分组头没有。
+        container_total = page_count(self._nav_items) + page_count(
+            self._bottom_nav_items
+        )
+        for index in range(container_total):
             page = QQuickItem(loaded_window.contentItem())
             page.setObjectName(f"page_{index}")
             if not pages.append(page):
@@ -378,7 +390,7 @@ class WindowBuilderMixin:
         esc = self._escape_qml
         return ", ".join(
             [
-                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "parent": "{esc(str(getattr(item, "parent_key", "") or ""))}", "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
+                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "parent": "{esc(str(getattr(item, "parent_key", "") or ""))}", "isGroup": {"true" if getattr(item, "is_group", False) else "false"}, "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
                 for item in self._nav_items
             ]
         )
@@ -386,17 +398,22 @@ class WindowBuilderMixin:
     def _render_bottom_items_qml(self) -> str:
         """Render keyed bottom items with selectable routing. 渲染带 key 的底部项。"""
         esc = self._escape_qml
-        nav_count = len(self._nav_items)
+        # Bottom page slots continue after page-bearing top rows, so top group
+        # headers must not shift the keys.
+        # 底部页面槽位接在携带页面的顶部行之后, 因此顶部分组头不能挤动这些 key。
+        nav_page_count = page_count(self._nav_items)
         return ", ".join(
             [
-                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "key": "page_{nav_count + i}", "selectable": {"true" if getattr(item, "selectable", True) else "false"}, "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
-                for i, item in enumerate(self._bottom_nav_items)
+                f'{{ "text": "{esc(item.text)}", "icon": "{esc(self._resolve_icon_path(item.icon))}", "key": "page_{nav_page_count + i}", "selectable": {"true" if getattr(item, "selectable", True) else "false"}, "visible": {"true" if getattr(item, "visible", True) else "false"} }}'
+                for i, item in enumerate(page_items(self._bottom_nav_items))
             ]
         )
 
     def _render_page_containers_qml(self) -> str:
-        """Render bound containers for every navigation item. 渲染全部绑定容器。"""
-        page_count = len(self._nav_items) + len(self._bottom_nav_items)
+        """Render bound containers for every page-bearing row. 渲染全部页面行的容器。"""
+        container_total = page_count(self._nav_items) + page_count(
+            self._bottom_nav_items
+        )
         return "\n".join(
             [
                 f"""
@@ -406,7 +423,7 @@ class WindowBuilderMixin:
             width: parent ? parent.width : 0
             height: parent ? parent.height : 0
         }}"""
-                for i in range(page_count)
+                for i in range(container_total)
             ]
         )
 

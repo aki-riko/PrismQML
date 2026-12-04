@@ -158,6 +158,12 @@ NavigationPanelCore {
             control._expandedGroups, item.text)
     }
 
+    // Page slot owned by a model row, or -1 for group headers
+    // 模型行持有的页面槽位; 分组头返回 -1
+    function _pageIndexOf(modelIndex) {
+        return NavigationTree.pageIndexForModelIndex(control._safeModel, modelIndex)
+    }
+
     onItemCountChanged: Qt.callLater(control._initIndicatorPosition)
     onBottomItemCountChanged: Qt.callLater(control._initIndicatorPosition)
 
@@ -335,6 +341,11 @@ NavigationPanelCore {
                     readonly property bool rowSlot: rowDepth >= 0
                     readonly property bool itemVisible:
                         (!modelData || modelData.visible !== false) && rowSlot
+                    // Selection and routing both work in page space, so a group
+                    // header can sit in the model without owning a page.
+                    // 选中与路由都走页面索引, 因此分组头可以留在模型里而不持有页面。
+                    readonly property int pageIndex: control._pageIndexOf(index)
+                    readonly property bool isGroupRow: pageIndex < 0
 
                     visible: itemVisible
                     width: itemVisible ? parent.width : 0
@@ -345,20 +356,26 @@ NavigationPanelCore {
                         control._displayRows, index,
                         Enums.controlSize.navItemHeight,
                         Enums.controlSize.navItemSpacing)
+
                     text: modelData ? (modelData.text || "") : ""
                     icon: modelData ? (modelData.icon || "") : ""
                     toolTipText: control.showCompactItemToolTips && control.isCompact
                         ? text : ""
                     toolTipShowDelay: control.compactItemToolTipShowDelay
                     toolTipPosition: Enums.position.right
-                    selected: itemVisible && index === control.currentIndex
+                    selected: itemVisible && !isGroupRow && pageIndex === control.currentIndex
                     compact: control.isCompact
                     depth: rowSlot ? rowDepth : 0
                     hasChildren: control._ownsChildren(index)
                     expanded: control._isExpandedRow(index)
                     opacity: scrollFade.opacityAt(y, height)
 
-                    onClicked: control._onItemClicked(index, false)
+                    onClicked: {
+                        // A group header only toggles; it owns no page to switch to.
+                        // 分组头只切换展开, 它没有可切换的页面。
+                        if (isGroupRow) control.toggleGroup(index)
+                        else control._onItemClicked(pageIndex, false)
+                    }
                     onExpandToggled: control.toggleGroup(index)
                 }
             }

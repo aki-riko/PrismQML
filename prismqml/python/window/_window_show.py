@@ -8,6 +8,8 @@
 import time
 from typing import Any, Callable
 
+from ._nav_slots import page_count
+
 
 ProfileCallback = Callable[[str], None]
 
@@ -75,7 +77,8 @@ def ensure_initial_pages(owner: Any, profile: ProfileCallback) -> None:
         else:
             invoke_optional_startup_hook(owner, "_complete_startup_page_guard")
     else:
-        total = len(owner._nav_items) + len(owner._bottom_nav_items)
+        # Page slots exclude group headers. 页面槽位不含分组头。
+        total = page_count(owner._nav_items) + page_count(owner._bottom_nav_items)
         for index in range(total):
             owner._ensure_page_created(index)
         profile("创建/确认全部页面")

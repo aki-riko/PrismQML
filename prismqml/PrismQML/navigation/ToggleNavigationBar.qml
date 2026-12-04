@@ -81,38 +81,33 @@ Item {
     // ==================== Public Methods 公开方法 ====================
     function smoothScrollTo(targetY) { topScrollBehavior.scrollTo(targetY) }
     function smoothScrollBy(delta) { topScrollBehavior.scrollBy(delta) }
-
     // ==================== Internal Methods 内部方法 ====================
     // Display-row lookups live in NavigationTree so both navigation shells share
     // one implementation. 显示行查询放在 NavigationTree, 两个导航外壳共用一份实现。
     function _rowDepthOf(modelIndex) {
         return NavigationTree.depthForModel(control._displayRows, modelIndex)
     }
-
     function _ownsChildren(modelIndex) {
         return NavigationTree.ownsChildrenForModel(control._displayRows, modelIndex)
     }
-
     function _isExpandedRow(modelIndex) {
         return NavigationTree.expandedForModel(control._displayRows, modelIndex)
     }
-
-    // Accumulated y of a model row among the visible display rows
-    // 模型行在可见显示行中的累计 y
-    function _rowYOf(modelIndex) {
-        return NavigationTree.rowYForModel(
-            control._displayRows, modelIndex,
-            Enums.controlSize.buttonHeight, Enums.spacing.xs)
-    }
-
     // Toggle a group open or closed 切换分组展开状态
     function toggleGroup(modelIndex) {
         var item = control._safeModel[modelIndex]
-        if (!item) return
-        control._expandedGroups = NavigationTree.toggledGroups(
+        if (item) control._expandedGroups = NavigationTree.toggledGroups(
             control._expandedGroups, item.text)
     }
 
+    // Route a top row click: group headers only toggle, page rows switch.
+    // 顶部行点击路由: 分组头只切换展开, 页面行切换页面。
+    function _handleRowClicked(modelIndex, pageIndex) {
+        if (pageIndex < 0) return control.toggleGroup(modelIndex)
+        control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
+        control.currentIndex = pageIndex
+        control.itemClicked(pageIndex)
+    }
     function _getItemAt(globalIndex) {
         if (globalIndex < 0) return null
         if (globalIndex < _safeModel.length) {
@@ -297,6 +292,11 @@ Item {
                     // 模型行在当前占据显示槽位时可见; 分组子项只在所属分组展开时占槽位。
                     readonly property int rowDepth: control._rowDepthOf(index)
                     readonly property bool rowSlot: rowDepth >= 0
+                    // Selection and routing both work in page space, so a group
+                    // header can sit in the model without owning a page.
+                    // 选中与路由都走页面索引, 因此分组头可以留在模型里而不持有页面。
+                    readonly property int pageIndex:
+                        NavigationTree.pageIndexForModelIndex(control._safeModel, index)
                     // For objectName lookup and external reads 供 objectName 定位与外部读取
                     readonly property string itemText: text
                     readonly property bool itemVisible:
@@ -305,24 +305,23 @@ Item {
                     visible: itemVisible
                     text: modelData ? (modelData.text || "") : ""
                     icon: modelData ? (modelData.icon || "") : ""
-                    selected: itemVisible && index === control.currentIndex
+                    selected: itemVisible && pageIndex >= 0
+                        && pageIndex === control.currentIndex
 
                     width: itemVisible
                         ? (control.fillWidth ? topLayout.width : contentWidth)
                         : 0
                     height: itemVisible ? Enums.controlSize.buttonHeight : 0
-                    y: control._rowYOf(index)
+                    y: NavigationTree.rowYForModel(
+                        control._displayRows, index,
+                        Enums.controlSize.buttonHeight, Enums.spacing.xs)
                     depth: rowSlot ? rowDepth : 0
                     hasChildren: control._ownsChildren(index)
                     expanded: control._isExpandedRow(index)
                     opacity: scrollFade.opacityAt(y, height)
 
                     onExpandToggled: control.toggleGroup(index)
-                    onClicked: {
-                        control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
-                        control.currentIndex = topNavItem.index
-                        control.itemClicked(topNavItem.index)
-                    }
+                    onClicked: control._handleRowClicked(index, pageIndex)
                 }
             }
         }

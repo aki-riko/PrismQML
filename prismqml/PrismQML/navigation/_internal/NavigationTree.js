@@ -140,6 +140,8 @@ function buildRows(items, expandedKeys) {
             var isExpanded = ownsChildren && openGroups[childText] === true
             rows.push({
                 "modelIndex": modelIndex,
+                "pageIndex": pageIndexForModelIndex(list, modelIndex),
+                "isGroup": isGroupItem(item),
                 "depth": depth,
                 "hasChildren": ownsChildren,
                 "expanded": isExpanded,
@@ -165,6 +167,8 @@ function buildRows(items, expandedKeys) {
         var expanded = ownsChildren && openGroups[rootText] === true
         rows.push({
             "modelIndex": index,
+            "pageIndex": pageIndexForModelIndex(list, index),
+            "isGroup": isGroupItem(item),
             "depth": 0,
             "hasChildren": ownsChildren,
             "expanded": expanded,
@@ -180,6 +184,53 @@ function buildRows(items, expandedKeys) {
         }
     }
     return rows
+}
+
+// A group header is a navigation row that owns no page. Marking it lets the
+// model carry headers without displacing any page slot.
+// 分组头是不持有页面的导航行。显式标记后, 模型可以带表头而不挤动任何页面槽位。
+function isGroupItem(item) {
+    return !!item && item.isGroup === true
+}
+
+// Page index for a model index, or -1 for group rows and unusable input.
+// Page indices count only non-group rows, so inserting headers never renumbers
+// the pages that already exist.
+// 模型下标对应的页面索引; 分组行或非法输入返回 -1。页面索引只统计非分组行,
+// 因此插入表头不会重编号任何既有页面。
+function pageIndexForModelIndex(items, modelIndex) {
+    var list = safeList(items)
+    if (modelIndex < 0 || modelIndex >= list.length) return -1
+    if (isGroupItem(list[modelIndex])) return -1
+    var page = 0
+    for (var i = 0; i < modelIndex; i++) {
+        if (!isGroupItem(list[i])) page += 1
+    }
+    return page
+}
+
+// Model index for a page index, or -1 when out of range.
+// 页面索引对应的模型下标, 越界返回 -1。
+function modelIndexForPageIndex(items, pageIndex) {
+    var list = safeList(items)
+    if (pageIndex < 0) return -1
+    var page = 0
+    for (var i = 0; i < list.length; i++) {
+        if (isGroupItem(list[i])) continue
+        if (page === pageIndex) return i
+        page += 1
+    }
+    return -1
+}
+
+// Number of page-bearing rows in the model 模型中携带页面的行数
+function pageCount(items) {
+    var list = safeList(items)
+    var count = 0
+    for (var i = 0; i < list.length; i++) {
+        if (!isGroupItem(list[i])) count += 1
+    }
+    return count
 }
 
 // Rows that take part in presentation 参与呈现的显示行

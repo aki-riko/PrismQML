@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from PySide6.QtCore import QTimer
 
 from ..core.logger import debug, exception
+from ._nav_slots import page_count
 
 
 _PAGE_PREWARM_DELAY_MS = 250
@@ -77,7 +78,8 @@ class PagePrewarmMixin:
 
     def prewarmPage(self, index: int) -> bool:
         """Queue one non-current page for idle prewarming. 将非当前页加入空闲预热队列。"""
-        total = len(self._nav_items) + len(self._bottom_nav_items)
+        # Page slots exclude group headers. 页面槽位不含分组头。
+        total = page_count(self._nav_items) + page_count(self._bottom_nav_items)
         if not getattr(self, "_lazy_loading", False) or not 0 <= index < total:
             return False
         if index == self._current_index or index in self._pages:

@@ -10,6 +10,7 @@ import "_internal/NavigationWindowRouting.js" as NavigationWindowRouting
 import "_internal/NavigationSplashRouting.js" as NavigationSplashRouting
 import "_internal/NavigationWindowMica.js" as NavigationWindowMica
 import "_internal/PageBackdropInset.js" as PageBackdropInset
+import "_internal/NavigationItemFactory.js" as NavigationItemFactory
 
 // NavigationWindowCore - Base class for navigation windows 导航窗口基类
 // Provides common navigation logic for all navigation windows 为所有导航窗口提供公共导航逻辑
@@ -248,29 +249,30 @@ WindowsCore {
     }
 
     function addPage(page, icon, text, selectedIcon, position, parent, isTransparent, visible) {
-        var pos = position || "top"
-        var navItem = {
-            "icon": icon || "",
-            "text": text || "",
-            "selectedIcon": selectedIcon || icon || "",
-            "key": text || ("page_" + _safeNavigationItems.length),
-            // Group link only; the flat list order still owns page slots.
-            // 仅表示分组关系; 页面槽位仍由扁平列表顺序决定。
-            "parent": parent || "",
-            "isTransparent": isTransparent || false,
-            "visible": visible !== false
-        }
+        return _appendNavigationItem(position, NavigationItemFactory.pageItem(
+            page, icon, text, selectedIcon, parent, isTransparent, visible,
+            "page_" + _safeNavigationItems.length))
+    }
 
-        if (pos === "bottom") {
-            var bottomItems = _safeBottomNavigationItems.slice()
-            bottomItems.push(navItem)
-            bottomNavigationItems = bottomItems
+    // addGroup - Add a page-less group header. 添加不占页面槽位的分组头。
+    // The header renders as an expandable row; clicking it only toggles, because
+    // page indices are allocated to page-bearing rows only.
+    // 分组头渲染成可展开的行; 点击只切换展开, 因为页面索引只分配给携带页面的行。
+    function addGroup(text, icon, position, visible) {
+        return _appendNavigationItem(
+            position, NavigationItemFactory.groupItem(icon, text, visible))
+    }
+
+    // Append one row to the top or bottom list and return it.
+    // 把一行追加到顶部或底部列表并返回它。
+    function _appendNavigationItem(position, navItem) {
+        if ((position || "top") === "bottom") {
+            bottomNavigationItems = NavigationItemFactory.appended(
+                _safeBottomNavigationItems, navItem)
         } else {
-            var items = _safeNavigationItems.slice()
-            items.push(navItem)
-            navigationItems = items
+            navigationItems = NavigationItemFactory.appended(
+                _safeNavigationItems, navItem)
         }
-
         return navItem
     }
 

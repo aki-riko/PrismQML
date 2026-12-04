@@ -68,43 +68,53 @@ Fluent.NavigationView {
 
 `NavigationView` 与 `ToggleNavigationBar` 支持把导航项收进可折叠的分组里，展开时子项**就地插入**在父项下方并缩进一级。
 
-分组与页面槽位是两件事：模型始终是**扁平列表**，下标依旧一一对应页面容器 `page_N`，分组关系只由每项的 `parent` 字段（父项的 `text`）表达。因此加分组不会改变任何页面索引语义。
+**分组头不占页面槽位。** 这是引擎自动处理的：页面索引只分配给携带页面的行，分组头被完全跳过。因此插入表头不会让任何既有页面重新编号，也不需要手工补空占位页。
 
 ```qml
 Fluent.NavigationView {
     model: [
-        { "text": "首页" },
-        { "text": "内容管理" },                                  // 分组头
-        { "text": "文章", "parent": "内容管理", "icon": ... },
-        { "text": "评论", "parent": "内容管理", "icon": ... },
-        { "text": "设置" }
+        { "text": "内容管理", "isGroup": true },                 // 分组头：不占页面
+        { "text": "文章", "parent": "内容管理", "icon": ... },    // 页面 0
+        { "text": "评论", "parent": "内容管理", "icon": ... },    // 页面 1
+        { "text": "设置" }                                        // 页面 2
     ]
 }
 ```
 
-Python 侧的窗口用 `addPage(..., parent=...)`：
+Python 侧用 `addGroup` + `addPage(parent=...)`：
 
 ```python
-window.addPage(None, "Home", "首页")
-window.addPage(None, "Folder", "内容管理")
+window.addGroup("内容管理", "Folder")
 window.addPage(ArticlePage, "Document", "文章", parent="内容管理")
 window.addPage(CommentPage, "Comment", "评论", parent="内容管理")
 window.addPage(SettingsPage, "Settings", "设置")
+```
+
+C++ 侧完全对称：
+
+```cpp
+w.addGroup("内容管理", "Folder");
+w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
+          true, true, "内容管理");
 ```
 
 约定与边界：
 
 | 行为 | 说明 |
 |---|---|
+| 分组头 | `isGroup: true`；不持有页面槽位，点击只切换展开 |
+| 页面索引 | 只统计非分组行，与 `page_N` 容器严格一一对应 |
 | 折叠 | 子项不占显示槽位，父项行显示展开箭头 |
 | 展开 | 子项插在父项之后，缩进一级；再点父项行收起 |
-| 层级上限 | `NavigationTree.MAX_DEPTH = 3`，超出部分不会渲染（仍留在模型里） |
+| 层级上限 | `NavigationTree.MAX_DEPTH = 3`，超出部分不渲染（仍留在模型里） |
 | 孤儿项 | `parent` 指向不存在的项时按顶层行显示，不会凭空消失 |
 | 自引用 / 成环 | 自动截断，不会无限递归 |
 | 隐藏父项 | 子项仍归属该父项，折叠时随父项一起收起 |
 | 紧凑模式 | 图标栏不缩进；`NavigationViewItem` 的箭头在紧凑模式下隐藏 |
 
-展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。`ToggleNavigationBar` 的分组行点击只切换展开，不会切页；叶子行行为与原来一致。
+展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。
+
+> **为什么要这样设计**：页面栈的 `count` 直接等于 `pageSources.length`，而 `pageSources[index]` 就是页面索引。如果分组头在模型里占了位置却不占页面，页面就会被错位取到相邻页面。让分组头`占模型位、不占页面槽位`，并在两侧各做一次索引换算，是唯一不破坏既有页面路由的做法。
 
 ## SegmentedControl / Pivot 分段控件与透视导航
 

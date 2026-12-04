@@ -367,7 +367,7 @@
   "gallery_f63bc03b6f334002": "横方向 · グラデーション · バウンス",
   "gallery_6cc070864e568c6b": "ウィンドウ種類",
   "gallery_6245bfb449a7e29a": "現在： ",
-  "gallery_7b0b7388ec0c5902": "データ表示",
+  "gallery_7b0b7388ec0c5902": "データ",
   "gallery_a611629f3acb875b": "DRY：インストールへの引き渡しに失敗しました",
   "gallery_963916ba956b4ff3": "折れ線グラフ",
   "gallery_a4888ea5661fa13a": "箱ひげ図 - 外れ値付き",
@@ -1183,5 +1183,8 @@
   "gallery_60fcddc9934b1909": "第1層",
   "gallery_7f794680f7947c64": "第2層",
   "gallery_dc3b9930c0ba4a58": "第3層",
-  "gallery_81fe4cbeb1ff4404": "上部のハンドルをドラッグして展開・閉じる。最大3層まで重ねられます"
+  "gallery_81fe4cbeb1ff4404": "上部のハンドルをドラッグして展開・閉じる。最大3層まで重ねられます",
+  "gallery_bd0935ebd5850f3c": "基本",
+  "gallery_41fa43b860e11173": "ナビゲーション",
+  "gallery_9c7a9fcee92fb1ab": "その他"
 }

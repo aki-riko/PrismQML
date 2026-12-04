@@ -45,6 +45,10 @@ def _load_namespace(engine: QJSEngine) -> None:
         "modelIndexForRow",
         "ancestorTexts",
         "expandedSetFor",
+        "isGroupItem",
+        "pageIndexForModelIndex",
+        "modelIndexForPageIndex",
+        "pageCount",
     ]
     exports = ", ".join(f'{name}: {name}' for name in names)
     wrapped = (
@@ -261,6 +265,73 @@ def main() -> int:
         })()
         """,
         "L1 | L1,L2 | L1,L2,L3",
+    )
+
+    # Group headers must not consume a page slot: page indices count only
+    # page-bearing rows, so inserting a header never renumbers existing pages.
+    # 分组头不占页面槽位: 页面索引只统计携带页面的行, 插入表头不会重编号既有页面。
+    check(
+        "group_header_skips_page_slot",
+        """
+        (function(){
+            var m=[
+                {text:"Header", isGroup:true},
+                {text:"A"},
+                {text:"B"},
+                {text:"Header2", isGroup:true},
+                {text:"C"}
+            ];
+            var pages=[];
+            for(var i=0;i<m.length;i++) pages.push(NavTree.pageIndexForModelIndex(m,i));
+            return pages.join(",");
+        })()
+        """,
+        "-1,0,1,-1,2",
+    )
+    check(
+        "page_count_excludes_groups",
+        'NavTree.pageCount([{isGroup:true},{},{},{}])',
+        "3",
+    )
+    check(
+        "model_from_page_index",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A"},{text:"B"}];
+            return NavTree.modelIndexForPageIndex(m,0)+":"+NavTree.modelIndexForPageIndex(m,1)
+                 +":"+NavTree.modelIndexForPageIndex(m,5);
+        })()
+        """,
+        "1:2:-1",
+    )
+
+    # With no group headers the page index must equal the model index exactly.
+    # 没有分组头时, 页面索引必须与模型下标完全一致。
+    check(
+        "flat_page_index_identity",
+        """
+        (function(){
+            var m=[{text:"A"},{text:"B"},{text:"C"}];
+            var pages=[];
+            for(var i=0;i<m.length;i++) pages.push(NavTree.pageIndexForModelIndex(m,i));
+            return pages.join(",");
+        })()
+        """,
+        "0,1,2",
+    )
+
+    # Rows carry pageIndex so the shells can route clicks to pages directly.
+    # 显示行携带 pageIndex, 便于外壳把点击直接路由到页面。
+    check(
+        "rows_carry_page_index",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"}];
+            var rows=NavTree.buildRows(m,{H:true});
+            return rows.map(function(r){return r.text+":"+r.pageIndex;}).join(",");
+        })()
+        """,
+        "H:-1,A:0",
     )
 
     # Null and malformed input must not throw. A null entry keeps its slot because
