@@ -353,6 +353,15 @@ QtObject {
  // Animation params - Hide 隐藏动画参数
  readonly property int hideOpacityDuration: 100 // Popup fade-out duration 弹层淡出时长
  readonly property int hideRevealDuration: 110 // Popup plane hide duration 弹层平面收回时长
+ // Idle delay before a hidden native surface is released. A hidden native popup
+ // window keeps its own scenegraph render thread alive for the whole process
+ // unless the window object is dropped, so an idle surface must be reclaimed.
+ // The value stays well above hideDelayMs so a reopen during normal hover/click
+ // interactions still finds a warm surface.
+ // 隐藏的原生弹层表面在闲置多久后被释放。隐藏的原生弹层窗口会连带它的
+ // scenegraph 渲染线程一起活到进程结束，除非窗口对象被丢弃，因此闲置表面必须回收。
+ // 该值明显高于 hideDelayMs，使正常 hover/点击节奏内的重开仍然命中已预热的表面。
+ readonly property int surfaceReclaimDelayMs: 30000
  }
 
  // ==================== InfoBar 信息条度量 ====================

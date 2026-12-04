@@ -7,6 +7,7 @@ import "_internal"
 import "_internal/PopupLifecycle.js" as PopupLifecycle
 import "_internal/PopupPositioning.js" as PopupPositioning
 import "_internal/PopupPrewarm.js" as PopupPrewarm
+import "_internal/PopupSurfaceReclaim.js" as PopupSurfaceReclaim
 import QtQuick.Controls as Controls
 import QtQuick  // After library import: unprefixed native types stay unshadowed 置于库import后:去前缀后保原生类型不被库覆盖
 import QtQuick.Window  // After library import: native Window type stays unshadowed 置于库import后:去前缀后保原生Window不被库覆盖
@@ -15,7 +16,6 @@ import QtQuick.Window  // After library import: native Window type stays unshado
 // All popup components should use this base 所有弹出组件应使用此基类
 Item {
     id: control
-    
     // ==================== Public Props 公开属性 ====================
     // The internal bridge captures the trigger context before the popup surface
     // moves to a native window. 内部桥接会在弹层表面移动到原生窗口前捕获触发方上下文。
@@ -69,6 +69,8 @@ Item {
     property Item _prewarmFocusItem: null
     property bool _ownerReleaseInProgress: false
     property bool _nativeWindowRequested: false
+    readonly property int _surfaceReclaimDelayMs: _skin.popupMetrics.surfaceReclaimDelayMs
+    property QtObject _reclaimTimer: null
     property bool _openRequested: false
     property bool _surfaceRecoveryScheduled: false
     property int _surfaceRecoveryAttemptCount: 0
@@ -100,13 +102,11 @@ Item {
 
     // Popup content 弹出内容
     default property alias popupContent: popupSurface.popupContent
-    
     // ==================== Signals 信号 ====================
     signal opened()
     signal closed()
     signal aboutToShow()
     signal aboutToHide()
-    
     // ==================== Public Methods 公开方法 ====================
     function _boundsFromGeometry(geometry) {
         return PopupPositioning.boundsFromGeometry(geometry)
@@ -145,6 +145,7 @@ Item {
     }
     function _ensureNativeWindow() {
         if (_usesControlsPopup) return null
+        PopupSurfaceReclaim.cancel(control)
         _nativeWindowRequested = true
         if (!_popupWindow) {
             console.warn("PopupWindowCore failed to create the native popup window")
@@ -152,13 +153,18 @@ Item {
         }
         return _popupWindow
     }
+    // 隐藏动画是否仍持有该表面（文件内 id）。
+    function _hideAnimationRunning() {
+        return popupAnimations.hideAnimation.running
+    }
+    // 按需回收计时器已触发：清空句柄后释放表面。
+    function _surfaceReclaimFired() { _reclaimTimer = null; PopupSurfaceReclaim.reclaim(control) }
+    function _scheduleSurfaceReclaim() { PopupSurfaceReclaim.schedule(control, Qt) }
     function _finishQtPopupPrewarm() {
-        PopupPrewarm.finishQtPopupPrewarm(
-            control, inlinePopup, control.Window.window)
+        PopupPrewarm.finishQtPopupPrewarm(control, inlinePopup, control.Window.window)
     }
     function _doPrewarm() {
-        PopupPrewarm.doPrewarm(
-            control, inlinePopup, prewarmTimer, Qt, control.Window.window)
+        PopupPrewarm.doPrewarm(control, inlinePopup, prewarmTimer, Qt, control.Window.window)
     }
 
     function _clearQtPopupOwner() {
@@ -236,7 +242,6 @@ Item {
         // Align standard control popups by their left edges. 标准控件弹层统一左边缘对齐
         open(pos.x - _panelOffset, pos.y - _panelOffset)
     }
-    
     // Open popup above control with selected row aligned to control (Fluent Design Picker style) 在控件上方打开弹出框，选中行与控件对齐（Fluent Design Picker 风格）
     function openAtPicker(targetCtrl, rowHeight) {
         if (!targetCtrl) return
@@ -294,9 +299,8 @@ Item {
         _isPickerMode = false  // Reset picker mode 重置Picker模式
         popupAnimations.hideAnimation.start()
         closed()
+        PopupSurfaceReclaim.schedule(control, Qt)
     }
-
-    // Finish geometry-changing entrance motion before a child handles a press.
     // 子项处理按下事件前结束会改变命中区域的入场动画。
     function stabilizeInteraction() {
         if (!popupAnimations.showAnimation.running) return
@@ -317,7 +321,6 @@ Item {
         if (_usesControlsPopup) inlinePopup.close()
         else if (_popupWindow) _popupWindow.hide()
     }
-    
     function toggle() {
         if (isOpen) close()
         else if (targetControl) openAtControl(targetControl)
@@ -344,7 +347,6 @@ Item {
         id: lifecycleTimer
         host: control
     }
-
     PopupAnimations {
         id: popupAnimations
 
@@ -354,7 +356,6 @@ Item {
         inlinePopup: inlinePopup
         popupWindow: control._popupWindow
     }
-    
     PopupPositionTracker {
         target: control.targetControl
         targetWindow: control._targetWindow
@@ -412,16 +413,19 @@ Item {
         target: control._targetWindow
         ignoreUnknownSignals: true
     }
-    
     Loader {
         id: popupWindowLoader
         active: control._nativeWindowRequested && !control._usesControlsPopup
         asynchronous: false
-
         sourceComponent: Component {
             PopupNativeWindow {
                 popupControl: control
             }
+        }
+        // A prewarmed surface that is never opened must not pin the window forever.
+        // 预热了却始终没打开的弹层不能永久占住窗口。
+        onItemChanged: if (item !== null) {
+            PopupSurfaceReclaim.schedule(control, Qt)
         }
     }
 

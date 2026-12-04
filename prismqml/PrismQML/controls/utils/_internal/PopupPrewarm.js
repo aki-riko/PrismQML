@@ -92,4 +92,8 @@ function doPrewarm(control, inlinePopup, prewarmTimer, qt, ownerWindow) {
     nativeWindow.y = savedY
     control._prewarmed = true
     control._prewarmScheduled = false
+    // The surface is warm but hidden: that is exactly the state which must not
+    // pin a render thread forever, so arm the idle reclaim here.
+    // 表面已预热但处于隐藏状态：这正是不能永久占住渲染线程的状态，因此在此安排闲置回收。
+    control._scheduleSurfaceReclaim()
 }
