@@ -139,6 +139,3 @@ def test_toggle_navigation_bar_never_writes_current_index():
     )
     assert "Binding {" not in filled
     assert "currentIndex: window.currentIndex" in filled
-
-
-

@@ -638,5 +638,3 @@ def test_toggle_navigation_bar_click_only_requests(qapp):
         assert [w for w in warnings if "currentIndex" in w] == [], warnings
     finally:
         _dispose_scene(engine, component, window)
-
-
