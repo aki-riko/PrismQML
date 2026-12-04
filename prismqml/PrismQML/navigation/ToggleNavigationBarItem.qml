@@ -67,10 +67,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
         }
 
-        // Strong weight keeps stems solid on Mica, where text only gets grayscale AA.
-        // 加粗让笔画在 Mica 上更实: 透明底只有灰度抗锯齿, 拿不到 ClearType。
         Label {
-            type: Enums.label.type_body_strong
+            type: Enums.label.type_body
             text: control.text
             color: control.selected ? Enums.accentForeground : Enums.textColor.primary
             visible: control.text !== ""
