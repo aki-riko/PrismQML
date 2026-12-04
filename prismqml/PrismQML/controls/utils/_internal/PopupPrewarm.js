@@ -4,6 +4,8 @@
 
 .pragma library
 
+.import "PopupSurfaceReclaim.js" as PopupSurfaceReclaim
+
 function prewarm(control, prewarmTimer) {
     if (control._prewarmed || control._prewarmScheduled || control.isOpen) return
     if (control.useInWindowPopup) {
@@ -95,5 +97,5 @@ function doPrewarm(control, inlinePopup, prewarmTimer, qt, ownerWindow) {
     // The surface is warm but hidden: that is exactly the state which must not
     // pin a render thread forever, so arm the idle reclaim here.
     // 表面已预热但处于隐藏状态：这正是不能永久占住渲染线程的状态，因此在此安排闲置回收。
-    control._scheduleSurfaceReclaim()
+    control._reclaimTimer = PopupSurfaceReclaim.arm(control, qt)
 }

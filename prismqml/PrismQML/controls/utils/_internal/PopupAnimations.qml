@@ -3,6 +3,7 @@
 // This file is part of PrismQML, licensed under MIT.
 
 import "../../.."
+import "PopupSurfaceReclaim.js" as PopupSurfaceReclaim
 import QtQuick
 
 // PopupAnimations - Popup entrance and exit animations 弹层进出场动画
@@ -75,6 +76,11 @@ Item {
                 else if (animations.popupWindow) animations.popupWindow.hide()
                 animations.control.isClosing = false
                 animations.control._clipHeight = 0
+                // Hidden and unused now: arm the idle reclaim so a popup that is
+                // never reopened still releases its native window.
+                // 现已隐藏且空闲：安排闲置回收，使"此后不再打开"的弹层也能释放原生窗口。
+                animations.control._reclaimTimer =
+                    PopupSurfaceReclaim.arm(animations.control, Qt)
             }
         }
     }
