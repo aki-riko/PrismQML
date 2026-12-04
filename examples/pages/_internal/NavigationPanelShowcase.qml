@@ -324,6 +324,7 @@ ExampleCard {
                         width: parent.width
                         height: parent.height
                         model: showcase.navPanelModel
+                        onItemClicked: (index) => currentIndex = index
                     }
                 }
             }

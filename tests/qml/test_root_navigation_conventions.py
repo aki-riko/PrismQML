@@ -117,7 +117,7 @@ def test_navigation_bar_and_toggle_indicator_geometry(navigation_scene):
     bar_clicked = []
     toggle_clicked = []
     bar.itemClicked.connect(lambda index: (bar_clicked.append(index), bar.setProperty("currentIndex", index)))
-    toggle.itemClicked.connect(toggle_clicked.append)
+    toggle.itemClicked.connect(lambda index: (toggle_clicked.append(index), toggle.setProperty("currentIndex", index)))
 
     bar_indicator = _component_items(bar, "SlidingIndicator")[0]
     bar_visual = _indicator_visual(bar_indicator)

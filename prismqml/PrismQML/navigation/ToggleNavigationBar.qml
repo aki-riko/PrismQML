@@ -114,8 +114,7 @@ Item {
     function _handleRowClicked(modelIndex, pageIndex) {
         if (pageIndex < 0) return control.toggleGroup(modelIndex)
         control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
-        control.currentIndex = pageIndex
-        control.itemClicked(pageIndex)
+        control.itemClicked(pageIndex)  // Request only: host writes currentIndex 只请求
     }
     function _getItemAt(globalIndex) {
         if (globalIndex < 0) return null

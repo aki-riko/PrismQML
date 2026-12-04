@@ -120,3 +120,25 @@ def test_filter_bar_content_never_writes_selection():
         assert documented in entry, documented
 
 
+def test_toggle_navigation_bar_never_writes_current_index():
+    """ToggleNavigationBar 的点击只发 itemClicked；FilledWindow 用内联绑定跟随窗口。
+
+    曾经因为控件自写索引而必须用 Binding 元素兜底，那会在点击后留下背后没有
+    指示器的「幽灵选中行」。改成受控型后普通内联绑定就是安全的。
+    """
+    bar = _source("prismqml/PrismQML/navigation/ToggleNavigationBar.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "control.currentIndex =" not in bar
+    assert "control.itemClicked(pageIndex)" in bar
+    # A group header has no page slot and must never switch pages.
+    assert "if (pageIndex < 0) return control.toggleGroup(modelIndex)" in bar
+
+    filled = _source("prismqml/PrismQML/_internal/WindowsFilled.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "Binding {" not in filled
+    assert "currentIndex: window.currentIndex" in filled
+
+
+

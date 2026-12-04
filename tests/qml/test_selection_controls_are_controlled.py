@@ -565,3 +565,78 @@ def _log(control: QQuickItem, name: str) -> list:
     values = raw.toVariant() if hasattr(raw, "toVariant") else raw
     return [list(value) for value in values]
 
+
+TOGGLE_SCENE = """
+import QtQuick
+import PrismQML
+
+Item {
+    id: root
+
+    width: 320
+    height: 420
+
+    Item { id: state; objectName: "state"; property int external: 0 }
+
+    property var clickLog: []
+
+    ToggleNavigationBar {
+        objectName: "toggle"
+        width: parent.width
+        height: parent.height
+        model: [
+            { text: "Alpha" },
+            { text: "Bravo" },
+            { text: "Charlie" }
+        ]
+        currentIndex: state.external
+        onItemClicked: (index) => root.clickLog.push(index)
+    }
+}
+"""
+
+
+def _toggle_rows(control: QQuickItem) -> list[QQuickItem]:
+    return [
+        item
+        for item in _descendants(control)
+        if item.metaObject().indexOfProperty("itemText") >= 0
+    ]
+
+
+def _descendants(root: QQuickItem) -> list[QQuickItem]:
+    found: list[QQuickItem] = []
+    pending = list(root.childItems())
+    while pending:
+        child = pending.pop()
+        found.append(child)
+        pending.extend(child.childItems())
+    return found
+
+
+def test_toggle_navigation_bar_click_only_requests(qapp):
+    """ToggleNavigationBar：真实点击只发 itemClicked，索引由宿主回写。"""
+    engine, component, window, root, warnings = _create_scene(qapp, TOGGLE_SCENE)
+    try:
+        state = _find(root, "state")
+        toggle = _find(root, "toggle")
+        rows = _toggle_rows(toggle)
+        assert len(rows) == 3, [row.property("itemText") for row in rows]
+
+        by_text = {row.property("itemText"): row for row in rows}
+        assert set(by_text) == {"Alpha", "Bravo", "Charlie"}, list(by_text)
+
+        _click(window, by_text["Charlie"])
+        _pump(80)
+        assert _flat(root, "clickLog") == [2], _flat(root, "clickLog")
+        assert toggle.property("currentIndex") == 0, "点击写了 currentIndex"
+
+        state.setProperty("external", 2)
+        _pump(120)
+        assert toggle.property("currentIndex") == 2, "内联绑定被点击打断"
+
+        assert [w for w in warnings if "currentIndex" in w] == [], warnings
+    finally:
+        _dispose_scene(engine, component, window)
+
+

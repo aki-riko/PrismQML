@@ -40,6 +40,9 @@ NavigationWindowCore {
             scrollDuration: window.navigationScrollDuration
             scrollStep: window.navigationScrollStep
             backgroundColor: window._micaActive ? Enums.transparent : Enums.backgroundColor
+            // Controlled: clicks are written back by onItemClicked below
+            // 受控型: 点击由下方 onItemClicked 回写窗口索引
+            currentIndex: window.currentIndex
 
             onItemClicked: (index) => {
                 window.currentIndex = index
@@ -47,22 +50,6 @@ NavigationWindowCore {
             }
             onBottomItemClicked: (index) => {
                 window._handleBottomItemClicked(index, navigationBar, window.stackedWidget, window.pageSources)
-            }
-
-            // Bind window.currentIndex to the navigation bar in one direction.
-            // 单向绑定 window.currentIndex 到导航栏，setCurrentIndex 只需修改窗口状态。
-            // ToggleNavigationBar owns its own currentIndex on click (documented contract),
-            // which overwrites a plain inline binding and would latch the panel on the last
-            // clicked top item while the window moved on — leaving a white "selected" ghost
-            // row with no indicator behind it. A Binding element restores the binding on the
-            // next window.currentIndex change instead of staying broken.
-            // ToggleNavigationBar 点击时会自己写 currentIndex（有文档契约），普通内联绑定会
-            // 被覆盖并永久失效，于是窗口已切页、面板却卡在上一个顶部项，留下背后没有指示器的
-            // 白色"选中"幽灵行。改用 Binding 元素，下一次 window.currentIndex 变化即恢复绑定。
-            Binding {
-                target: navigationBar
-                property: "currentIndex"
-                value: window.currentIndex
             }
         }
     ]
