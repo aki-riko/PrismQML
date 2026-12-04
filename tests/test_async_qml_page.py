@@ -425,8 +425,42 @@ def test_window_reveals_managed_async_page_without_regular_animation(qapp, tmp_p
         _dispose_window(window)
 
 
-def test_python_window_reads_leading_backdrop_inset_through_async_page(qapp, tmp_path):
+class _SupportedMicaManager(QObject):
+    """Mica manager stub that claims support on every platform. 在任何平台都声明支持云母的桩。
+
+    The real manager reports no support outside Windows 11, so ``_micaActive``
+    could never become true on the Linux gate. Native calls are no-ops here.
+    真实管理器在 Windows 11 以外报告不支持，Linux 门禁上 ``_micaActive`` 永远为假。
+    """
+
+    @Property(bool, constant=True)
+    def isMicaSupported(self):
+        return True
+
+    @Property(bool, constant=True)
+    def micaEnabled(self):
+        return True
+
+    @Slot(QObject, bool, bool, result=bool)
+    def setMicaEffect(self, _window, _enabled, _dark):
+        return True
+
+    @Slot(QObject, bool, result=bool)
+    def setWindowCorner(self, _window, _rounded):
+        return True
+
+
+def test_python_window_reads_leading_backdrop_inset_through_async_page(
+    qapp, tmp_path, monkeypatch
+):
     """Python 窗口经 page_N 容器与 AsyncQmlPageHost 两层仍读得到页面声明的让位宽度。"""
+    from prismqml.python.window import mica_window
+
+    mica_manager = _SupportedMicaManager()
+    monkeypatch.setattr(mica_window, "get_mica_manager", lambda: mica_manager)
+    # A fresh engine so the stub, not a cached context property, is registered.
+    # 换新引擎，确保注册的是桩而不是缓存的上下文属性。
+    EngineManager.reset()
     page_path = tmp_path / "InsetTargetPage.qml"
     page_path.write_text(
         """
@@ -466,7 +500,10 @@ Item {
 
         background = window._window.findChild(QQuickItem, "contentFrameBackground")
         assert background is not None
-        # The offscreen window never commits a Mica backdrop. 离屏窗口不会提交云母背板。
+        # Without a committed backdrop nothing steps aside. The native helper may
+        # commit one by itself on Linux, so clear it for the "not yet" state.
+        # 背板未提交时不让位。Linux 上原生助手可能自行提交，因此先清掉。
+        window._window.setProperty("_micaBackdropReady", False)
         assert window._window.property("_micaTransparent") is False
         assert window._window.property("contentLeadingInset") == 0
         assert background.x() == 0

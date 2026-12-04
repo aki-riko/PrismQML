@@ -195,10 +195,16 @@ def _run_switch_contract(monkeypatch, shell: str, extra: str = "") -> None:
         monkeypatch, _scene(shell, extra), mica_supported=True
     )
     try:
-        # Before the backdrop commits nothing steps aside. 背板提交前不让位。
+        # Before the backdrop commits nothing steps aside. On Linux the native
+        # startup helper may fire nativeHookReady on its own and commit the
+        # backdrop before this check, so hold Mica off for the "not yet" state.
+        # 背板提交前不让位。Linux 上原生启动助手可能自行发出 nativeHookReady 并
+        # 抢先提交背板，因此在"尚未提交"阶段先关闭云母。
+        window.setProperty("micaEnabled", False)
         _select(window, 1)
         _assert_inset(window, 0)
 
+        window.setProperty("micaEnabled", True)
         _make_mica_transparent(window)
         _assert_inset(window, PAGE_INSET)
 
