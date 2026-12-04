@@ -75,6 +75,7 @@ Internal.{shell} {{
     splashEnabled: false
     micaEnabled: true
     shadowMode: Enums.windowShadow.mode_none
+    readonly property color contentBorderColorProbe: Enums.stateColor.contentBorder
     {extra}
 
     Item {{
@@ -186,6 +187,33 @@ def _assert_inset(window, expected: float) -> None:
     assert border.x() == expected
     frame = background.parentItem()
     assert background.width() == frame.width() - expected
+    _assert_leading_divider(window, frame, expected)
+
+
+def _assert_leading_divider(window, frame, expected: float) -> None:
+    """The divider keeps the window-navigation edge while the surface steps aside.
+
+    Moving the border with the surface used to drop the line between the window
+    navigation and the in-page rail. The divider stays on the frame's original
+    left edge, one border wide, in the content border colour, and only exists
+    while something steps aside.
+    让位时描边随表面右移，窗口导航与页内窄栏之间的分隔线会丢失。分隔线留在内容框
+    原左边缘，宽度为一个边框、颜色为内容边框色，且只在让位时存在。
+    """
+    divider = window.findChild(QQuickItem, "contentFrameLeadingDivider")
+    assert divider is not None
+    assert divider.parentItem() is frame
+    if expected <= 0:
+        assert divider.isVisible() is False
+        return
+    assert divider.isVisible() is True
+    assert divider.x() == 0
+    assert divider.y() == 0
+    assert divider.height() == frame.height()
+    assert 0 < divider.width() <= expected
+    border_color = window.property("contentBorderColorProbe")
+    assert border_color is not None
+    assert divider.property("color") == border_color
 
 
 def _run_switch_contract(monkeypatch, shell: str, extra: str = "") -> None:

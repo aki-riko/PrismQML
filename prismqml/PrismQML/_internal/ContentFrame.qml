@@ -39,6 +39,10 @@ Item {
     readonly property var _prismSkinScopeContext: skinContext || null
     readonly property int _effectiveRadius: _skin.surfaceRadius(cornerRadius)
     readonly property real _effectiveBorderWidth: _skin.surfaceBorderWidth(_skin.border.thin)
+    // Outlined skins use their ink border; Fluent keeps the content border.
+    // 描边皮肤使用自身油墨边框；Fluent 保持内容边框。
+    readonly property color _borderColor: _skin.hasOutlinedSurfaces
+        ? _skin.borderColor : _skin.stateColor.contentBorder
     // Invalid or negative input yields nothing; the inset never exceeds the frame.
     // 非法或负值不让位；让位宽度不超过内容框本身。
     readonly property real _leadingInset: isFinite(leadingInset) && leadingInset > 0
@@ -86,7 +90,22 @@ Item {
             color: parent.color
         }
     }
-    
+
+    // Leading divider. While the surface steps aside, the line between the
+    // window navigation and the in-page rail stays where the frame's left
+    // edge used to be; it stays hidden when nothing steps aside.
+    // 左侧分隔线。表面让位期间，窗口导航与页内窄栏之间的分隔线留在内容框原左边缘；
+    // 不让位时隐藏。
+    Rectangle {
+        objectName: "contentFrameLeadingDivider"
+        visible: root._leadingInset > 0
+        x: 0
+        y: 0
+        width: root._effectiveBorderWidth
+        height: parent.height
+        color: root._borderColor
+    }
+
     // Border canvas. 边框画布。
     Canvas {
         id: borderCanvas
@@ -98,10 +117,7 @@ Item {
             var ctx = getContext("2d")
             var w = width, h = height, r = root._effectiveRadius
             ctx.clearRect(0, 0, w, h)
-            // Outlined skins use their ink border; Fluent keeps the content border.
-            // 描边皮肤使用自身油墨边框；Fluent 保持内容边框。
-            ctx.strokeStyle = (root._skin.hasOutlinedSurfaces
-                ? root._skin.borderColor : root._skin.stateColor.contentBorder).toString()
+            ctx.strokeStyle = root._borderColor.toString()
             ctx.lineWidth = root._effectiveBorderWidth
             var off = ctx.lineWidth / 2  // Center the stroke on pixels. 将描边中心与像素对齐。
             if (r <= off) {
