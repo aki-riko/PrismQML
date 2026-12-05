@@ -274,6 +274,12 @@ def test_indicator_glides_when_a_toggle_moves_the_selection(gallery) -> None:
     """
     window, nav = gallery
     _select(window, PAGE_LABEL)
+    # Warm up: in a fresh offscreen gallery the first toggle sometimes spends one
+    # long tick (106-272ms measured, about 1 run in 4) on first-time work, and the
+    # animation clock skips the whole pass. 预热: 新建的离屏画廊首次开合有时会有一拍
+    # 很长(实测 106-272ms, 约 4 次 1 次)的首次开销, 动画时钟会直接跳过整轮。
+    _toggle(nav, FIRST_GROUP)
+    _toggle(nav, FIRST_GROUP)
     header_y = _snapshot(nav)[1]["y"]
 
     path = _pill_path(nav, FIRST_GROUP)
@@ -341,10 +347,13 @@ def test_tail_group_wipes_instead_of_popping(gallery) -> None:
     _tail_path(nav)
     _tail_path(nav)
     path = _tail_path(nav)
-    # Expand: the first row is partly on screen within two ticks, then grows.
-    # 展开: 两拍内首个子行已部分可见, 之后逐步变满。
+    # Expand: the first row is partly on screen within two frames, then grows.
+    # Samples are 8ms apart, so two frames are four samples; the first frame may
+    # still be 0 when the first animation tick lands late.
+    # 展开: 两帧内首个子行已部分可见, 之后逐步变满。采样间隔 8ms, 两帧即 4 个采样;
+    # 首个动画 tick 晚到时, 第一帧仍可能是 0。
     first = [frame[0] for frame in path]
-    assert 0 < max(first[:2]) < 1, ("expand", path)
+    assert 0 < max(first[:4]) < 1, ("expand", path)
     assert first == sorted(first) and first[-1] == 1.0, ("expand", path)
     path = _tail_path(nav)
     # Collapse: the first child passes through partial values before it goes.
