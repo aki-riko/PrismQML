@@ -52,6 +52,11 @@ HOVER_MOTION_AUDIT_EXEMPTIONS = {
     "controls/inputs/Toggle/ToggleSwitchIndicator.qml",
     "controls/menus/TreeMenuDelegate.qml",
     "controls/navigation/SegmentedControl.qml",
+    # NavigationView 与 ToggleNavigationBar 的 Behavior on height 是分组开合时
+    # 顶部列随行滑动的高度缓动，与 hover 无关；它们同时有 HoverHandler/hoverEnabled，
+    # 会命中审计启发式规则。
+    "navigation/NavigationView.qml",
+    "navigation/ToggleNavigationBar.qml",
     "navigation/NavigationViewItem.qml",
     # ToggleNavigationBarItem 的 Behavior on rotation 是分组箭头随展开状态转动，
     # 与 hover 无关；它同时有 HoverHandler，会命中审计启发式规则。
