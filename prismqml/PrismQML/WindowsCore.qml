@@ -76,6 +76,10 @@ Window {
     // 活动属性, 后续写入就能改掉一次已被接受的关闭的收尾方式。closeRequestAccepted 没有这个
     // 空档, 因为它是同步消费的, 所以此处与那个决策时机保持一致。
     property bool _closeHideOnlyLatched: false
+    // Leading strip of the top title bar left out of the drag area, so a shell
+    // control drawn there (WindowsSplit's return button) receives clicks.
+    // 顶部标题栏左端不参与拖动的宽度, 让外壳画在那里的控件(如 WindowsSplit 的返回按钮)能收到点击。
+    property int _titleBarDragLeftInset: 0
     property bool _titleChromeReady: true
     property bool _resizeHandlesReady: false
     property bool _dwmInitializationDone: false

@@ -73,6 +73,19 @@ The pane's own menu button expands and collapses the same instance, so no contro
 
 A top strip is deliberately out of `paneDisplayMode`'s scope: that belongs to the window shell, and `WindowsBar` currently hosts it with `NavigationBar`.
 
+### Return button
+
+The return arrow at the top of `NavigationView` only emits `returnButtonClicked()`; the host decides where it goes. With `returnButtonEnabled: false` the arrow is greyed and ignores hover and clicks.
+
+`WindowType.SPLIT` windows wire it up: they record visited pages (switches from items, bottom items and `navigateTo` all count, and a page repeated in a row is recorded once), the button returns to the previous page, and going back records nothing; with no previous page the button is greyed. Removing an item shifts the page indices after it, so the history is cleared then. Wire it yourself for standalone use:
+
+```qml
+NavigationView {
+    returnButtonEnabled: history.length > 1
+    onReturnButtonClicked: goBack()
+}
+```
+
 ### Grouping and in-place expansion
 
 `NavigationView` and `ToggleNavigationBar` can collect items into collapsible groups. Expanding a group inserts its children **in place** below the parent row, indented one level.

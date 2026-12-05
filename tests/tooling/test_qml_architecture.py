@@ -88,6 +88,38 @@ def test_windows_split_keeps_startup_timer_modularized():
     assert "onTriggered: targetLoader.active = true" in helper_source
     assert "coreLoader" not in helper_source
 
+def test_windows_split_return_button_walks_page_history():
+    """The return button goes back through visited pages, owned by one helper.
+    返回按钮沿已访问页面返回, 历史由单一 helper 持有。"""
+    entry = _source("prismqml/PrismQML/_internal/WindowsSplit.qml").read_text(
+        encoding="utf-8"
+    )
+    helper = _source(
+        "prismqml/PrismQML/_internal/NavigationPageHistory.qml"
+    ).read_text(encoding="utf-8")
+    view = _source("prismqml/PrismQML/navigation/NavigationView.qml").read_text(
+        encoding="utf-8"
+    )
+    frame = _source("prismqml/PrismQML/_internal/WindowsCoreFrame.qml").read_text(
+        encoding="utf-8"
+    )
+    assert len(helper.splitlines()) < 100
+    assert "required property var host" in helper
+    assert "readonly property bool canGoBack: _pages.length > 1" in helper
+    # Going back must not record the switch it causes. 返回引起的切换不得再记录。
+    assert "if (_goingBack) return" in helper
+    assert "host.currentPageChanged(target)" in helper
+    assert "NavigationPageHistory { host: window }" in entry
+    assert "returnButtonEnabled: window.pageHistory.canGoBack" in entry
+    assert "window.pageHistory.goBack()" in entry
+    # The button sits in the title bar strip, so the drag area must leave it.
+    # 按钮位于标题栏区域, 拖动区必须让开它。
+    assert "_titleBarDragLeftInset: navCompactWidth" in entry
+    assert "anchors.leftMargin: control._titleBarDragLeftInset" in frame
+    assert "property bool returnButtonEnabled: true" in view
+    assert "enabled: control.returnButtonEnabled" in view
+    assert "Enums.textColor.disabled" in view
+
 def test_windows_bar_keeps_startup_timer_modularized():
     entry = _source("prismqml/PrismQML/_internal/WindowsBar.qml")
     helper = _source(

@@ -17,6 +17,9 @@ NavigationPanelCore {
     
     // ==================== Public Props 公开属性 ====================
     property bool showReturnButton: true
+    // Whether there is somewhere to go back to; when false the return button is
+    // greyed and ignores clicks. 是否有可返回的页面; 为 false 时返回按钮置灰且不响应点击。
+    property bool returnButtonEnabled: true
     property bool isExpanded: false
     // Pane display mode; pane_unspecified keeps isExpanded fully caller-owned
     // 面板显示模式; pane_unspecified 时 isExpanded 完全归调用方, 行为与历史一致
@@ -205,6 +208,7 @@ NavigationPanelCore {
         // 触摸没有 hover 预览: 触摸端 hover 视觉只在按压时生效, 避免松手后残留
         readonly property bool _touchActive: Touch.feedback(returnArea.containsMouse, returnArea.pressed)
 
+        objectName: "navigationReturnButton"
         visible: control.showReturnButton
         anchors.top: parent.top
         anchors.left: parent.left
@@ -225,12 +229,16 @@ NavigationPanelCore {
             Icon {
                 iconSize: Enums.iconSize.s
                 icon: Enums.icon.arrow_left
+                color: control.returnButtonEnabled ? Enums.textColor.primary : Enums.textColor.disabled
             }
         }
-        
+
         MouseArea {
             id: returnArea
             anchors.fill: parent
+            // A disabled area reports no hover or press, so the button shows no state.
+            // 禁用的区域不报告悬停与按压, 按钮因此不显示状态色。
+            enabled: control.returnButtonEnabled
             hoverEnabled: true
             onClicked: control.returnButtonClicked()
         }

@@ -137,6 +137,7 @@ Item {
                         WindowDragHandle {
                             objectName: "topTitleBarDragArea"
                             anchors.fill: parent
+                            anchors.leftMargin: control._titleBarDragLeftInset
                             anchors.rightMargin: control._captionControlsWidth
                             enableDrag: !control.isMaximized
                             enableDoubleClickMaximize: true

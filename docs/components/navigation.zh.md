@@ -73,6 +73,19 @@ Fluent.NavigationView {
 
 顶栏（Top）形态不在 `paneDisplayMode` 范围内：那是窗口外壳的职责，`WindowsBar` 当前用 `NavigationBar` 承载。
 
+### 返回按钮
+
+`NavigationView` 顶部的返回箭头只发 `returnButtonClicked()`，返回到哪里由宿主决定；`returnButtonEnabled` 为 `false` 时箭头置灰、不响应悬停与点击。
+
+`WindowType.SPLIT` 窗口已接好：它记录已访问页面（导航项、底部项与 `navigateTo` 引起的切页都算，连续重复同一页只记一次），点返回回到上一页，返回本身不记录；没有上一页时按钮置灰。删除导航项会让其后页面的下标移位，此时历史清空。页内独立使用时按需接线：
+
+```qml
+NavigationView {
+    returnButtonEnabled: history.length > 1
+    onReturnButtonClicked: goBack()
+}
+```
+
 ### 分组与就地展开
 
 `NavigationView` 与 `ToggleNavigationBar` 支持把导航项收进可折叠的分组里，展开时子项**就地插入**在父项下方并缩进一级。

@@ -22,10 +22,15 @@ NavigationWindowCore {
  // ==================== Readonly State 只读状态 ====================
  readonly property int navCompactWidth: Enums.controlSize.navPanelCompactWidth
  readonly property int navExpandWidth: Enums.controlSize.navPanelExpandWidth
+ // Visited pages behind the return button 返回按钮背后的已访问页面
+ readonly property NavigationPageHistory pageHistory: NavigationPageHistory { host: window }
 
  windowTitle: "Window"
  titleBarHeight: Enums.window.titleBarHeight
  _contentLeadingInsetSupported: true
+ // The return button sits in the title bar strip; keep the drag area off it.
+ // 返回按钮位于标题栏区域内; 拖动区须让开它。
+ _titleBarDragLeftInset: navCompactWidth
 
  Component.onCompleted: {
  logTime("Window ready, lazyLoading: " + lazyLoading)
@@ -163,6 +168,7 @@ NavigationWindowCore {
  model: window.navigationItems
  bottomItems: window.bottomNavigationItems
  showReturnButton: true
+ returnButtonEnabled: window.pageHistory.canGoBack
  // One-way bind window.currentIndex to navInterface.currentIndex 单向绑定 window.currentIndex → navInterface.currentIndex
  currentIndex: window.currentIndex
 
@@ -191,6 +197,10 @@ NavigationWindowCore {
  }
  onBottomItemClicked: (index) => {
  window._handleBottomItemClicked(index, navInterface, pageStack.stackAlias, window.pageSources)
+ if (isExpanded) collapse()
+ }
+ onReturnButtonClicked: {
+ window.pageHistory.goBack()
  if (isExpanded) collapse()
  }
  }
