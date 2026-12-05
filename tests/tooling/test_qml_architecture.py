@@ -565,6 +565,13 @@ def test_extracted_navigation_rows_own_the_fade_and_reveal():
         # Group rows are page-less, so selection must be page-space only.
         # 分组行不持有页面, 选中必须只按页面索引判断。
         assert "pageIndex" in source, relative
+        # Selection follows the carrier map, so a collapsed header holding the
+        # page keeps the selected look on hover and press.
+        # 选中跟随承载映射, 承载当前页的折叠分组头悬停与按下时也保持选中外观。
+        assert (
+            "NavigationTree.carriesPage(host._carrierRows, host.currentIndex, index)"
+            in source
+        ), relative
 
 
 def test_group_toggles_share_one_combo_box_style_reveal():

@@ -51,6 +51,7 @@ def _load_namespace(engine: QJSEngine) -> None:
         "pageCount",
         "pageItems",
         "carrierRowMap",
+        "carriesPage",
         "appearingRows",
         "toggledGroups",
     ]
@@ -384,6 +385,22 @@ def main() -> int:
         })()
         """,
         "1|0,1",
+    )
+    # Only the row carrying the page reads as selected: the collapsed header for
+    # a page inside it, never a header that carries nothing, never a bottom page.
+    # 只有承载该页的行算选中: 页面在折叠分组内时是分组头; 不承载的分组头与底部页都不算。
+    check(
+        "carries_page_marks_only_the_carrier",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},{text:"Top"}];
+            var c=NavTree.carrierRowMap(m,NavTree.buildRows(m,{}));
+            return [NavTree.carriesPage(c,0,0),NavTree.carriesPage(c,0,1),
+                    NavTree.carriesPage(c,1,0),NavTree.carriesPage(c,1,2),
+                    NavTree.carriesPage(c,5,0),NavTree.carriesPage(null,0,0)].join(",");
+        })()
+        """,
+        "true,false,false,true,false,false",
     )
 
     # A toggle names exactly the rows that gain and lose a visible slot.

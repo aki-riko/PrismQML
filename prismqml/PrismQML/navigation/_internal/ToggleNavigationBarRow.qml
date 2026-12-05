@@ -50,7 +50,11 @@ ToggleNavigationBarItem {
     visible: itemVisible
     text: modelData ? (modelData.text || "") : ""
     icon: modelData ? (modelData.icon || "") : ""
-    selected: itemVisible && pageIndex >= 0 && pageIndex === host.currentIndex
+    // The row carrying the page is selected, so a collapsed header that holds it
+    // keeps the selected look on hover and press. 承载当前页的行即选中行, 承载它的
+    // 折叠分组头在悬停与按下时也保持选中外观。
+    selected: itemVisible
+        && NavigationTree.carriesPage(host._carrierRows, host.currentIndex, index)
 
     width: itemVisible ? rowWidth : 0
     height: itemVisible ? Enums.controlSize.buttonHeight : 0

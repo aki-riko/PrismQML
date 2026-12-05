@@ -221,10 +221,14 @@ def test_collapsed_group_carries_the_indicator(gallery) -> None:
     """
     window, nav = gallery
     _select(window, PAGE_LABEL)
-    _, indicator = _snapshot(nav)
+    selected, indicator = _snapshot(nav)
     header = _row(nav, FIRST_GROUP_KEY)
     assert header is not None
     _assert_indicator_on(indicator, header, "collapsed")
+    # The carrying header draws as selected, so hover and press keep that look
+    # instead of falling back to the plain row style.
+    # 承载选中的分组头按选中态绘制, 悬停与按下不会退回普通行样式。
+    assert [row["text"] for row in selected] == [FIRST_GROUP_KEY], selected
 
     # Opening the group moves the pill onto the page row itself.
     # 打开分组后胶囊移到页面行本身。

@@ -67,7 +67,11 @@ NavigationViewItem {
     toolTipText: host.showCompactItemToolTips && host.isCompact ? text : ""
     toolTipShowDelay: host.compactItemToolTipShowDelay
     toolTipPosition: Enums.position.right
-    selected: itemVisible && !isGroupRow && pageIndex === host.currentIndex
+    // The row carrying the page is selected, so a collapsed header that holds it
+    // keeps the selected look on hover and press. 承载当前页的行即选中行, 承载它的
+    // 折叠分组头在悬停与按下时也保持选中外观。
+    selected: itemVisible
+        && NavigationTree.carriesPage(host._carrierRows, host.currentIndex, index)
     compact: host.isCompact
     depth: rowSlot ? rowDepth : 0
     hasChildren: host._ownsChildren(index)

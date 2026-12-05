@@ -285,6 +285,15 @@ function carrierOf(list, modelIndex, shown, indexByText) {
     return modelIndex
 }
 
+// Whether a model row carries a page's selection, per carrierRowMap. A collapsed
+// group header that carries the page therefore draws as selected, as in WinUI.
+// 按 carrierRowMap 判断某模型行是否承载该页的选中。承载当前页的折叠分组头因此按
+// 选中态绘制, 与 WinUI 一致。
+function carriesPage(carriers, pageIndex, modelIndex) {
+    var list = safeList(carriers)
+    return pageIndex >= 0 && pageIndex < list.length && list[pageIndex] === modelIndex
+}
+
 // Model indices that gain a visible display row going from oldRows to newRows
 // 从 oldRows 到 newRows 新获得可见显示行的模型下标
 function appearingRows(oldRows, newRows) {
