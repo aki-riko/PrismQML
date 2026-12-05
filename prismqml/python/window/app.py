@@ -12,6 +12,7 @@ PrismQML 应用入口类 PrismQML Application Entry
 from __future__ import annotations
 
 import os
+import time
 from typing import TYPE_CHECKING, List, Optional, Union
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
@@ -167,6 +168,43 @@ def _run_app_cleanup(label: str, action) -> None:
         exception(f"App {label} cleanup failed 清理失败: {type(exc).__name__}: {exc}")
 
 
+class _ShutdownTrace:
+    """Record per-step shutdown timing so a silent stall is diagnosable.
+
+    记录退出各阶段耗时，让"静默卡住"可诊断。
+
+    背景（2026-12-05 实测）：``_shutdown_app_runtime`` 成功路径原本**零日志**，
+    用户体感"关闭后卡了约 30 秒才销毁"，而日志里从 ``aboutToQuit`` 最后一条
+    到进程消失之间完全空白，无法定位。这里补分段计时，默认只记录超过阈值的
+    阶段，避免给正常退出刷日志噪音。
+    """
+
+    # 低于该毫秒数的阶段不记录，母语路径保持安静。
+    SLOW_STEP_MS = 200.0
+
+    def __init__(self) -> None:
+        self._started = time.monotonic()
+        self._last = self._started
+
+    def step(self, label: str) -> None:
+        """Record one completed step. 记录一个已完成阶段。"""
+        now = time.monotonic()
+        elapsed_ms = (now - self._last) * 1000
+        self._last = now
+        if elapsed_ms < self.SLOW_STEP_MS:
+            return
+        from ..core.logger import warning
+
+        warning(f"[App退出] 阶段 '{label}' 耗时 {elapsed_ms:.0f}ms")
+
+    def finish(self) -> None:
+        """Record total runtime teardown duration. 记录运行时释放总耗时。"""
+        total_ms = (time.monotonic() - self._started) * 1000
+        from ..core.logger import info
+
+        info(f"[App退出] 运行时释放总耗时 {total_ms:.0f}ms")
+
+
 def _delete_qt_object(value) -> None:
     """Delete one live Shiboken-owned Qt object. 删除存活的 Qt 对象。"""
     import shiboken6
@@ -257,21 +295,27 @@ def _shutdown_app_runtime(owner) -> None:
         reset_qml_engine,
     )
 
+    trace = _ShutdownTrace()
     if owner._fast_splash is not None:
         _run_app_cleanup("fast splash", owner._fast_splash.close)
         owner._fast_splash = None
+    trace.step("fast splash")
     config_manager = get_config_manager()
     if not config_manager.waitForPersistence(owner._task_shutdown_timeout_ms):
         raise RuntimeError("配置持久化在应用关闭前未完成")
+    trace.step("waitForPersistence")
     report = shutdown_tasks(owner._task_shutdown_timeout_ms)
     if not report.complete:
         raise TaskShutdownTimeoutError(report)
+    trace.step("shutdown_tasks")
     if owner._input_filter_started:
         _run_app_cleanup("input filter", reset_application_input_filter)
         owner._input_filter_started = False
+    trace.step("input filter")
     if owner._dwm_filter_started:
         _run_app_cleanup("DWM filter", reset_application_dwm_filter)
         owner._dwm_filter_started = False
+    trace.step("DWM filter")
     # 🔴 顺序：引擎绑定必须先于窗口销毁（2026-11-29 由 WSL 上的真实崩溃栈确认）。
     #
     # `dbf1729e` 曾把 `_delete_remaining_qml_windows` 提到 `release_qml_engine_bindings`
@@ -303,15 +347,20 @@ def _shutdown_app_runtime(owner) -> None:
                 owner._engine, include_lazy=False
             ),
         )
+    trace.step("framework bindings")
     _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     _run_app_cleanup("current window", _clear_current_window_reference)
     owner._windows.clear()
+    trace.step("erase QML widgets")
     if owner._engine_publish_started:
         if is_published_qml_engine(owner._engine):
             _run_app_cleanup("engine bindings", reset_qml_engine)
         owner._engine_publish_started = False
+    trace.step("bindings set engine")
     _run_app_cleanup("QML engine", lambda: _delete_qml_engine(owner._engine))
     owner._engine = None
+    trace.step("erase engine")
+    trace.finish()
 
 
 class App(ApplicationFacadeMixin, ApplicationIconMixin):
