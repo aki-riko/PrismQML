@@ -61,21 +61,15 @@ Rectangle {
     // Request only: the payload is the toggled multi-select array, host writes it back
     // 多选点击请求, 参数是切换后的新数组, 宿主写回 selectedIndices
     signal selectionRequested(var indices)
-    // State notifications: fire whenever the value really changes, from any source
-    // 状态变化通知: 只要值真的变了就发, 不管是谁改的
+    // State notifications from any source, never directly from a click. selectionChanged
+    // fires on every new array assigned to selectedIndices, even with identical content;
+    // indexChanged fires only when currentIndex takes a different value.
+    // 状态变化通知, 不管是谁改的, 但不由点击直接发出。selectionChanged 在每次给
+    // selectedIndices 赋新数组时都会发, 内容相同也发; indexChanged 只在 currentIndex 取到不同值时发。
     signal selectionChanged(var indices)
     signal indexChanged(int index)  // Renamed to avoid conflict with currentIndex property 重命名避免与属性冲突
 
     // ==================== Public Methods 公开方法 ====================
-    // Normalize a selection payload to an array; null/undefined become empty.
-    // 把选中载荷归一化为数组; null/undefined 归为空数组。
-    function _normalizeIndices(value) {
-        if (value === null || value === undefined) return []
-        if (typeof value.length !== "number") return []
-        if (typeof value === "string") return []
-        return value
-    }
-
     // Parse item data - auto detect icon/text 解析选项数据 - 自动识别图标/文本
     // Returns: { icon: string, text: string }
     function parseItem(data) {
@@ -118,6 +112,16 @@ Rectangle {
     function getCurrentIndex() { return currentIndex }
 
     function isEnabled() { return enabled }
+
+    // ==================== Internal Methods 内部方法 ====================
+    // Normalize a selection payload to a fresh array copy; null/undefined become empty.
+    // 把选中载荷归一化为新的数组副本; null/undefined 归为空数组。
+    function _normalizeIndices(value) {
+        if (value === null || value === undefined) return []
+        if (typeof value.length !== "number") return []
+        if (typeof value === "string") return []
+        return Array.isArray(value) ? value.slice() : Array.prototype.slice.call(value)
+    }
 
     // ==================== Size 尺寸 ====================
     implicitWidth: contentLayer.contentWidth + Enums.spacing.m * 2

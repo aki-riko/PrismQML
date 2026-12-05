@@ -251,7 +251,24 @@ Fluent.TabBar {
 }
 ```
 
-`TabWidget` 是**唯一例外**：它的内容区直接读自己的 `currentIndex`，所以点击与拖拽后由它自己选中，宿主不用写回写处理。需要完全受控请直接用 `TabBar`。
+受控只针对点击与拖拽。`removeTab(index)` 与 `clear()` 会自己改 `currentIndex`：删除后若 `currentIndex` 超出标签数，`removeTab` 把它夹到最后一个标签；`clear()` 总是把它设为 0。这是命令式赋值，会断开宿主写在 `currentIndex` 上的内联绑定。在 `onTabClosed` 里调用 `removeTab` 时，随后要同步外部状态并重建绑定：
+
+```qml
+Fluent.TabBar {
+    currentIndex: appState.tab
+    closable: true
+    onTabClicked: (index) => appState.tab = index
+    onTabClosed: (index) => {
+        removeTab(index)
+        appState.tab = currentIndex                    // 采纳控件调整后的索引
+        currentIndex = Qt.binding(() => appState.tab)  // 重建内联绑定
+    }
+}
+```
+
+改用 `Binding` 元素驱动 `currentIndex` 时，只需保留同步外部状态那一行。
+
+`TabWidget` 是**自管型**：它的内容区直接读自己的 `currentIndex`，所以点击与拖拽后由它自己选中，宿主不用写回写处理。代价是它的 `currentIndex` 不能写内联绑定，一次点击就会把绑定断开；需要跟随外部状态时用 `Binding` 元素（见下文「选中索引的绑定约定」写法 D）。需要完全受控请直接用 `TabBar`。
 
 ## CommandPalette 命令面板
 
@@ -280,7 +297,7 @@ Fluent.CommandPalette {
 
 ## Breadcrumb 面包屑
 
-层级路径导航。
+层级路径导航。属于**自管型**：点击某一级会经 `setCurrentItem()` 自己写 `currentIndex` 并截掉其后的层级，`currentIndex` 不能写内联绑定。
 
 ## PipsPager 分页指示器
 
@@ -289,7 +306,7 @@ Fluent.HorizontalPipsPager { count: 5; currentIndex: 0 }
 Fluent.VerticalPipsPager { count: 4 }
 ```
 
-支持翻页按钮、可见数量限制。
+支持翻页按钮、可见数量限制。`PipsPager`、`HorizontalPipsPager`、`VerticalPipsPager` 都属于**自管型**：点击分页点或翻页按钮会自己写 `currentIndex`（`HorizontalPipsPager` / `VerticalPipsPager` 的滚轮也会），`currentIndex` 不能写内联绑定。
 
 ## 选中索引的绑定约定
 
@@ -299,12 +316,14 @@ Fluent.VerticalPipsPager { count: 4 }
 
 | 类别 | 控件 | 点击行为 |
 |------|------|----------|
-| **受控型** | `NavigationBar`、`NavigationView`、`ToggleNavigationBar`、`BottomTabBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar` | 只发请求信号，**从不自写**索引。宿主必须回写 |
-| **自管型** | `TabWidget` | 点击后自己选中，宿主不用回写（内容区直接读它自己的索引） |
+| **受控型** | `NavigationBar`、`NavigationView`、`ToggleNavigationBar`、`BottomTabBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar` | 点击（`TabBar` 还包括拖拽松手）只发请求信号，**不自写**索引。宿主必须回写 |
+| **自管型** | `TabWidget`、`PipsPager`（含 `HorizontalPipsPager` / `VerticalPipsPager`）、`Breadcrumb` | 点击后自己写 `currentIndex`，宿主不用回写 |
 
-受控型控件**从不**在内联绑定上做命令式赋值，所以调用方写 `currentIndex: 外部状态` 是安全的，绑定不会被点击打断。
+受控型控件的点击与拖拽路径**不会**对 `currentIndex` 做命令式赋值，所以调用方写 `currentIndex: 外部状态` 是安全的，绑定不会被点击打断。这一保证只覆盖用户交互：宿主自己调用的公开方法照常命令式赋值，同样会断开内联绑定。例如 `setCurrentIndex()` / `setCurrentItem()`，以及 `TabBar` 的 `removeTab()` / `clear()`（见上文「TabBar 受控、TabWidget 自管」）。有外部状态时，改外部状态，不要调用这些方法。
 
-`FilterBar` 有两套请求信号：单选监听 `itemClicked(index)`，多选监听 `selectionRequested(indices)`（携带切换后的新数组）。`indexChanged` / `selectionChanged` 是**状态变化通知**，只在值真的变了时发出，不再由点击直接触发。
+自管型控件的点击会命令式写 `currentIndex`，内联绑定会在第一次点击时断开。要跟随外部状态，用 `Binding` 元素（写法 D，`Breadcrumb` 除外），或者不绑定 `currentIndex`，只在点击/变化信号里把新值写进外部状态。
+
+`FilterBar` 有两套请求信号：单选监听 `itemClicked(index)`，多选监听 `selectionRequested(indices)`（携带切换后的新数组）。`indexChanged` / `selectionChanged` 是**状态变化通知**，不再由点击直接触发。`indexChanged` 只在 `currentIndex` 取到不同值时发出；`selectionChanged` 在每次给 `selectedIndices` 赋新数组时都会发出，即使内容与原来相同（载荷是归一化后的数组副本）。
 
 ### 正确写法
 
@@ -336,7 +355,20 @@ Fluent.FilterBar {
 }
 ```
 
-内联绑定现在是安全的，**不再需要 `Binding` 元素**。已有的 `Binding` 写法仍然正确，不必改。
+**D. 自管型控件跟随外部状态**——用 `Binding` 元素，并在变化信号里同步外部状态：
+
+```qml
+Fluent.TabWidget {
+    id: tabs
+    tabs: [{ title: "标签1", content: page1 }, { title: "标签2", content: page2 }]
+    onCurrentIndexChanged: appState.tab = currentIndex
+}
+Binding { target: tabs; property: "currentIndex"; value: appState.tab }
+```
+
+`Binding` 元素在控件自写 `currentIndex` 后依然生效，外部状态再变化时会重新写入。`PipsPager` 同理。`Breadcrumb` 例外：直接写它的 `currentIndex` 不会截掉后面的层级，因此不要绑定该属性；在 `currentItemChanged(key)` 里把新值写进外部状态，需要跳转时调用 `setCurrentItem()` / `setCurrentIndex()`。
+
+对受控型控件，内联绑定现在是安全的，**不再需要 `Binding` 元素**。已有的 `Binding` 写法仍然正确，不必改。
 
 ### 历史说明
 
@@ -351,7 +383,16 @@ Fluent.FilterBar {
 | `ToggleNavigationBar` | `onItemClicked: (index) => currentIndex = index` |
 | `FilterBar` 单选 | `onItemClicked: (index) => currentIndex = index`；`indexChanged` 不再随点击发出 |
 | `FilterBar` 多选 | `onSelectionRequested: (indices) => selectedIndices = indices`；`selectionChanged` 不再随点击发出 |
-| `TabWidget` | 不用改（唯一自管型） |
+| `TabWidget` | 不用改（自管型；内联绑定在点击后断开的问题在 0.8.1.0 就已存在） |
+| `PipsPager` / `Breadcrumb` | 不用改（自管型，行为未变） |
+
+除点击语义外，还有一处通知时机变化：
+
+| 控件 | 0.8.1.0 | 现在 |
+|------|---------|------|
+| `SegmentedControl` / `SelectorBar` / `Pivot` 的 `currentItemChanged(key)` | 只在 `setCurrentIndex()`（及调用它的 `setCurrentItem()`、旧版点击）里发出 | 由 `onCurrentIndexChanged` 发出：`currentIndex` 的任何变化都会触发（前提是对应项的委托已创建），包括宿主回写与外部绑定的变化 |
+
+如果原来把 `currentItemChanged` 当作"用户切换"来处理，绑定值变化现在也会触发它。只关心用户操作时，改为监听 `itemClicked(index, byUser)`。
 
 已有的 `Binding` 元素写法可以保留：它在两种语义下都正确，只是不再必要。
 

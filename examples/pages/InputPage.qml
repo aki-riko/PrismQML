@@ -8,6 +8,7 @@ import QtQuick.Effects
 // Import components 导入组件
 import PrismQML
 import PrismQML as Fluent
+import "_internal"
 
 // Input components showcase page 输入组件展示页面
 Item {
@@ -346,82 +347,11 @@ Item {
             }
             
             // Filter bar 过滤器
+            // Card extracted into _internal so this page stays inside its line budget.
+            // 卡片抽到 _internal, 使本页保持在行数预算内。
             ViewportLoader {
                 width: parent ? parent.width : 0
-                ExampleCard {
-                    title: Fluent.Translator.tr("gallery_4aaccba26873ebc2", Fluent.Translator._v)
-                    description: "FilterBar (text / icon / icon+text)"
-                    Column {
-                        spacing: Enums.spacing.xl
-                        Row {
-                            spacing: Enums.spacing.l
-                            Text { 
-                                text: Fluent.Translator.tr("gallery_f9124b40e8ccbeab", Fluent.Translator._v);
-                                font.pixelSize: Enums.typography.body; 
-                                font.family: Enums.fontFamily
-                                color: Enums.textColor.primary
-                                width: 80
-                                topPadding: Enums.spacing.s
-                            }
-                            FilterBar { items: ["All", "Apps", "Document", "Web", "People", "IMG"]; currentIndex: 2; onItemClicked: (index) => currentIndex = index }
-                        }
-                        Row {
-                            spacing: Enums.spacing.l
-                            Text { 
-                                text: Fluent.Translator.tr("gallery_9232c621254bb0d8", Fluent.Translator._v);
-                                font.pixelSize: Enums.typography.body; 
-                                font.family: Enums.fontFamily
-                                color: Enums.textColor.primary
-                                width: 80
-                                topPadding: Enums.spacing.s
-                            }
-                            FilterBar { items: ["Home", "Apps", "Document", "Globe", "People", "Image"]; currentIndex: 0; onItemClicked: (index) => currentIndex = index }
-                        }
-                        Row {
-                            spacing: Enums.spacing.l
-                            Text { 
-                                text: Fluent.Translator.tr("gallery_8813a2458fd4724c", Fluent.Translator._v);
-                                font.pixelSize: Enums.typography.body; 
-                                font.family: Enums.fontFamily
-                                color: Enums.textColor.primary
-                                width: 80
-                                topPadding: Enums.spacing.s
-                            }
-                            FilterBar {
-                                items: [
-                                    { icon: "Home", text: Fluent.Translator.tr("gallery_203c08e0d44ac375", Fluent.Translator._v) },
-                                    { icon: "Apps", text: Fluent.Translator.tr("gallery_63c73c4730f4473e", Fluent.Translator._v) },
-                                    { icon: "Document", text: Fluent.Translator.tr("gallery_2687ccdbb1d2288a", Fluent.Translator._v) },
-                                    { icon: "Globe", text: Fluent.Translator.tr("gallery_005074b65962188c", Fluent.Translator._v) }
-                                ]
-                                currentIndex: 1
-                                onItemClicked: (index) => currentIndex = index
-                            }
-                        }
-                        Row {
-                            spacing: Enums.spacing.l
-                            Text { 
-                                text: Fluent.Translator.tr("gallery_0b03d8a35cda2f98", Fluent.Translator._v);
-                                font.pixelSize: Enums.typography.body; 
-                                font.family: Enums.fontFamily
-                                color: Enums.textColor.primary
-                                width: 80
-                                topPadding: Enums.spacing.s
-                            }
-                            FilterBar {
-                                exclusive: false
-                                items: [
-                                    "All",
-                                    { icon: "Image", text: Fluent.Translator.tr("gallery_d24c10d37db0feea", Fluent.Translator._v) },
-                                    { icon: "Video", text: Fluent.Translator.tr("gallery_c20f7618d330a854", Fluent.Translator._v) },
-                                    { icon: "MusicNote1", text: Fluent.Translator.tr("gallery_db95142124934467", Fluent.Translator._v) }
-                                ]
-                                selectedIndices: [0, 1]
-                                onSelectionRequested: (indices) => selectedIndices = indices
-                            }
-                        }
-                    }
-                }
+                InputFilterBarShowcase { }
             }
             
             // Smooth scrollbars 平滑滚动条

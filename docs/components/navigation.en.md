@@ -254,7 +254,24 @@ Fluent.TabBar {
 }
 ```
 
-`TabWidget` is the **single exception**: its content area reads its own `currentIndex`, so it selects on click and drag itself and the host writes no handler. Use `TabBar` directly when a fully controlled strip is required.
+The controlled contract covers clicks and drags only. `removeTab(index)` and `clear()` change `currentIndex` themselves: after a removal leaves `currentIndex` past the last tab, `removeTab` clamps it to the last tab, and `clear()` always sets it to 0. These are imperative assignments, so they break an inline binding the host placed on `currentIndex`. When `onTabClosed` calls `removeTab`, sync the external state afterwards and restore the binding:
+
+```qml
+Fluent.TabBar {
+    currentIndex: appState.tab
+    closable: true
+    onTabClicked: (index) => appState.tab = index
+    onTabClosed: (index) => {
+        removeTab(index)
+        appState.tab = currentIndex                    // adopt the index the control adjusted
+        currentIndex = Qt.binding(() => appState.tab)  // restore the inline binding
+    }
+}
+```
+
+When a `Binding` element drives `currentIndex` instead, keep only the line that syncs the external state.
+
+`TabWidget` is **self-managing**: its content area reads its own `currentIndex`, so it selects on click and drag itself and the host writes no handler. The cost is that its `currentIndex` cannot take an inline binding, because the first click breaks it. To follow external state, use a `Binding` element (wiring D under "Selection-index binding contract" below). Use `TabBar` directly when a fully controlled strip is required.
 
 ## CommandPalette
 
@@ -283,7 +300,7 @@ Fluent.CommandPalette {
 
 ## Breadcrumb
 
-Hierarchical path navigation.
+Hierarchical path navigation. It is **self-managing**: clicking a level goes through `setCurrentItem()`, which writes `currentIndex` itself and trims the levels after it, so `currentIndex` cannot take an inline binding.
 
 ## PipsPager
 
@@ -292,7 +309,7 @@ Fluent.HorizontalPipsPager { count: 5; currentIndex: 0 }
 Fluent.VerticalPipsPager { count: 4 }
 ```
 
-Supports paging buttons and visible-count limits.
+Supports paging buttons and visible-count limits. `PipsPager`, `HorizontalPipsPager` and `VerticalPipsPager` are all **self-managing**: clicking a pip or a paging button writes `currentIndex` itself (so does the wheel on `HorizontalPipsPager` / `VerticalPipsPager`), so `currentIndex` cannot take an inline binding.
 
 ## Selection-index binding contract
 
@@ -302,12 +319,14 @@ Navigation controls fall into two classes, differing in **who writes `currentInd
 
 | Class | Controls | Click behaviour |
 |-------|----------|-----------------|
-| **Controlled** | `NavigationBar`, `NavigationView`, `ToggleNavigationBar`, `BottomTabBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar` | Only emits request signals; **never writes** the index. The host must push it back |
-| **Self-managing** | `TabWidget` | Selects itself on click; the host writes nothing (its content area reads its own index) |
+| **Controlled** | `NavigationBar`, `NavigationView`, `ToggleNavigationBar`, `BottomTabBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar` | A click (and, for `TabBar`, a drag release) only emits request signals and **does not write** the index. The host must push it back |
+| **Self-managing** | `TabWidget`, `PipsPager` (including `HorizontalPipsPager` / `VerticalPipsPager`), `Breadcrumb` | A click writes `currentIndex` itself; the host writes nothing back |
 
-Controlled controls **never** make a declarative assignment on the property, so `currentIndex: externalState` is safe and the binding survives a click.
+The click and drag paths of controlled controls **never** make an imperative assignment to `currentIndex`, so `currentIndex: externalState` is safe and the binding survives a click. The guarantee covers user interaction only. Public methods the host calls still assign imperatively and break an inline binding the same way: `setCurrentIndex()` / `setCurrentItem()`, and `TabBar`'s `removeTab()` / `clear()` (see "TabBar is controlled, TabWidget manages its own" above). With external state, change the state instead of calling these methods.
 
-`FilterBar` exposes two request signals: single-select listens to `itemClicked(index)`, multi-select listens to `selectionRequested(indices)` carrying the toggled array. `indexChanged` / `selectionChanged` are **state notifications** that fire only when the value really changes, and no longer fire directly from a click.
+A click on a self-managing control assigns `currentIndex` imperatively, so an inline binding breaks on the first click. To follow external state, use a `Binding` element (wiring D, except for `Breadcrumb`), or leave `currentIndex` unbound and write the new value into the external state from the click or change signal.
+
+`FilterBar` exposes two request signals: single-select listens to `itemClicked(index)`, multi-select listens to `selectionRequested(indices)` carrying the toggled array. `indexChanged` / `selectionChanged` are **state notifications** and no longer fire directly from a click. `indexChanged` fires only when `currentIndex` takes a different value. `selectionChanged` fires every time a new array is assigned to `selectedIndices`, even when its content is identical (the payload is a normalized copy of the array).
 
 ### The correct wiring
 
@@ -339,7 +358,20 @@ Fluent.FilterBar {
 }
 ```
 
-Inline bindings are now safe and a `Binding` element is **no longer required**. Existing `Binding` wiring still works and does not need changing.
+**D. A self-managing control following external state** — use a `Binding` element and sync the external state from the change signal:
+
+```qml
+Fluent.TabWidget {
+    id: tabs
+    tabs: [{ title: "One", content: page1 }, { title: "Two", content: page2 }]
+    onCurrentIndexChanged: appState.tab = currentIndex
+}
+Binding { target: tabs; property: "currentIndex"; value: appState.tab }
+```
+
+A `Binding` element stays in effect after the control writes `currentIndex` itself and writes the value again when the external state changes. `PipsPager` works the same way. `Breadcrumb` is the exception: writing its `currentIndex` directly does not trim the later levels, so do not bind that property. Write the new value into the external state from `currentItemChanged(key)`, and call `setCurrentItem()` / `setCurrentIndex()` to navigate.
+
+For controlled controls, inline bindings are now safe and a `Binding` element is **no longer required**. Existing `Binding` wiring still works and does not need changing.
 
 ### History
 
@@ -354,7 +386,16 @@ Up to and including 0.8.1.0 these six controls (`ToggleNavigationBar`, `Segmente
 | `ToggleNavigationBar` | `onItemClicked: (index) => currentIndex = index` |
 | `FilterBar` single-select | `onItemClicked: (index) => currentIndex = index`; `indexChanged` no longer fires on click |
 | `FilterBar` multi-select | `onSelectionRequested: (indices) => selectedIndices = indices`; `selectionChanged` no longer fires on click |
-| `TabWidget` | Nothing — it is the only self-managing control |
+| `TabWidget` | Nothing (self-managing; a click already broke an inline binding in 0.8.1.0) |
+| `PipsPager` / `Breadcrumb` | Nothing (self-managing, behaviour unchanged) |
+
+Besides the click semantics, one notification changed when it fires:
+
+| Control | 0.8.1.0 | Now |
+|---------|---------|-----|
+| `currentItemChanged(key)` on `SegmentedControl` / `SelectorBar` / `Pivot` | Emitted only from `setCurrentIndex()` (and `setCurrentItem()` plus the old click path, which called it) | Emitted from `onCurrentIndexChanged`: any `currentIndex` change fires it (once the matching delegate exists), including host write-back and changes to an external binding |
+
+Handlers that treated `currentItemChanged` as "the user switched" now also run when the bound value changes. To react to user actions only, listen to `itemClicked(index, byUser)` instead.
 
 Existing `Binding` elements may stay: they are correct under both semantics, they are just no longer necessary.
 
