@@ -249,6 +249,41 @@ def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
     _assert_indicator_on(indicator, selected[0], "displaced")
 
 
+def _pill_path(nav, model_index: int, frames: int = 12) -> list:
+    """Toggle and sample the pill's top on every tick. 开合后逐拍采样胶囊顶边。"""
+    QMetaObject.invokeMethod(
+        nav, "toggleGroup", Qt.ConnectionType.DirectConnection,
+        Q_ARG("QVariant", model_index))
+    path = []
+    for _ in range(frames):
+        _pump(16)
+        path.append(_snapshot(nav)[1]["y"])
+    _pump(SETTLE_MS // 2)
+    return path
+
+
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_indicator_glides_when_a_toggle_moves_the_selection(gallery) -> None:
+    """Opening or closing the selection's group hands the pill to another row;
+    it must travel there on the rows' rhythm, not jump in one frame.
+    开合选中项所在分组会把胶囊交给另一行; 它必须按行的节奏移过去, 而不是一帧跳到位。
+    """
+    window, nav = gallery
+    _select(window, PAGE_LABEL)
+    header_y = _snapshot(nav)[1]["y"]
+
+    path = _pill_path(nav, FIRST_GROUP)
+    child_y = _snapshot(nav)[1]["y"]
+    assert child_y > header_y, (header_y, child_y)
+    between = [y for y in path if header_y < y < child_y]
+    assert len(between) >= 2, ("expand", header_y, child_y, path)
+
+    path = _pill_path(nav, FIRST_GROUP)
+    assert _snapshot(nav)[1]["y"] == pytest.approx(header_y), path
+    between = [y for y in path if header_y < y < child_y]
+    assert len(between) >= 2, ("collapse", header_y, child_y, path)
+
+
 # 1 = MSStyle (NavigationBar): page items are listed flat, no group headers.
 @pytest.mark.parametrize("gallery", (1,), indirect=True, ids=("msstyle",))
 def test_flat_icon_bar_selects_the_current_page(gallery) -> None:

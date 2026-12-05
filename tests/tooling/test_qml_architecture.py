@@ -589,6 +589,15 @@ def test_group_toggles_share_one_combo_box_style_reveal():
     assert "easing.type: Easing.OutCubic" in reveal
     assert "host._syncIndicatorToRows()" in reveal
     assert "route(" not in reveal
+    # A toggle that hands the selection to another row glides the pill there.
+    # 开合把选中交给另一行时, 胶囊滑过去而不是瞬移。
+    assert "host._indicatorShift = " in reveal
+    # Pausing the scroll fade popped rows when it came back; edges ease instead.
+    # 暂停滚动渐隐会在恢复时让行突变; 改为边缘缓动。
+    assert "suspendFade" not in reveal
+    assert "property real _indicatorShift: 0" in _source(
+        "prismqml/PrismQML/navigation/NavigationPanelCore.qml"
+    ).read_text(encoding="utf-8")
     for relative in (
         "prismqml/PrismQML/navigation/NavigationView.qml",
         "prismqml/PrismQML/navigation/ToggleNavigationBar.qml",
@@ -597,6 +606,9 @@ def test_group_toggles_share_one_combo_box_style_reveal():
         assert "function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }" in source, relative
         assert "repeater: topRep" in source, relative
         assert "NavigationTree.carrierRowMap(" in source, relative
+        assert "eased: groupReveal.running" in source, relative
+        assert "enabled: groupReveal.running" in source, relative
+        assert "suspendFade" not in source, relative
         assert "_expandedGroups = " not in source, relative
     # The chevron turns with the rows. 箭头随行转动。
     for relative in (
@@ -644,6 +656,11 @@ def test_sidebars_share_one_scroll_fade_implementation():
     assert "layer.effect" not in fade_source
     # 依赖登记守卫必须留在共用实现里 The dependency guard stays shared here
     assert "fade.itemCount > 0 && fade.flickable.contentHeight > 0" in fade_source
+    # Edges carry a strength so a host can ease them instead of switching them.
+    # 边缘带强度, 宿主才能让它缓动而不是直接切换。
+    assert "property bool eased: false" in fade_source
+    assert "fade.topStrength > 0" in fade_source
+    assert "fade.bottomStrength > 0" in fade_source
 
     for relative in (
         "prismqml/PrismQML/navigation/NavigationBar.qml",

@@ -25,6 +25,28 @@ QtObject {
     // 可滚动项数量; 宿主绑定顶部 Repeater 的 count, 使 selectionOpacity() 在
     // Repeater 填充后重新求值。
     property int itemCount: 0
+    // Ease edges in and out instead of switching them; hosts hold it while a
+    // group pass moves the rows, so crossing the scrollable threshold never
+    // dims or restores a row in a single frame.
+    // 让边缘渐入渐出而不是直接切换; 宿主在分组开合移动行期间置位, 因此跨过可滚动
+    // 阈值时不会有行在一帧之内突然变暗或复原。
+    property bool eased: false
+    // Edge strengths: 0 leaves items untouched, 1 applies the full ramp.
+    // 边缘强度: 0 不影响项, 1 施加完整斜坡。
+    property real topStrength: 0
+    property real bottomStrength: 0
+
+    // ==================== Internal Props 内部属性 ====================
+    // QtObject has no default property, so the easings are held as properties.
+    // QtObject 没有默认属性, 缓动作为属性持有。
+    property NumberAnimation _topEase: NumberAnimation {
+        target: fade; property: "topStrength"
+        duration: Enums.duration.fast; easing.type: Easing.OutCubic
+    }
+    property NumberAnimation _bottomEase: NumberAnimation {
+        target: fade; property: "bottomStrength"
+        duration: Enums.duration.fast; easing.type: Easing.OutCubic
+    }
 
     // ==================== Readonly State 只读状态 ====================
     readonly property bool scrollable:
@@ -47,18 +69,24 @@ QtObject {
     // 内容坐标中占据 [itemY, itemY + itemH) 的项应有的透明度。
     function opacityAt(itemY, itemH) {
         var full = Enums.navigationFade.maxOpacity
-        if (!fade.active || !fade.scrollable || fade.band <= 0) return full
+        // Overflow is left to the edge strengths: an early return on it would
+        // restore every dimmed row the frame the list stops overflowing.
+        // 是否溢出交给边缘强度处理: 若在此按溢出提前返回, 列表不再溢出的那一帧
+        // 所有变暗的行都会一起复原。
+        if (!fade.active || fade.band <= 0) return full
 
         // Ramp on the item centre so entering and leaving items mirror each other.
         // 按项中心取斜坡，使进入与离开的项互为镜像。
         var centre = itemY + itemH / 2 - fade.flickable.contentY
         var factor = full
-        if (fade.fadeTop && centre < fade.band) {
-            factor = Math.min(factor, Math.max(0, centre) / fade.band)
+        if (fade.topStrength > 0 && centre < fade.band) {
+            factor = Math.min(factor, fade._mix(Math.max(0, centre) / fade.band,
+                                                fade.topStrength))
         }
         var bottomRoom = fade.flickable.height - centre
-        if (fade.fadeBottom && bottomRoom < fade.band) {
-            factor = Math.min(factor, Math.max(0, bottomRoom) / fade.band)
+        if (fade.bottomStrength > 0 && bottomRoom < fade.band) {
+            factor = Math.min(factor, fade._mix(Math.max(0, bottomRoom) / fade.band,
+                                                fade.bottomStrength))
         }
 
         var floor = Enums.navigationFade.minOpacity
@@ -82,5 +110,33 @@ QtObject {
         var ready = fade.itemCount > 0 && fade.flickable.contentHeight > 0
         if (!ready || !eligible) return Enums.navigationFade.maxOpacity
         return fade.opacityForItem(item)
+    }
+
+    // ==================== Internal Methods 内部方法 ====================
+    // Blend a ramp value toward full opacity by the edge strength 按边缘强度把斜坡值向满值混合
+    function _mix(ramp, strength) {
+        var full = Enums.navigationFade.maxOpacity
+        return full - (full - ramp) * strength
+    }
+
+    // Move an edge strength to its state, eased while a host holds `eased`.
+    // 把边缘强度移到目标状态; 宿主置位 eased 时缓动过去。
+    function _drive(ease, name, on) {
+        ease.stop()
+        var target = on ? 1 : 0
+        if (!fade.eased || fade[name] === target) {
+            fade[name] = target
+            return
+        }
+        ease.from = fade[name]
+        ease.to = target
+        ease.start()
+    }
+
+    onFadeTopChanged: fade._drive(fade._topEase, "topStrength", fade.fadeTop)
+    onFadeBottomChanged: fade._drive(fade._bottomEase, "bottomStrength", fade.fadeBottom)
+    Component.onCompleted: {
+        fade.topStrength = fade.fadeTop ? 1 : 0
+        fade.bottomStrength = fade.fadeBottom ? 1 : 0
     }
 }

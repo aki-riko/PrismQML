@@ -301,7 +301,8 @@ NavigationPanelCore {
         id: scrollFade
         objectName: "navigationViewScrollFade"
         flickable: topFlickable
-        active: control.scrollFadeEnabled && !groupReveal.suspendFade
+        active: control.scrollFadeEnabled
+        eased: groupReveal.running
         itemHeight: Enums.controlSize.navItemHeight + Enums.controlSize.navItemSpacing
         itemCount: topRep.count
     }
@@ -354,6 +355,13 @@ NavigationPanelCore {
                     host: control
                     fadeSource: control.scrollFadeHost
                 }
+            }
+
+            // Ease with the gliding rows so a scrolled collapse never clamps contentY in one frame.
+            // 随滑动的行缓动, 滚动中收起时 contentY 不会一帧夹回。
+            Behavior on height {
+                enabled: groupReveal.running
+                NumberAnimation { duration: Enums.duration.fast; easing.type: Easing.OutCubic }
             }
         }
 

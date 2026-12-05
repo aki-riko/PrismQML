@@ -57,6 +57,8 @@ Item {
     
     // Scroll offset for real-time indicator tracking 指示器实时跟踪的滚动偏移
     property real _scrollOffset: topFlickable.contentY
+    // Group-toggle glide offset; the reveal eases it back to 0 分组开合滑动偏移, 由 reveal 缓回 0
+    property real _indicatorShift: 0
     // Exposed to the extracted row delegate, which owns the row opacity math.
     // 暴露给抽出的行委托, 由它负责行透明度计算。
     readonly property var scrollFadeHost: scrollFade
@@ -166,7 +168,7 @@ Item {
         if (_bottomItemActive) return
         // Map item position to control coordinate 映射到control坐标系
         var mappedPos = item.mapToItem(control, 0, 0)
-        _applyIndicator(mappedPos.y, item.height, animate)
+        _applyIndicator(mappedPos.y + control._indicatorShift, item.height, animate)
     }
 
     // Update indicator for bottom page item by key 通过 key 更新底部页面项的指示器
@@ -257,7 +259,8 @@ Item {
         id: scrollFade
         objectName: "toggleNavigationBarScrollFade"
         flickable: topFlickable
-        active: control.scrollFadeEnabled && !groupReveal.suspendFade
+        active: control.scrollFadeEnabled
+        eased: groupReveal.running
         itemHeight: Enums.controlSize.buttonHeight + Enums.spacing.xs
         itemCount: topRep.count
     }
@@ -314,6 +317,13 @@ Item {
                     fadeSource: control.scrollFadeHost
                     rowWidth: control.fillWidth ? topLayout.width : implicitWidth
                 }
+            }
+
+            // Ease with the gliding rows so a scrolled collapse never clamps contentY in one frame.
+            // 随滑动的行缓动, 滚动中收起时 contentY 不会一帧夹回。
+            Behavior on height {
+                enabled: groupReveal.running
+                NumberAnimation { duration: Enums.duration.fast; easing.type: Easing.OutCubic }
             }
         }
 

@@ -43,6 +43,8 @@ Item {
     
     // Scroll offset for indicator real-time tracking 指示器实时跟踪的滚动偏移
     property real scrollOffset: 0
+    // Group-toggle glide offset; the reveal eases it back to 0 分组开合滑动偏移, 由 reveal 缓回 0
+    property real _indicatorShift: 0
 
     // Indicator clip bottom bound (scrollable area bottom y in control coords) 指示器裁剪下界(可滚动区底边的 y, control 坐标系)。跟踪顶部项滚动时, 指示器
     // 超过此 y 的部分被裁掉, 避免溢出到底部固定项区域露白(Mica 模式下遮盖层透明
@@ -128,7 +130,8 @@ Item {
             return
         }
         var rect = _computeIndicatorRect(item)
-        navIndicator.setGeometry(rect)
+        navIndicator.setGeometry(Qt.rect(rect.x, rect.y + control._indicatorShift,
+                                         rect.width, rect.height))
     }
 
     // ==================== Public Methods 公开方法 ====================

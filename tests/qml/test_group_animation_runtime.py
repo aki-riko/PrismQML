@@ -37,11 +37,12 @@ import PrismQML
 Window {
     id: win
     width: 420
-    // Deliberately short: expanding must cross the scrollable threshold, which
-    // is exactly where the bottom fade band switches on and used to grey out
-    // freshly revealed rows.
-    // 刻意做矮: 展开必须跨过可滚动阈值, 那正是底部渐隐带打开、曾经让新显形行发灰的地方。
-    height: 300
+    // Sized so the collapsed rows fit and the expanded rows overflow: every pass
+    // crosses the scrollable threshold, which is exactly where the bottom fade
+    // band switches on or off and used to pop rows within a single frame.
+    // 尺寸使收起时的行放得下、展开时溢出: 每轮都跨过可滚动阈值, 那正是底部渐隐带
+    // 开关、曾经让行在一帧之内突变的地方。
+    height: 480
     // Layout must actually run: NavigationView derives the top Flickable height
     // from its anchored bottom row, which stays 0 while the window is hidden.
     // 布局必须真正跑起来: NavigationView 的顶部 Flickable 高度由锚定的底部行推导,
@@ -105,12 +106,12 @@ Window {
         return rowDebug("Child A")
     }
 
-    // Rows inside the viewport that the scroll fade dims. A group expand must not
-    // produce any of these: the bottom fade band would otherwise grey out rows
-    // the moment they are born, which reads as flicker. An entering row is meant
-    // to be transparent while it fades in, so only opacity below its reveal
-    // factor counts. 视口内被滚动渐隐压暗的行。分组展开不得产生这种行: 否则底部渐隐带
-    // 会让行一出生就发灰, 表现为闪烁。新行淡入期间本就透明, 因此只计低于显形因子的部分。
+    // Strength of the bottom fade edge: 0 leaves rows untouched, 1 is the full
+    // "more below" ramp. 底部渐隐边缘强度: 0 不影响行, 1 为完整的"下面还有"斜坡。
+    function bottomStrength() { return view.scrollFadeHost.bottomStrength }
+    function scrollable() { return view.scrollFadeHost.scrollable }
+
+    // Rows the settled scroll hint dims inside the viewport 落定后视口内被渐隐提示压暗的行
     function dimmedInsideViewport() {
         var out = []
         var rows = view._displayRows
@@ -203,39 +204,35 @@ def main() -> int:
         expect("tail_start_below_header", tail_before, lambda v: v == collapsed_y,
                f"expected={collapsed_y}")
 
-        # Expand, then sample the Tail row while it is being displaced. Every
-        # frame is also checked for dimmed rows inside the viewport: that is the
-        # flicker this contract exists to prevent.
-        # Sampling stops once the row has arrived, because the scroll fade
-        # legitimately resumes afterwards and dims rows that have settled near
-        # the bottom edge.
-        # 展开并采样 Tail 行被挤动的过程。每一帧同时检查视口内是否有被压暗的行:
-        # 那正是本契约要防的闪烁。行一旦落位就停止采样, 因为之后滚动渐隐会正常恢复,
-        # 把停靠在下边缘附近的行压暗。
+        # The scene must start fitting so the expand crosses the threshold.
+        # 场景必须从"放得下"开始, 展开才会跨过阈值。
+        expect("collapsed_rows_fit", window.scrollable(), lambda v: v is False)
+
+        # Expand, then sample the Tail row while it is being displaced, and the
+        # bottom fade edge as the list starts to overflow. The edge used to
+        # switch on in one frame and grey out rows at once; it must ease in.
+        # 展开并采样 Tail 行被挤动的过程, 以及列表开始溢出时的底部渐隐边缘。该边缘曾在
+        # 一帧之内打开、让行瞬间发灰; 现在必须渐入。
         child_slot = float(window.property("rowHeight")) + float(
             window.property("rowSpacing"))
         window.toggleGroupAt(0)
         samples = []
-        flicker_frames = []
+        strength_samples = []
         child_y_samples = []
         child_reveal_samples = []
         arrived = False
-        for index in range(12):
+        for _ in range(12):
             _pump(18)
             child_y_samples.append(window.rowY("Child A"))
             child_reveal_samples.append(round(window.revealFactor("Child A"), 2))
+            strength_samples.append(round(window.bottomStrength(), 2))
             if arrived:
                 continue
             current = window.rowY("Tail")
             samples.append(current)
-            if current >= expanded_y:
-                arrived = True
-                continue
-            dimmed = window.dimmedInsideViewport()
-            if dimmed:
-                flicker_frames.append(f"frame{index}:[{dimmed}]")
-        expect("no_dimmed_rows_during_expand", flicker_frames,
-               lambda v: v == [])
+            arrived = current >= expanded_y
+        expect("bottom_fade_eases_in", strength_samples,
+               lambda v: v[0] < 1 and any(0 < s < 1 for s in v))
 
         # ComboBoxTree's add transition: the new row appears in place, never
         # sliding in from a stale y, and fades in instead of popping.
@@ -259,15 +256,21 @@ def main() -> int:
         _pump(200)
         expect("child_visible_after_settle", window.rowOpacity("Child A"),
                lambda v: v is not None and v > 0.99)
+        expect("bottom_fade_on_after_expand", window.bottomStrength(),
+               lambda v: v == 1, f"scrollable={window.scrollable()}")
 
-        # Collapse must also travel, not teleport.
-        # 收起同样必须是移动而不是瞬跳。
+        # Collapse must also travel, not teleport, and the edge must ease out.
+        # 收起同样必须是移动而不是瞬跳, 且渐隐边缘必须渐出。
         tail_before_collapse = window.rowY("Tail")
         window.toggleGroupAt(0)
         collapse_samples = []
-        for _ in range(8):
+        collapse_strength = []
+        for _ in range(10):
             _pump(18)
             collapse_samples.append(window.rowY("Tail"))
+            collapse_strength.append(round(window.bottomStrength(), 2))
+        expect("bottom_fade_eases_out", collapse_strength,
+               lambda v: any(0 < s < 1 for s in v) and v[-1] == 0)
         tail_after_collapse = window.rowY("Tail")
         expect("collapse_end_moved", tail_after_collapse,
                lambda v: v == collapsed_y, f"expected={collapsed_y}")
