@@ -95,10 +95,14 @@ def _descendants(item: QQuickItem):
 
 
 def _navigation_item(view: QQuickItem, text: str) -> QQuickItem:
+    # Top rows are NavigationViewRow (a NavigationViewItem subtype), bottom rows
+    # are NavigationViewItem. 顶部行是 NavigationViewRow(NavigationViewItem 的子类型),
+    # 底部行是 NavigationViewItem。
     return next(
         item
         for item in _descendants(view)
-        if "NavigationViewItem" in item.metaObject().className()
+        if any(name in item.metaObject().className()
+               for name in ("NavigationViewItem", "NavigationViewRow"))
         and item.property("text") == text
     )
 

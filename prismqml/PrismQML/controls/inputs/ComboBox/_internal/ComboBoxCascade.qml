@@ -78,7 +78,6 @@ Item {
             itemCount * control.popupItemHeight, maxContentHeight)
         control._popup.openAtControl(control)
         control.isOpen = true
-        console.log("CASCADE_OPEN_DONE", control.isOpen, control._popup.isOpen, control._popup.isClosing)
     }
 
     function closePopup() {
