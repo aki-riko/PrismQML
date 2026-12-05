@@ -594,11 +594,22 @@ def test_group_toggles_share_one_combo_box_style_reveal():
     assert "PauseAnimation { duration: Enums.duration.ultraFast }" in reveal
     assert "duration: Enums.duration.fast" in reveal
     assert "easing.type: Easing.OutCubic" in reveal
-    assert "host._syncIndicatorToRows()" in reveal
+    assert "Qt.callLater(host._syncIndicatorToRows)" in reveal
     assert "route(" not in reveal
     # A toggle that hands the selection to another row glides the pill there.
-    # 开合把选中交给另一行时, 胶囊滑过去而不是瞬移。
-    assert "host._indicatorShift = " in reveal
+    # The glide has its own owner; the reveal only drives its progress.
+    # 开合把选中交给另一行时, 胶囊滑过去而不是瞬移。滑动有独立归属, reveal 只驱动进度。
+    glide = _source(
+        "prismqml/PrismQML/navigation/_internal/NavigationGroupGlide.qml"
+    ).read_text(encoding="utf-8")
+    assert len(glide.splitlines()) < 120
+    assert "required property var host" in glide
+    assert "host._indicatorShift = " in glide
+    assert "host._syncIndicatorToRows()" in glide
+    assert "function onYChanged() { control._follow() }" in glide
+    assert "property NavigationGroupGlide glider:" in reveal
+    assert 'target: control.glider; property: "progress"' in reveal
+    assert "host._indicatorShift" not in reveal
     # Pausing the scroll fade popped rows when it came back; edges ease instead.
     # 暂停滚动渐隐会在恢复时让行突变; 改为边缘缓动。
     assert "suspendFade" not in reveal

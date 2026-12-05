@@ -1,0 +1,91 @@
+// NavigationGroupGlide - Indicator glide for a group toggle
+// Copyright 2026 aki-riko
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+
+import QtQuick
+import "../.."
+
+// NavigationGroupGlide - Carries the indicator to its new row during a toggle
+// 分组开合期间把指示条带到新的承载行
+//
+// When a toggle hands the selection to another row (opening or closing the
+// selection's group), the indicator travels there on the rows' rhythm instead
+// of jumping. NavigationGroupReveal drives `progress` and owns the pass.
+// 开合把选中交给另一行时(展开或收起选中页所在分组), 指示条按行的节奏滑过去而不是
+// 瞬移。NavigationGroupReveal 驱动 progress 并负责整轮编排。
+QtObject {
+    id: control
+
+    // ==================== Required Props 必需属性 ====================
+    required property var host  // NavigationView / ToggleNavigationBar
+
+    // ==================== Public Props 公开属性 ====================
+    // Glide progress, on the displaced rows' rhythm 滑动进度, 与被挤动行同节奏
+    property real progress: 1
+
+    // ==================== Readonly State 只读状态 ====================
+    readonly property bool following: _carrierRow !== null
+
+    // ==================== Internal Props 内部属性 ====================
+    // Row carrying the selection during the pass; the indicator follows it.
+    // 本轮承载选中的行; 指示条跟随它。
+    property var _carrierRow: null
+    property bool _gliding: false
+    // Content y the indicator glides from 指示条的滑动起点(内容坐标)
+    property real _fromY: 0
+    // The indicator lives outside the list, so it follows its row's y. A frame
+    // callback would tick before the rows' Behavior and trail them by a frame.
+    // 指示条在列表之外, 因此跟随所在行的 y。逐帧回调会先于行的 Behavior 执行, 落后一帧。
+    property Connections follower: Connections {
+        function onYChanged() { control._follow() }
+        target: control._carrierRow
+    }
+    // A page switch mid-pass hands the indicator back to the host's own animation.
+    // 本轮中途切页时, 指示条交还宿主自己的切页动画。
+    property Connections pageWatch: Connections {
+        function onCurrentIndexChanged() { control.release() }
+        target: control.following ? control.host : null
+    }
+
+    // ==================== Public Methods 公开方法 ====================
+    // Where the indicator stands on a row now, in content coordinates.
+    // 指示条此刻在某行上的位置(内容坐标)。
+    function origin(row) { return row ? row.y + host._indicatorShift : 0 }
+
+    // Follow `to` for the pass, gliding from `fromY` when the selection changed
+    // rows or the old row was mid-glide. 本轮跟随 to; 选中换行或旧行正在滑动时从 fromY 滑过去。
+    function begin(from, fromY, to) {
+        _carrierRow = to
+        _gliding = !!from && !!to && (from !== to || fromY !== from.y)
+            && host.indicatorAnimationEnabled !== false
+        _fromY = fromY
+        _follow()
+    }
+
+    function release() {
+        _gliding = false
+        _carrierRow = null
+        host._indicatorShift = 0
+    }
+
+    // End the pass and put the indicator on its final row.
+    // 结束本轮, 并把指示条放到最终所在行。
+    function settle() {
+        var wasFollowing = following
+        release()
+        progress = 1
+        if (wasFollowing) host._syncIndicatorToRows()
+    }
+
+    // ==================== Internal Methods 内部方法 ====================
+    // Place the indicator on its carrier, pulled back toward the glide origin.
+    // 把指示条放到承载行上, 并按滑动进度向起点回拉。
+    function _follow() {
+        host._indicatorShift = _gliding && _carrierRow
+            ? (_fromY - _carrierRow.y) * (1 - progress) : 0
+        host._syncIndicatorToRows()
+    }
+
+    onProgressChanged: if (_gliding) _follow()
+}

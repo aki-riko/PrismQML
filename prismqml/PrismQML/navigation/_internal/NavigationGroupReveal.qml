@@ -11,12 +11,11 @@ import "NavigationTree.js" as NavigationTree
 //
 // Follows ComboBoxTree: displaced rows glide to their new slot while a row that
 // gains a slot appears in place, transparent, and fades in once its neighbours
-// have nearly cleared; a row that loses its slot hides at once. When a toggle
-// hands the selection to another row, the indicator glides there on the rows'
-// rhythm instead of jumping. Both shells route every toggle through here.
+// have nearly cleared; a row that loses its slot hides at once. The indicator
+// glide lives in NavigationGroupGlide. Both shells route every toggle through here.
 // 参照 ComboBoxTree: 被挤动的行滑到新槽位; 新获得槽位的行就地出现、先保持透明,
-// 待相邻行基本让开后再淡入; 失去槽位的行立即隐藏。开合把选中交给另一行时, 指示条
-// 按行的节奏滑过去而不是瞬移。两个外壳的每次开合都经过这里。
+// 待相邻行基本让开后再淡入; 失去槽位的行立即隐藏。指示条滑动由 NavigationGroupGlide
+// 负责。两个外壳的每次开合都经过这里。
 QtObject {
     id: control
 
@@ -29,8 +28,6 @@ QtObject {
     // ==================== Public Props 公开属性 ====================
     // Fade-in progress of the rows entering in the current pass 本轮新出现行的淡入进度
     property real progress: 1
-    // Indicator glide progress, on the displaced rows' rhythm 指示条滑动进度, 与被挤动行同节奏
-    property real glide: 1
 
     // ==================== Readonly State 只读状态 ====================
     // Hosts ease their content height and fade edges while a pass runs.
@@ -40,21 +37,15 @@ QtObject {
     // ==================== Internal Props 内部属性 ====================
     property var _enteringRows: []
     property var _leavingRows: []
-    // Row carrying the selection during the pass; the indicator follows it.
-    // 本轮承载选中的行; 指示条跟随它。
-    property var _carrierRow: null
-    // Content y the indicator glides from when the selection changed rows.
-    // 选中换行时指示条的滑动起点(内容坐标)。
-    property bool _gliding: false
-    property real _glideFromY: 0
-    // QtObject has no default property, so animations are held as properties.
+    // QtObject has no default property, so helpers and animations are held as
+    // properties. QtObject 没有默认属性, helper 与动画作为属性持有。
+    property NavigationGroupGlide glider: NavigationGroupGlide { host: control.host }
     // The glide matches ComboBoxTree's displaced transition, the pause and fade
-    // its add transition. QtObject 没有默认属性, 动画作为属性持有。滑动对应
-    // ComboBoxTree 的 displaced 过渡, 暂停与淡入对应其 add 过渡。
+    // its add transition. 滑动对应 ComboBoxTree 的 displaced 过渡, 暂停与淡入对应其 add 过渡。
     property SequentialAnimation motion: SequentialAnimation {
         ParallelAnimation {
             NumberAnimation {
-                target: control; property: "glide"; from: 0; to: 1
+                target: control.glider; property: "progress"; from: 0; to: 1
                 duration: Enums.duration.fast; easing.type: Easing.OutCubic
             }
             SequentialAnimation {
@@ -68,19 +59,6 @@ QtObject {
         // Settle without stopping: this runs inside the animation itself.
         // 只落定不停止: 这里运行在动画自身内部。
         ScriptAction { script: control._settle() }
-    }
-    // The indicator lives outside the list, so it follows its row's y. A frame
-    // callback would tick before the rows' Behavior and trail them by a frame.
-    // 指示条在列表之外, 因此跟随所在行的 y。逐帧回调会先于行的 Behavior 执行, 落后一帧。
-    property Connections follower: Connections {
-        function onYChanged() { control._follow() }
-        target: control._carrierRow
-    }
-    // A page switch mid-pass hands the indicator back to the host's own animation.
-    // 本轮中途切页时, 指示条交还宿主自己的切页动画。
-    property Connections pageWatch: Connections {
-        function onCurrentIndexChanged() { control._release() }
-        target: control.running ? control.host : null
     }
 
     // ==================== Public Methods 公开方法 ====================
@@ -97,7 +75,7 @@ QtObject {
         // Where the indicator stands now, read before an interrupted pass lands.
         // 指示条此刻的位置, 须在被打断的上一轮落定前读取。
         var from = _carrier()
-        var fromY = from ? from.y + host._indicatorShift : 0
+        var fromY = glider.origin(from)
         _begin(_rowItems(NavigationTree.appearingRows(before, after)),
                _rowItems(NavigationTree.appearingRows(after, before)))
         host._expandedGroups = next
@@ -108,11 +86,7 @@ QtObject {
             Qt.callLater(host._syncIndicatorToRows)
             return
         }
-        _carrierRow = _carrier()
-        _gliding = !!from && !!_carrierRow && (from !== _carrierRow || fromY !== from.y)
-            && host.indicatorAnimationEnabled !== false
-        _glideFromY = fromY
-        _follow()
+        glider.begin(from, fromY, _carrier())
     }
 
     // ==================== Internal Methods 内部方法 ====================
@@ -133,20 +107,6 @@ QtObject {
         return rows
     }
 
-    // Place the indicator on its carrier, pulled back toward the glide origin.
-    // 把指示条放到承载行上, 并按滑动进度向起点回拉。
-    function _follow() {
-        host._indicatorShift = _gliding && _carrierRow
-            ? (_glideFromY - _carrierRow.y) * (1 - glide) : 0
-        host._syncIndicatorToRows()
-    }
-
-    function _release() {
-        _gliding = false
-        _carrierRow = null
-        host._indicatorShift = 0
-    }
-
     // Entering and leaving rows jump straight to their slot (`_snapY`); only
     // rows displayed on both sides of the toggle glide.
     // 进出的行直接跳到槽位(_snapY); 只有开合前后都显示的行才滑动。
@@ -161,7 +121,7 @@ QtObject {
         _enteringRows = entering
         _leavingRows = leaving
         progress = 0
-        glide = 0
+        glider.progress = 0
         motion.restart()
     }
 
@@ -183,14 +143,10 @@ QtObject {
             rows[i]._snapY = false
             rows[i]._revealFactor = 1
         }
-        var following = _carrierRow !== null
-        _release()
+        glider.settle()
         progress = 1
-        glide = 1
-        if (following) host._syncIndicatorToRows()
     }
 
-    onGlideChanged: if (_gliding) _follow()
     onProgressChanged: {
         for (var i = 0; i < _enteringRows.length; i++) {
             if (_enteringRows[i]) _enteringRows[i]._revealFactor = progress
