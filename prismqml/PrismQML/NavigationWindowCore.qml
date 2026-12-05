@@ -219,7 +219,6 @@ WindowsCore {
 
     function _safeNavigationPageSources(pageSources) { return NavigationWindowRouting.safePageSources(pageSources) }
     function _windowPageSources() { return NavigationWindowRouting.windowPageSources(window) }
-    function _resolveBottomPageIndex(item, pageSources) { return NavigationWindowRouting.resolveBottomPageIndex(item, pageSources) }
     function _findBottomPageItem(pageIndex, pageSources) { return NavigationWindowRouting.findBottomPageItem(window, pageIndex, pageSources) }
     function _syncNavigationSelection(pageIndex, navPanel, pageSources) { return NavigationWindowRouting.syncSelection(window, pageIndex, navPanel, pageSources) }
     function _handleBottomItemClicked(index, navPanel, stack, pageSources) { return NavigationWindowRouting.handleBottomItemClicked(window, index, navPanel, pageSources) }
@@ -276,8 +275,14 @@ WindowsCore {
         return navItem
     }
 
+    // Remove one top row. A number is a model index into navigationItems (group
+    // headers count); a key or text removes the first matching top row, a header
+    // included. Bottom items are never removed here.
+    // 删除一行顶部导航项。数字是 navigationItems 的模型下标(分组头计入); key 或文本删除
+    // 首个匹配的顶部行, 分组头同样可删。底部项不经此处删除。
     function removePage(keyOrIndex) {
-        var idx = typeof keyOrIndex === "number" ? keyOrIndex : findKeyIndex(keyOrIndex)
+        var idx = typeof keyOrIndex === "number" ? keyOrIndex
+            : NavigationWindowRouting.modelIndexForKey(_safeNavigationItems, keyOrIndex)
         if (idx >= 0 && idx < _safeNavigationItems.length) {
             var items = _safeNavigationItems.slice()
             items.splice(idx, 1)
@@ -285,6 +290,8 @@ WindowsCore {
         }
     }
 
+    // A number is a page slot; a key or text resolves through findKeyIndex, so a
+    // group header key is a no-op. 数字是页面槽位; key 或文本经 findKeyIndex 解析, 分组头键不切换。
     function navigateTo(indexOrKey) {
         var idx = typeof indexOrKey === "number" ? indexOrKey : findKeyIndex(indexOrKey)
         if (idx >= 0) {
@@ -296,19 +303,9 @@ WindowsCore {
 
     function setCurrentItem(key) { navigateTo(key) }
 
-    function findKeyIndex(key) {
-        for (var i = 0; i < _safeNavigationItems.length; i++) {
-            var item = _safeNavigationItems[i]
-            if (item && (item.key === key || item.text === key)) return i
-        }
-        for (var j = 0; j < _safeBottomNavigationItems.length; j++) {
-            var bottomItem = _safeBottomNavigationItems[j]
-            if (bottomItem && (bottomItem.key === key || bottomItem.text === key)) {
-                return _resolveBottomPageIndex(bottomItem, _windowPageSources())
-            }
-        }
-        return -1
-    }
+    // Page slot for a key or text, or -1; group headers own no slot and return -1.
+    // key 或文本对应的页面槽位, 找不到返回 -1; 分组头不持有槽位, 返回 -1。
+    function findKeyIndex(key) { return NavigationWindowRouting.pageIndexForKey(window, key, _windowPageSources()) }
 
     // Fills the windowFrame rect inside the masked layer (WindowsCoreFrame.qml:32), which the
     // close circle does clip. 填充被遮罩层内的 windowFrame 矩形(圆环裁得到它)。

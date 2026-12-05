@@ -4,6 +4,34 @@
 
 .pragma library
 
+.import "../navigation/_internal/NavigationTree.js" as NavigationTree
+
+// Model index of the first row whose key or text matches, or -1. Group headers
+// carry no key but still match by text.
+// 首个 key 或文本匹配的行的模型下标, 找不到返回 -1。分组头不带 key, 但仍按文本匹配。
+function modelIndexForKey(items, key) {
+    if (key === undefined || key === null) return -1
+    for (var index = 0; index < items.length; index++) {
+        var item = items[index]
+        if (item && (item.key === key || item.text === key)) return index
+    }
+    return -1
+}
+
+// Page slot for a key or text, or -1. A top match wins and converts through
+// NavigationTree, so a group header yields -1 instead of the page that owns its
+// model position. Bottom items resolve through their page key.
+// key 或文本对应的页面槽位, 找不到返回 -1。顶部匹配优先并经 NavigationTree 换算, 因此
+// 分组头返回 -1, 而不是恰好占据其模型位置的页面。底部项经其页面键解析。
+function pageIndexForKey(window, key, pageSources) {
+    var items = window._safeNavigationItems
+    var row = modelIndexForKey(items, key)
+    if (row >= 0) return NavigationTree.pageIndexForModelIndex(items, row)
+    var bottomItems = window._safeBottomNavigationItems
+    var bottomRow = modelIndexForKey(bottomItems, key)
+    return bottomRow >= 0 ? resolveBottomPageIndex(bottomItems[bottomRow], pageSources) : -1
+}
+
 function moveDefaultPages(window, stagedItems, container, ownerName) {
     var pageSources = window["pageSources"]
     if (pageSources && typeof pageSources.length === "number" && pageSources.length > 0) return 0
