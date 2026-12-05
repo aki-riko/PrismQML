@@ -79,23 +79,31 @@ Item {
     // Expand chevron for group rows 分组行的展开箭头
     // Anchored to the row so indentation cannot push it out of view.
     // 锚到整行, 避免缩进把它推出可视区。
-    Icon {
-        id: expandChevron
+    // Loaded for group rows only, so leaf rows create no extra icon renderer.
+    // 仅分组行加载, 叶子行不额外创建图标渲染器。
+    Loader {
+        id: expandChevronLoader
 
-        objectName: "toggleNavigationBarItemExpandChevron"
         anchors.right: parent.right
         anchors.rightMargin: Enums.spacing.m
         anchors.verticalCenter: parent.verticalCenter
-        icon: Enums.icon.chevron_down
-        iconSize: Enums.iconSize.s
-        color: control.selected ? Enums.accentForeground : Enums.textColor.primary
-        visible: control.hasChildren
-        rotation: control.expanded ? 0 : -90
-        // Turns with the rows, as TreeMenuDelegate does 与行同步转动, 同 TreeMenuDelegate
-        Behavior on rotation {
-            NumberAnimation {
-                duration: Enums.duration.fast
-                easing.type: Easing.OutCubic
+        active: control.hasChildren
+        sourceComponent: Component {
+            Icon {
+                id: expandChevron
+
+                objectName: "toggleNavigationBarItemExpandChevron"
+                icon: Enums.icon.chevron_down
+                iconSize: Enums.iconSize.s
+                color: control.selected ? Enums.accentForeground : Enums.textColor.primary
+                rotation: control.expanded ? 0 : -90
+                // Turns with the rows, as TreeMenuDelegate does 与行同步转动, 同 TreeMenuDelegate
+                Behavior on rotation {
+                    NumberAnimation {
+                        duration: Enums.duration.fast
+                        easing.type: Easing.OutCubic
+                    }
+                }
             }
         }
     }
