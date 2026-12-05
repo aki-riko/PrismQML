@@ -68,6 +68,8 @@ inline bool installDwmSyncFilter() { return ShadowManager::installDwmSyncFilter(
 // 描述一个导航项。C++ 既可用 App/Window 的 addPage(url,icon,text) 直接添加,
 // 也可构造 NavigationItem 显式持有配置 (对称 Python API)。
 // parent: 父分组项的文本; 空=顶层项。分组只影响呈现层, 页面索引语义不变。
+// isGroup: page-less group header (Python is_group); it owns no page index.
+// isGroup: 不占页面槽位的分组头(对应 Python is_group), 不持有页面索引。
 struct NavigationItem {
     QString text;
     QString icon;
@@ -75,11 +77,14 @@ struct NavigationItem {
     std::function<void()> onActivated;    // 功能项回调 (可选)
     bool visible = true;                  // false=保留页面索引但不在导航呈现层显示
     QString parent;                       // 父分组项文本 (空=顶层项)
+    bool isGroup = false;                 // 分组头: 只展开/收起, 不持有页面槽位
 
     NavigationItem() = default;
     NavigationItem(const QString &t, const QString &i, const QString &url = QString(),
-                   bool isVisible = true, const QString &parentText = QString())
-        : text(t), icon(i), pageQmlUrl(url), visible(isVisible), parent(parentText) {}
+                   bool isVisible = true, const QString &parentText = QString(),
+                   bool group = false)
+        : text(t), icon(i), pageQmlUrl(url), visible(isVisible), parent(parentText),
+          isGroup(group) {}
 };
 
 }  // namespace prism

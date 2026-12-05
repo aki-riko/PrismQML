@@ -53,7 +53,7 @@ ctest --test-dir .artifacts\cpp\desktop -N
 ctest --test-dir .artifacts\cpp\desktop -L headless --interactive-debug-mode 0 --output-on-failure --no-tests=error
 ```
 
-默认 headless 集合为 7 个 C++ 测试程序加 1 个 QR 独立解码测试，共 8 项。
+默认 headless 集合为 11 个 C++ 测试程序加 1 个 QR 独立解码测试，共 12 项。
 CTest 会给每个目标注入 Qt DLL 路径，并统一通过 `scripts/test_process.py` 启动：
 测试主体 timeout 为 60 秒，CTest 外层为 110 秒；Qt 平台固定为 `offscreen`，
 Windows 下完整进程树在私有 Desktop 与 Job Object 中运行；标准 DLL/崩溃错误框、
@@ -114,17 +114,37 @@ int main(int argc, char **argv) {
     // 隐藏项仍保留页面索引, 但不在导航栏呈现: visible=false
     w.addPage("pages/HiddenPage.qml", "Page", "隐藏页面", NavPosition::Bottom,
               /*selectable=*/true, /*visible=*/false);
-    // 分组: 把子项挂到父分组项下面 (就地展开, 缩进一级)。
-    // parentText 是父分组项的文本; 分组只影响呈现层, 页面索引语义不变。
-    w.addPage("", "Folder", "内容管理");
-    w.addPage("pages/ArticlePage.qml", "Document", "文章", NavPosition::Top,
-              /*selectable=*/true, /*visible=*/true, /*parentText=*/"内容管理");
+    // 分组: addGroup 添加不占页面槽位的分组头, 子项用 parentText 指向它的文本
+    // (就地展开, 缩进一级)。分组头点击只展开/收起, 返回 -1。
+    w.addGroup("内容管理", "Folder");
+    const int article = w.addPage("pages/ArticlePage.qml", "Document", "文章",
+                                  NavPosition::Top, /*selectable=*/true,
+                                  /*visible=*/true, /*parentText=*/"内容管理");
     w.addPage("pages/CommentPage.qml", "Comment", "评论", NavPosition::Top,
               /*selectable=*/true, /*visible=*/true, /*parentText=*/"内容管理");
     w.show();
+    w.navigateTo(article);  // addPage 的返回值可直接用于 navigateTo
     return app.exec();
 }
 ```
+
+### 导航分组与页面索引
+
+- `addPage` / `addTranslatedPage` 返回**页面索引**，与 `navigateTo(int)`、
+  `onBottomItemClicked` 回调参数是同一坐标：顶部页面只按携带页面的行编为
+  `0..N-1`（分组头被跳过）；底部页面接在全部顶部页面之后。`show()` 之后调用返回 `-1`。
+- `addGroup(text, icon)` 添加不占页面槽位的分组头，恒返回 `-1`；插入分组头不会让
+  任何既有页面重新编号。**不支持底部分组**：`addGroup(..., NavPosition::Bottom)`
+  只输出警告并返回 `-1`，不添加任何行（与 Python 丢弃底部分组头一致）。
+- 翻译界面用 `addTranslatedGroup(translationKey, icon)`，子项的 `parentText` 传同一个
+  翻译 key；宿主会为子项的 `parent` 生成与分组头相同的 `Translator.tr()` 表达式，
+  切换语言后层级保持不变。
+- 顶部导航项不再携带 `page_N` key：顶部项的 `currentKey` 与 `navigateTo("…")` 的
+  字符串参数使用项文本（如 `navigateTo("文章")`），`navigateTo("page_3")` 只对底部项
+  生效。按页面编号跳转请用 `navigateTo(int)`。
+- `WindowType::Split` 的返回按钮自带页面历史（`pageHistory`）。该窗口下
+  `goBack()` / `canGoBack()` / `hasPreviousPage()` 与移动端返回键都使用这份历史，
+  返回按钮与宿主弹的是同一个栈；其他窗口类型仍使用宿主自己的历史栈。
 
 `App` 构造时默认调用 `configureQmlEnvironment(true)`，在创建 QML 引擎前启用
 Translator 读取本地 i18n JSON 所需的 QML XHR。若直接创建裸
@@ -161,7 +181,7 @@ Updater updater("owner/repo", "v1.0.0", "Setup",
 | 类别 | C++ API | 镜像的 Python 源 |
 |------|---------|------------------|
 | 应用入口 | `App`（createWindow / setApplicationIcon / exec / engine / qapp） | window/app.py |
-| 窗口 | `Window`（addPage / setWindowTitle / resize / show / navigateTo），三布局 `WindowType` | window_core.py + _window_builder.py + _page_manager.py |
+| 窗口 | `Window`（addPage / addGroup / addTranslatedGroup / setWindowTitle / resize / show / navigateTo / goBack），三布局 `WindowType` | window_core.py + _nav_slots.py + _window_builder.py + _page_manager.py |
 | 主题 | `setTheme/getTheme` `isDark` `ThemeManager` | core/theme.py |
 | 皮肤 | `setSkin/getSkin`（Fluent / Neobrutalism / Vintage Ticket / Neumorphism） | core/theme.py |
 | 主题色 | `setAccentColor/getAccentColor/accentQColor` | core/theme.py |

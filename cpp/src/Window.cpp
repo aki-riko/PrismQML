@@ -2,7 +2,7 @@
 // Copyright 2026 aki-riko
 // SPDX-License-Identifier: MIT
 // This file is part of PrismQML, licensed under MIT.
-// PrismQML C++ 宿主 - Window 实现 (镜像 _window_builder.py + _page_manager.py)
+// PrismQML C++ 宿主 - Window 实现 (镜像 _window_builder.py; 导航与页面见 WindowNavigation.cpp)
 #include "prism/Window.h"
 #include "prism/Platform.h"
 #include "prism/ConfigManager.h"
@@ -11,12 +11,8 @@
 #include <QQmlEngine>
 #include <QQmlComponent>
 #include <QObject>
-#include <QQuickItem>
-#include <QQuickWindow>
 #include <QUrl>
 #include <QDir>
-#include <QStringList>
-#include <QTimer>
 #include <QDebug>
 #include <exception>
 #include <functional>
@@ -117,56 +113,8 @@ QString Window::qmlComponentName(WindowType type) {
     return QStringLiteral("WindowsBar");
 }
 
-// addPage - 添加导航项 + 页面 (镜像 Python addPage), 必须在 show() 前
-int Window::addPage(const QString &pageQmlUrl, const QString &icon,
-                    const QString &text, NavPosition position, bool selectable,
-                    bool visible, const QString &parentText) {
-    if (m_built) {
-        qWarning() << "prism::Window: addPage 必须在 show() 之前调用";
-        return -1;
-    }
-    NavItem item{pageQmlUrl, icon, text, false, position, selectable, visible,
-                 parentText};
-    if (position == NavPosition::Bottom)
-        m_bottomNavItems.append(item);
-    else
-        m_navItems.append(item);
-    return m_navItems.size() + m_bottomNavItems.size() - 1;
-}
-
-int Window::addTranslatedPage(const QString &pageQmlUrl, const QString &icon,
-                              const QString &translationKey,
-                              NavPosition position, bool selectable,
-                              bool visible, const QString &parentText) {
-    if (m_built) {
-        qWarning() << "prism::Window: addTranslatedPage 必须在 show() 之前调用";
-        return -1;
-    }
-    NavItem item{pageQmlUrl, icon, translationKey, true, position, selectable,
-                 visible, parentText};
-    if (position == NavPosition::Bottom)
-        m_bottomNavItems.append(item);
-    else
-        m_navItems.append(item);
-    return m_navItems.size() + m_bottomNavItems.size() - 1;
-}
-
-// addGroup - 添加不占页面槽位的分组头 (镜像 Python addGroup), 必须在 show() 前
-int Window::addGroup(const QString &text, const QString &icon,
-                     NavPosition position, bool visible) {
-    if (m_built) {
-        qWarning() << "prism::Window: addGroup 必须在 show() 之前调用";
-        return -1;
-    }
-    NavItem item{QString(), icon, text, false, position, /*selectable=*/false,
-                 visible, /*parentText=*/QString()};
-    item.isGroup = true;
-    if (position == NavPosition::Bottom)
-        m_bottomNavItems.append(item);
-    else
-        m_navItems.append(item);
-    return m_navItems.size() + m_bottomNavItems.size() - 1;
-}
+// Navigation rows, page slots, history and lazy pages: WindowNavigation.cpp.
+// 导航行、页面槽位、历史与懒加载页面见 WindowNavigation.cpp。
 
 void Window::setSplash(bool enabled, const QString &icon,
                        const QString &title, const QString &subtitle) {
@@ -201,65 +149,9 @@ void Window::onCaptionActionTriggered(std::function<void()> cb) {
     m_onCaptionActionTriggered = std::move(cb);
 }
 
-// NavBridge 转发的 QML bottomItemClicked 信号: 触发用户注册的回调。
-// QML 传的 index 是底部数组内的局部索引(0-based within bottomNavigationItems),
-// 转成全局页面索引(顶部页面槽位数 + 局部)再回调, 与 addPage 返回值坐标系一致。
-// 顶部只计携带页面的行; 分组头不占页面槽位。
-// The global offset is the top page-slot count, not the top list length:
-// group headers hold no page slot.
-void Window::handleBottomItemClicked(int localIndex) {
-    if (m_onBottomItemClicked)
-        m_onBottomItemClicked(pageSlotCount(m_navItems) + localIndex);
-}
-
 void Window::handleCaptionActionTriggered() {
     if (m_onCaptionActionTriggered)
         m_onCaptionActionTriggered();
-}
-
-// 把导航项拼成 QML 数组字面量。底部项额外带 selectable 字段(镜像 Python:
-// 底部项 selectable 控制是否切页, false=纯功能项如 User 头像); visible 保留
-// 页面索引但控制导航呈现层是否显示。
-// 顶部项刻意不带 key(对齐 Python): 带上会让公开的 currentKey 从项文本变成
-// page_N, 属可感知行为变更。parent 与 isGroup 只表达分组关系, 不改变扁平下标与
-// 页面槽位的对应 —— 页面索引只分配给非分组行。
-QString Window::navItemsJson(const QList<NavItem> &items, int indexOffset, bool isBottom) const {
-    QStringList parts;
-    // Page slots count non-group rows only, so a header never shifts a key.
-    // 页面槽位只统计非分组行, 因此表头不会挤动任何 key。
-    int pageSlot = indexOffset;
-    for (int i = 0; i < items.size(); ++i) {
-        const NavItem &it = items.at(i);
-        const QString textQml = it.translated
-            ? QStringLiteral("Translator.tr(\"%1\", Translator._v)").arg(escapeQml(it.text))
-            : QStringLiteral("\"%1\"").arg(escapeQml(it.text));
-        if (isBottom) {
-            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"key\": \"page_%3\", \"selectable\": %4, \"visible\": %5 }")
-                         .arg(textQml, escapeQml(it.icon))
-                         .arg(pageSlot)
-                         .arg(it.selectable ? QStringLiteral("true") : QStringLiteral("false"))
-                         .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
-        } else {
-            parts << QStringLiteral("{ \"text\": %1, \"icon\": \"%2\", \"parent\": \"%3\", \"isGroup\": %4, \"visible\": %5 }")
-                         .arg(textQml, escapeQml(it.icon), escapeQml(it.parentText))
-                         .arg(it.isGroup ? QStringLiteral("true") : QStringLiteral("false"))
-                         .arg(it.visible ? QStringLiteral("true") : QStringLiteral("false"));
-        }
-        if (!it.isGroup)
-            pageSlot += 1;
-    }
-    return parts.join(QStringLiteral(", "));
-}
-
-// 统计携带页面的行数 (分组头不占页面槽位)
-// Count page-bearing rows; group headers hold no page slot.
-int Window::pageSlotCount(const QList<NavItem> &items) {
-    int count = 0;
-    for (const auto &item : items) {
-        if (!item.isGroup)
-            count += 1;
-    }
-    return count;
 }
 
 void Window::setWindowTitle(const QString &title) {
@@ -316,18 +208,6 @@ void Window::resize(int width, int height) {
         m_root->setProperty("width", width);
         m_root->setProperty("height", height);
     }
-}
-
-void Window::navigateTo(int index) {
-    if (!m_root)
-        return;
-    // 主动懒加载目标页: QML 的 currentPageChanged 信号仅在【点击导航项】时发,
-    // 编程式 navigateTo 只改 currentIndex 不发该信号, 故这里主动确保页面创建,
-    // 不依赖信号 (信号路径仍由 NavBridge 处理 UI 点击场景)。
-    ensurePageCreated(index);
-    if (m_navHistory.isEmpty() || m_navHistory.last() != index)
-        m_navHistory.append(index);
-    QMetaObject::invokeMethod(m_root, "navigateTo", Q_ARG(QVariant, QVariant(index)));
 }
 
 void Window::build() {
@@ -501,47 +381,11 @@ void Window::build() {
     QObject::connect(m_root, SIGNAL(closeRequested()),
                      m_navBridge, SLOT(onCloseRequested()));
 
-    // 立即创建第 0 页 (默认显示页) + 初始压入导航历史
+    // 立即创建第 0 页 (默认显示页) + 初始压入导航历史(外壳自带历史时由外壳记录)
     if (total > 0) {
         ensurePageCreated(0);
-        m_navHistory.append(0);
+        recordVisit(0);
     }
-}
-
-void Window::onCurrentPageChanged(int index) {
-    // 压入导航历史(供返回键 goBack); goBack 期间不压, 连续重复同页不重复压
-    if (!m_inGoBack && (m_navHistory.isEmpty() || m_navHistory.last() != index))
-        m_navHistory.append(index);
-
-    // 异步懒加载(镜像 Python _async_load_page): 页面未建时先显示 loading 遮罩, 延迟
-    // 16ms 让遮罩动画渲染一帧, 再建页, 完成后隐藏遮罩。避免同步建页阻塞 UI 造成卡顿。
-    // 已建过的页直接返回(切换由 QML StackedWidget 处理, 无需重建)。
-    if (index < 0 || m_pages.contains(index) || !m_root)
-        return;
-    // context 用 m_navBridge(parent 为 m_root, 随窗口析构而亡): 窗口若在 16ms 内关闭,
-    // timer 自动取消, lambda 不再执行, 避免悬空访问已销毁的 this/m_root。
-    QMetaObject::invokeMethod(m_root, "_startPythonLoading", Q_ARG(QVariant, QVariant(index)));
-    QTimer::singleShot(16, m_navBridge, [this, index]() {
-        ensurePageCreated(index);
-        if (m_root)
-            QMetaObject::invokeMethod(m_root, "_finishPythonLoading");
-    });
-}
-
-// goBack - 返回上一页 (移动端返回键): 弹掉当前页, 导航到历史前一页。
-// 返回 false 表示历史栈已空(只剩当前/为空), 调用方应退出 App。
-bool Window::goBack() {
-    if (m_navHistory.size() <= 1)
-        return false;  // 无更早历史, 应退出
-    m_navHistory.removeLast();          // 弹掉当前页
-    const int prev = m_navHistory.last();
-    if (m_root) {
-        ensurePageCreated(prev);
-        m_inGoBack = true;  // 抑制本次切换的历史压栈(防自压)
-        QMetaObject::invokeMethod(m_root, "navigateTo", Q_ARG(QVariant, QVariant(prev)));
-        m_inGoBack = false;
-    }
-    return true;
 }
 
 // QQuickCloseEvent 公开头只做前向声明, 故这里只经 QObject* 用 setProperty 设置
@@ -592,103 +436,6 @@ void NavBridge::onCloseRequested() {
         return;
     WindowCloseEvent closeEvent;
     m_owner->dispatchClose(closeEvent);
-}
-
-// 确保页面已创建并挂入 page_N 容器 (镜像 _create_page)
-void Window::ensurePageCreated(int index) {
-    if (m_pages.contains(index))
-        return;
-    // `index` is a page slot: group headers are skipped, not consumed.
-    // index 是页面槽位: 分组头被跳过而不是占用。
-    const int topPageSlots = pageSlotCount(m_navItems);
-    const NavItem *item = nullptr;
-    if (index < topPageSlots) {
-        int slot = 0;
-        for (int i = 0; i < m_navItems.size(); ++i) {
-            if (m_navItems.at(i).isGroup)
-                continue;
-            if (slot == index) {
-                item = &m_navItems[i];
-                break;
-            }
-            slot += 1;
-        }
-    } else {
-        int slot = topPageSlots;
-        for (int i = 0; i < m_bottomNavItems.size(); ++i) {
-            if (m_bottomNavItems.at(i).isGroup)
-                continue;
-            if (slot == index) {
-                item = &m_bottomNavItems[i];
-                break;
-            }
-            slot += 1;
-        }
-    }
-    if (!item || item->pageQmlUrl.isEmpty())
-        return;  // 纯功能项无页面
-
-    QQuickItem *container = findChildByName(QStringLiteral("page_%1").arg(index));
-    if (!container) {
-        qWarning() << "prism::Window: 未找到页面容器 page_" << index;
-        return;
-    }
-
-    // 加载页面 QML 组件
-    // qrc:/ (Android资源) 或含 scheme:// 的用 QUrl 直接构造, 否则当本地磁盘路径
-    QUrl url = (item->pageQmlUrl.startsWith(QStringLiteral("qrc:"))
-                || item->pageQmlUrl.contains(QStringLiteral("://")))
-                   ? QUrl(item->pageQmlUrl)
-                   : QUrl::fromLocalFile(item->pageQmlUrl);
-    auto *comp = new QQmlComponent(m_engine, url);
-    if (comp->isError()) {
-        qWarning() << "prism::Window: 页面加载失败 page_" << index;
-        for (const auto &e : comp->errors())
-            qWarning().noquote() << "  " << e.toString();
-        comp->deleteLater();
-        return;
-    }
-    QObject *pageObj = comp->create();
-    auto *pageItem = qobject_cast<QQuickItem *>(pageObj);
-    if (!pageItem) {
-        qWarning() << "prism::Window: 页面根非 Item page_" << index;
-        if (pageObj) pageObj->deleteLater();
-        comp->deleteLater();
-        return;
-    }
-    comp->setParent(pageItem);
-    pageItem->setParentItem(container);
-    // 绑定尺寸到容器 (镜像 Python bind_size)
-    pageItem->setWidth(container->width());
-    pageItem->setHeight(container->height());
-    QObject::connect(container, &QQuickItem::widthChanged, pageItem,
-                     [pageItem, container]() { pageItem->setWidth(container->width()); });
-    QObject::connect(container, &QQuickItem::heightChanged, pageItem,
-                     [pageItem, container]() { pageItem->setHeight(container->height()); });
-
-    m_pages.insert(index, pageItem);
-    qDebug().noquote() << "prism::Window 页面已创建 page_" << index
-                       << "from" << item->pageQmlUrl;
-}
-
-// 递归按 objectName 查找子项 (镜像 _find_child_by_name)
-QQuickItem *Window::findChildByName(const QString &name) const {
-    if (!m_root)
-        return nullptr;
-    auto *win = qobject_cast<QQuickWindow *>(m_root);
-    QQuickItem *root = win ? win->contentItem() : nullptr;
-    if (!root)
-        return nullptr;
-    std::function<QQuickItem *(QQuickItem *)> findRec = [&](QQuickItem *it) -> QQuickItem * {
-        if (it->objectName() == name)
-            return it;
-        for (QQuickItem *child : it->childItems()) {
-            if (QQuickItem *r = findRec(child))
-                return r;
-        }
-        return nullptr;
-    };
-    return findRec(root);
 }
 
 void Window::show() {

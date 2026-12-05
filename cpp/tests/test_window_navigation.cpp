@@ -1,0 +1,334 @@
+// coding: utf-8
+// Copyright 2026 aki-riko
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// PrismQML C++ host - Window navigation group contract (mirrors Python _nav_slots)
+// PrismQML C++ 宿主 - Window 导航分组契约 (镜像 Python _nav_slots)
+//
+// Covers: page indices returned with group headers in front, the bottom click
+// callback coordinate, bottom groups being rejected, translated parents, and a
+// single page history shared by the Split return button and Window::goBack().
+// 覆盖: 分组头在前时 addPage 的返回值、底部点击回调坐标、底部分组被拒绝、翻译父项,
+// 以及 Split 返回按钮与 Window::goBack() 共用同一份页面历史。全部在 offscreen 平台运行。
+#include "prism/App.h"
+#include "prism/Window.h"
+#include "NativeWindowQmlTestSupport.h"
+#include "TestProcess.h"
+
+#include <QApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QJSValue>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QTest>
+
+static int g_failed = 0;
+#define CHECK(cond, name) do { \
+    if (cond) qInfo() << "  PASS:" << name; \
+    else { qCritical() << "  FAIL:" << name; ++g_failed; } \
+} while (0)
+
+namespace {
+
+constexpr int kShellReadyTimeoutMs = 5000;
+constexpr int kSettleMs = 200;
+// Keys present in every i18n dictionary, so the group text really translates.
+// 每份 i18n 词典都有的 key, 保证分组头文本确实被翻译。
+const QString kGroupKey = QStringLiteral("gallery_bd0935ebd5850f3c");
+const QString kChildKey = QStringLiteral("gallery_ad1c50c9367c756d");
+
+bool writePage(const QTemporaryDir &dir, const QString &fileName, const QString &objectName) {
+    QFile file(dir.filePath(fileName));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    const QByteArray qml = QStringLiteral("import QtQuick\nItem { objectName: \"%1\" }\n")
+                               .arg(objectName).toUtf8();
+    return file.write(qml) == qml.size();
+}
+
+// `var` properties come back as QJSValue; normalise to a variant list.
+// var 属性读回时是 QJSValue, 统一转成 QVariantList。
+QVariantList qmlList(const QVariant &value) {
+    if (value.metaType() == QMetaType::fromType<QJSValue>())
+        return value.value<QJSValue>().toVariant().toList();
+    return value.toList();
+}
+
+QQuickItem *findItem(QQuickItem *item, const QString &objectName) {
+    if (!item)
+        return nullptr;
+    if (item->objectName() == objectName)
+        return item;
+    for (QQuickItem *child : item->childItems()) {
+        if (QQuickItem *found = findItem(child, objectName))
+            return found;
+    }
+    return nullptr;
+}
+
+// Whether the page_N container holds the page whose root has `pageName`.
+// page_N 容器里是否挂着根对象名为 pageName 的页面。
+bool containerHoldsPage(QObject *root, int index, const QString &pageName) {
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    QQuickItem *container = window
+        ? findItem(window->contentItem(), QStringLiteral("page_%1").arg(index)) : nullptr;
+    if (!container)
+        return false;
+    for (QQuickItem *child : container->childItems()) {
+        if (child->objectName() == pageName)
+            return true;
+    }
+    return false;
+}
+
+QObject *objectProperty(QObject *object, const char *name) {
+    return object ? object->property(name).value<QObject *>() : nullptr;
+}
+
+int currentIndex(prism::Window &window) {
+    return window.rootObject()->property("currentIndex").toInt();
+}
+
+QVariantMap rowFor(const QVariantList &rows, int modelIndex) {
+    for (const QVariant &row : rows) {
+        const QVariantMap map = row.toMap();
+        if (map.value(QStringLiteral("modelIndex")).toInt() == modelIndex)
+            return map;
+    }
+    return {};
+}
+
+bool waitForShell(QObject *root) {
+    return QTest::qWaitFor([root]() {
+        return objectProperty(root, "navigationView") != nullptr
+            && objectProperty(root, "stackedWidget") != nullptr;
+    }, kShellReadyTimeoutMs);
+}
+
+// Drive the same QML routing a real bottom-item click runs.
+// 走真实底部项点击所执行的同一条 QML 路由。
+bool clickBottomItem(QObject *root, int localIndex) {
+    QVariant routed;
+    return QMetaObject::invokeMethod(
+        root, "_handleBottomItemClicked", Q_RETURN_ARG(QVariant, routed),
+        Q_ARG(QVariant, QVariant(localIndex)),
+        Q_ARG(QVariant, QVariant::fromValue(objectProperty(root, "navigationView"))),
+        Q_ARG(QVariant, QVariant::fromValue(objectProperty(root, "stackedWidget"))),
+        Q_ARG(QVariant, root->property("pageSources")));
+}
+
+struct SplitRows {
+    int translatedGroup = 0, translatedChild = 0, literalGroup = 0, literalChild = 0;
+    int topPage = 0, bottomGroup = 0, settings = 0, about = 0;
+};
+
+SplitRows registerSplitRows(prism::Window &w, const QTemporaryDir &dir) {
+    using prism::NavPosition;
+    SplitRows rows;
+    rows.translatedGroup = w.addTranslatedGroup(kGroupKey, QStringLiteral("Folder"));
+    rows.translatedChild = w.addTranslatedPage(
+        dir.filePath(QStringLiteral("NavPage0.qml")), QStringLiteral("Home"), kChildKey,
+        NavPosition::Top, true, true, kGroupKey);
+    rows.literalGroup = w.addGroup(QStringLiteral("Literal Group"), QStringLiteral("Folder"));
+    rows.literalChild = w.addPage(
+        dir.filePath(QStringLiteral("NavPage1.qml")), QStringLiteral("Document"),
+        QStringLiteral("Child B"), NavPosition::Top, true, true,
+        QStringLiteral("Literal Group"));
+    rows.topPage = w.addPage(dir.filePath(QStringLiteral("NavPage2.qml")),
+                             QStringLiteral("Comment"), QStringLiteral("Top C"));
+    QStringList messages;
+    {
+        prism::test::QtMessageCapture capture(messages);
+        rows.bottomGroup = w.addGroup(QStringLiteral("Bottom Group"), QString(),
+                                      NavPosition::Bottom);
+    }
+    CHECK(messages.join(QLatin1Char('\n')).contains(QStringLiteral("addGroup")),
+          "底部分组头被拒绝时输出警告");
+    rows.settings = w.addPage(dir.filePath(QStringLiteral("NavPage3.qml")),
+                              QStringLiteral("Settings"), QStringLiteral("Settings"),
+                              NavPosition::Bottom);
+    rows.about = w.addPage(QString(), QStringLiteral("Person"), QStringLiteral("About"),
+                           NavPosition::Bottom, /*selectable=*/false);
+    return rows;
+}
+
+void checkSplitIndices(const SplitRows &rows) {
+    CHECK(rows.translatedGroup == -1, "addTranslatedGroup 不持有页面索引, 返回 -1");
+    CHECK(rows.literalGroup == -1, "addGroup 不持有页面索引, 返回 -1");
+    CHECK(rows.translatedChild == 0, "分组头之后的首个页面索引为 0");
+    CHECK(rows.literalChild == 1, "第二个分组头不挤动后续页面索引");
+    CHECK(rows.topPage == 2, "顶部第三个页面索引为 2");
+    CHECK(rows.bottomGroup == -1, "addGroup(Bottom) 被拒绝并返回 -1");
+    CHECK(rows.settings == 3, "底部页面索引接在全部顶部页面之后");
+    CHECK(rows.about == 4, "底部功能项索引为 4");
+}
+// The QML the host generated: translated parents must evaluate to the header text.
+// 宿主生成的 QML: 翻译父项求值后必须等于分组头文本。
+void checkGeneratedRows(QObject *root) {
+    const QVariantList top = qmlList(root->property("navigationItems"));
+    const QVariantList bottom = qmlList(root->property("bottomNavigationItems"));
+    CHECK(top.size() == 5, "顶部生成 5 行(2 个分组头 + 3 个页面)");
+    CHECK(bottom.size() == 2, "底部只生成 2 行, 被拒绝的分组头不出现");
+    if (top.size() != 5 || bottom.size() != 2)
+        return;
+    const QVariantMap group = top.at(0).toMap();
+    const QVariantMap child = top.at(1).toMap();
+    const QString groupText = group.value(QStringLiteral("text")).toString();
+    CHECK(group.value(QStringLiteral("isGroup")).toBool(), "翻译分组头带 isGroup=true");
+    CHECK(!groupText.isEmpty() && groupText != kGroupKey, "翻译分组头文本已被翻译");
+    CHECK(child.value(QStringLiteral("parent")).toString() == groupText,
+          "翻译子项的 parent 求值为分组头的翻译文本");
+    CHECK(top.at(3).toMap().value(QStringLiteral("parent")).toString()
+              == QStringLiteral("Literal Group"),
+          "字面子项的 parent 保持字面文本");
+    CHECK(top.at(4).toMap().value(QStringLiteral("parent")).toString().isEmpty(),
+          "顶层页面没有 parent");
+    CHECK(!child.contains(QStringLiteral("key")), "顶部项不带 page_N key");
+    CHECK(bottom.at(0).toMap().value(QStringLiteral("key")).toString()
+              == QStringLiteral("page_3"),
+          "底部首个页面的 key 为 page_3");
+    CHECK(bottom.at(1).toMap().value(QStringLiteral("key")).toString()
+              == QStringLiteral("page_4"),
+          "底部功能项的 key 为 page_4");
+
+    // Collapsed groups hide resolved children, so a child that is not a display
+    // row proves NavigationTree found its parent instead of orphaning it.
+    // 收起的分组隐藏已解析的子项; 子项不在显示行中, 说明 NavigationTree 找到了父项而非孤儿。
+    const QVariantList rows = qmlList(
+        objectProperty(root, "navigationView")->property("_displayRows"));
+    CHECK(rowFor(rows, 0).value(QStringLiteral("hasChildren")).toBool(),
+          "翻译分组头在导航中拥有子项");
+    CHECK(rowFor(rows, 1).isEmpty(), "翻译子项挂在分组头下, 不是顶层孤儿");
+    CHECK(rowFor(rows, 2).value(QStringLiteral("hasChildren")).toBool(),
+          "字面分组头在导航中拥有子项");
+    CHECK(rowFor(rows, 3).isEmpty(), "字面子项挂在分组头下, 不是顶层孤儿");
+}
+
+// Bottom clicks report the same page index addPage returned.
+// 底部点击回调的索引与 addPage 返回值同一坐标。
+void checkBottomClicks(prism::Window &w, const SplitRows &rows, QList<int> &clicked) {
+    QObject *root = w.rootObject();
+    clicked.clear();
+    CHECK(clickBottomItem(root, 1), "底部功能项点击路由可调用");
+    CHECK(clicked.size() == 1 && clicked.at(0) == rows.about,
+          "功能项点击回调索引等于其 addPage 返回值");
+    CHECK(currentIndex(w) != rows.about, "功能项点击不切页");
+
+    clicked.clear();
+    CHECK(clickBottomItem(root, 0), "底部页面项点击路由可调用");
+    CHECK(clicked.size() == 1 && clicked.at(0) == rows.settings,
+          "底部页面点击回调索引等于其 addPage 返回值");
+    CHECK(currentIndex(w) == rows.settings, "底部页面点击切到对应页面槽位");
+    CHECK(objectProperty(root, "navigationView")->property("_currentKey").toString()
+              == QStringLiteral("page_3"),
+          "底部选中指示落在被点击的页面项上");
+    CHECK(QTest::qWaitFor([root]() {
+              return containerHoldsPage(root, 3, QStringLiteral("nav_page_3"));
+          }, kShellReadyTimeoutMs),
+          "底部页面经 currentPageChanged 懒加载进 page_3");
+}
+
+// Example from the review: visit 0 -> 1 -> 2, press the shell return button,
+// then Window::goBack() must continue down the same history to page 0.
+// 评审给出的例子: 访问 0 -> 1 -> 2, 按外壳返回按钮, 之后 Window::goBack() 必须沿
+// 同一份历史回到第 0 页(两份历史并存时会跳回第 2 页)。
+void checkSingleHistory(prism::Window &w) {
+    QObject *root = w.rootObject();
+    QObject *history = objectProperty(root, "pageHistory");
+    CHECK(history != nullptr, "Split 外壳暴露 pageHistory");
+    if (!history)
+        return;
+    CHECK(!w.canGoBack() && !w.hasPreviousPage(), "首页时没有上一页");
+    w.navigateTo(1);
+    w.navigateTo(2);
+    CHECK(currentIndex(w) == 2 && w.canGoBack(), "navigateTo 后可返回");
+    CHECK(containerHoldsPage(root, 1, QStringLiteral("nav_page_1")),
+          "navigateTo 创建 page_1");
+
+    QVariant moved;
+    CHECK(QMetaObject::invokeMethod(history, "goBack", Q_RETURN_ARG(QVariant, moved))
+              && moved.toBool(),
+          "外壳返回按钮的 goBack 成功");
+    CHECK(currentIndex(w) == 1, "外壳返回后位于第 1 页");
+    CHECK(w.canGoBack() && w.hasPreviousPage(), "外壳返回后仍有上一页");
+    CHECK(w.goBack(), "Window::goBack 返回 true");
+    CHECK(currentIndex(w) == 0, "Window::goBack 沿同一历史回到第 0 页");
+    CHECK(!w.canGoBack() && !w.hasPreviousPage(), "回到首页后没有上一页");
+    CHECK(!w.goBack(), "历史为空时 Window::goBack 返回 false");
+    CHECK(!history->property("canGoBack").toBool(), "外壳返回按钮同步变为不可用");
+}
+
+// Without a shell history (Bar), the C++ stack keeps working as before.
+// 外壳没有自带历史时(Bar), C++ 历史栈保持原行为。
+void checkCppHistory(prism::App &app, const QTemporaryDir &dir) {
+    prism::Window &w = app.createWindow(prism::WindowType::Bar);
+    w.setSplash(false);
+    for (int i = 0; i < 3; ++i)
+        w.addPage(dir.filePath(QStringLiteral("NavPage%1.qml").arg(i)),
+                  QStringLiteral("Home"), QStringLiteral("Bar %1").arg(i));
+    w.show();
+    CHECK(w.rootObject() != nullptr && waitForShell(w.rootObject()),
+          "Bar 导航外壳已就绪");
+    if (!w.rootObject())
+        return;
+    QTest::qWait(kSettleMs);
+    CHECK(!w.rootObject()->property("pageHistory").isValid(), "Bar 外壳没有 pageHistory");
+    w.navigateTo(1);
+    w.navigateTo(2);
+    CHECK(w.canGoBack(), "Bar: navigateTo 后可返回");
+    CHECK(w.goBack() && currentIndex(w) == 1, "Bar: goBack 回到第 1 页");
+    CHECK(w.goBack() && currentIndex(w) == 0, "Bar: goBack 回到第 0 页");
+    CHECK(!w.goBack() && !w.canGoBack(), "Bar: 历史为空时 goBack 返回 false");
+}
+
+}  // namespace
+
+int main(int argc, char *argv[]) {
+    if (!prism::test::configureNonInteractiveProcess()) return 2;
+    prism::App app(argc, argv);
+    using namespace prism;
+
+    qInfo() << "=== Window navigation groups (C++ host) ===";
+    QTemporaryDir dir;
+    bool pagesWritten = dir.isValid();
+    for (int i = 0; pagesWritten && i < 4; ++i)
+        pagesWritten = writePage(dir, QStringLiteral("NavPage%1.qml").arg(i),
+                                 QStringLiteral("nav_page_%1").arg(i));
+    CHECK(pagesWritten, "临时页面 QML 已写入");
+    if (!pagesWritten) {
+        qCritical() << "TESTS_FAILED: 1";
+        return 1;
+    }
+
+    Window &w = app.createWindow(WindowType::Split);
+    w.setSplash(false);
+    const SplitRows rows = registerSplitRows(w, dir);
+    checkSplitIndices(rows);
+    QList<int> clicked;
+    w.onBottomItemClicked([&clicked](int index) { clicked.append(index); });
+    w.show();
+
+    QObject *root = w.rootObject();
+    CHECK(root != nullptr, "Split 窗口根对象已创建");
+    CHECK(root && waitForShell(root), "Split 导航外壳已就绪");
+    if (root && objectProperty(root, "navigationView")) {
+        QTest::qWait(kSettleMs);
+        CHECK(w.addPage(QString(), QString(), QStringLiteral("late")) == -1
+                  && w.addGroup(QStringLiteral("late")) == -1,
+              "show() 之后添加导航行返回 -1");
+        checkGeneratedRows(root);
+        checkSingleHistory(w);
+        checkBottomClicks(w, rows, clicked);
+    }
+    checkCppHistory(app, dir);
+
+    qInfo() << "";
+    if (g_failed == 0)
+        qInfo() << "ALL_TESTS_PASSED";
+    else
+        qCritical() << "TESTS_FAILED:" << g_failed;
+    return g_failed == 0 ? 0 : 1;
+}

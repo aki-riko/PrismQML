@@ -92,9 +92,14 @@ public:
     // pageQmlUrl: 页面 QML 文件路径(本地路径或 qrc/file url); 空则为纯功能导航项。
     // selectable: false=纯功能项(点击只触发回调不切页, 如底部 User 头像)。
     // visible: false=保留页面索引但不在导航呈现层显示。
-    // parentText: 父分组项文本(空=顶层项)。子项会自动排到父项之后, 形成就地展开的层级;
-    //   分组只影响呈现层, 页面索引语义不变。
-    // 返回页面索引。必须在 show() 之前调用。
+    // parentText: 父分组头的文本(addGroup 的 text 或 addTranslatedGroup 的 key);
+    //   空=顶层项。子项就地展开在父项之下, 分组只影响呈现层。
+    // Returns the page index, the value navigateTo() and onBottomItemClicked use:
+    // top pages are 0..N-1 counting page rows only (group headers skipped);
+    // bottom pages continue after all top pages. -1 if called after show().
+    // 返回页面索引, 即 navigateTo() 与 onBottomItemClicked 使用的同一坐标: 顶部页面只按
+    // 携带页面的行编为 0..N-1(跳过分组头); 底部页面接在全部顶部页面之后。
+    // show() 之后调用返回 -1。必须在 show() 之前调用。
     int addPage(const QString &pageQmlUrl, const QString &icon,
                 const QString &text, NavPosition position = NavPosition::Top,
                 bool selectable = true, bool visible = true,
@@ -104,14 +109,22 @@ public:
                           NavPosition position = NavPosition::Top,
                           bool selectable = true, bool visible = true,
                           const QString &parentText = QString());
-    // addGroup - Add a page-less group header. 添加不占页面槽位的分组头。
+    // addGroup - Add a page-less top group header. 添加不占页面槽位的顶部分组头。
     // The header renders as an expandable row and click only toggles it: page
     // indices are allocated to page-bearing rows only, so inserting a header
-    // never renumbers an existing page.
+    // never renumbers an existing page. Always returns -1 because a header owns
+    // no page index. Bottom groups are not supported: NavPosition::Bottom logs a
+    // warning and adds nothing.
     // 分组头渲染成可展开的行, 点击只切换它: 页面索引只分配给携带页面的行, 因此插入
-    // 表头不会让任何既有页面重新编号。
+    // 表头不会让任何既有页面重新编号。分组头不持有页面索引, 故恒返回 -1。不支持底部
+    // 分组: 传 NavPosition::Bottom 只输出警告, 不添加任何行。
     int addGroup(const QString &text, const QString &icon = QString(),
                  NavPosition position = NavPosition::Top, bool visible = true);
+    // addTranslatedGroup - Top group header whose text is a Translator key.
+    // Children name it by the same key in parentText. Always returns -1.
+    // 文本为翻译 key 的顶部分组头; 子项在 parentText 中用同一 key 指向它。恒返回 -1。
+    int addTranslatedGroup(const QString &translationKey,
+                           const QString &icon = QString(), bool visible = true);
 
     // setSplash - 配置启动画面 (镜像 Python setSplash)。show() 前调用。
     // 默认开启, icon/title 空则回退 windowIcon/windowTitle。enabled=false 禁用。
@@ -139,9 +152,14 @@ public:
 
     // goBack - 返回导航历史上一页 (移动端返回键惯例)。
     // 返回 true=已弹栈到上一页; false=历史栈空(调用方应退出 App)。
+    // When the shell keeps its own history (WindowType::Split exposes pageHistory
+    // behind its return button), these three use that history, so the return
+    // button, goBack() and the mobile back key pop one stack.
+    // 外壳自带历史时(WindowType::Split 返回按钮背后的 pageHistory), 这三个方法改用该
+    // 历史, 返回按钮、goBack() 与移动端返回键弹的是同一个栈。
     bool goBack();
-    bool canGoBack() const { return m_navHistory.size() > 1; }
-    bool hasPreviousPage() const { return m_navHistory.size() > 1; }
+    bool canGoBack() const;
+    bool hasPreviousPage() const;
 
     QObject *rootObject() const { return m_root; }
     bool isValid() const { return m_root != nullptr; }
@@ -156,8 +174,8 @@ private:
         NavPosition position;
         bool selectable = true;  // false=纯功能项(不切换页面, 如User头像), 仅触发回调
         bool visible = true;    // false=保留页面索引但不在导航呈现层显示
-        // parentText: 父分组项文本(空=顶层项)。分组只影响导航呈现层,
-        // 页面索引语义保持不变; 子项会自动排到父项之后。
+        // parentText: 父分组头的原始文本或翻译 key(空=顶层项)。分组只影响导航呈现层;
+        // 子项就地展开在父项之下。
         QString parentText;
         // isGroup: 分组头不持有页面槽位, 页面索引只分配给非分组行。
         bool isGroup = false;
@@ -180,7 +198,8 @@ private:
     QList<NavItem> m_navItems;          // 顶部导航
     QList<NavItem> m_bottomNavItems;    // 底部导航
     QHash<int, QObject *> m_pages;      // 已创建的页面实例
-    QList<int> m_navHistory;            // 导航历史栈(页面索引), 供 goBack
+    // 导航历史栈(页面索引), 供 goBack; 外壳自带 pageHistory 时不使用
+    QList<int> m_navHistory;
     bool m_inGoBack = false;            // goBack 期间抑制历史压栈, 防自压
     bool m_built = false;
     NavBridge *m_navBridge = nullptr;
@@ -194,6 +213,11 @@ private:
     std::function<void(WindowCloseEvent &)> m_onClosing;  // 关闭请求回调
 
     void build();
+    // Register a row; returns its page index or -1. 登记导航行, 返回页面索引或 -1。
+    int appendNavItem(const NavItem &item, const char *caller);
+    // Shell-owned page history (Split pageHistory), or null. 外壳自带的页面历史, 没有则为空。
+    QObject *shellPageHistory() const;
+    void recordVisit(int index);  // 记入 C++ 历史栈; 外壳自带历史时不记
     void handleBottomItemClicked(int localIndex);  // NavBridge 转发的底部项点击(局部索引→全局)
     void handleCaptionActionTriggered();  // NavBridge 转发的通用标题栏动作
     // 分发一次关闭请求给所有回调并写回 QML 决定, 返回事件是否仍被接受。
@@ -208,6 +232,9 @@ private:
     // Count page-bearing rows; group headers hold no page slot.
     // 统计携带页面的行数; 分组头不占页面槽位。
     static int pageSlotCount(const QList<NavItem> &items);
+    // QML expression for a top row's parent, translated when the named row is.
+    // 顶部行 parent 的 QML 表达式; 所指父行是翻译项时同样走 Translator.tr()。
+    QString parentExpression(const QString &parentText) const;
     QString navItemsJson(const QList<NavItem> &items, int indexOffset, bool isBottom = false) const;
 };
 
