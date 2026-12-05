@@ -172,7 +172,7 @@ class WindowCloseEvent:
 from ._window_builder import WindowBuilderMixin
 from ._window_init import initialize_splash_state, initialize_window_state
 from ._page_manager import PageManagerMixin
-from ._nav_slots import page_count, page_items
+from ._nav_slots import page_count, page_items, register_navigation_item
 from ._window_compat import WindowCompatMixin
 from ._window_show import (
     ensure_initial_pages,
@@ -503,14 +503,9 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         Returns: top 或 bottom 列表内的局部索引
         """
         item = _make_navigation_item(None, icon, text)
-        item.selected_icon = ""
-        item.selectable = False
-        item.visible = bool(visible)
-        item.parent_key = ""
-        item.is_group = True
-        items = self._bottom_nav_items if position == "bottom" else self._nav_items
-        items.append(item)
-        return len(items) - 1
+        return register_navigation_item(
+            self, item, position, selectable=False, visible=visible, is_group=True
+        )
 
     def addPage(
         self,
@@ -537,14 +532,9 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         Returns: top 或 bottom 列表内的局部索引
         """
         item = _make_navigation_item(interface, icon, text)
-        item.selected_icon = selectedIcon
-        item.selectable = selectable
-        item.visible = bool(visible)
-        item.parent_key = parent or ""
-        item.is_group = False
-        items = self._bottom_nav_items if position == "bottom" else self._nav_items
-        items.append(item)
-        return len(items) - 1
+        return register_navigation_item(
+            self, item, position, selectedIcon, selectable, visible, parent
+        )
 
     def removePage(self, interface: Type):
         """移除子界面
