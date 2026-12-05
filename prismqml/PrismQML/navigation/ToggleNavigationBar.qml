@@ -86,6 +86,9 @@ Item {
     // 索引为下标; 折叠分组内的页面标在其分组行上。
     readonly property var _carrierRows:
         NavigationTree.carrierRowMap(control._safeModel, control._displayRows)
+    // Rows lay out by these; the reveal holds a collapsing tail group in place.
+    // 行据此布局; 收起末尾分组时由 reveal 让它留在原位。
+    readonly property var _layoutRows: groupReveal.layoutRows
 
     // ==================== Signals 信号 ====================
     signal itemClicked(int index)
@@ -95,17 +98,6 @@ Item {
     function smoothScrollTo(targetY) { topScrollBehavior.scrollTo(targetY) }
     function smoothScrollBy(delta) { topScrollBehavior.scrollBy(delta) }
     // ==================== Internal Methods 内部方法 ====================
-    // Display-row lookups live in NavigationTree so both navigation shells share
-    // one implementation. 显示行查询放在 NavigationTree, 两个导航外壳共用一份实现。
-    function _rowDepthOf(modelIndex) {
-        return NavigationTree.depthForModel(control._displayRows, modelIndex)
-    }
-    function _ownsChildren(modelIndex) {
-        return NavigationTree.ownsChildrenForModel(control._displayRows, modelIndex)
-    }
-    function _isExpandedRow(modelIndex) {
-        return NavigationTree.expandedForModel(control._displayRows, modelIndex)
-    }
     // Toggle a group open or closed; the reveal owns the motion and the state
     // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
     function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
@@ -305,11 +297,13 @@ Item {
                 control._displayRows,
                 Enums.controlSize.buttonHeight,
                 Enums.spacing.xs)
-            
+            // The eased bottom edge wipes a tail group in and out 缓动的底边擦入擦出末尾分组
+            clip: groupReveal.running
+
             Repeater {
                 id: topRep
                 model: control._safeModel
-                
+
                 onItemAdded: Qt.callLater(function() { control._updateIndicator(false) })
                 
                 delegate: ToggleNavigationBarRow {

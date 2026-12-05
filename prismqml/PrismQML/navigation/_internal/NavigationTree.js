@@ -311,6 +311,21 @@ function appearingRows(oldRows, newRows) {
     return result
 }
 
+// Whether a row shown on both sides of a toggle changes slot. False for a tail
+// group: nothing glides, so the reveal must supply the motion itself.
+// 开合前后都显示的行里是否有行换了槽位。末尾分组为 false: 没有行滑动, 动感须由显形自己提供。
+function shiftsRows(oldRows, newRows) {
+    var slots = {}
+    var previous = visibleRows(oldRows)
+    for (var i = 0; i < previous.length; i++) slots[previous[i].modelIndex] = i
+    var next = visibleRows(newRows)
+    for (var j = 0; j < next.length; j++) {
+        var slot = slots[next[j].modelIndex]
+        if (slot !== undefined && slot !== j) return true
+    }
+    return false
+}
+
 // Rows that take part in presentation 参与呈现的显示行
 function visibleRows(rows) {
     var list = safeList(rows)

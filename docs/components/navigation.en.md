@@ -121,7 +121,7 @@ Behaviour and limits:
 | Hidden parent | Children still belong to it and collapse with it |
 | Compact mode | The icon bar does not indent; `NavigationViewItem` hides its chevron in compact mode |
 | Indicator | Sits on the row carrying the current page; when that page is inside a collapsed group it sits on the nearest displayed ancestor (the group header), as in WinUI |
-| Toggle animation | Same rhythm as `ComboBoxTree`: displaced rows glide to their new slot, new rows appear in place and fade in after a short pause; the chevron turns with them. When a toggle hands the selection to another row (opening or closing the selected page's group), the indicator glides there on the same rhythm. The scroll-fade edges and the content height ease with the rows, so crossing the overflow threshold or collapsing while scrolled never jumps in one frame |
+| Toggle animation | Same rhythm as `ComboBoxTree`: displaced rows glide to their new slot, new rows appear in place and fade in after a short pause; the chevron turns with them. When a toggle hands the selection to another row (opening or closing the selected page's group), the indicator glides there on the same rhythm. The scroll-fade edges and the content height ease with the rows, so crossing the overflow threshold or collapsing while scrolled never jumps in one frame. The last group has no rows below it to glide, so its children skip the pause and the eased bottom edge wipes them in and out |
 | `NavigationBar` / `BottomTabBar` | No grouping: group headers are filtered out and page items are listed flat in page order |
 
 Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`.

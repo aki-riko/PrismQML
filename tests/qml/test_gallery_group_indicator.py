@@ -288,6 +288,73 @@ def test_indicator_glides_when_a_toggle_moves_the_selection(gallery) -> None:
     assert len(between) >= 2, ("collapse", header_y, child_y, path)
 
 
+def _tail_rows(nav) -> dict:
+    """Rows of the last group, by model index. 末尾分组的行, 以模型下标为键。"""
+    items: list = []
+    _walk(nav, items)
+    return {item.property("index"): item for item in items
+            if item.metaObject().indexOfProperty("rowSlot") >= 0
+            and item.property("index") >= LAST_GROUP}
+
+
+def _shown(row) -> float:
+    """How much of a row the user sees: clipped height times opacity.
+    用户看到的一行有多少: 裁剪后的可见高度乘以透明度。"""
+    if not row.isVisible():
+        return 0.0
+    layout = row.parentItem()
+    seen = 1.0
+    if layout.clip():
+        seen = (layout.height() - row.y()) / max(1.0, row.height())
+    return round(max(0.0, min(1.0, seen)) * row.opacity(), 2)
+
+
+def _tail_path(nav, frames: int = 14) -> list:
+    """Toggle the last group and sample its children every tick.
+    开合末尾分组, 逐拍采样其子行。"""
+    rows = _tail_rows(nav)
+    children = [rows[i] for i in sorted(rows) if i > LAST_GROUP]
+    QMetaObject.invokeMethod(
+        nav, "toggleGroup", Qt.ConnectionType.DirectConnection,
+        Q_ARG("QVariant", LAST_GROUP))
+    path = []
+    for _ in range(frames):
+        _pump(8)
+        path.append([_shown(row) for row in children])
+    _pump(SETTLE_MS // 2)
+    return path
+
+
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_tail_group_wipes_instead_of_popping(gallery) -> None:
+    """Nothing follows the last group, so no row glides to carry the motion.
+    Expanding must not idle before the rows appear, and collapsing must not drop
+    them in one frame; the eased bottom edge wipes them in and out instead.
+    末尾分组后面没有行, 没有被挤动的行来承担动感。展开不得先空等再出现, 收起不得
+    一帧消失; 改由缓动的底边把它们擦入擦出。
+    """
+    _window, nav = gallery
+    # Warm up: the first time these rows show, the offscreen run spends one long
+    # tick (168ms measured) on first-time work, and the animation clock skips the
+    # whole pass. 预热: 这些行首次显示时, 离屏运行会有一拍很长(实测 168ms)的首次
+    # 开销, 动画时钟会直接跳过整轮。
+    _tail_path(nav)
+    _tail_path(nav)
+    path = _tail_path(nav)
+    # Expand: the first row is partly on screen within two ticks, then grows.
+    # 展开: 两拍内首个子行已部分可见, 之后逐步变满。
+    first = [frame[0] for frame in path]
+    assert 0 < max(first[:2]) < 1, ("expand", path)
+    assert first == sorted(first) and first[-1] == 1.0, ("expand", path)
+    path = _tail_path(nav)
+    # Collapse: the first child passes through partial values before it goes.
+    # 收起: 首个子行要经过中间值才消失。
+    first = [frame[0] for frame in path]
+    assert first[-1] == 0.0, ("collapse", path)
+    assert any(0 < value < 1 for value in first), ("collapse", path)
+    assert first == sorted(first, reverse=True), ("collapse", path)
+
+
 # 1 = MSStyle (NavigationBar): page items are listed flat, no group headers.
 @pytest.mark.parametrize("gallery", (1,), indirect=True, ids=("msstyle",))
 def test_flat_icon_bar_selects_the_current_page(gallery) -> None:

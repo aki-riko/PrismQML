@@ -30,13 +30,25 @@ QtObject {
     property real progress: 1
 
     // ==================== Readonly State 只读状态 ====================
-    // Hosts ease their content height and fade edges while a pass runs.
-    // 一轮进行期间, 宿主让内容高度与渐隐边缘随之缓动。
+    // Hosts ease their content height and fade edges while a pass runs, and clip
+    // to that eased height, the way ComboBoxTree's popup edge moves.
+    // 一轮进行期间, 宿主让内容高度与渐隐边缘随之缓动, 并裁到缓动中的高度, 如同
+    // ComboBoxTree 弹层边缘的移动。
     readonly property bool running: motion.running
+    // Rows the host lays out by: the display rows, except that a collapsing tail
+    // group keeps its slots until the eased edge has wiped it out.
+    // 宿主据以布局的行: 即显示行; 唯独收起末尾分组时保留其槽位, 直到缓动的边缘把它擦除。
+    readonly property var layoutRows: _held !== null ? _held : host._displayRows
 
     // ==================== Internal Props 内部属性 ====================
     property var _enteringRows: []
     property var _leavingRows: []
+    // Pre-toggle rows held for a collapsing tail group 收起末尾分组时留存的开合前显示行
+    property var _held: null
+    // Whether the pass moves any row; a tail group moves none, so its rows fade
+    // in at once instead of waiting for neighbours that never move.
+    // 本轮是否有行移动; 末尾分组没有, 其新行立即淡入, 不必等永远不动的相邻行。
+    property bool _shifting: true
     // QtObject has no default property, so helpers and animations are held as
     // properties. QtObject 没有默认属性, helper 与动画作为属性持有。
     property NavigationGroupGlide glider: NavigationGroupGlide { host: control.host }
@@ -49,7 +61,9 @@ QtObject {
                 duration: Enums.duration.fast; easing.type: Easing.OutCubic
             }
             SequentialAnimation {
-                PauseAnimation { duration: Enums.duration.ultraFast }
+                PauseAnimation {
+                    duration: control._shifting ? Enums.duration.ultraFast : Enums.duration.none
+                }
                 NumberAnimation {
                     target: control; property: "progress"; from: 0; to: 1
                     duration: Enums.duration.fast; easing.type: Easing.OutCubic
@@ -77,7 +91,8 @@ QtObject {
         var from = _carrier()
         var fromY = glider.origin(from)
         _begin(_rowItems(NavigationTree.appearingRows(before, after)),
-               _rowItems(NavigationTree.appearingRows(after, before)))
+               _rowItems(NavigationTree.appearingRows(after, before)),
+               NavigationTree.shiftsRows(before, after) ? null : before)
         host._expandedGroups = next
         if (!running) {
             // A carrier can change without moving, and a still row emits no y
@@ -108,11 +123,17 @@ QtObject {
     }
 
     // Entering and leaving rows jump straight to their slot (`_snapY`); only
-    // rows displayed on both sides of the toggle glide.
-    // 进出的行直接跳到槽位(_snapY); 只有开合前后都显示的行才滑动。
-    function _begin(entering, leaving) {
+    // rows displayed on both sides of the toggle glide. `stillRows` is the
+    // pre-toggle layout when no row moves (a tail group), else null.
+    // 进出的行直接跳到槽位(_snapY); 只有开合前后都显示的行才滑动。没有行移动时
+    // (末尾分组) stillRows 为开合前布局, 否则为 null。
+    function _begin(entering, leaving, stillRows) {
         _land()
         if (!host.groupAnimationEnabled) return
+        _shifting = stillRows === null
+        // Must be held before the expanded set changes, or the rows drop out.
+        // 必须在展开集合变化之前留存, 否则这些行会先消失。
+        if (!_shifting && leaving.length > 0) _held = stillRows
         for (var i = 0; i < leaving.length; i++) leaving[i]._snapY = true
         for (var j = 0; j < entering.length; j++) {
             entering[j]._snapY = true
@@ -135,6 +156,9 @@ QtObject {
     // Land every row of the pass and put the indicator on its final row.
     // 让本轮所有行落定, 并把指示条放到最终所在行。
     function _settle() {
+        // Release held slots while rows still snap, so they hide in place.
+        // 趁行仍在跳位时释放留存槽位, 让它们就地隐藏。
+        _held = null
         var rows = _enteringRows.concat(_leavingRows)
         _enteringRows = []
         _leavingRows = []

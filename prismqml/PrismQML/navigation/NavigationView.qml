@@ -77,6 +77,9 @@ NavigationPanelCore {
     // 一切按下标工作的行为都不变。
     readonly property var _displayRows:
         NavigationTree.buildRows(control._safeModel, control._expandedGroups)
+    // Rows lay out by these; the reveal holds a collapsing tail group in place.
+    // 行据此布局; 收起末尾分组时由 reveal 让它留在原位。
+    readonly property var _layoutRows: groupReveal.layoutRows
     // Exposed to the extracted row delegate, which owns the row opacity math.
     // Read lazily there through `fadeSource`, so creation order is irrelevant.
     // 暴露给抽出的行委托, 由它负责行透明度计算。委托通过 fadeSource 延迟读取,
@@ -139,23 +142,6 @@ NavigationPanelCore {
         } else if (mode === Enums.navigation.pane_left_minimal) {
             isExpanded = isPaneOpen
         }
-    }
-
-    // Whether a model index currently occupies a display row, and at what depth.
-    // Display-row lookups live in NavigationTree so both shells share one path.
-    // 判断模型下标当前是否占据显示行及所在深度; 查询实现放在 NavigationTree 供两个外壳共用。
-    function _rowDepthOf(modelIndex) {
-        return NavigationTree.depthForModel(control._displayRows, modelIndex)
-    }
-
-    // Whether the model index owns children 判断模型下标是否拥有子项
-    function _ownsChildren(modelIndex) {
-        return NavigationTree.ownsChildrenForModel(control._displayRows, modelIndex)
-    }
-
-    // Whether the model index is currently expanded 判断模型下标是否处于展开态
-    function _isExpandedRow(modelIndex) {
-        return NavigationTree.expandedForModel(control._displayRows, modelIndex)
     }
 
     // Toggle a group open or closed; the reveal owns the motion and the state
@@ -346,6 +332,8 @@ NavigationPanelCore {
                 control._displayRows,
                 Enums.controlSize.navItemHeight,
                 Enums.controlSize.navItemSpacing)
+            // The eased bottom edge wipes a tail group in and out 缓动的底边擦入擦出末尾分组
+            clip: groupReveal.running
 
             Repeater {
                 id: topRep

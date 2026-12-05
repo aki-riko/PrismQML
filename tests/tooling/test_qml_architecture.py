@@ -549,6 +549,12 @@ def test_extracted_navigation_rows_own_the_fade_and_reveal():
         # Scroll fade is still the single owner of row opacity.
         # 滚动渐隐仍是行透明度的唯一归属。
         assert "fadeSource.opacityAt(y, height) * _revealFactor" in source, relative
+        # Rows lay out by the reveal's layout rows, so a collapsing tail group
+        # keeps its slots while the eased edge wipes it out.
+        # 行按 reveal 的布局行排布, 收起末尾分组时保留槽位, 由缓动的底边擦除。
+        assert "NavigationTree.rowYForModel(\n        host._layoutRows," in source, relative
+        assert "NavigationTree.depthForModel(host._layoutRows, index)" in source, relative
+        assert "NavigationTree.expandedForModel(host._displayRows, index)" in source, relative
         # The reveal holds an entering row at 0 in place; only rows displayed on
         # both sides of a toggle glide, so text never overlaps.
         # 新出现的行就地保持 0; 只有开合前后都显示的行才滑动, 文字不会重叠。
@@ -591,11 +597,16 @@ def test_group_toggles_share_one_combo_box_style_reveal():
     assert "required property var repeater" in reveal
     assert "function toggle(modelIndex)" in reveal
     # ComboBoxTree's add transition: pause, then fade in. 与 ComboBoxTree 的 add 过渡一致。
-    assert "PauseAnimation { duration: Enums.duration.ultraFast }" in reveal
+    assert "PauseAnimation {" in reveal
     assert "duration: Enums.duration.fast" in reveal
     assert "easing.type: Easing.OutCubic" in reveal
     assert "Qt.callLater(host._syncIndicatorToRows)" in reveal
     assert "route(" not in reveal
+    # A tail group: no pause before the fade, and its leaving rows hold their
+    # slots until the pass settles. 末尾分组: 淡入前不停顿, 离开的行保留槽位到本轮落定。
+    assert "NavigationTree.shiftsRows(before, after)" in reveal
+    assert "control._shifting ? Enums.duration.ultraFast : Enums.duration.none" in reveal
+    assert "readonly property var layoutRows:" in reveal
     # A toggle that hands the selection to another row glides the pill there.
     # The glide has its own owner; the reveal only drives its progress.
     # 开合把选中交给另一行时, 胶囊滑过去而不是瞬移。滑动有独立归属, reveal 只驱动进度。
@@ -626,6 +637,10 @@ def test_group_toggles_share_one_combo_box_style_reveal():
         assert "NavigationTree.carrierRowMap(" in source, relative
         assert "eased: groupReveal.running" in source, relative
         assert "enabled: groupReveal.running" in source, relative
+        # A tail group moves no row; the eased content edge clips it in and out.
+        # 末尾分组不挤动任何行; 由缓动的内容边缘把它裁入裁出。
+        assert "clip: groupReveal.running" in source, relative
+        assert "readonly property var _layoutRows: groupReveal.layoutRows" in source, relative
         assert "suspendFade" not in source, relative
         assert "_expandedGroups = " not in source, relative
     # The chevron turns with the rows. 箭头随行转动。

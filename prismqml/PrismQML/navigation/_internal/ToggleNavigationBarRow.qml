@@ -28,7 +28,10 @@ ToggleNavigationBarItem {
     required property var modelData
 
     // ==================== Readonly State 只读状态 ====================
-    readonly property int rowDepth: host._rowDepthOf(index)
+    // Slot and depth follow the host's layout rows, which hold a collapsing tail
+    // group in place while it wipes out. 槽位与深度跟随宿主的布局行; 收起末尾分组时
+    // 布局行让它留在原位擦除。
+    readonly property int rowDepth: NavigationTree.depthForModel(host._layoutRows, index)
     readonly property bool rowSlot: rowDepth >= 0
     // Selection and routing both work in page space, so a group header can sit
     // in the model without owning a page. 选中与路由都走页面索引, 分组头不持有页面。
@@ -59,7 +62,7 @@ ToggleNavigationBarItem {
     width: itemVisible ? rowWidth : 0
     height: itemVisible ? Enums.controlSize.buttonHeight : 0
     y: NavigationTree.rowYForModel(
-        host._displayRows, index,
+        host._layoutRows, index,
         Enums.controlSize.buttonHeight, Enums.spacing.xs)
     // Displaced rows glide to their new slot. 被挤动的行滑到新槽位。
     Behavior on y {
@@ -70,8 +73,9 @@ ToggleNavigationBarItem {
         }
     }
     depth: rowSlot ? rowDepth : 0
-    hasChildren: host._ownsChildren(index)
-    expanded: host._isExpandedRow(index)
+    hasChildren: NavigationTree.ownsChildrenForModel(host._layoutRows, index)
+    // The chevron turns at once, before any held rows let go. 箭头立即转动, 不等留存行放手。
+    expanded: NavigationTree.expandedForModel(host._displayRows, index)
     opacity: fadeSource.opacityAt(y, height) * _revealFactor
 
     onExpandToggled: host.toggleGroup(index)

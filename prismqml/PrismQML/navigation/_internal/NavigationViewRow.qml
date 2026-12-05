@@ -27,7 +27,10 @@ NavigationViewItem {
     required property var modelData
 
     // ==================== Readonly State 只读状态 ====================
-    readonly property int rowDepth: host._rowDepthOf(index)
+    // Slot and depth follow the host's layout rows, which hold a collapsing tail
+    // group in place while it wipes out. 槽位与深度跟随宿主的布局行; 收起末尾分组时
+    // 布局行让它留在原位擦除。
+    readonly property int rowDepth: NavigationTree.depthForModel(host._layoutRows, index)
     readonly property bool rowSlot: rowDepth >= 0
     readonly property bool itemVisible:
         (!modelData || modelData.visible !== false) && rowSlot
@@ -50,7 +53,7 @@ NavigationViewItem {
     // Explicit coordinates keep rows contiguous around hidden entries.
     // 显式坐标让隐藏项前后的行保持连续。
     y: NavigationTree.rowYForModel(
-        host._displayRows, index,
+        host._layoutRows, index,
         Enums.controlSize.navItemHeight,
         Enums.controlSize.navItemSpacing)
     // Displaced rows glide to their new slot. 被挤动的行滑到新槽位。
@@ -74,8 +77,9 @@ NavigationViewItem {
         && NavigationTree.carriesPage(host._carrierRows, host.currentIndex, index)
     compact: host.isCompact
     depth: rowSlot ? rowDepth : 0
-    hasChildren: host._ownsChildren(index)
-    expanded: host._isExpandedRow(index)
+    hasChildren: NavigationTree.ownsChildrenForModel(host._layoutRows, index)
+    // The chevron turns at once, before any held rows let go. 箭头立即转动, 不等留存行放手。
+    expanded: NavigationTree.expandedForModel(host._displayRows, index)
     // Scroll fade stays the single owner of row opacity; the reveal factor
     // multiplies into it instead of replacing the binding.
     // 滚动渐隐仍是行透明度的唯一归属; 显形因子乘进去而不是替换绑定。

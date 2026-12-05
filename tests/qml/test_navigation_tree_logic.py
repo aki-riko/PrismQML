@@ -53,6 +53,7 @@ def _load_namespace(engine: QJSEngine) -> None:
         "carrierRowMap",
         "carriesPage",
         "appearingRows",
+        "shiftsRows",
         "toggledGroups",
     ]
     exports = ", ".join(f'{name}: {name}' for name in names)
@@ -420,6 +421,25 @@ def main() -> int:
         })()
         """,
         "1||0",
+    )
+    # Toggling a group with rows after it shifts them; a tail group (or one
+    # followed only by hidden rows) shifts nothing.
+    # 开合后面还有行的分组会挤动它们; 末尾分组(或后面只剩隐藏行)不挤动任何行。
+    check(
+        "shifts_rows_only_when_rows_follow",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},{text:"T"},
+                   {text:"L",isGroup:true},{text:"B",parent:"L"},{text:"X",visible:false}];
+            var shut=NavTree.buildRows(m,{});
+            var head=NavTree.buildRows(m,{H:true});
+            var tail=NavTree.buildRows(m,{L:true});
+            return [NavTree.shiftsRows(shut,head),NavTree.shiftsRows(head,shut),
+                    NavTree.shiftsRows(shut,tail),NavTree.shiftsRows(tail,shut),
+                    NavTree.shiftsRows(null,tail)].join(",");
+        })()
+        """,
+        "true,true,false,false,false",
     )
 
     # Null and malformed input must not throw. A null entry keeps its slot because
