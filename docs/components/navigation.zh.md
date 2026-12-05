@@ -120,6 +120,9 @@ w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
 | 自引用 / 成环 | 自动截断，不会无限递归 |
 | 隐藏父项 | 子项仍归属该父项，折叠时随父项一起收起 |
 | 紧凑模式 | 图标栏不缩进；`NavigationViewItem` 的箭头在紧凑模式下隐藏 |
+| 指示条 | 落在承载当前页的行上；当前页在折叠分组里时落在其最近的已显示祖先（分组头）上，与 WinUI 一致 |
+| 开合动画 | 与 `ComboBoxTree` 同节奏：被挤动的行滑到新位置，新出现的行就地透明出现、短暂停顿后淡入；箭头同步转动，指示条全程贴住所在行 |
+| `NavigationBar` / `BottomTabBar` | 不支持分组：分组头被过滤掉，页面项按页面顺序平铺 |
 
 展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。
 

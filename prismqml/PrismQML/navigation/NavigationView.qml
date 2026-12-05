@@ -86,7 +86,7 @@ NavigationPanelCore {
     readonly property real _selectedItemFade: scrollFade.selectionOpacity(
         control._getItemAt(control.currentIndex),
         control.currentIndex >= 0
-            && control.currentIndex < (control._safeModel || []).length)
+            && control.currentIndex < control._carrierRows.length)
 
     // ==================== Signals 信号 ====================
     signal returnButtonClicked()
@@ -158,21 +158,12 @@ NavigationPanelCore {
         return NavigationTree.expandedForModel(control._displayRows, modelIndex)
     }
 
-    // Toggle a group open or closed 切换分组展开状态
-    function toggleGroup(modelIndex) {
-        var item = control._safeModel[modelIndex]
-        if (!item) return
-        control._expandedGroups = NavigationTree.toggledGroups(
-            control._expandedGroups, item.text)
-    }
+    // Toggle a group open or closed; the reveal owns the motion and the state
+    // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
+    function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
 
     // Page slot owned by a model row, or -1 for group headers
     // 模型行持有的页面槽位; 分组头返回 -1
-    // Route a row's reveal: appearing rows wait for their neighbours to clear,
-    // disappearing rows hide at once so they never linger over a moved row.
-    // 路由行的显形: 出现的行等相邻行让开, 消失的行立即隐藏以免压在移动后的行上。
-    function _syncRowReveal(row, hasSlot) { groupReveal.route(row, hasSlot) }
-
     function _pageIndexOf(modelIndex) {
         return NavigationTree.pageIndexForModelIndex(control._safeModel, modelIndex)
     }
@@ -193,6 +184,10 @@ NavigationPanelCore {
     // Connect repeaters 连接 Repeater
     topRepeater: topRep
     bottomRepeater: bottomRep
+    // Group headers own no page, and a page inside a collapsed group is marked on
+    // its group row, so the indicator resolves rows through this map.
+    // 分组头不持有页面, 折叠分组内的页面标在其分组行上, 因此指示器经此映射找行。
+    _carrierRows: NavigationTree.carrierRowMap(control._safeModel, control._displayRows)
 
     // Bind scroll offset for real-time indicator tracking 绑定滚动偏移以实时跟踪指示器
     scrollOffset: topFlickable.contentY
@@ -292,13 +287,13 @@ NavigationPanelCore {
         }
     }
     
-    // Reveal rows once the displacement pass has settled, sharing one
-    // implementation with ToggleNavigationBar.
-    // 位移动画结束后显形, 与 ToggleNavigationBar 共用同一实现。
+    // Group expand/collapse motion, sharing one implementation with
+    // ToggleNavigationBar. 分组开合动画, 与 ToggleNavigationBar 共用同一实现。
     NavigationGroupReveal {
         id: groupReveal
 
         host: control
+        repeater: topRep
     }
 
     // Edge fade state shared by the items and the indicator 导航项与指示器共用的渐隐状态

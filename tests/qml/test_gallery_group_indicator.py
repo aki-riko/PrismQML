@@ -1,0 +1,267 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+"""Gallery grouped-navigation indicator regression. 画廊分组导航指示条回归。
+
+Runs the real Gallery in each window type and checks that the selection
+indicator sits on the row that carries the current page. Group headers own a
+model slot but no page slot, so a shell that treats the page index as a row
+index puts the pill one row off (SplitWindow), loses it on a collapsed group
+(Window), or highlights the wrong page (MSStyle).
+在每种窗口类型下运行真实画廊, 检查选中指示条落在承载当前页的行上。分组头占模型
+槽位但不占页面槽位, 外壳若把页面索引当行下标, 胶囊会错一行(SplitWindow)、在折叠
+分组上丢失(Window)、或高亮错误页面(MSStyle)。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QEventLoop, QMetaObject, QObject, QPointF, QTimer
+from PySide6.QtCore import Property, Q_ARG, Qt, QUrl, Signal, Slot
+from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent
+from PySide6.QtQuick import QQuickItem
+
+from prismqml import register_types
+import prismqml.python.config as config_module
+
+
+ROOT = Path(__file__).resolve().parents[2]
+GALLERY_QML = ROOT / "examples" / "main.qml"
+SETTLE_MS = 900
+# Gallery model layout: group headers at 0, 5, 9, 13. 画廊模型: 分组头位于 0/5/9/13。
+FIRST_GROUP = 0
+LAST_GROUP = 13
+# Pages under test: 标签 (model 3), 反馈 (model 14), settings (bottom item).
+# 被测页面: 标签(模型 3)、反馈(模型 14)、设置(底部项)。
+PAGE_LABEL = 2
+PAGE_FEEDBACK = 10
+PAGE_SETTINGS = 14
+LABEL_KEY = "gallery_1d0fd5f9336d9103"
+FEEDBACK_KEY = "gallery_8b2106ca13719cb2"
+SETTINGS_KEY = "gallery_df3d58c7d84b85f2"
+# Header of the first group, which holds 标签. 第一个分组(含「标签」)的分组头。
+FIRST_GROUP_KEY = "gallery_bd0935ebd5850f3c"
+
+
+class _GalleryConfig(QObject):
+    windowTypeChanged = Signal()
+    lazyLoadingStyleChanged = Signal()
+
+    def __init__(self, window_type: int) -> None:
+        super().__init__()
+        self._window_type = window_type
+
+    def _bind_appearance_runtime(
+        self, _callback, *, apply_persisted: bool = True
+    ) -> None:
+        pass
+
+    @Property(bool, constant=True)
+    def appearancePersistenceEnabled(self) -> bool:
+        return True
+
+    @Property(int, notify=windowTypeChanged)
+    def windowType(self) -> int:
+        return self._window_type
+
+    @Property(int, notify=lazyLoadingStyleChanged)
+    def lazyLoadingStyle(self) -> int:
+        return 0
+
+    @Slot(int)
+    def setLazyLoadingStyle(self, _value: int) -> None:
+        pass
+
+    @Property(bool, constant=True)
+    def dwmShadow(self) -> bool:
+        return False
+
+    @Property(bool, constant=True)
+    def micaEnabled(self) -> bool:
+        return False
+
+    @Property(bool, constant=True)
+    def lazyLoading(self) -> bool:
+        return False
+
+
+def _pump(ms: int) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _walk(item, out: list) -> None:
+    if item is None:
+        return
+    out.append(item)
+    for child in item.childItems():
+        if isinstance(child, QQuickItem):
+            _walk(child, out)
+
+
+def _scene_y(item) -> float:
+    return round(item.mapToScene(QPointF(0, 0)).y(), 1)
+
+
+def _snapshot(nav):
+    """Selected rows and the shared indicator. 选中行与共享指示条。"""
+    items: list = []
+    _walk(nav, items)
+    selected = []
+    indicator = None
+    for item in items:
+        name = item.metaObject().className()
+        if "SlidingIndicator" in name and "Animation" not in name:
+            children = [c for c in item.childItems() if c.height() > 0]
+            if children and indicator is None:
+                pill = children[0]
+                indicator = {
+                    "visible": item.isVisible() and pill.isVisible(),
+                    "y": _scene_y(pill),
+                    "height": round(pill.height(), 1),
+                    "opacity": round(item.opacity(), 2),
+                }
+        if item.property("selected") is True and item.isVisible():
+            selected.append({
+                "text": item.property("text"),
+                "y": _scene_y(item),
+                "height": round(item.height(), 1),
+            })
+    return selected, indicator
+
+
+def _row(nav, text):
+    items: list = []
+    _walk(nav, items)
+    for item in items:
+        if item.property("text") == text and item.isVisible() and (
+            item.metaObject().indexOfProperty("rowSlot") >= 0
+        ):
+            return {"y": _scene_y(item), "height": round(item.height(), 1)}
+    return None
+
+
+def _assert_indicator_on(indicator, row, label):
+    assert indicator is not None, label
+    assert indicator["visible"], (label, indicator)
+    assert indicator["opacity"] > 0.99, (label, indicator)
+    centre = indicator["y"] + indicator["height"] / 2
+    assert row["y"] <= centre <= row["y"] + row["height"], (label, indicator, row)
+
+
+@pytest.fixture
+def gallery(qapp, monkeypatch, tmp_path, request):
+    manager = _GalleryConfig(request.param)
+    monkeypatch.setattr(
+        config_module, "getConfigManager", lambda *_args, **_kwargs: manager
+    )
+    engine = QQmlApplicationEngine()
+    engine.addImportPath(str(ROOT / "prismqml"))
+    register_types(
+        engine, config_path=tmp_path / "gallery.json", persist_appearance=False
+    )
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(GALLERY_QML)))
+    root = component.create(engine.rootContext())
+    assert root is not None, [error.toString() for error in component.errors()]
+    window = root.property("windowInstance")
+    window.show()
+    nav = None
+    for _ in range(300):
+        nav = window.property("navigationView")
+        if nav is not None:
+            break
+        _pump(10)
+    assert nav is not None
+    _pump(SETTLE_MS * 2)
+    yield window, nav
+    window.close()
+    root.deleteLater()
+    component.deleteLater()
+    engine.collectGarbage()
+    engine.clearComponentCache()
+    engine.deleteLater()
+    qapp.processEvents()
+
+
+def _select(window, page: int) -> None:
+    window.setProperty("currentIndex", page)
+    _pump(SETTLE_MS)
+
+
+def _toggle(nav, model_index: int) -> None:
+    QMetaObject.invokeMethod(
+        nav, "toggleGroup", Qt.ConnectionType.DirectConnection,
+        Q_ARG("QVariant", model_index))
+    _pump(SETTLE_MS // 2)
+
+
+# 0 = Window (NavigationView), 2 = SplitWindow (ToggleNavigationBar).
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_grouped_indicator_lands_on_the_selected_page_row(gallery) -> None:
+    window, nav = gallery
+    _toggle(nav, FIRST_GROUP)
+    _toggle(nav, LAST_GROUP)
+    for page, key in ((PAGE_LABEL, LABEL_KEY), (PAGE_FEEDBACK, FEEDBACK_KEY)):
+        _select(window, page)
+        selected, indicator = _snapshot(nav)
+        assert [row["text"] for row in selected] == [key], (page, selected)
+        _assert_indicator_on(indicator, selected[0], page)
+
+
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_collapsed_group_carries_the_indicator(gallery) -> None:
+    """A page inside a collapsed group is marked on its group row, as in WinUI.
+
+    折叠分组内的页面标在其分组行上, 与 WinUI 一致。
+    """
+    window, nav = gallery
+    _select(window, PAGE_LABEL)
+    _, indicator = _snapshot(nav)
+    header = _row(nav, FIRST_GROUP_KEY)
+    assert header is not None
+    _assert_indicator_on(indicator, header, "collapsed")
+
+    # Opening the group moves the pill onto the page row itself.
+    # 打开分组后胶囊移到页面行本身。
+    _toggle(nav, FIRST_GROUP)
+    selected, indicator = _snapshot(nav)
+    assert [row["text"] for row in selected] == [LABEL_KEY], selected
+    _assert_indicator_on(indicator, selected[0], "expanded")
+
+
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
+    """Expanding a group above the selection moves the selected row; the pill
+    must arrive with it. 在选中项上方展开分组会挪动选中行, 胶囊必须随之到位。
+    """
+    window, nav = gallery
+    _toggle(nav, LAST_GROUP)
+    _select(window, PAGE_FEEDBACK)
+    before, _ = _snapshot(nav)
+    _toggle(nav, FIRST_GROUP)
+    selected, indicator = _snapshot(nav)
+    assert selected[0]["y"] > before[0]["y"], (before, selected)
+    _assert_indicator_on(indicator, selected[0], "displaced")
+
+
+# 1 = MSStyle (NavigationBar): page items are listed flat, no group headers.
+@pytest.mark.parametrize("gallery", (1,), indirect=True, ids=("msstyle",))
+def test_flat_icon_bar_selects_the_current_page(gallery) -> None:
+    window, nav = gallery
+    for page, key in (
+        (PAGE_LABEL, LABEL_KEY),
+        (PAGE_FEEDBACK, FEEDBACK_KEY),
+        (PAGE_SETTINGS, SETTINGS_KEY),
+    ):
+        _select(window, page)
+        selected, indicator = _snapshot(nav)
+        assert [row["text"] for row in selected] == [key], (page, selected)
+        assert indicator is not None and indicator["visible"], (page, indicator)
+        centre = indicator["y"] + indicator["height"] / 2
+        row = selected[0]
+        assert row["y"] <= centre <= row["y"] + row["height"], (page, indicator, row)

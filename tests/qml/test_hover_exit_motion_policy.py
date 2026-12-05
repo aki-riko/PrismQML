@@ -53,6 +53,9 @@ HOVER_MOTION_AUDIT_EXEMPTIONS = {
     "controls/menus/TreeMenuDelegate.qml",
     "controls/navigation/SegmentedControl.qml",
     "navigation/NavigationViewItem.qml",
+    # ToggleNavigationBarItem 的 Behavior on rotation 是分组箭头随展开状态转动，
+    # 与 hover 无关；它同时有 HoverHandler，会命中审计启发式规则。
+    "navigation/ToggleNavigationBarItem.qml",
     "navigation/PipsPager.qml",
 }
 

@@ -74,6 +74,9 @@ Item {
     // Subclass must provide these repeaters 子类必须提供这些Repeater
     property var topRepeater: null
     property var bottomRepeater: null
+    // Page index -> carrying model row; null means they coincide (no groups).
+    // 页面索引 -> 承载的模型行; null 表示二者一致(无分组)。
+    property var _carrierRows: null
 
     // Track if current page switch is loading a new page 跟踪当前页面切换是否正在加载新页面
     property bool _isPageLoading: false
@@ -209,10 +212,25 @@ Item {
         _keyMap = NavigationPanelLogic.routeMapFor(items)
     }
 
+    // Row that carries a selection index. Grouped hosts override _carrierRows
+    // with a page-indexed list of model rows, because group headers own no page.
+    // 承载某个选中索引的行。分组宿主用以页面索引为下标的模型行列表覆盖 _carrierRows,
+    // 因为分组头不持有页面。
     function _getItemAt(index) {
-        return NavigationPanelLogic.itemAt(
-            topRepeater, bottomRepeater, (_safeModel || []).length, index)
+        var modelLength = (_safeModel || []).length
+        var carriers = control._carrierRows
+        var row = index
+        // Pages past the top rows belong to bottom items, which are reached by
+        // key, never by this top-row slot. 越过顶部行的页面属于底部项, 经 key 定位。
+        if (carriers && index >= 0 && index < modelLength)
+            row = index < carriers.length ? carriers[index] : -1
+        return NavigationPanelLogic.itemAt(topRepeater, bottomRepeater, modelLength, row)
     }
+
+    // Keep the indicator on its row while rows move for a reason other than
+    // scrolling, such as a group expanding above it.
+    // 行因滚动以外的原因移动时(如上方分组展开), 让指示器贴住所在行。
+    function _syncIndicatorToRows() { _updateIndicatorPositionRealtime() }
 
     // Get bottom item by key (for page items in bottom) 通过 key 获取底部项（用于底部页面项）
     function _getBottomItemByKey(key) {

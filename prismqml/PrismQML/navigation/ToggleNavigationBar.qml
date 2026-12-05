@@ -64,10 +64,10 @@ Item {
     // ==================== Readonly State 只读状态 ====================
     // 选中项的渐隐值; 底部固定项不在滚动区内, 不参与渐隐。
     readonly property real _selectedItemFade: scrollFade.selectionOpacity(
-        control._getItemAt(control.currentIndex),
+        control._carrierItemAt(control.currentIndex),
         !control._bottomItemActive
             && control.currentIndex >= 0
-            && control.currentIndex < control._safeModel.length)
+            && control.currentIndex < control._carrierRows.length)
     // Indicator clips at the viewport bottom, so overflow while tracking a top
     // item never leaks into the pinned zone. The removed opaque bottomCover fell
     // back to opaque Enums.backgroundColor under Mica's transparent host colour.
@@ -79,6 +79,11 @@ Item {
     // 由扁平模型与展开集合派生的显示行。没有分组时与模型逐项同序一致。
     readonly property var _displayRows:
         NavigationTree.buildRows(control._safeModel, control._expandedGroups)
+    // Model row carrying each page's selection, indexed by page; a page inside a
+    // collapsed group is marked on its group row. 每页选中由哪一模型行承载, 以页面
+    // 索引为下标; 折叠分组内的页面标在其分组行上。
+    readonly property var _carrierRows:
+        NavigationTree.carrierRowMap(control._safeModel, control._displayRows)
 
     // ==================== Signals 信号 ====================
     signal itemClicked(int index)
@@ -99,18 +104,12 @@ Item {
     function _isExpandedRow(modelIndex) {
         return NavigationTree.expandedForModel(control._displayRows, modelIndex)
     }
-    // Toggle a group open or closed 切换分组展开状态
-    function toggleGroup(modelIndex) {
-        var item = control._safeModel[modelIndex]
-        if (item) control._expandedGroups = NavigationTree.toggledGroups(
-            control._expandedGroups, item.text)
-    }
+    // Toggle a group open or closed; the reveal owns the motion and the state
+    // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
+    function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
 
     // Route a top row click: group headers only toggle, page rows switch.
     // 顶部行点击路由: 分组头只切换展开, 页面行切换页面。
-    // Route a row's reveal: appearing rows wait for their neighbours to clear,
-    // disappearing rows hide at once. 出现的行等相邻行让开, 消失的行立即隐藏。
-    function _syncRowReveal(row, hasSlot) { groupReveal.route(row, hasSlot) }
     function _handleRowClicked(modelIndex, pageIndex) {
         if (pageIndex < 0) return control.toggleGroup(modelIndex)
         control._bottomItemActive = false  // Clear bottom item state 清除底部项状态
@@ -127,7 +126,17 @@ Item {
         }
         return null
     }
-    
+    // Top row carrying a page's selection, or null for pages past the top rows.
+    // 承载某页选中的顶部行; 越过顶部行的页面返回 null。
+    function _carrierItemAt(pageIndex) {
+        var carriers = control._carrierRows
+        if (pageIndex < 0 || pageIndex >= carriers.length) return null
+        return topRep.itemAt(carriers[pageIndex])
+    }
+    // Keep the pill on its row while a group pass moves the rows.
+    // 分组开合移动行时, 让胶囊贴住所在行。
+    function _syncIndicatorToRows() { _updateIndicator(false) }
+
     // Build the indicator rect (whole pill, full width, height follows the item) 构造指示器矩形 (整块胶囊, 横向占满, 纵向随 item)
     function _rectFor(y, h) {
         return Qt.rect(Enums.spacing.xs, y,
@@ -144,7 +153,10 @@ Item {
     }
 
     function _updateIndicator(animate) {
-        var item = _getItemAt(currentIndex)
+        var item = _carrierItemAt(currentIndex)
+        // A bottom page has no top row; updateIndicatorForBottomItem owns its pill.
+        // 底部页没有顶部行, 其胶囊由 updateIndicatorForBottomItem 负责。
+        if (_bottomItemActive && !item) return
         control._indicatorVisible = !!item && (!item.modelData || item.modelData.visible !== false)
         if (!control._indicatorVisible) {
             slidingIndicator.stopAnimation()
@@ -250,12 +262,12 @@ Item {
         itemCount: topRep.count
     }
 
-    // Reveal rows once the displacement pass has settled, sharing one
-    // implementation with NavigationView.
-    // 位移动画结束后显形, 与 NavigationView 共用同一实现。
+    // Group expand/collapse motion, sharing one implementation with
+    // NavigationView. 分组开合动画, 与 NavigationView 共用同一实现。
     NavigationGroupReveal {
         id: groupReveal
         host: control
+        repeater: topRep
     }
 
     // Passive hover, steals no delegate TapHandler events 被动悬停探测, 不抢委托的 TapHandler 事件

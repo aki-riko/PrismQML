@@ -105,11 +105,12 @@ Window {
         return rowDebug("Child A")
     }
 
-    // Rows inside the viewport that are dimmed. A group expand must not produce
-    // any of these: the bottom fade band would otherwise grey out rows the
-    // moment they are born, which reads as flicker.
-    // 视口内被压暗的行。分组展开不得产生这种行: 否则底部渐隐带会让行一出生就发灰,
-    // 表现为闪烁。
+    // Rows inside the viewport that the scroll fade dims. A group expand must not
+    // produce any of these: the bottom fade band would otherwise grey out rows
+    // the moment they are born, which reads as flicker. An entering row is meant
+    // to be transparent while it fades in, so only opacity below its reveal
+    // factor counts. 视口内被滚动渐隐压暗的行。分组展开不得产生这种行: 否则底部渐隐带
+    // 会让行一出生就发灰, 表现为闪烁。新行淡入期间本就透明, 因此只计低于显形因子的部分。
     function dimmedInsideViewport() {
         var out = []
         var rows = view._displayRows
@@ -121,7 +122,7 @@ Window {
             if (!item || !item.visible) continue
             var top = item.y - contentY
             if (top + item.height <= 0 || top >= viewH) continue
-            if (item.opacity < 0.99) out.push(rows[i].text)
+            if (item.opacity < item._revealFactor - 0.01) out.push(rows[i].text)
         }
         return out.join(",")
     }
@@ -211,20 +212,38 @@ def main() -> int:
         # 展开并采样 Tail 行被挤动的过程。每一帧同时检查视口内是否有被压暗的行:
         # 那正是本契约要防的闪烁。行一旦落位就停止采样, 因为之后滚动渐隐会正常恢复,
         # 把停靠在下边缘附近的行压暗。
+        child_slot = float(window.property("rowHeight")) + float(
+            window.property("rowSpacing"))
         window.toggleGroupAt(0)
         samples = []
         flicker_frames = []
+        child_y_samples = []
+        child_reveal_samples = []
+        arrived = False
         for index in range(12):
             _pump(18)
+            child_y_samples.append(window.rowY("Child A"))
+            child_reveal_samples.append(round(window.revealFactor("Child A"), 2))
+            if arrived:
+                continue
             current = window.rowY("Tail")
             samples.append(current)
             if current >= expanded_y:
-                break
+                arrived = True
+                continue
             dimmed = window.dimmedInsideViewport()
             if dimmed:
                 flicker_frames.append(f"frame{index}:[{dimmed}]")
         expect("no_dimmed_rows_during_expand", flicker_frames,
                lambda v: v == [])
+
+        # ComboBoxTree's add transition: the new row appears in place, never
+        # sliding in from a stale y, and fades in instead of popping.
+        # 与 ComboBoxTree 的 add 过渡一致: 新行就地出现, 不从陈旧 y 滑入, 且淡入而非突现。
+        expect("entering_row_appears_in_place", child_y_samples,
+               lambda v: all(y == child_slot for y in v), f"expected={child_slot}")
+        expect("entering_row_fades_in", child_reveal_samples,
+               lambda v: v[0] < 0.5 and any(0 < r < 1 for r in v))
 
         # The row must be seen strictly between its start and its final slot.
         # 该行必须被观测到处于起止位置之间, 即真的在移动。

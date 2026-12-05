@@ -36,18 +36,13 @@ NavigationViewItem {
     readonly property int pageIndex: host._pageIndexOf(index)
     readonly property bool isGroupRow: pageIndex < 0
 
-    // A revealed row starts hidden and waits for its neighbours to clear before
-    // fading in; revealing it immediately reads as doubled text.
-    // 显形的行先隐藏, 等相邻行让开再淡入; 立刻显形会看起来像文字重影。
-    property real _revealFactor: rowSlot ? 1 : 0
-
-    onRowSlotChanged: host._syncRowReveal(control, rowSlot)
-
-    // No fade-in here on purpose: the scroll fade is suspended while rows
-    // travel, so there is nothing to blend against and a fade here would only
-    // read as a grey flash over the first frames.
-    // 这里刻意不做淡入: 行移动期间滚动渐隐已暂停, 无从混合, 淡入只会表现为开头几帧
-    // 发灰闪烁。
+    // Driven by the host's NavigationGroupReveal: an entering row is held at 0
+    // and fades in after its neighbours have nearly cleared.
+    // 由宿主的 NavigationGroupReveal 驱动: 新出现的行先保持 0, 待相邻行基本让开后淡入。
+    property real _revealFactor: 1
+    // Entering and leaving rows jump to their slot instead of gliding there from
+    // a stale y. 进出的行直接落到槽位, 不从陈旧的 y 滑过去。
+    property bool _snapY: false
 
     visible: itemVisible
     width: itemVisible ? parent.width : 0
@@ -60,7 +55,7 @@ NavigationViewItem {
         Enums.controlSize.navItemSpacing)
     // Displaced rows glide to their new slot. 被挤动的行滑到新槽位。
     Behavior on y {
-        enabled: host.groupAnimationEnabled
+        enabled: host.groupAnimationEnabled && !control._snapY
         NumberAnimation {
             duration: Enums.duration.fast
             easing.type: Easing.OutCubic

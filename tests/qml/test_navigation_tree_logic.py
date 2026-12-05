@@ -49,6 +49,10 @@ def _load_namespace(engine: QJSEngine) -> None:
         "pageIndexForModelIndex",
         "modelIndexForPageIndex",
         "pageCount",
+        "pageItems",
+        "carrierRowMap",
+        "appearingRows",
+        "toggledGroups",
     ]
     exports = ", ".join(f'{name}: {name}' for name in names)
     wrapped = (
@@ -332,6 +336,73 @@ def main() -> int:
         })()
         """,
         "H:-1,A:0",
+    )
+
+    # Flat hosts list page items only, so a position equals its page index.
+    # 平铺型宿主只列页面项, 位置即页面索引。
+    check(
+        "page_items_drop_group_headers",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},{text:"B"},
+                   {text:"H2",isGroup:true},{text:"C",parent:"H2"}];
+            return NavTree.pageItems(m).map(function(i){return i.text;}).join(",")
+                 +"|"+NavTree.pageItems(null).length;
+        })()
+        """,
+        "A,B,C|0",
+    )
+
+    # The indicator lands on the row that carries the page: the page row when it
+    # is shown, else its nearest displayed ancestor. Hidden pages keep their own
+    # row so they still show no indicator.
+    # 指示条落在承载该页的行上: 页面行已显示时就是它, 否则是最近的已显示祖先。隐藏
+    # 页面保留自身的行, 因此仍不显示指示条。
+    check(
+        "carrier_rows_follow_expansion",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},{text:"B",parent:"H"},
+                   {text:"Top"},{text:"Hidden",visible:false}];
+            var closed=NavTree.carrierRowMap(m,NavTree.buildRows(m,{}));
+            var open=NavTree.carrierRowMap(m,NavTree.buildRows(m,{H:true}));
+            return closed.join(",")+"|"+open.join(",");
+        })()
+        """,
+        "0,0,3,4|1,2,3,4",
+    )
+    check(
+        "carrier_rows_nested_and_flat",
+        """
+        (function(){
+            var n=[{text:"L1",isGroup:true},{text:"L2",isGroup:true,parent:"L1"},
+                   {text:"leaf",parent:"L2"}];
+            var outer=NavTree.carrierRowMap(n,NavTree.buildRows(n,{L1:true}));
+            var flat=[{text:"A"},{text:"B"}];
+            return outer.join(",")+"|"
+                 +NavTree.carrierRowMap(flat,NavTree.buildRows(flat,{})).join(",");
+        })()
+        """,
+        "1|0,1",
+    )
+
+    # A toggle names exactly the rows that gain and lose a visible slot.
+    # 一次开合恰好给出获得与失去可见槽位的行。
+    check(
+        "appearing_rows_on_toggle",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},
+                   {text:"Gone",parent:"H",visible:false},{text:"T"}];
+            var closed=NavTree.buildRows(m,{});
+            var next=NavTree.toggledGroups({},"H");
+            var open=NavTree.buildRows(m,next);
+            return NavTree.appearingRows(closed,open).join(",")+"|"
+                 +NavTree.appearingRows(open,closed).join(",")+"|"
+                 +Object.keys(NavTree.toggledGroups(next,"H")).length;
+        })()
+        """,
+        "1||0",
     )
 
     # Null and malformed input must not throw. A null entry keeps its slot because

@@ -91,6 +91,13 @@ Item {
         color: control.selected ? Enums.accentForeground : Enums.textColor.primary
         visible: control.hasChildren
         rotation: control.expanded ? 0 : -90
+        // Turns with the rows, as TreeMenuDelegate does 与行同步转动, 同 TreeMenuDelegate
+        Behavior on rotation {
+            NumberAnimation {
+                duration: Enums.duration.fast
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     HoverHandler { id: hoverHandler; cursorShape: Qt.PointingHandCursor }

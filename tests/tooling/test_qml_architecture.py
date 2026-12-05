@@ -549,12 +549,14 @@ def test_extracted_navigation_rows_own_the_fade_and_reveal():
         # Scroll fade is still the single owner of row opacity.
         # 滚动渐隐仍是行透明度的唯一归属。
         assert "fadeSource.opacityAt(y, height) * _revealFactor" in source, relative
-        # The reveal waits for the displacement pass, so text never overlaps.
-        # 显形等待位移阶段结束, 文字不会重叠。
-        assert "_revealFactor" in source, relative
-        assert "onRowSlotChanged: host._syncRowReveal(" in source, relative
+        # The reveal holds an entering row at 0 in place; only rows displayed on
+        # both sides of a toggle glide, so text never overlaps.
+        # 新出现的行就地保持 0; 只有开合前后都显示的行才滑动, 文字不会重叠。
+        assert "property real _revealFactor: 1" in source, relative
+        assert "property bool _snapY: false" in source, relative
+        assert "_syncRowReveal" not in source, relative
         assert "Behavior on y {" in source, relative
-        assert "enabled: host.groupAnimationEnabled" in source, relative
+        assert "enabled: host.groupAnimationEnabled && !control._snapY" in source, relative
         # The Repeater injects these; without them the delegate cannot resolve
         # its own row.
         # Repeater 注入这两个属性; 缺少时委托无法解析自身所在行。
@@ -563,6 +565,62 @@ def test_extracted_navigation_rows_own_the_fade_and_reveal():
         # Group rows are page-less, so selection must be page-space only.
         # 分组行不持有页面, 选中必须只按页面索引判断。
         assert "pageIndex" in source, relative
+
+
+def test_group_toggles_share_one_combo_box_style_reveal():
+    """分组开合由同一个 NavigationGroupReveal 编排, 节奏照抄 ComboBoxTree。
+
+    Both shells must route every toggle through the shared reveal, which marks
+    rows before the expanded set changes and keeps the indicator on its row.
+    Writing the expanded set directly in a shell would skip all of that.
+    两个外壳的每次开合都必须经过共用的 reveal: 它在展开集合变化前标记行, 并让指示条
+    贴住所在行。外壳直接写展开集合会绕过这一切。
+    """
+    reveal = _source(
+        "prismqml/PrismQML/navigation/_internal/NavigationGroupReveal.qml"
+    ).read_text(encoding="utf-8")
+    assert len(reveal.splitlines()) < 200
+    assert "required property var host" in reveal
+    assert "required property var repeater" in reveal
+    assert "function toggle(modelIndex)" in reveal
+    # ComboBoxTree's add transition: pause, then fade in. 与 ComboBoxTree 的 add 过渡一致。
+    assert "PauseAnimation { duration: Enums.duration.ultraFast }" in reveal
+    assert "duration: Enums.duration.fast" in reveal
+    assert "easing.type: Easing.OutCubic" in reveal
+    assert "host._syncIndicatorToRows()" in reveal
+    assert "route(" not in reveal
+    for relative in (
+        "prismqml/PrismQML/navigation/NavigationView.qml",
+        "prismqml/PrismQML/navigation/ToggleNavigationBar.qml",
+    ):
+        source = _source(relative).read_text(encoding="utf-8")
+        assert "function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }" in source, relative
+        assert "repeater: topRep" in source, relative
+        assert "NavigationTree.carrierRowMap(" in source, relative
+        assert "_expandedGroups = " not in source, relative
+    # The chevron turns with the rows. 箭头随行转动。
+    for relative in (
+        "prismqml/PrismQML/navigation/NavigationViewItem.qml",
+        "prismqml/PrismQML/navigation/ToggleNavigationBarItem.qml",
+    ):
+        source = _source(relative).read_text(encoding="utf-8")
+        assert "Behavior on rotation {" in source, relative
+
+
+def test_flat_navigation_bars_list_page_items_only():
+    """紧凑图标栏与底部 Tab 栏平铺页面项, 不渲染分组头。
+
+    Their selection compares a row position with a page index, so a group
+    header in the Repeater would shift every later page by one.
+    它们的选中拿行位置比页面索引, Repeater 里一旦混入分组头, 之后的每一页都会错一位。
+    """
+    for relative in (
+        "prismqml/PrismQML/navigation/NavigationBar.qml",
+        "prismqml/PrismQML/navigation/BottomTabBar.qml",
+    ):
+        source = _source(relative).read_text(encoding="utf-8")
+        assert "NavigationTree.pageItems(" in source, relative
+        assert "model: control._safeModel" not in source, relative
 
 
 def test_sidebars_share_one_scroll_fade_implementation():

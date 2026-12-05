@@ -233,6 +233,75 @@ function pageCount(items) {
     return count
 }
 
+// Page-bearing items in order, so a position equals its page index. Flat hosts
+// (the compact icon bar, the bottom tab bar) present exactly these.
+// 按序返回携带页面的项, 位置即页面索引。平铺型宿主(紧凑图标栏、底部 Tab 栏)只呈现这些项。
+function pageItems(items) {
+    var list = safeList(items)
+    var result = []
+    for (var i = 0; i < list.length; i++) {
+        if (!isGroupItem(list[i])) result.push(list[i])
+    }
+    return result
+}
+
+// Model index of the row carrying each page's selection, indexed by page.
+// A page inside a collapsed group is carried by its nearest displayed ancestor,
+// as in WinUI. A hidden page keeps its own invisible row, so it still shows no
+// indicator, exactly as before grouping existed.
+// 每个页面的选中由哪一行承载, 以页面索引为下标。折叠分组内的页面由最近的已显示祖先
+// 承载(与 WinUI 一致); 隐藏页面保留自身不可见的行, 因此仍不显示指示条, 与分组出现前一致。
+function carrierRowMap(items, rows) {
+    var list = safeList(items)
+    var displayRows = safeList(rows)
+    var shown = {}
+    for (var r = 0; r < displayRows.length; r++) {
+        var row = displayRows[r]
+        if (row && row.visible !== false) shown[row.modelIndex] = true
+    }
+    // Reverse fill so the first item with a text wins, matching parentItemOf.
+    // 反向填充, 使同名时第一项胜出, 与 parentItemOf 一致。
+    var indexByText = {}
+    for (var t = list.length - 1; t >= 0; t--) indexByText[textOf(list[t])] = t
+    var map = []
+    for (var i = 0; i < list.length; i++) {
+        if (!isGroupItem(list[i])) map.push(carrierOf(list, i, shown, indexByText))
+    }
+    return map
+}
+
+// Carrier of one model index; see carrierRowMap. 单个模型下标的承载行, 见 carrierRowMap。
+function carrierOf(list, modelIndex, shown, indexByText) {
+    if (shown[modelIndex] || !isVisible(list[modelIndex])) return modelIndex
+    var current = list[modelIndex]
+    // MAX_DEPTH bounds the walk, so a cyclic parent chain cannot loop.
+    // MAX_DEPTH 限定步数, 成环的 parent 链不会死循环。
+    for (var guard = 0; guard < MAX_DEPTH; guard++) {
+        var ancestor = indexByText[parentOf(current)]
+        if (parentOf(current) === "" || ancestor === undefined) break
+        if (shown[ancestor]) return ancestor
+        current = list[ancestor]
+    }
+    return modelIndex
+}
+
+// Model indices that gain a visible display row going from oldRows to newRows
+// 从 oldRows 到 newRows 新获得可见显示行的模型下标
+function appearingRows(oldRows, newRows) {
+    var before = {}
+    var previous = safeList(oldRows)
+    for (var i = 0; i < previous.length; i++) {
+        if (previous[i] && previous[i].visible !== false) before[previous[i].modelIndex] = true
+    }
+    var result = []
+    var next = safeList(newRows)
+    for (var j = 0; j < next.length; j++) {
+        var row = next[j]
+        if (row && row.visible !== false && !before[row.modelIndex]) result.push(row.modelIndex)
+    }
+    return result
+}
+
 // Rows that take part in presentation 参与呈现的显示行
 function visibleRows(rows) {
     var list = safeList(rows)
@@ -318,11 +387,6 @@ function toggledGroups(expandedKeys, key) {
     if (next[target]) delete next[target]
     else next[target] = true
     return next
-}
-
-// Reveal factor used when a row does not animate 不动画时的显形因子
-function instantReveal(hasSlot) {
-    return hasSlot === true ? 1 : 0
 }
 
 // Model index of a display row position, or -1 显示行位置对应的模型下标

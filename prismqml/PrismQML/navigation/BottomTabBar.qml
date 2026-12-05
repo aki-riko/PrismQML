@@ -5,6 +5,7 @@
 import QtQuick
 import ".."
 import "_internal/NavigationLayout.js" as NavigationLayout
+import "_internal/NavigationTree.js" as NavigationTree
 
 // BottomTabBar - 移动端/窄屏底部 Tab 导航 (横向均分)
 // 与桌面 NavigationBar(左侧竖直)互补: WindowsBar 据 PlatformInfo.isCompact 二选一。
@@ -21,7 +22,11 @@ Rectangle {
     readonly property var _safeModel:
         model === null || model === undefined ? []
         : (typeof model.length === "number" ? model : [])
-    readonly property int _visibleItemCount: Math.max(1, NavigationLayout.visibleCount(_safeModel))
+    // Tabs have no room for group headers, so only page items are listed, flat
+    // and in page order; a tab position is then its page index.
+    // Tab 栏没有放分组头的空间, 只按页面顺序平铺页面项; Tab 位置因此就是页面索引。
+    readonly property var _pageItems: NavigationTree.pageItems(_safeModel)
+    readonly property int _visibleItemCount: Math.max(1, NavigationLayout.visibleCount(_pageItems))
 
     // Touch target height: defensive PlatformInfo read, default uses metrics 触摸目标高度：防御式读 PlatformInfo，默认使用度量常量
     readonly property int barHeight:
@@ -55,7 +60,7 @@ Rectangle {
 
         Repeater {
             id: rep
-            model: control._safeModel
+            model: control._pageItems
 
             delegate: Item {
                 readonly property bool itemVisible: !modelData || modelData.visible !== false

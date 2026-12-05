@@ -5,99 +5,171 @@
 
 import QtQuick
 import "../.."
+import "NavigationTree.js" as NavigationTree
 
-// NavigationGroupReveal - Two-phase reveal for group expand/collapse 分组展开的两段显形
+// NavigationGroupReveal - Two-phase group expand/collapse 分组展开/收起的两段动画
 //
-// Kept out of both navigation shells because the ordering rule is subtle and
-// must be identical in each: a revealed row has to wait until the rows it
-// pushes aside have finished travelling. Revealing it immediately makes the
-// two rows overlap for a few frames, which reads as doubled text.
-// 从两个导航外壳抽出, 因为顺序规则微妙且必须完全一致: 显形的行要等到被它挤开的行
-// 走完位移再出现。立刻显形会让两行重叠几帧, 看起来是文字重影。
+// Follows ComboBoxTree: displaced rows glide to their new slot while a row that
+// gains a slot appears in place, transparent, and fades in once its neighbours
+// have nearly cleared. Sliding a new row in from elsewhere, or showing it at
+// once, makes it overlap a row that is still travelling, which reads as doubled
+// text. A row that loses its slot hides at once. Both shells route every toggle
+// through here, so the ordering cannot drift between them.
+// 参照 ComboBoxTree: 被挤动的行滑到新槽位; 新获得槽位的行就地出现、先保持透明,
+// 待相邻行基本让开后再淡入。从别处滑入或立刻显形都会压在仍在移动的行上, 看起来像
+// 文字重影。失去槽位的行立即隐藏。两个外壳的每次开合都经过这里, 顺序不会各自漂移。
 QtObject {
     id: control
 
     // ==================== Required Props 必需属性 ====================
     required property var host  // NavigationView / ToggleNavigationBar
+    // The host's top Repeater; rows are looked up by model index.
+    // 宿主的顶部 Repeater; 按模型下标取行。
+    required property var repeater
 
     // ==================== Public Props 公开属性 ====================
-    // Whether a reveal pass is in flight; hosts suspend the scroll fade while
-    // it is true. 是否有显形过程在进行; 宿主在此期间暂停滚动渐隐。
-    readonly property bool running: rowCount > 0 || revealTimer.running
-    readonly property int rowCount: pendingRows.length
     // Hosts AND this into the fade binding (`active: enabled && !suspendFade`).
-    // Writing the fade's `active` directly would permanently break the host's
-    // `scrollFadeEnabled` binding. 宿主把它并进渐隐绑定; 直接写渐隐的 active 会永久
-    // 打断宿主的 scrollFadeEnabled 绑定。
+    // Content height jumps to its final value the moment a group opens, so new
+    // rows are born inside the bottom fade band; the "more below" hint steps
+    // aside until the pass lands. 宿主把它并进渐隐绑定。分组一打开内容高度就跳到
+    // 终值, 新行一出生就落在底部渐隐带里, 因此"下面还有内容"的提示在本轮落定前先让位。
     property bool suspendFade: false
+    // Fade-in progress of the rows entering in the current pass 本轮新出现行的淡入进度
+    property real progress: 1
+
+    // ==================== Readonly State 只读状态 ====================
+    readonly property bool running: motion.running
 
     // ==================== Internal Props 内部属性 ====================
-    // Rows waiting for the displacement pass before they fade in
-    // 等待位移结束后再显形的行
-    property var pendingRows: []
-    // QtObject has no default property, so the timer is held as a property.
-    // Its duration matches the row `Behavior on y`, so the two phases never
-    // overlap. QtObject 没有默认属性, 因此计时器作为属性持有。时长与行的
-    // Behavior on y 一致, 保证两段不重叠。
-    property Timer revealTimer: Timer {
-        objectName: "navigationGroupRevealTimer"
-        interval: Enums.duration.fast
-        repeat: false
-        onTriggered: control.flush()
+    // Rows touched by the current pass 本轮涉及的行
+    property var _enteringRows: []
+    property var _leavingRows: []
+    // Row carrying the selection during the pass; the indicator follows it.
+    // 本轮承载选中的行; 指示条跟随它。
+    property var _carrierRow: null
+    // QtObject has no default property, so animations are held as properties.
+    // The pause and fade match ComboBoxTree's add transition; the pass outlasts
+    // the rows' `Behavior on y`, so the indicator tracks the full displacement.
+    // QtObject 没有默认属性, 动画作为属性持有。暂停与淡入与 ComboBoxTree 的 add 过渡
+    // 一致; 整轮时长长于行的 Behavior on y, 指示条因此能跟完整个位移。
+    property SequentialAnimation motion: SequentialAnimation {
+        PauseAnimation { duration: Enums.duration.ultraFast }
+        NumberAnimation {
+            target: control
+            property: "progress"
+            from: 0
+            to: 1
+            duration: Enums.duration.fast
+            easing.type: Easing.OutCubic
+        }
+        // Settle without stopping: this runs inside the animation itself.
+        // 只落定不停止: 这里运行在动画自身内部。
+        ScriptAction { script: control._settle() }
     }
-    // One frame after the reveal so the landing frame is painted first.
-    // 显形之后一帧, 让落位帧先上屏。
+    // The indicator lives outside the list, so it follows its row's y. A frame
+    // callback would tick before the rows' Behavior and trail them by a frame.
+    // 指示条在列表之外, 因此跟随所在行的 y。逐帧回调会先于行的 Behavior 执行,
+    // 落后一帧。
+    property Connections follower: Connections {
+        function onYChanged() { control.host._syncIndicatorToRows() }
+        target: control._carrierRow
+    }
+    // One frame after landing so the landing frame is painted before the fade
+    // band recolours rows. 落定后一帧再恢复渐隐, 让落位帧先上屏。
     property Timer restoreTimer: Timer {
         objectName: "navigationGroupRevealRestoreTimer"
         interval: Enums.duration.none
         repeat: false
-        onTriggered: control._restoreFade()
+        onTriggered: control.suspendFade = false
     }
 
     // ==================== Public Methods 公开方法 ====================
-    // Route a row's reveal. `hasSlot` decides the direction:
-    //   gaining a slot  -> queue it, reveal after the pass
-    //   losing a slot   -> hide at once, so it never lingers over a moved row
-    //   no animation    -> apply the factor immediately
-    // 路由行的显形。hasSlot 决定方向: 获得槽位则排队等位移结束, 失去槽位立即隐藏,
-    // 关闭动画时直接赋值。
-    function route(row, hasSlot) {
-        if (!row) return
-        if (!host.groupAnimationEnabled) {
-            row._revealFactor = hasSlot === true ? 1 : 0
-            return
-        }
-        if (hasSlot !== true) {
-            row._revealFactor = 0
-            return
-        }
-        // Content height jumps to its final value the moment a group opens, so
-        // a brand-new child is born inside the bottom fade band and would show
-        // up already dimmed. The fade is a "there is more below" hint, not a
-        // transition effect, so it steps aside while rows are still travelling.
-        // 分组一打开内容高度就跳到终值, 新子行一出生就落在底部渐隐带里, 于是出现即发灰。
-        // 渐隐是"下面还有内容"的提示而非过渡效果, 因此行还在移动期间先让位。
-        control.suspendFade = true
-        pendingRows.push(row)
-        revealTimer.restart()
+    // Toggle the group at a model index. Rows are marked before the expanded set
+    // changes, because their y bindings move the moment it does.
+    // 切换模型下标处的分组。必须在展开集合变化之前标记行, 因为行的 y 绑定会在
+    // 集合变化的同一刻移动。
+    function toggle(modelIndex) {
+        var item = host._safeModel[modelIndex]
+        if (!item) return
+        var before = host._displayRows
+        var next = NavigationTree.toggledGroups(host._expandedGroups, item.text)
+        var after = NavigationTree.buildRows(host._safeModel, next)
+        _begin(_rowItems(NavigationTree.appearingRows(before, after)),
+               _rowItems(NavigationTree.appearingRows(after, before)))
+        host._expandedGroups = next
+        if (running) _carrierRow = _rowItems([_carrierIndex()])[0] || null
+        // The carrier may itself have changed (a group opening on the selected
+        // page), and a row that does not move emits no y change; place it once.
+        // 承载行本身可能已改变(选中页所在分组被打开), 而不移动的行不会发出 y 变化;
+        // 因此单独放置一次指示条。
+        Qt.callLater(host._syncIndicatorToRows)
     }
 
-    // Flush every queued row to full opacity 让所有排队的行完全显形
-    function flush() {
-        var rows = pendingRows
-        pendingRows = []
+    // ==================== Internal Methods 内部方法 ====================
+    // Model row carrying the current page, or -1 for a bottom page.
+    // 承载当前页的模型行; 底部页返回 -1。
+    function _carrierIndex() {
+        var carriers = host._carrierRows
+        var page = host.currentIndex
+        return page >= 0 && page < carriers.length ? carriers[page] : -1
+    }
+
+    function _rowItems(indices) {
+        var rows = []
+        for (var i = 0; i < indices.length; i++) {
+            var index = indices[i]
+            var row = index >= 0 && index < repeater.count ? repeater.itemAt(index) : null
+            if (row) rows.push(row)
+        }
+        return rows
+    }
+
+    // Entering and leaving rows jump straight to their slot (`_snapY`); only
+    // rows displayed on both sides of the toggle glide.
+    // 进出的行直接跳到槽位(_snapY); 只有开合前后都显示的行才滑动。
+    function _begin(entering, leaving) {
+        _land()
+        restoreTimer.stop()
+        if (!host.groupAnimationEnabled) return
+        for (var i = 0; i < leaving.length; i++) leaving[i]._snapY = true
+        for (var j = 0; j < entering.length; j++) {
+            entering[j]._snapY = true
+            entering[j]._revealFactor = 0
+        }
+        _enteringRows = entering
+        _leavingRows = leaving
+        progress = 0
+        suspendFade = true
+        motion.restart()
+    }
+
+    // Stop and settle the current pass when a new toggle interrupts it.
+    // 新的开合打断本轮时, 停止并落定本轮。
+    function _land() {
+        motion.stop()
+        _settle()
+    }
+
+    // Land every row of the pass and place the indicator on its final row.
+    // 让本轮所有行落定, 并把指示条放到最终所在行。
+    function _settle() {
+        var rows = _enteringRows.concat(_leavingRows)
+        _enteringRows = []
+        _leavingRows = []
+        _carrierRow = null
         for (var i = 0; i < rows.length; i++) {
-            if (rows[i]) rows[i]._revealFactor = 1
+            if (!rows[i]) continue
+            rows[i]._snapY = false
+            rows[i]._revealFactor = 1
         }
-        // Rows have landed, so the "more below" hint is meaningful again.
-        // 行已落位, "下面还有内容"的提示重新变得有意义。
-        // Restore on the next tick: flipping the fade in the same frame as the
-        // reveal would recolour rows before their landing frame is painted.
-        // 下一拍再恢复: 与显形同帧翻转会在落位帧上屏前先给行重新上色。
-        restoreTimer.restart()
+        progress = 1
+        if (suspendFade) restoreTimer.restart()
+        host._syncIndicatorToRows()
     }
 
-    // Applies the pending fade restore one frame after the rows land.
-    // 在行落位后一帧再应用渐隐恢复。
-    function _restoreFade() { control.suspendFade = false }
+    onProgressChanged: {
+        for (var i = 0; i < _enteringRows.length; i++) {
+            if (_enteringRows[i]) _enteringRows[i]._revealFactor = progress
+        }
+    }
 }

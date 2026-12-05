@@ -6,6 +6,7 @@ import QtQuick
 import ".."
 import "_internal"
 import "_internal/NavigationLayout.js" as NavigationLayout
+import "_internal/NavigationTree.js" as NavigationTree
 
 // NavigationBar - Fluent Design navigation bar (compact-nav window style) 导航栏
 // Fixed width 72px, vertical layout (icon top, text bottom) 固定宽度垂直布局
@@ -29,11 +30,15 @@ NavigationPanelCore {
     property var _bottomPageIndexMap: ({})
 
     // ==================== Readonly State 只读状态 ====================
+    // The compact icon bar has no room for group headers, so it lists page items
+    // flat in page order; a row position is then its page index.
+    // 紧凑图标栏没有放分组头的空间, 按页面顺序平铺页面项; 行位置因此就是页面索引。
+    readonly property var _pageItems: NavigationTree.pageItems(control._safeModel)
     // 选中项的渐隐值; 只在选中项属于可滚动区(顶部 repeater)时参与, 底部固定项不渐隐。
     readonly property real _selectedItemFade: scrollFade.selectionOpacity(
         control._getItemAt(control.currentIndex),
         control.currentIndex >= 0
-            && control.currentIndex < (control._safeModel || []).length)
+            && control.currentIndex < control._pageItems.length)
 
     // ==================== Public Methods 公开方法 ====================
     function smoothScrollTo(targetY) { topScrollBehavior.scrollTo(targetY) }
@@ -102,14 +107,14 @@ NavigationPanelCore {
             id: topLayout
             width: Enums.controlSize.navBarItemWidth
             height: NavigationLayout.contentHeight(
-                control._safeModel,
+                control._pageItems,
                 Enums.controlSize.navBarItemHeight,
                 Enums.spacing.none)
             anchors.horizontalCenter: parent.horizontalCenter
-            
+
             Repeater {
                 id: topRep
-                model: control._safeModel
+                model: control._pageItems
 
                 delegate: NavigationBarItem {
                     readonly property bool itemVisible: !modelData || modelData.visible !== false
@@ -118,7 +123,7 @@ NavigationPanelCore {
                     width: itemVisible ? implicitWidth : 0
                     height: itemVisible ? implicitHeight : 0
                     y: NavigationLayout.itemY(
-                        control._safeModel,
+                        control._pageItems,
                         index,
                         Enums.controlSize.navBarItemHeight,
                         Enums.spacing.none)

@@ -264,6 +264,13 @@ Item {
         color: control._navItemContentColor
         visible: control.hasChildren && !control.compact
         rotation: control.expanded ? 0 : -90
+        // Turns with the rows, as TreeMenuDelegate does 与行同步转动, 同 TreeMenuDelegate
+        Behavior on rotation {
+            NumberAnimation {
+                duration: Enums.duration.fast
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     // Mouse interaction 鼠标交互
