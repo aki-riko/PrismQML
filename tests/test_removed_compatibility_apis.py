@@ -169,6 +169,17 @@ def test_broken_window_user_card_api_is_removed():
     assert "userCardPosition" not in builder
 
 
+def test_navigation_window_remove_page_api_is_removed():
+    """removePage dropped only the navigation row and left the page stack alone,
+    so navigation and pages fell out of step. removePage 只删导航行不动页面栈, 导致导航与页面错位。"""
+    qml_core = _read("prismqml/PrismQML/NavigationWindowCore.qml")
+    python_core = _read("prismqml/python/window/window_core.py")
+
+    assert "removePage" not in qml_core
+    assert "removePage" not in python_core
+    assert not hasattr(Window, "removePage")
+
+
 def test_qml_signal_method_and_property_aliases_are_removed():
     action = _read("prismqml/PrismQML/controls/menus/Action.qml")
     shortcut = _read("prismqml/PrismQML/controls/inputs/ShortcutEditor.qml")

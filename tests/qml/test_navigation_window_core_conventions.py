@@ -53,7 +53,6 @@ NavigationWindowCore {
     property int topCount: -1
     property int bottomCount: -1
     property int foundIndex: -1
-    property int remainingCount: -1
     property bool loadingAfterStart: false
     property bool loadingAfterFinish: true
     property int bottomPageResult: -99
@@ -92,8 +91,6 @@ NavigationWindowCore {
         bottomCount = bottomNavigationItems.length
         foundIndex = findKeyIndex("Home")
         navigateTo("Home")
-        removePage("Home")
-        remainingCount = navigationItems.length
     }
 
     function exercisePythonLoading() {
@@ -212,7 +209,6 @@ def test_navigation_window_core_public_and_internal_contracts(monkeypatch, qapp)
         assert window.property("bottomCount") == 3
         assert window.property("foundIndex") == 1
         assert window.property("currentIndex") == 1
-        assert window.property("remainingCount") == 1
 
         assert QMetaObject.invokeMethod(window, "exercisePythonLoading")
         assert window.property("loadingAfterStart")

@@ -5,7 +5,7 @@
 """Key routing on navigation windows whose model holds group headers.
 
 窗口导航模型含分组头时的按键路由: 分组头不持有页面槽位, 因此 findKeyIndex / navigateTo /
-setCurrentItem 必须换算成页面槽位, removePage(key) 必须删除匹配的那一行。
+setCurrentItem 必须换算成页面槽位。
 """
 
 from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, Qt
@@ -67,10 +67,6 @@ def _call(window, method, *args):
         window, method, Qt.ConnectionType.DirectConnection,
         Q_RETURN_ARG("QVariant"),
         *(Q_ARG("QVariant", arg) for arg in args)))
-
-
-def _top_texts(window):
-    return [item["text"] for item in _variant(window.property("navigationItems"))]
 
 
 def _visible_page(window):
@@ -151,44 +147,6 @@ def test_navigate_to_and_set_current_item_land_on_the_keyed_page(
 
         _call(window, "navigateTo", "Profile")
         _assert_on_page(window, stack, nav, 4, "pageProfile")
-        assert warnings == []
-    finally:
-        _dispose_scene(engine, component, window)
-        assert _new_visible_windows(windows_before) == []
-
-
-def test_remove_page_by_key_removes_the_matching_row(monkeypatch, qapp) -> None:
-    windows_before = tuple(QGuiApplication.topLevelWindows())
-    engine, component, window, warnings, _stack, nav = _open(monkeypatch)
-    try:
-        # A bottom-only key never removes a top row, even when its page slot is a
-        # valid top model index. 只匹配底部项的键不删除顶部行, 即便其页面槽位恰是合法的顶部下标。
-        _call(window, "removePage", "Profile")
-        _call(window, "removePage", "missing")
-        _pump(30)
-        assert _top_texts(window) == [
-            "Home", "Content", "Articles", "Comments", "Settings"]
-
-        _call(window, "navigateTo", "articles")
-        _pump(30)
-        assert nav.property("returnButtonEnabled") is True
-
-        _call(window, "removePage", "comments")
-        _pump(60)
-        assert _top_texts(window) == ["Home", "Content", "Articles", "Settings"]
-        # Removal still clears the return history. 删除仍会清空返回历史。
-        assert nav.property("returnButtonEnabled") is False
-
-        # A header key removes the header row itself. 分组头的键删除分组头这一行。
-        _call(window, "removePage", "Content")
-        _pump(60)
-        assert _top_texts(window) == ["Home", "Articles", "Settings"]
-
-        # A number is a model index into navigationItems. 数字参数是 navigationItems 的模型下标。
-        _call(window, "removePage", 1)
-        _pump(60)
-        assert _top_texts(window) == ["Home", "Settings"]
-        assert len(_variant(window.property("bottomNavigationItems"))) == 1
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)

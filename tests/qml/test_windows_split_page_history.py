@@ -7,7 +7,7 @@
 分栏窗口的返回按钮沿已访问页面逐级返回; 没有上一页时置灰且不响应点击。
 """
 
-from PySide6.QtCore import Q_ARG, QMetaObject, QPointF, Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
@@ -122,17 +122,18 @@ def test_return_button_walks_back_through_visited_pages(monkeypatch, qapp) -> No
         assert _new_visible_windows(windows_before) == []
 
 
-def test_removing_a_page_clears_the_history(monkeypatch, qapp) -> None:
-    """Removal shifts later page indices, so old entries would mean other pages.
-    删除会让其后页面下标移位, 旧记录会指向别的页面, 因此清空。"""
+def test_removing_a_row_from_the_model_clears_the_history(monkeypatch, qapp) -> None:
+    """Removing a row shifts later page slots, so old entries would mean other pages.
+    删除一行会让其后页面槽位移位, 旧记录会指向别的页面, 因此清空。"""
     windows_before = tuple(QGuiApplication.topLevelWindows())
     engine, component, window, warnings, nav, _button = _open(monkeypatch)
     try:
         _visit(window, 1, 2)
         assert nav.property("returnButtonEnabled") is True
-        assert QMetaObject.invokeMethod(
-            window, "removePage", Qt.ConnectionType.DirectConnection,
-            Q_ARG("QVariant", "c"))
+        window.setProperty("navigationItems", [
+            {"key": "a", "text": "A", "icon": ""},
+            {"key": "c", "text": "C", "icon": ""},
+        ])
         _pump(60)
         assert nav.property("returnButtonEnabled") is False
         assert warnings == []

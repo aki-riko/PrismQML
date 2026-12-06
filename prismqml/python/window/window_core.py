@@ -537,19 +537,6 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             self, item, position, selectedIcon, selectable, visible, parent
         )
 
-    def removePage(self, interface: Type):
-        """移除子界面
-
-        Args:
-            interface: 要移除的页面类
-        """
-        # 从导航项中查找并移除
-        for items in [self._nav_items, self._bottom_nav_items]:
-            for item in items[:]:
-                if item.page_class == interface:
-                    items.remove(item)
-                    break
-
     def navigateTo(self, interface: Type):
         """切换到指定界面
 

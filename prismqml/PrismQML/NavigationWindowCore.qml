@@ -279,21 +279,6 @@ WindowsCore {
         return navItem
     }
 
-    // Remove one top row. A number is a model index into navigationItems (group
-    // headers count); a key or text removes the first matching top row, a header
-    // included. Bottom items are never removed here.
-    // 删除一行顶部导航项。数字是 navigationItems 的模型下标(分组头计入); key 或文本删除
-    // 首个匹配的顶部行, 分组头同样可删。底部项不经此处删除。
-    function removePage(keyOrIndex) {
-        var idx = typeof keyOrIndex === "number" ? keyOrIndex
-            : NavigationWindowRouting.modelIndexForKey(_safeNavigationItems, keyOrIndex)
-        if (idx >= 0 && idx < _safeNavigationItems.length) {
-            var items = _safeNavigationItems.slice()
-            items.splice(idx, 1)
-            navigationItems = items
-        }
-    }
-
     // A number is a page slot; a key or text resolves through findKeyIndex, so a
     // group header key is a no-op. 数字是页面槽位; key 或文本经 findKeyIndex 解析, 分组头键不切换。
     function navigateTo(indexOrKey) {
