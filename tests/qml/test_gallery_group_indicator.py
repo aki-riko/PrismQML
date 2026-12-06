@@ -17,6 +17,7 @@ index puts the pill one row off (SplitWindow), loses it on a collapsed group
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -251,6 +252,29 @@ def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
     selected, indicator = _snapshot(nav)
     assert selected[0]["y"] > before[0]["y"], (before, selected)
     _assert_indicator_on(indicator, selected[0], "displaced")
+
+
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+def test_indicator_lands_when_one_long_frame_finishes_the_toggle(gallery) -> None:
+    """A frame that outlasts the whole pass (first-time work, a busy machine)
+    finishes the pass before the rows' Behavior moves them in the same tick; the
+    pill must still land on its row. Linux CI hit this on every run.
+    一帧就耗尽整轮(首次开销、机器繁忙)时, 同一拍里本轮先结束、行的 Behavior 后推进;
+    胶囊仍须落在所在行上。Linux CI 每次都命中这一情形。
+    """
+    window, nav = gallery
+    _toggle(nav, LAST_GROUP)
+    _select(window, PAGE_FEEDBACK)
+    QMetaObject.invokeMethod(
+        nav, "toggleGroup", Qt.ConnectionType.DirectConnection,
+        Q_ARG("QVariant", FIRST_GROUP))
+    _pump(1)
+    # Wall-clock stall: the animation clock then advances past the pass at once.
+    # 墙钟停顿: 动画时钟随后一次越过整轮。
+    time.sleep(SETTLE_MS * 2 / 1000)
+    _pump(SETTLE_MS)
+    selected, indicator = _snapshot(nav)
+    _assert_indicator_on(indicator, selected[0], "long frame")
 
 
 def _pill_path(nav, model_index: int, frames: int = 12) -> list:

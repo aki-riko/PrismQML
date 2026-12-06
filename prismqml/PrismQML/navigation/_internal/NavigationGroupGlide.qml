@@ -89,7 +89,12 @@ QtObject {
         _aimRow = null
         _aimStale = false
         progress = 1
-        if (resync) host._syncIndicatorToRows()
+        if (!resync) return
+        host._syncIndicatorToRows()
+        // One long frame can finish the pass before the rows' Behavior moves them
+        // within the same tick; place the indicator again once that tick is done.
+        // 一个长帧可能在同一拍里先结束本轮、后推进行的 Behavior; 该拍结束后再放置一次。
+        Qt.callLater(host._syncIndicatorToRows)
     }
 
     // ==================== Internal Methods 内部方法 ====================
