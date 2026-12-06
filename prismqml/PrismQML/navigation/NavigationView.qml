@@ -129,6 +129,9 @@ NavigationPanelCore {
     function openPane() { isPaneOpen = true }
     function closePane() { isPaneOpen = false }
     function togglePane() { isPaneOpen = !isPaneOpen }
+    // Toggle a group open or closed; the reveal owns the motion and the state
+    // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
+    function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
 
     // ==================== Internal Methods 内部方法 ====================
     // A display mode owns isExpanded, because "expanded" is exactly what the mode
@@ -146,10 +149,6 @@ NavigationPanelCore {
             isExpanded = isPaneOpen
         }
     }
-
-    // Toggle a group open or closed; the reveal owns the motion and the state
-    // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
-    function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
 
     // Page slot owned by a model row, or -1 for group headers
     // 模型行持有的页面槽位; 分组头返回 -1

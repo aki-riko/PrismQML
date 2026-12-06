@@ -97,10 +97,11 @@ Item {
     // ==================== Public Methods 公开方法 ====================
     function smoothScrollTo(targetY) { topScrollBehavior.scrollTo(targetY) }
     function smoothScrollBy(delta) { topScrollBehavior.scrollBy(delta) }
-    // ==================== Internal Methods 内部方法 ====================
     // Toggle a group open or closed; the reveal owns the motion and the state
     // change. 切换分组展开状态; 动画与状态变更都由 groupReveal 负责。
     function toggleGroup(modelIndex) { groupReveal.toggle(modelIndex) }
+
+    // ==================== Internal Methods 内部方法 ====================
 
     // Route a top row click: group headers only toggle, page rows switch.
     // 顶部行点击路由: 分组头只切换展开, 页面行切换页面。
