@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from pathlib import Path
 
 from scripts import gallery_i18n
@@ -14,6 +16,11 @@ from scripts import gallery_i18n
 
 ROOT = Path(__file__).resolve().parents[2]
 I18N_ROOT = ROOT / "prismqml" / "PrismQML" / "i18n"
+GALLERY_MAIN_QML = ROOT / "examples" / "main.qml"
+NAV_ITEMS_PATTERN = re.compile(r"property var navItems:\s*\[(.*?)\n\s*\]", re.DOTALL)
+NAV_ROW_TEXT_PATTERN = re.compile(
+    r'\{\s*"text":\s*Fluent\.Translator\.tr\("(?P<key>gallery_[a-f0-9]{16})"'
+)
 EXPECTED_LANGUAGES = {
     "ar", "de", "en", "es", "fr", "hi", "id", "it", "ja", "ko",
     "nl", "pl", "pt", "ru", "th", "tr", "uk", "vi", "zh_CN", "zh_TW",
@@ -54,6 +61,39 @@ def _catalog(language: str) -> dict[str, str]:
     return json.loads((I18N_ROOT / f"{language}.json").read_text(encoding="utf-8"))
 
 
+def _gallery_navigation_rows() -> list[tuple[str, bool]]:
+    """Return (text key, is group header) per Gallery nav row.
+
+    返回画廊导航每行的文本 key 与是否分组头。
+    """
+    match = NAV_ITEMS_PATTERN.search(GALLERY_MAIN_QML.read_text(encoding="utf-8"))
+    assert match is not None
+    rows = []
+    for line in match.group(1).splitlines():
+        text = NAV_ROW_TEXT_PATTERN.search(line)
+        if text:
+            rows.append((text.group("key"), '"isGroup": true' in line))
+    return rows
+
+
+def test_gallery_navigation_group_headers_have_unique_translations():
+    # 导航树按「父项文本」匹配分组：分组头译文若与模型里任一其他行同文，
+    # 该行会被当成分组头的父项（出现重复行、展开箭头、点击只切换不切页）。
+    rows = _gallery_navigation_rows()
+    group_keys = [key for key, is_group in rows if is_group]
+    assert group_keys and len(rows) > len(group_keys)
+    collisions = {}
+    for language in sorted(EXPECTED_LANGUAGES):
+        catalog = _catalog(language)
+        texts = Counter(catalog[key] for key, _ in rows)
+        clashing = sorted(
+            catalog[key] for key in group_keys if texts[catalog[key]] > 1
+        )
+        if clashing:
+            collisions[language] = clashing
+    assert collisions == {}
+
+
 def test_gallery_catalogs_cover_every_supported_language():
     assert {path.stem for path in I18N_ROOT.glob("*.json")} == EXPECTED_LANGUAGES
     # 762 = current Gallery catalog after removing the standalone parity batch.
@@ -70,7 +110,7 @@ def test_gallery_catalogs_cover_every_supported_language():
     # Feedback 页重复对话框、桌面通知展示移除，但加载页/启动画面/提示图标保留：917 - 19 = 898。
     # 设置页新增懒加载展示形式卡片（标题 + 说明）：898 + 2 = 900。
     # 容器页新增底部弹层展示（标题、说明、打开按钮、再叠一层、三层标题）：900 + 7 = 907。
-    # 画廊主导航新增 3 个分组头（基础组件、数据展示、导航与交互；更多功能已有同名 key）：907 + 3 = 910。
+    # 画廊主导航新增 3 个分组头（基础组件、导航与交互、更多功能；数据展示复用菜单页时间线卡片标题的既有 key）：907 + 3 = 910。
     assert gallery_i18n.validate_catalogs() == 910
 
 
