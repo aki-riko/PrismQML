@@ -79,6 +79,12 @@ bool Window::dispatchClose(WindowCloseEvent &event) {
 }
 
 Window::~Window() {
+    // m_root and its child NavBridge survive until the deferred delete runs; cut
+    // the bridge's back pointer first so queued slots and timers stop here.
+    // m_root 及其子对象 NavBridge 要等延迟删除才释放; 先切断桥接的回指, 让排队中的槽函数
+    // 与定时器到此为止。
+    if (m_navBridge)
+        m_navBridge->detachOwner();
     if (m_root) {
         m_root->deleteLater();
         m_root = nullptr;  // 置空使所有 if(m_root) 防御生效(裸指针删后不自动变 null)
@@ -381,7 +387,12 @@ void Window::build() {
     QObject::connect(m_root, SIGNAL(closeRequested()),
                      m_navBridge, SLOT(onCloseRequested()));
 
-    // 立即创建第 0 页 (默认显示页) + 初始压入导航历史(外壳自带历史时由外壳记录)
+    // Create page 0 (the default page) now. Its page_0 container is still staged
+    // in the shell's `pages` list here; ensurePageCreated resolves it there and
+    // the shell carries the page along when it moves the container in.
+    // 立即创建第 0 页(默认显示页)。此时 page_0 容器仍暂存在外壳的 pages 列表里;
+    // ensurePageCreated 从那里取到它, 外壳迁入容器时页面随之进入可视树。
+    // 初始压入导航历史(外壳自带历史时由外壳记录)。
     if (total > 0) {
         ensurePageCreated(0);
         recordVisit(0);

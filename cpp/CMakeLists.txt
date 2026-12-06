@@ -456,6 +456,7 @@ if(PRISM_BUILD_TESTS)
         prism_test_provider_lifecycle
         prism_test_theme_manager
         prism_test_window_navigation
+        prism_test_window_close
         PROPERTIES LABELS headless
     )
     set_tests_properties(prism_test_qml_runtime_plugin PROPERTIES LABELS headless)

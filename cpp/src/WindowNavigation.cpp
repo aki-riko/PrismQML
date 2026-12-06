@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlListReference>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QStringList>
@@ -195,13 +196,21 @@ void Window::onCurrentPageChanged(int index) {
     // 已建过的页直接返回(切换由 QML StackedWidget 处理, 无需重建)。
     if (index < 0 || m_pages.contains(index) || !m_root)
         return;
-    // context 用 m_navBridge(parent 为 m_root, 随窗口析构而亡): 窗口若在 16ms 内关闭,
-    // timer 自动取消, lambda 不再执行, 避免悬空访问已销毁的 this/m_root。
+    // The context is m_navBridge, a child of m_root. ~Window only schedules
+    // m_root for deferred deletion, so the bridge and this timer can outlive the
+    // Window; the lambda therefore reaches the Window through the bridge, which
+    // ~Window detaches, and never through a captured `this`.
+    // 上下文是 m_root 的子对象 m_navBridge。~Window 只把 m_root 排入延迟删除, 桥接与本定时器
+    // 可能比 Window 活得久; 因此 lambda 经由桥接取得 Window(~Window 会将其解绑), 不捕获 this。
     QMetaObject::invokeMethod(m_root, "_startPythonLoading", Q_ARG(QVariant, QVariant(index)));
-    QTimer::singleShot(16, m_navBridge, [this, index]() {
-        ensurePageCreated(index);
-        if (m_root)
-            QMetaObject::invokeMethod(m_root, "_finishPythonLoading");
+    NavBridge *bridge = m_navBridge;
+    QTimer::singleShot(16, bridge, [bridge, index]() {
+        Window *owner = bridge->owner();
+        if (!owner)
+            return;
+        owner->ensurePageCreated(index);
+        if (owner->m_root)
+            QMetaObject::invokeMethod(owner->m_root, "_finishPythonLoading");
     });
 }
 
@@ -264,7 +273,7 @@ void Window::ensurePageCreated(int index) {
     if (!item || item->pageQmlUrl.isEmpty())
         return;  // 纯功能项无页面
 
-    QQuickItem *container = findChildByName(QStringLiteral("page_%1").arg(index));
+    QQuickItem *container = pageContainer(index);
     if (!container) {
         qWarning() << "prism::Window: 未找到页面容器 page_" << index;
         return;
@@ -293,6 +302,15 @@ void Window::ensurePageCreated(int index) {
         return;
     }
     comp->setParent(pageItem);
+    // The container owns the page as a QObject child as well as visually, so the
+    // page goes with the root window's QObject tree. comp->create() leaves no
+    // QObject parent, and Qt documents that Quick items need both parents. The
+    // engine treats a parented object as C++-owned, so the QML GC never frees
+    // it; m_pages only keeps a lookup pointer and never deletes.
+    // 容器既是页面的视觉父项, 也是其 QObject 父对象, 页面因此随根窗口的 QObject 树释放。
+    // comp->create() 不设 QObject 父对象, 而 Qt 文档要求 Quick 项两者都要设置。设了父对象
+    // 的对象被引擎视为 C++ 所有, QML GC 不会回收它; m_pages 只保存查找用指针, 从不 delete。
+    pageItem->setParent(container);
     pageItem->setParentItem(container);
     // 绑定尺寸到容器 (镜像 Python bind_size)
     pageItem->setWidth(container->width());
@@ -305,6 +323,30 @@ void Window::ensurePageCreated(int index) {
     m_pages.insert(index, pageItem);
     qDebug().noquote() << "prism::Window 页面已创建 page_" << index
                        << "from" << item->pageQmlUrl;
+}
+
+// build() declares the page_N containers as the shell's default children, so they
+// sit in its `pages` list until the content loader moves them into the stack; the
+// loader starts from a timer after show(). Look in the visual tree first, then in
+// that list, so page 0 can be created at build time like Python creates it at show.
+// build() 把 page_N 容器声明为外壳的默认子对象, 它们留在外壳的 pages 列表里, 直到内容
+// Loader 把它们迁入页面栈; 该 Loader 在 show() 之后由定时器启动。先查可视树再查该列表,
+// 使第 0 页能在 build 时创建, 与 Python 在 show 时创建一致。
+QQuickItem *Window::pageContainer(int index) const {
+    const QString name = QStringLiteral("page_%1").arg(index);
+    if (QQuickItem *placed = findChildByName(name))
+        return placed;
+    if (!m_root)
+        return nullptr;
+    QQmlListReference staged(m_root, "pages");
+    if (!staged.isValid())
+        return nullptr;
+    for (qsizetype i = 0; i < staged.count(); ++i) {
+        auto *item = qobject_cast<QQuickItem *>(staged.at(i));
+        if (item && item->objectName() == name)
+            return item;
+    }
+    return nullptr;
 }
 
 // 递归按 objectName 查找子项 (镜像 _find_child_by_name)

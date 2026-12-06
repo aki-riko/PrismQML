@@ -25,6 +25,15 @@ class NavBridge : public QObject {
     Q_OBJECT
 public:
     NavBridge(Window *owner, QObject *parent) : QObject(parent), m_owner(owner) {}
+    // The Window this bridge forwards to; null once ~Window has run.
+    // 本桥接转发的目标 Window; ~Window 执行后为空。
+    Window *owner() const { return m_owner; }
+    // Called by ~Window. The bridge is a child of the root window, which lives on
+    // until its deferred delete runs, so every slot and every timer that uses the
+    // bridge as context must stop reaching the Window from here on.
+    // 由 ~Window 调用。桥接是根窗口的子对象, 根窗口要等延迟删除执行才释放, 因此从这里
+    // 开始, 所有槽函数和以桥接为上下文的定时器都不得再访问该 Window。
+    void detachOwner() { m_owner = nullptr; }
 public slots:
     void onChanged(int index);
     void onBottomItemClicked(int index);  // 底部导航项点击(含纯功能项) -> 用户回调
@@ -223,6 +232,10 @@ private:
     // 分发一次关闭请求给所有回调并写回 QML 决定, 返回事件是否仍被接受。
     bool dispatchClose(WindowCloseEvent &event);
     void ensurePageCreated(int index);
+    // The page_N container: in the visual tree once the shell's content loader
+    // has moved it in, otherwise still staged in the shell's `pages` list.
+    // page_N 容器: 外壳内容 Loader 迁入后在可视树中, 之前仍暂存在外壳的 pages 列表里。
+    QQuickItem *pageContainer(int index) const;
     QQuickItem *findChildByName(const QString &name) const;
     void onCurrentPageChanged(int index);
 

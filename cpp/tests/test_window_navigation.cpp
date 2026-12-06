@@ -6,24 +6,34 @@
 // PrismQML C++ 宿主 - Window 导航分组契约 (镜像 Python _nav_slots)
 //
 // Covers: page indices returned with group headers in front, the bottom click
-// callback coordinate, bottom groups being rejected, translated parents, and a
-// single page history shared by the Split return button and Window::goBack().
+// callback coordinate, bottom groups being rejected, translated parents, a
+// single page history shared by the Split return button and Window::goBack(),
+// the default page created at show, and page/timer lifetime after ~Window.
 // 覆盖: 分组头在前时 addPage 的返回值、底部点击回调坐标、底部分组被拒绝、翻译父项,
-// 以及 Split 返回按钮与 Window::goBack() 共用同一份页面历史。全部在 offscreen 平台运行。
+// Split 返回按钮与 Window::goBack() 共用同一份页面历史, show 时创建默认页, 以及
+// ~Window 之后页面与定时器的生命周期。全部在 offscreen 平台运行。
 #include "prism/App.h"
+#include "prism/Registry.h"
 #include "prism/Window.h"
 #include "NativeWindowQmlTestSupport.h"
 #include "TestProcess.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QJSValue>
+#include <QPointer>
+#include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include <new>
 
 static int g_failed = 0;
 #define CHECK(cond, name) do { \
@@ -35,6 +45,9 @@ namespace {
 
 constexpr int kShellReadyTimeoutMs = 5000;
 constexpr int kSettleMs = 200;
+// Well past the 16ms lazy-page timer in Window::onCurrentPageChanged.
+// 远长于 Window::onCurrentPageChanged 中 16ms 的懒加载定时器。
+constexpr int kLazyTimerWaitMs = 200;
 // Keys present in every i18n dictionary, so the group text really translates.
 // 每份 i18n 词典都有的 key, 保证分组头文本确实被翻译。
 const QString kGroupKey = QStringLiteral("gallery_bd0935ebd5850f3c");
@@ -69,20 +82,64 @@ QQuickItem *findItem(QQuickItem *item, const QString &objectName) {
     return nullptr;
 }
 
-// Whether the page_N container holds the page whose root has `pageName`.
-// page_N 容器里是否挂着根对象名为 pageName 的页面。
-bool containerHoldsPage(QObject *root, int index, const QString &pageName) {
+// The page whose root has `pageName` inside the page_N container, or null.
+// page_N 容器里根对象名为 pageName 的页面, 没有则为空。
+QQuickItem *pageInContainer(QObject *root, int index, const QString &pageName) {
     auto *window = qobject_cast<QQuickWindow *>(root);
     QQuickItem *container = window
         ? findItem(window->contentItem(), QStringLiteral("page_%1").arg(index)) : nullptr;
     if (!container)
-        return false;
+        return nullptr;
     for (QQuickItem *child : container->childItems()) {
         if (child->objectName() == pageName)
-            return true;
+            return child;
     }
-    return false;
+    return nullptr;
 }
+
+bool containerHoldsPage(QObject *root, int index, const QString &pageName) {
+    return pageInContainer(root, index, pageName) != nullptr;
+}
+
+// Whether any message holds `text`; matches are echoed so a failure shows them.
+// 是否有消息包含 text; 命中的消息会回显, 失败时可直接看到原文。
+bool mentions(const QStringList &messages, const QString &text) {
+    bool found = false;
+    for (const QString &message : messages) {
+        if (message.contains(text)) {
+            qInfo().noquote() << "    captured:" << message;
+            found = true;
+        }
+    }
+    return found;
+}
+
+// Collects warning-or-worse messages while alive; debug lines are dropped, so
+// the "page created" debug log never counts as a failure.
+// 存活期间收集 warning 及以上级别的消息; 丢弃 debug, "页面已创建" 日志不计为失败。
+class WarningCapture {
+public:
+    explicit WarningCapture(QStringList &warnings) {
+        s_warnings = &warnings;
+        m_previous = qInstallMessageHandler(handleMessage);
+    }
+    ~WarningCapture() {
+        qInstallMessageHandler(m_previous);
+        s_warnings = nullptr;
+    }
+    WarningCapture(const WarningCapture &) = delete;
+    WarningCapture &operator=(const WarningCapture &) = delete;
+
+private:
+    static void handleMessage(QtMsgType type, const QMessageLogContext &,
+                              const QString &message) {
+        if (s_warnings && type != QtDebugMsg && type != QtInfoMsg)
+            s_warnings->append(message);
+    }
+
+    inline static QStringList *s_warnings = nullptr;
+    QtMessageHandler m_previous = nullptr;
+};
 
 QObject *objectProperty(QObject *object, const char *name) {
     return object ? object->property(name).value<QObject *>() : nullptr;
@@ -284,6 +341,119 @@ void checkCppHistory(prism::App &app, const QTemporaryDir &dir) {
     CHECK(!w.goBack() && !w.canGoBack(), "Bar: 历史为空时 goBack 返回 false");
 }
 
+// Storage for a Window the test destroys itself; App-created windows live until
+// App teardown. Reusing the storage for a new Window of the same type is well
+// defined, and a stale `this` then reaches the new object instead of freed memory.
+// 测试自行销毁的 Window 的存储; App 创建的窗口要活到 App 析构。在同一存储上构造同类型
+// 新 Window 是良定义的, 残留的 this 因此落到新对象上, 而不是已释放的内存。
+struct WindowSlot {
+    alignas(prism::Window) unsigned char bytes[sizeof(prism::Window)];
+};
+
+prism::Window *constructWindow(WindowSlot &slot, prism::App &app, const QTemporaryDir &dir) {
+    auto *w = new (slot.bytes) prism::Window(
+        app.engine(), prism::resolveImportPath(), prism::WindowType::Bar);
+    w->setSplash(false);
+    for (int i = 0; i < 3; ++i)
+        w->addPage(dir.filePath(QStringLiteral("NavPage%1.qml").arg(i)),
+                   QStringLiteral("Home"), QStringLiteral("Owned %1").arg(i));
+    return w;
+}
+
+void showAndSettle(prism::Window &w, QStringList &startupWarnings) {
+    WarningCapture capture(startupWarnings);
+    w.show();
+    if (w.rootObject())
+        waitForShell(w.rootObject());
+    QTest::qWait(kSettleMs);
+}
+
+// The default page exists once the shell is up, with no lookup warning.
+// 外壳就绪后默认页已存在, 且没有容器查找告警。
+void checkStartupPage(QObject *root, const QStringList &startupWarnings) {
+    CHECK(!mentions(startupWarnings, QStringLiteral("page_")),
+          "启动期间没有 page_N 容器告警");
+    CHECK(containerHoldsPage(root, 0, QStringLiteral("nav_page_0")),
+          "外壳就绪后未导航即已创建 page_0");
+}
+
+// A created page is a QObject child of its container. 已创建页面是其容器的 QObject 子对象。
+QPointer<QQuickItem> checkPageOwnership(prism::Window &w) {
+    QObject *root = w.rootObject();
+    w.navigateTo(1);
+    QQuickItem *page = pageInContainer(root, 1, QStringLiteral("nav_page_1"));
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    QQuickItem *container = window
+        ? findItem(window->contentItem(), QStringLiteral("page_1")) : nullptr;
+    CHECK(page != nullptr, "navigateTo(1) 创建 page_1");
+    CHECK(page && page->parent() == container, "page_1 的 QObject 父对象是其容器");
+    return QPointer<QQuickItem>(page);
+}
+
+struct DestroyObservation {
+    bool rootAliveAfterNestedLoop = false;
+    QStringList lateWarnings;
+};
+
+// Arm the 16ms lazy-page timer, destroy the Window from inside a slot, then run
+// a nested loop: deferred deletion waits for the outer loop, timers do not. A
+// never-shown sentinel takes the storage, so a stale timer that still calls
+// ensurePageCreated(2) finds no root and logs the page_2 lookup warning.
+// 先启动 16ms 懒加载定时器, 在槽函数内析构 Window, 再跑嵌套事件循环: 延迟删除要等外层
+// 循环, 定时器不等。从未显示的哨兵 Window 接管这块存储, 残留定时器若仍调用
+// ensurePageCreated(2), 会因为没有根窗口而输出 page_2 的查找告警。
+DestroyObservation destroyDuringPendingLazyPage(WindowSlot &slot, prism::Window *w,
+                                                prism::App &app, const QTemporaryDir &dir) {
+    DestroyObservation seen;
+    QPointer<QObject> root = w->rootObject();
+    prism::Window *sentinel = nullptr;
+    QEventLoop outer;
+    QTimer::singleShot(0, &outer, [&]() {
+        QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 2));
+        w->~Window();
+        sentinel = constructWindow(slot, app, dir);
+        {
+            WarningCapture capture(seen.lateWarnings);
+            QEventLoop nested;
+            QTimer::singleShot(kLazyTimerWaitMs, &nested, &QEventLoop::quit);
+            nested.exec();
+        }
+        seen.rootAliveAfterNestedLoop = !root.isNull();
+        outer.quit();
+    });
+    outer.exec();
+    if (sentinel)
+        sentinel->~Window();
+    return seen;
+}
+
+// Startup page, page ownership and the destroyed-window timer, on one window.
+// 在同一个窗口上检查启动页、页面归属与析构后的定时器。
+void checkWindowLifecycle(prism::App &app, const QTemporaryDir &dir) {
+    WindowSlot slot;
+    prism::Window *w = constructWindow(slot, app, dir);
+    QStringList startupWarnings;
+    showAndSettle(*w, startupWarnings);
+    QPointer<QObject> root = w->rootObject();
+    const bool ready = root && objectProperty(root, "stackedWidget") != nullptr;
+    CHECK(ready, "自持 Bar 外壳已就绪");
+    if (!ready) {
+        w->~Window();
+        return;
+    }
+    checkStartupPage(root, startupWarnings);
+    QPointer<QQuickItem> page = checkPageOwnership(*w);
+
+    const DestroyObservation seen = destroyDuringPendingLazyPage(slot, w, app, dir);
+    CHECK(seen.rootAliveAfterNestedLoop, "前提: 嵌套循环期间根窗口尚未被延迟删除");
+    CHECK(!mentions(seen.lateWarnings, QStringLiteral("page_")),
+          "Window 析构后懒加载定时器不再访问该 Window");
+    QTest::qWait(kSettleMs);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(root.isNull(), "Window 析构后根窗口随延迟删除释放");
+    CHECK(page.isNull(), "根窗口释放时页面经 QObject 树一并释放");
+}
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -324,6 +494,7 @@ int main(int argc, char *argv[]) {
         checkBottomClicks(w, rows, clicked);
     }
     checkCppHistory(app, dir);
+    checkWindowLifecycle(app, dir);
 
     qInfo() << "";
     if (g_failed == 0)
