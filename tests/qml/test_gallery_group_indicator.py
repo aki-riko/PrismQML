@@ -189,8 +189,54 @@ def gallery(qapp, monkeypatch, tmp_path, request):
     qapp.processEvents()
 
 
-def _select(window, page: int) -> None:
+def _selection_settled(nav) -> bool:
+    """Selected row, indicator visibility and their alignment all hold.
+
+    This mirrors exactly what the callers assert: one selected row, the indicator
+    reported visible, and the row containing the indicator's centre. It must not
+    add conditions the callers do not check -- requiring ``opacity > 0.99`` here
+    would wait forever on the flat icon bar, whose indicator legitimately reports
+    ``visible`` with opacity 0.0 for some pages.
+    与调用方的断言完全一致: 恰好一个选中行、指示条可见、该行包含指示条中心。这里不得
+    加入调用方并不检查的条件——例如要求 opacity > 0.99 会在扁平图标栏上永远等下去,
+    那个栏的指示条在某些页面上确实以 opacity 0.0 报 visible。
+    """
+    if nav is None:
+        return False
+    selected, indicator = _snapshot(nav)
+    if len(selected) != 1 or indicator is None:
+        return False
+    if not indicator["visible"]:
+        return False
+    centre = indicator["y"] + indicator["height"] / 2
+    row = selected[0]
+    return row["y"] <= centre <= row["y"] + row["height"]
+
+
+def _select(window, page: int, nav=None) -> None:
+    """Select a page, then wait for the navigation to actually settle.
+
+    A fixed pump is enough on an idle runner but not under CI load: the list has
+    to scroll the newly selected row into view before the indicator lands on it.
+    Linux CI observed a selected row at y=652 while the indicator sat at y=202.
+    Poll until the callers' own conditions hold; the assertions stay untouched.
+    选定页面并等到导航真正落定。空载下固定泵够用, CI 负载下列表滚动可能来不及把
+    新选中的行带进视口: Linux CI 实测出现过选中行 y=652、指示条停在 y=202。这里
+    轮询到调用方自带的断言条件成立为止, 断言本身不变。
+    """
     window.setProperty("currentIndex", page)
+    if nav is None:
+        _pump(SETTLE_MS)
+        return
+    budget = SETTLE_MS * 4
+    waited = 0
+    while waited < budget:
+        if _selection_settled(nav):
+            return
+        _pump(30)
+        waited += 30
+    # Fall through without asserting: the caller owns the failure message.
+    # 不在此断言, 失败信息由调用方给出。
     _pump(SETTLE_MS)
 
 
@@ -208,7 +254,7 @@ def test_grouped_indicator_lands_on_the_selected_page_row(gallery) -> None:
     _toggle(nav, FIRST_GROUP)
     _toggle(nav, LAST_GROUP)
     for page, key in ((PAGE_LABEL, LABEL_KEY), (PAGE_FEEDBACK, FEEDBACK_KEY)):
-        _select(window, page)
+        _select(window, page, nav)
         selected, indicator = _snapshot(nav)
         assert [row["text"] for row in selected] == [key], (page, selected)
         _assert_indicator_on(indicator, selected[0], page)
@@ -221,7 +267,7 @@ def test_collapsed_group_carries_the_indicator(gallery) -> None:
     折叠分组内的页面标在其分组行上, 与 WinUI 一致。
     """
     window, nav = gallery
-    _select(window, PAGE_LABEL)
+    _select(window, PAGE_LABEL, nav)
     selected, indicator = _snapshot(nav)
     header = _row(nav, FIRST_GROUP_KEY)
     assert header is not None
@@ -246,7 +292,7 @@ def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
     """
     window, nav = gallery
     _toggle(nav, LAST_GROUP)
-    _select(window, PAGE_FEEDBACK)
+    _select(window, PAGE_FEEDBACK, nav)
     before, _ = _snapshot(nav)
     _toggle(nav, FIRST_GROUP)
     selected, indicator = _snapshot(nav)
@@ -264,7 +310,7 @@ def test_indicator_lands_when_one_long_frame_finishes_the_toggle(gallery) -> Non
     """
     window, nav = gallery
     _toggle(nav, LAST_GROUP)
-    _select(window, PAGE_FEEDBACK)
+    _select(window, PAGE_FEEDBACK, nav)
     QMetaObject.invokeMethod(
         nav, "toggleGroup", Qt.ConnectionType.DirectConnection,
         Q_ARG("QVariant", FIRST_GROUP))
@@ -297,7 +343,7 @@ def test_indicator_glides_when_a_toggle_moves_the_selection(gallery) -> None:
     开合选中项所在分组会把胶囊交给另一行; 它必须按行的节奏移过去, 而不是一帧跳到位。
     """
     window, nav = gallery
-    _select(window, PAGE_LABEL)
+    _select(window, PAGE_LABEL, nav)
     # Warm up: in a fresh offscreen gallery the first toggle sometimes spends one
     # long tick (106-272ms measured, about 1 run in 4) on first-time work, and the
     # animation clock skips the whole pass. 预热: 新建的离屏画廊首次开合有时会有一拍
@@ -397,7 +443,7 @@ def test_flat_icon_bar_selects_the_current_page(gallery) -> None:
         (PAGE_FEEDBACK, FEEDBACK_KEY),
         (PAGE_SETTINGS, SETTINGS_KEY),
     ):
-        _select(window, page)
+        _select(window, page, nav)
         selected, indicator = _snapshot(nav)
         assert [row["text"] for row in selected] == [key], (page, selected)
         assert indicator is not None and indicator["visible"], (page, indicator)

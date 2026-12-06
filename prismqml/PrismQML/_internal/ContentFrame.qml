@@ -93,13 +93,12 @@ Item {
 
     // Leading outline. While the surface steps aside, the frame's own left edge
     // is no longer drawn by the surface layers: they moved right by the inset.
-    // This draws it instead -- a vertical seam, plus the top and bottom corners
-    // of the frame's own left edge, with the same radius the other corners get.
-    // Keeping the corners rounded matters: a bare straight line leaves two hard
-    // 90-degree junctions where every other corner of the frame is rounded.
+    // This draws it instead -- a vertical seam plus the top-left corner, which
+    // keeps the frame's usual radius. The bottom-left corner stays square, so the
+    // seam runs all the way to the bottom edge.
     // 让位轮廓。表面让位后，内容框自身的左边不再由表面层绘制：它们已整体右移。
-    // 这里代画这条边——一根竖线，加上内容框左边缘的上下两角，圆角半径与其它角一致。
-    // 圆角必须保留：只画直条会留下两个 90 度硬角，而内容框其它角都是圆的。
+    // 这里代画这条边——一根竖线，加上沿用内容框常用半径的左上角。左下角保持直角，
+    // 因此竖线一直画到底边。
     Canvas {
         id: leadingOutline
         objectName: "contentFrameLeadingOutline"
