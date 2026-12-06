@@ -35,7 +35,9 @@ Item {
     // Title bar height for corner offset (subclass can override) 标题栏高度用于圆角偏移（子类可覆盖）
     property int titleBarHeight: 0
     
-    // Page key mapping 页面键映射
+    // Key -> model row (group headers count, as removeWidget splices rows);
+    // setCurrentItem converts rows to page slots. 键 -> 模型行(分组头计入, 供
+    // removeWidget 按行删除); setCurrentItem 再换算成页面槽位。
     property var _keyMap: ({})
     
     // ==================== Internal Props 内部属性 ====================
@@ -87,15 +89,8 @@ Item {
     // Right-side rounded corner radius 右侧圆角半径
     readonly property int _cornerRadius: Enums.surfaceRadius(Enums.radius.large)
 
-    // Current selected page key 当前选中的页面键
-    readonly property string currentKey: {
-        var safeModel = _safeModel || []
-        var item = currentIndex >= 0 && currentIndex < safeModel.length ? safeModel[currentIndex] : null
-        if (item) {
-            return item.key || item.text || ""
-        }
-        return ""
-    }
+    // Key of the top row owning page slot currentIndex 持有页面槽位 currentIndex 的顶部行键
+    readonly property string currentKey: NavigationPanelLogic.keyForPage(_safeModel, currentIndex)
 
     readonly property var _safeModel:
         model === null || model === undefined ? []
@@ -196,14 +191,11 @@ Item {
         }
     }
 
+    // Select the page slot of a top key or text; group headers are a no-op.
+    // 选中顶部 key 或文本对应的页面槽位; 分组头不切换。
     function setCurrentItem(key) {
-        var idx = _keyMap[key]
-        if (idx !== undefined) {
-            currentIndex = idx
-        } else {
-            idx = NavigationPanelLogic.indexForKeyOrText(_safeModel || [], key)
-            if (idx >= 0) currentIndex = idx
-        }
+        var page = NavigationPanelLogic.pageForKey(_safeModel, _keyMap, key)
+        if (page >= 0) currentIndex = page
     }
 
     function widget(key) {
@@ -362,12 +354,7 @@ Item {
     }
 
     onCurrentIndexChanged: {
-        var changedKey = ""
-        var safeModel = _safeModel || []
-        var changedItem = currentIndex >= 0 && currentIndex < safeModel.length ? safeModel[currentIndex] : null
-        if (changedItem) {
-            changedKey = changedItem.key || changedItem.text || ""
-        }
+        var changedKey = NavigationPanelLogic.keyForPage(_safeModel, currentIndex)
         if (changedKey) currentItemChanged(changedKey)
 
         // Skip this animation (flag set by NavigationWindowCore on bottom-item clicks) 跳过本次动画(底部 item 点击时由 NavigationWindowCore 设标志,

@@ -4,6 +4,8 @@
 
 .pragma library
 
+.import "NavigationTree.js" as NavigationTree
+
 // NavigationPanelLogic - Pure helpers for navigation panels 导航面板纯逻辑辅助
 
 function isNavigationItemVisible(item) {
@@ -38,6 +40,22 @@ function indexForKeyOrText(items, key) {
         if (item && (item.text === key || item.key === key)) return index
     }
     return -1
+}
+
+// Key (or text) of the top row owning a page slot, or "" past the top pages.
+// 持有某页面槽位的顶部行的 key(或文本); 越过顶部页面时返回 ""。
+function keyForPage(items, pageIndex) {
+    var item = items[NavigationTree.modelIndexForPageIndex(items, pageIndex)]
+    return item ? (item.key || item.text || "") : ""
+}
+
+// Page slot for a key or text, or -1. keyMap holds model rows; a row it lacks
+// falls back to a key/text search. A group header owns no slot and yields -1.
+// key 或文本对应的页面槽位, 找不到返回 -1。keyMap 存模型行, 其中没有时按 key/文本查找;
+// 分组头不持有槽位, 返回 -1。
+function pageForKey(items, keyMap, key) {
+    var row = typeof keyMap[key] === "number" ? keyMap[key] : indexForKeyOrText(items, key)
+    return NavigationTree.pageIndexForModelIndex(items, row)
 }
 
 function itemAt(topRepeater, bottomRepeater, modelLength, index) {
