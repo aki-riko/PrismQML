@@ -245,17 +245,37 @@ def main() -> int:
         "self:0",
     )
 
-    # A parent cycle must terminate instead of recursing forever.
+    # A parent cycle must terminate instead of recursing forever, and both of its
+    # items must stay visible as root rows, each listed exactly once.
+    # 成环的 parent 链必须终止而非无限递归, 且环上两项都必须作为根行可见, 各只出现一次。
     check(
         "cycle_terminates",
         """
         (function(){
-            var c=[{text:"A",parent:"B"},{text:"B",parent:"A"}];
-            var rows=NavTree.buildRows(c,{A:true,B:true});
-            return rows.length <= 4 ? "bounded" : "unbounded:"+rows.length;
+            var c=[{text:"A",parent:"B"},{text:"B",parent:"A"},{text:"C"}];
+            function list(open){
+                return NavTree.buildRows(c,open).map(function(r){
+                    return r.text+":"+r.depth+":"+r.visible;
+                }).join(",");
+            }
+            return list({})+" | "+list({A:true,B:true})
+                +" | root="+NavTree.isRootRow(c,c[0])+","+NavTree.isRootRow(c,c[1]);
         })()
         """,
-        "bounded",
+        "A:0:true,B:0:true,C:0:true | A:0:true,B:0:true,C:0:true | root=true,true",
+    )
+    # A child hanging off a cycle is a child, not a root. 挂在环上的子项仍是子项, 不是根。
+    check(
+        "cycle_child_stays_child",
+        """
+        (function(){
+            var c=[{text:"A",parent:"B"},{text:"B",parent:"A"},{text:"x",parent:"A"}];
+            return NavTree.buildRows(c,{A:true}).map(function(r){
+                return r.text+":"+r.depth;
+            }).join(",")+" | root="+NavTree.isRootRow(c,c[2]);
+        })()
+        """,
+        "A:0,x:1,B:0 | root=false",
     )
 
     # Nested groups expand only when every enclosing group is open.

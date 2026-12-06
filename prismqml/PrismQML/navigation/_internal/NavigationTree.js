@@ -83,14 +83,28 @@ function isKnownParent(items, text) {
 }
 
 // An item is a root row when it has no parent, when its parent is missing, or
-// when it names itself. Orphaned and self-referencing children stay visible
-// instead of disappearing from navigation.
-// 没有父项、父项不存在、或指向自身时按根行处理, 避免孤儿项与自引用项从导航里消失。
+// when its ancestor chain loops back to itself (a self-reference or a cycle).
+// Orphaned, self-referencing and cyclic children stay visible instead of
+// disappearing from navigation. The walk visits each item at most once.
+// 没有父项、父项不存在、或祖先链绕回自身(自引用或成环)时按根行处理, 避免孤儿项、
+// 自引用项与成环项从导航里消失。遍历时每项至多访问一次。
 function isRootRow(items, item) {
+    var list = safeList(items)
     var parent = parentOf(item)
     if (parent === "") return true
-    if (parent === textOf(item)) return true
-    return !isKnownParent(items, parent)
+    if (!isKnownParent(list, parent)) return true
+    var own = textOf(item)
+    var seen = {}
+    while (parent !== "" && !seen[parent]) {
+        if (parent === own) return true
+        seen[parent] = true
+        var found = parentItemOf(list, parent)
+        if (!found) return false
+        parent = parentOf(found)
+    }
+    // The chain reached a top-level item, or a loop this item is not part of.
+    // 祖先链到达顶层项, 或进入一个不含本项的环。
+    return false
 }
 
 function depthOf(items, item) {
@@ -133,9 +147,10 @@ function buildRows(items, expandedKeys) {
             var modelIndex = childIndices[i]
             var item = list[modelIndex]
             var childText = textOf(item)
-            // Skip rows that would re-enter an ancestor or point at themselves.
-            // 跳过会重新进入祖先或指向自身的行。
-            if (ancestors[childText]) continue
+            // Skip rows that would re-enter an ancestor or point at themselves, and
+            // cycle members, which are already listed as root rows.
+            // 跳过会重新进入祖先或指向自身的行, 以及已作为根行列出的成环项。
+            if (ancestors[childText] || isRootRow(list, item)) continue
             var ownsChildren = childrenOf(list, childText, parentMap).length > 0
             var isExpanded = ownsChildren && openGroups[childText] === true
             rows.push({

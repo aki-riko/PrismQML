@@ -309,7 +309,7 @@ Item {
                 delegate: ToggleNavigationBarRow {
                     host: control
                     fadeSource: control.scrollFadeHost
-                    rowWidth: control.fillWidth ? topLayout.width : implicitWidth
+                    rowWidth: control.fillWidth ? topLayout.width : contentWidth
                 }
             }
 
@@ -342,6 +342,9 @@ Item {
     }
     
     // Bottom fixed items 底部固定项
+    // The bottomCover mask is gone: indicatorClip clips the indicator at
+    // _indicatorClipBottom instead of relying on a colour mask (opaque under Mica,
+    // it painted a full-width band across the panel bottom).
     // 原 bottomCover 遮盖已移除: 指示器改由 indicatorClip 按 _indicatorClipBottom 裁剪,
     // 不再依赖颜色遮盖(Mica 下遮盖色不透明, 会在面板底部刷出一条整宽色带)。
     ToggleNavigationBarBottom {

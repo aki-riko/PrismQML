@@ -41,11 +41,13 @@ QtObject {
         function onYChanged() { control._follow() }
         target: control._carrierRow
     }
-    // A page switch mid-pass hands the indicator back to the host's own animation.
-    // 本轮中途切页时, 指示条交还宿主自己的切页动画。
-    property Connections pageWatch: Connections {
-        function onCurrentIndexChanged() { control.release() }
-        target: control.following ? control.host : null
+    // Row the host's own switch animation aimed at after a page switch mid-pass,
+    // and whether it moved on since. 本轮中途切页后宿主切页动画瞄准的行, 及其此后是否又移动。
+    property var _aimRow: null
+    property bool _aimStale: false
+    property Connections aimWatch: Connections {
+        function onYChanged() { control._aimStale = true }
+        target: control._aimRow
     }
 
     // ==================== Public Methods 公开方法 ====================
@@ -69,13 +71,25 @@ QtObject {
         host._indicatorShift = 0
     }
 
-    // End the pass and put the indicator on its final row.
-    // 结束本轮, 并把指示条放到最终所在行。
-    function settle() {
-        var wasFollowing = following
+    // A page switch mid-pass hands the indicator back to the host's own switch
+    // animation, which aims at `row` where it stands now.
+    // 本轮中途切页时, 指示条交还宿主自己的切页动画, 它瞄准 row 此刻的位置。
+    function handBack(row) {
         release()
+        _aimRow = row
+        _aimStale = false
+    }
+
+    // End the pass and put the indicator on its final row; after a hand-back,
+    // only when the aimed row moved on, so a still row keeps the host's animation.
+    // 结束本轮并把指示条放到最终所在行; 交还后仅当瞄准的行又移动过才重放, 不动的行保留宿主动画。
+    function settle() {
+        var resync = following || _aimStale
+        release()
+        _aimRow = null
+        _aimStale = false
         progress = 1
-        if (wasFollowing) host._syncIndicatorToRows()
+        if (resync) host._syncIndicatorToRows()
     }
 
     // ==================== Internal Methods 内部方法 ====================

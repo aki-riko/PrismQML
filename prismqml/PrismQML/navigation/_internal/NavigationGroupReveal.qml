@@ -52,6 +52,18 @@ QtObject {
     // QtObject has no default property, so helpers and animations are held as
     // properties. QtObject 没有默认属性, helper 与动画作为属性持有。
     property NavigationGroupGlide glider: NavigationGroupGlide { host: control.host }
+    // A page switch mid-pass hands the indicator to the host's own animation.
+    // 本轮中途切页时, 指示条交还宿主自己的切页动画。
+    property Connections pageWatch: Connections {
+        function onCurrentIndexChanged() { control.glider.handBack(control._carrier()) }
+        target: control.running ? control.host : null
+    }
+    // Held rows are indexed by model row, so a new model lands the pass.
+    // 留存行按模型下标索引, 因此换模型时本轮立即落定。
+    property Connections modelWatch: Connections {
+        function onModelChanged() { control._land() }
+        target: control.running ? control.host : null
+    }
     // The glide matches ComboBoxTree's displaced transition, the pause and fade
     // its add transition. 滑动对应 ComboBoxTree 的 displaced 过渡, 暂停与淡入对应其 add 过渡。
     property SequentialAnimation motion: SequentialAnimation {
