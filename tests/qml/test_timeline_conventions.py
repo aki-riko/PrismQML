@@ -747,12 +747,22 @@ def test_timeline_virtual_card_action_link_click(timeline_scene):
     badges = _named_visible_descendants(virtual_timeline, "timelineCardTimeBadge")
     assert len(badges) == 1
     badge = badges[0]
+
+    def action_edge_delta():
+        action_right = action.mapToItem(virtual_timeline, action.width(), 0).x()
+        badge_right = badge.mapToItem(virtual_timeline, badge.width(), 0).x()
+        return abs(action_right - badge_right)
+
+    # 右缘对齐要等布局落定再量。满负载下固定泵不足一帧预算, 曾量到 12px 的
+    # 中间态 (action_right=320 / badge_right=308)。轮询到对齐为止, 断言本身不放松。
+    # Measure the right-edge alignment only after layout settles. Under full load a
+    # fixed pump misses the frame budget and used to read a 12px mid-layout state
+    # (action_right=320 / badge_right=308). Poll until aligned; the bound is unchanged.
+    assert _wait_for(lambda: action_edge_delta() <= 2)
+    assert action_edge_delta() <= 2
     action_top = action.mapToItem(virtual_timeline, 0, 0).y()
     badge_bottom = badge.mapToItem(virtual_timeline, 0, badge.height()).y()
     assert action_top >= badge_bottom
-    action_right = action.mapToItem(virtual_timeline, action.width(), 0).x()
-    badge_right = badge.mapToItem(virtual_timeline, badge.width(), 0).x()
-    assert abs(action_right - badge_right) <= 2
     center = action.mapToScene(
         QPointF(action.width() / 2, action.height() / 2)
     ).toPoint()
