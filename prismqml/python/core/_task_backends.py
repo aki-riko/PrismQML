@@ -7,7 +7,15 @@
 import threading
 from typing import Any, Optional
 
-from PySide6.QtCore import QObject, QRunnable, QThread, Qt, Signal, Slot
+from PySide6.QtCore import (
+    QMetaObject,
+    QObject,
+    QRunnable,
+    QThread,
+    Qt,
+    Signal,
+    Slot,
+)
 
 from ._task_execution import _emit_task_signal
 from ._task_pool import TaskThreadPool
@@ -155,7 +163,18 @@ class _ThreadBackend:
         self._execution = execution
         self._lifecycle_lock = threading.Lock()
         self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.execute)
+        # Do NOT connect ``QThread.started`` to the worker; ``start()`` queues the call.
+        # The worker is destroyed on its own thread, and ``~QObject`` calls the sender's
+        # virtual ``disconnectNotify`` for every incoming connection while it still holds
+        # ``signalSlotLock(worker)``. The sender is the Python-wrapped ``QThread``, so
+        # PySide requests the GIL there. Qt's 131 lock buckets are shared by address, so
+        # a Qt-thread ``connect()`` that holds the GIL on any object in the same bucket
+        # deadlocks (CI run 47631345655 at ``config_manager.py:177``).
+        # 不要把 ``QThread.started`` 连到 worker, 改由 ``start()`` 排队调用。worker 在自己的
+        # 线程上销毁, ``~QObject`` 在仍持有 ``signalSlotLock(worker)`` 时, 会对每条入向连接
+        # 调用发送方的虚函数 ``disconnectNotify``; 发送方是 Python 包装的 ``QThread``,
+        # PySide 便在那里申请 GIL。Qt 的 131 把锁按地址共享, Qt 线程持有 GIL 对同桶任意对象
+        # 的 ``connect()`` 就会死锁(CI run 47631345655, ``config_manager.py:177``)。
         self._worker.finished.connect(
             self._thread.quit,
             Qt.ConnectionType.DirectConnection,
@@ -177,6 +196,11 @@ class _ThreadBackend:
 
     def start(self) -> None:
         """Start the dedicated thread. 启动独立线程。"""
+        # Delivered by the new thread's event loop; leaves the worker no sender.
+        # 由新线程的事件循环投递, worker 因此没有任何发送方。
+        QMetaObject.invokeMethod(
+            self._worker, "execute", Qt.ConnectionType.QueuedConnection
+        )
         self._thread.start()
 
     def request_cancel(self) -> None:

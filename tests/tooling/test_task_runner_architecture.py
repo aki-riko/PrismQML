@@ -180,3 +180,54 @@ def test_no_python_slot_runs_inside_qt_thread_signal_delivery():
     assert "control.mark_backend_stopped,\n            Qt.ConnectionType.DirectConnection" not in (
         backends
     ), "不得把纯 Python 方法以 DirectConnection 接到 QThread.finished"
+
+
+def _rooted_at_worker(node: ast.AST) -> bool:
+    """Whether an expression starts with ``self._worker``. 表达式是否以 self._worker 开头。"""
+    while isinstance(node, ast.Attribute):
+        if (
+            node.attr == "_worker"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+        ):
+            return True
+        node = node.value
+    return False
+
+
+def test_task_worker_has_no_foreign_sender():
+    """No foreign signal may target ``_TaskWorker``. 不得有外部信号指向 _TaskWorker。
+
+    The worker is destroyed on its own thread, and ``~QObject`` calls every sender's
+    virtual ``disconnectNotify`` while holding ``signalSlotLock(worker)``. A sender
+    wrapped by PySide (``QThread.started``) makes that call request the GIL, which
+    deadlocked a Qt-thread ``connect()`` sharing the lock bucket (CI run 47631345655).
+    worker 在自己的线程上销毁, ``~QObject`` 持有 ``signalSlotLock(worker)`` 时会调用每个
+    发送方的虚函数 ``disconnectNotify``。PySide 包装的发送方(``QThread.started``)让该调用
+    申请 GIL, 与同锁桶的 Qt 线程 ``connect()`` 死锁(CI run 47631345655)。
+    """
+    tree = ast.parse(BACKENDS.read_text(encoding="utf-8"))
+    backend = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "_ThreadBackend"
+    )
+    methods = {
+        node.name: node for node in backend.body if isinstance(node, ast.FunctionDef)
+    }
+    init = methods["__init__"]
+    foreign = [
+        ast.unparse(node)
+        for node in ast.walk(init)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "connect"
+        and node.args
+        and _rooted_at_worker(node.args[0])
+        and not _rooted_at_worker(node.func.value)
+    ]
+    assert not foreign, f"外部信号不得连接到 _TaskWorker: {foreign}"
+    start = ast.unparse(methods["start"])
+    assert "invokeMethod(self._worker, 'execute'" in start, (
+        "_ThreadBackend.start 必须以排队调用启动 worker"
+    )

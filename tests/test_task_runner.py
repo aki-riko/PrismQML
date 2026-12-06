@@ -643,3 +643,26 @@ def test_dedicated_thread_release_survives_repeated_cancellation(qapp) -> None:
         ):
             break
     assert completed >= THREAD_RELEASE_STRESS_MIN_CYCLES
+
+
+def test_worker_teardown_never_calls_python_disconnect_notify(qapp) -> None:
+    """Worker teardown must not reach Python from Qt's connection lock.
+
+    worker 销毁不得在 Qt 连接锁内回调 Python。``~QObject`` calls each sender's
+    ``disconnectNotify`` while holding ``signalSlotLock``; a Python-visible hook proves
+    that call would need the GIL there (CI run 47631345655 deadlock).
+    ``~QObject`` 在持有 ``signalSlotLock`` 时调用每个发送方的 ``disconnectNotify``;
+    Python 可见的钩子即可证明那里需要 GIL(CI run 47631345655 死锁)。
+    """
+    release = threading.Event()
+    handle = run_in_thread(release.wait, TASK_TIMEOUT_MS / 1000)
+    worker_calls = []
+    main_ident = threading.get_ident()
+    handle._backend._thread.disconnectNotify = lambda _signal: worker_calls.append(
+        threading.get_ident() != main_ident
+    )
+    release.set()
+
+    assert handle.wait(TASK_TIMEOUT_MS)
+    qapp.processEvents()
+    assert True not in worker_calls
