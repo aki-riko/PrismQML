@@ -20,7 +20,7 @@ NavigationView {
 }
 ```
 
-`ToggleNavigationBar` 与 `NavigationView` 一样是**受控型**：点击只发 `itemClicked(index)`，不自写 `currentIndex`，页内独立使用时必须接线回写：
+`ToggleNavigationBar` 与 `NavigationView` 一样是**受控型**：点击只发 `itemClicked(index)`，不自写 `currentIndex`，页内独立使用时必须接线回写。见下文 [选中索引的绑定约定](#selection-index-binding-contract)：
 
 ```qml
 ToggleNavigationBar {
@@ -77,12 +77,29 @@ Fluent.NavigationView {
 
 `NavigationView` 顶部的返回箭头只发 `returnButtonClicked()`，返回到哪里由宿主决定；`returnButtonEnabled` 为 `false` 时箭头置灰、不响应悬停与点击。
 
-`WindowType.SPLIT` 窗口已接好：它记录已访问页面（导航项、底部项与 `navigateTo` 引起的切页都算，连续重复同一页只记一次），点返回回到上一页，返回本身不记录；没有上一页时按钮置灰。删除导航项会让其后页面的下标移位，此时历史清空。页内独立使用时按需接线：
+`WindowType.SPLIT` 窗口已接好：它记录已访问页面（导航项、底部项与 `navigateTo` 引起的切页都算，连续重复同一页只记一次），点返回回到上一页，返回本身不记录；没有上一页时按钮置灰。只有在页面列表末尾追加时历史才保留；导航项的其他任何变化（插入、删除、重排、把页面换成分组头，或在已有底部页面时新增顶部页面）都会清空历史，因此返回永远不会落到已不存在的页面上。
+
+`NavigationView` 本身不记录历史，也没有返回上一页的方法。页内独立使用时，历史栈必须由宿主自己维护：
 
 ```qml
-NavigationView {
-    returnButtonEnabled: history.length > 1
-    onReturnButtonClicked: goBack()
+Item {
+    id: host
+    property var visited: [0]   // 宿主维护的已访问页面栈，末项是当前页
+
+    NavigationView {
+        id: nav
+        model: navigationItems
+        titleBarHeight: 0
+        returnButtonEnabled: host.visited.length > 1
+        onItemClicked: (index) => {
+            if (index !== nav.currentIndex) host.visited = host.visited.concat([index])
+            nav.currentIndex = index                   // 受控型：宿主回写
+        }
+        onReturnButtonClicked: {
+            host.visited = host.visited.slice(0, -1)
+            nav.currentIndex = host.visited[host.visited.length - 1]
+        }
+    }
 }
 ```
 
@@ -125,6 +142,8 @@ w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
 | 行为 | 说明 |
 |---|---|
 | 分组头 | `isGroup: true`；不持有页面槽位，点击只切换展开 |
+| 分组文本唯一 | 子项按 `parent` 文本匹配首个同名行，所以分组头文本在整个模型里必须唯一，翻译后的文本同样不能重复。与分组头同名的页面行会成为自己的父项：它按自引用处理为顶层行，并与分组头共享子项，子项在两处重复出现 |
+| 带子项的页面行 | 非分组行只要有子项，点击就只切换展开，不选中、也不发 `itemClicked`；它仍占一个页面槽位 |
 | 页面索引 | 只统计非分组行，与 `page_N` 容器严格一一对应 |
 | 折叠 | 子项不占显示槽位，父项行显示展开箭头 |
 | 展开 | 子项插在父项之后，缩进一级；再点父项行收起 |
@@ -135,6 +154,8 @@ w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
 | 紧凑模式 | 图标栏不缩进；`NavigationViewItem` 的箭头在紧凑模式下隐藏 |
 | 指示条 | 落在承载当前页的行上；当前页在折叠分组里时落在其最近的已显示祖先（分组头）上，与 WinUI 一致 |
 | 开合动画 | 与 `ComboBoxTree` 同节奏：被挤动的行滑到新位置，新出现的行就地透明出现、短暂停顿后淡入；箭头同步转动。开合把选中交给另一行时（展开或收起选中页所在分组），指示条按同一节奏滑过去。滚动渐隐的边缘与内容高度随行一起缓动，跨过溢出阈值或滚动中收起时不会出现一帧跳变。末尾分组下方没有可滑动的行，其子项不再停顿，而由缓动的底边擦入擦出 |
+| `groupAnimationEnabled` | 公开属性，默认 `true`；设为 `false` 时开合直接跳变，行不滑动、新行不淡入 |
+| 底部导航项 | 不支持分组：QML / Python 的 `addGroup(..., "bottom")` 与 C++ 的 `NavPosition::Bottom` 都会输出警告并被拒绝，不添加任何行（Python 返回 -1） |
 | `NavigationBar` / `BottomTabBar` | 不支持分组：分组头被过滤掉，页面项按页面顺序平铺 |
 
 展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。
@@ -268,7 +289,7 @@ Fluent.TabBar {
 
 改用 `Binding` 元素驱动 `currentIndex` 时，只需保留同步外部状态那一行。
 
-`TabWidget` 是**自管型**：它的内容区直接读自己的 `currentIndex`，所以点击与拖拽后由它自己选中，宿主不用写回写处理。代价是它的 `currentIndex` 不能写内联绑定，一次点击就会把绑定断开；需要跟随外部状态时用 `Binding` 元素（见下文「选中索引的绑定约定」写法 D）。需要完全受控请直接用 `TabBar`。
+`TabWidget` 是**自管型**：它的内容区直接读自己的 `currentIndex`，所以点击与拖拽后由它自己选中，宿主不用写回写处理。它只管选中：拖拽松手后仍要由宿主在 `onTabsReordered` 里自己重排 `tabs`，`TabWidget` 随后把选中移到落点 `to`。代价是它的 `currentIndex` 不能写内联绑定，一次点击就会把绑定断开；需要跟随外部状态时用 `Binding` 元素（见下文「选中索引的绑定约定」写法 D）。需要完全受控请直接用 `TabBar`。
 
 ## CommandPalette 命令面板
 
@@ -308,7 +329,7 @@ Fluent.VerticalPipsPager { count: 4 }
 
 支持翻页按钮、可见数量限制。`PipsPager`、`HorizontalPipsPager`、`VerticalPipsPager` 都属于**自管型**：点击分页点或翻页按钮会自己写 `currentIndex`（`HorizontalPipsPager` / `VerticalPipsPager` 的滚轮也会），`currentIndex` 不能写内联绑定。
 
-## 选中索引的绑定约定
+## 选中索引的绑定约定 { #selection-index-binding-contract }
 
 导航类控件分成两类，区别在于**点击时谁负责改 `currentIndex`**。
 
@@ -372,7 +393,7 @@ Binding { target: tabs; property: "currentIndex"; value: appState.tab }
 
 ### 历史说明
 
-0.8.1.0 及之前，这 6 个控件（`ToggleNavigationBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar`）点击时自己写索引，导致调用方的内联绑定被打断——典型症状是 SplitWindow 导航残留的"白色幽灵行"。从本版起统一改为受控型。
+0.8.1.0 及之前，这 6 个控件（`ToggleNavigationBar`、`SegmentedControl`、`SelectorBar`、`Pivot`、`TabBar`、`FilterBar`）点击时自己写索引，导致调用方的内联绑定被打断——典型症状是 `WindowType.FILLED` 窗口导航残留的"白色幽灵行"。从 0.9.0.0 起统一改为受控型。
 
 ### 从 0.8.1.0 迁移
 

@@ -14,12 +14,30 @@ pages and group headers are stamped and appended by one code path.
 由同一条路径写入元数据并追加。
 """
 
-from typing import Any, List, Sequence
+from typing import Any, List, Optional, Sequence
+
+from ..core.logger import warning
 
 
 def is_group_item(item: Any) -> bool:
     """Whether a navigation item is a page-less group header. 判断是否为无页面的分组头。"""
     return bool(getattr(item, "is_group", False))
+
+
+def _bottom_row_parent(item: Any, parent: str, is_group: bool) -> Optional[str]:
+    """Parent for a bottom row, or None when the row must be rejected.
+
+    The bottom bar renders a flat list, so, as in the C++ host, a bottom group
+    header is rejected and a bottom `parent` is dropped, each with a warning.
+    底部栏只呈现扁平列表, 因此与 C++ 宿主一致: 底部分组头被拒绝, 底部 `parent` 被丢弃,
+    两者都输出警告。返回 None 表示拒绝该行。
+    """
+    if is_group:
+        warning(f"addGroup 只支持顶部导航, 已忽略底部分组头: {item.text}")
+        return None
+    if parent:
+        warning(f"底部导航项不支持分组, 已忽略 {item.text} 的 parent: {parent}")
+    return ""
 
 
 def register_navigation_item(
@@ -35,8 +53,13 @@ def register_navigation_item(
 ) -> int:
     """Stamp row metadata, append to the top or bottom list, return the local index.
 
-    写入导航行元数据, 追加到顶部或底部列表, 并返回该列表内的局部索引。
+    写入导航行元数据, 追加到顶部或底部列表, 并返回该列表内的局部索引;
+    底部分组头被拒绝时返回 -1。
     """
+    if position == "bottom":
+        parent = _bottom_row_parent(item, parent, is_group)
+        if parent is None:
+            return -1
     item.selected_icon = selected_icon
     item.selectable = selectable
     item.visible = bool(visible)

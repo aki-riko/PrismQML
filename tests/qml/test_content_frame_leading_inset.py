@@ -267,6 +267,54 @@ def test_split_window_steps_aside_only_for_declared_pages_under_mica(monkeypatch
     _run_switch_contract(monkeypatch, "WindowsSplit")
 
 
+def _set_mirrored(window, enabled: bool) -> None:
+    from PySide6.QtCore import Q_ARG, QMetaObject, Qt
+
+    assert QMetaObject.invokeMethod(
+        window, "setMirrored", Qt.ConnectionType.DirectConnection,
+        Q_ARG("QVariant", enabled))
+
+
+def test_leading_divider_mirrors_with_the_navigation_under_rtl(monkeypatch, qapp):
+    """Under RTL the navigation sits on the right, so the divider must follow.
+
+    The surface layers mirror through their anchors; a divider pinned to x=0
+    stayed on the side away from the navigation.
+    RTL 下导航位于右侧, 分隔线必须随之镜像。表面层经锚点镜像; 钉在 x=0 的分隔线
+    会留在远离导航的一侧。
+    """
+    setTheme(Theme.LIGHT)
+    setSkin(Skin.FLUENT)
+    extra = """function setMirrored(enabled) {
+        LayoutMirroring.enabled = enabled
+        LayoutMirroring.childrenInherit = true
+    }"""
+    engine, component, window, warnings, _mica = _create(
+        monkeypatch, _scene("WindowsSplit", extra), mica_supported=True
+    )
+    try:
+        _make_mica_transparent(window)
+        _select(window, 1)
+        _assert_inset(window, PAGE_INSET)
+
+        _set_mirrored(window, True)
+        background, _border = _frame_layers(window)
+        frame = background.parentItem()
+        divider = window.findChild(QQuickItem, "contentFrameLeadingDivider")
+        assert _wait_for(lambda: background.x() == 0)
+        assert background.width() == frame.width() - PAGE_INSET
+        assert divider.isVisible() is True
+        assert divider.x() == frame.width() - divider.width()
+        assert divider.height() == frame.height()
+
+        # Leaving RTL restores the original left-edge geometry. 退出 RTL 恢复原左侧几何。
+        _set_mirrored(window, False)
+        _assert_inset(window, PAGE_INSET)
+        assert warnings == []
+    finally:
+        _dispose(engine, component, window)
+
+
 def test_no_mica_support_keeps_frame_in_place(monkeypatch, qapp):
     setTheme(Theme.LIGHT)
     setSkin(Skin.FLUENT)

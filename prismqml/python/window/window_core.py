@@ -489,7 +489,7 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         position: str = "top",
         visible: bool = True,
     ) -> int:
-        """添加一个分组头并返回其在导航列表中的局部索引。
+        """添加一个顶部分组头并返回其在顶部导航列表中的局部索引。
 
         分组头不持有页面槽位：`page_N` 容器、页面索引与懒加载队列都按「携带页面
         的行」依次分配，因此插入分组头不会让任何既有页面重新编号。外壳会把它渲染
@@ -498,9 +498,9 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
         Args:
             text: 分组头文本，同时作为子项 `parent` 的匹配键
             icon: 图标名称或图片路径
-            position: "top" 或 "bottom"
+            position: 仅支持 "top"；"bottom" 不受支持，只输出警告、不添加任何行
             visible: 是否在导航呈现层显示
-        Returns: top 或 bottom 列表内的局部索引
+        Returns: 顶部列表内的局部索引；position="bottom" 时返回 -1
         """
         item = _make_navigation_item(None, icon, text)
         return register_navigation_item(
@@ -528,7 +528,8 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             selectedIcon: 选中态图标
             selectable: 是否允许选中；visible: 是否在导航呈现层显示
             parent: 父分组头的文本；留空表示顶层项。分组头请先用 `addGroup`
-                创建，子项挂上去后仍各自持有独立的页面槽位。
+                创建，子项挂上去后仍各自持有独立的页面槽位。底部项不支持分组，
+                传入的 parent 只输出警告并被忽略。
         Returns: top 或 bottom 列表内的局部索引
         """
         item = _make_navigation_item(interface, icon, text)

@@ -250,14 +250,18 @@ WindowsCore {
     function addPage(page, icon, text, selectedIcon, position, parent, isTransparent, visible) {
         return _appendNavigationItem(position, NavigationItemFactory.pageItem(
             page, icon, text, selectedIcon, parent, isTransparent, visible,
-            "page_" + _safeNavigationItems.length))
+            NavigationItemFactory.fallbackPageKey(
+                _safeNavigationItems, _safeBottomNavigationItems, position)))
     }
 
-    // addGroup - Add a page-less group header. 添加不占页面槽位的分组头。
+    // addGroup - Add a page-less top group header. 添加不占页面槽位的顶部分组头。
     // The header renders as an expandable row; clicking it only toggles, because
-    // page indices are allocated to page-bearing rows only.
+    // page indices are allocated to page-bearing rows only. A bottom group is not
+    // supported: it logs a warning, adds nothing and returns null.
     // 分组头渲染成可展开的行; 点击只切换展开, 因为页面索引只分配给携带页面的行。
+    // 不支持底部分组: 只告警、不添加, 返回 null。
     function addGroup(text, icon, position, visible) {
+        if (!NavigationItemFactory.acceptsGroup(position, text)) return null
         return _appendNavigationItem(
             position, NavigationItemFactory.groupItem(icon, text, visible))
     }

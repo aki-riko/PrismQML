@@ -121,7 +121,7 @@ class WindowBuilderMixin:
                 f"path={window_qml_file}, bytes={len(qml_bytes)}, "
                 f"sha={qml_digest}, component={qml_component}, "
                 f"nav={len(self._nav_items)}, bottom={len(self._bottom_nav_items)}, "
-                f"pages={len(self._nav_items) + len(self._bottom_nav_items)}, "
+                f"pages={page_count(self._nav_items) + page_count(self._bottom_nav_items)}, "
                 "verbose=True"
             )
         except OSError as exc:

@@ -77,12 +77,29 @@ A top strip is deliberately out of `paneDisplayMode`'s scope: that belongs to th
 
 The return arrow at the top of `NavigationView` only emits `returnButtonClicked()`; the host decides where it goes. With `returnButtonEnabled: false` the arrow is greyed and ignores hover and clicks.
 
-`WindowType.SPLIT` windows wire it up: they record visited pages (switches from items, bottom items and `navigateTo` all count, and a page repeated in a row is recorded once), the button returns to the previous page, and going back records nothing; with no previous page the button is greyed. Removing an item shifts the page indices after it, so the history is cleared then. Wire it yourself for standalone use:
+`WindowType.SPLIT` windows wire it up: they record visited pages (switches from items, bottom items and `navigateTo` all count, and a page repeated in a row is recorded once), the button returns to the previous page, and going back records nothing; with no previous page the button is greyed. The history survives only when the page list is extended at its end. Any other change to the navigation items (insert, remove, reorder, replacing a page with a group header, or adding a top page while bottom pages exist) clears it, so going back never lands on a page that no longer exists.
+
+`NavigationView` keeps no history itself and has no go-back method. For standalone use the host must maintain the stack itself:
 
 ```qml
-NavigationView {
-    returnButtonEnabled: history.length > 1
-    onReturnButtonClicked: goBack()
+Item {
+    id: host
+    property var visited: [0]   // host-owned stack of visited pages; the last one is current
+
+    NavigationView {
+        id: nav
+        model: navigationItems
+        titleBarHeight: 0
+        returnButtonEnabled: host.visited.length > 1
+        onItemClicked: (index) => {
+            if (index !== nav.currentIndex) host.visited = host.visited.concat([index])
+            nav.currentIndex = index                   // controlled: the host writes it back
+        }
+        onReturnButtonClicked: {
+            host.visited = host.visited.slice(0, -1)
+            nav.currentIndex = host.visited[host.visited.length - 1]
+        }
+    }
 }
 ```
 
@@ -125,6 +142,8 @@ Behaviour and limits:
 | Behaviour | Detail |
 |---|---|
 | Group header | `isGroup: true`; owns no page slot, clicking only toggles it |
+| Unique group text | Children resolve `parent` to the first row with that text, so a group header's text must be unique in the whole model, translated text included. A page row sharing the header's text becomes its own parent: it is treated as a self-referencing top-level row and shares the header's children, which then appear twice |
+| Page row with children | A non-group row that has children only toggles on click: it is not selected and emits no `itemClicked`. It still owns a page slot |
 | Page index | Counts non-group rows only, mapping one-to-one to `page_N` containers |
 | Collapsed | Children take no display slot; the parent row shows an expand chevron |
 | Expanded | Children follow the parent row indented one level; clicking the parent again collapses them |
@@ -135,6 +154,8 @@ Behaviour and limits:
 | Compact mode | The icon bar does not indent; `NavigationViewItem` hides its chevron in compact mode |
 | Indicator | Sits on the row carrying the current page; when that page is inside a collapsed group it sits on the nearest displayed ancestor (the group header), as in WinUI |
 | Toggle animation | Same rhythm as `ComboBoxTree`: displaced rows glide to their new slot, new rows appear in place and fade in after a short pause; the chevron turns with them. When a toggle hands the selection to another row (opening or closing the selected page's group), the indicator glides there on the same rhythm. The scroll-fade edges and the content height ease with the rows, so crossing the overflow threshold or collapsing while scrolled never jumps in one frame. The last group has no rows below it to glide, so its children skip the pause and the eased bottom edge wipes them in and out |
+| `groupAnimationEnabled` | Public property, default `true`; with `false` a toggle jumps straight to the new layout: rows do not glide and new rows do not fade in |
+| Bottom items | No grouping: QML / Python `addGroup(..., "bottom")` and C++ `NavPosition::Bottom` log a warning and are rejected, adding nothing (Python returns -1) |
 | `NavigationBar` / `BottomTabBar` | No grouping: group headers are filtered out and page items are listed flat in page order |
 
 Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`.
@@ -271,7 +292,7 @@ Fluent.TabBar {
 
 When a `Binding` element drives `currentIndex` instead, keep only the line that syncs the external state.
 
-`TabWidget` is **self-managing**: its content area reads its own `currentIndex`, so it selects on click and drag itself and the host writes no handler. The cost is that its `currentIndex` cannot take an inline binding, because the first click breaks it. To follow external state, use a `Binding` element (wiring D under "Selection-index binding contract" below). Use `TabBar` directly when a fully controlled strip is required.
+`TabWidget` is **self-managing**: its content area reads its own `currentIndex`, so it selects on click and drag itself and the host writes no handler. It manages only the selection: after a drag release the host still reorders `tabs` itself in `onTabsReordered`, and `TabWidget` then moves the selection to the drop position `to`. The cost is that its `currentIndex` cannot take an inline binding, because the first click breaks it. To follow external state, use a `Binding` element (wiring D under "Selection-index binding contract" below). Use `TabBar` directly when a fully controlled strip is required.
 
 ## CommandPalette
 
@@ -311,7 +332,7 @@ Fluent.VerticalPipsPager { count: 4 }
 
 Supports paging buttons and visible-count limits. `PipsPager`, `HorizontalPipsPager` and `VerticalPipsPager` are all **self-managing**: clicking a pip or a paging button writes `currentIndex` itself (so does the wheel on `HorizontalPipsPager` / `VerticalPipsPager`), so `currentIndex` cannot take an inline binding.
 
-## Selection-index binding contract
+## Selection-index binding contract { #selection-index-binding-contract }
 
 Navigation controls fall into two classes, differing in **who writes `currentIndex` on click**.
 
@@ -375,7 +396,7 @@ For controlled controls, inline bindings are now safe and a `Binding` element is
 
 ### History
 
-Up to and including 0.8.1.0 these six controls (`ToggleNavigationBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar`) wrote their own index on click, which broke the caller's inline binding — typically surfacing as the ghost nav row left behind by SplitWindow. From this version on they are all controlled.
+Up to and including 0.8.1.0 these six controls (`ToggleNavigationBar`, `SegmentedControl`, `SelectorBar`, `Pivot`, `TabBar`, `FilterBar`) wrote their own index on click, which broke the caller's inline binding — typically surfacing as the ghost nav row left behind in `WindowType.FILLED` windows. Since 0.9.0.0 they are all controlled.
 
 ### Migrating from 0.8.1.0
 

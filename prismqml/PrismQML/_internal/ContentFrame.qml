@@ -99,7 +99,9 @@ Item {
     Rectangle {
         objectName: "contentFrameLeadingDivider"
         visible: root._leadingInset > 0
-        x: 0
+        // An anchor rather than x: 0, so RTL mirroring moves it beside the navigation.
+        // 用锚点而非 x: 0, 使 RTL 镜像时它随导航移到另一侧。
+        anchors.left: parent.left
         y: 0
         width: root._effectiveBorderWidth
         height: parent.height
