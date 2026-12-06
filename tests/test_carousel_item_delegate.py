@@ -35,23 +35,22 @@ def app(qapp):
     yield qapp
 
 
+# Virtual scene URL, never written to disk. Relative directory imports such as
+# "../prismqml/..." resolve against it, so it must stay directly under tests/.
+# 虚拟场景 URL，从不落盘。"../prismqml/..." 这类相对目录导入以它为基准解析，
+# 因此必须保持在 tests/ 目录下。
+SCENE_URL = QUrl.fromLocalFile(str(ROOT / "tests" / "carousel_item_delegate_scene.qml"))
+
+
 def _load_qml(app, source: str):
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(ROOT / "prismqml"))
-
-    tmp = ROOT / "tests" / "_tmp_carousel_test.qml"
-    tmp.write_text(source, encoding="utf-8")
-    try:
-        engine.load(QUrl.fromLocalFile(str(tmp)))
-        roots = engine.rootObjects()
-        assert roots, "QML failed to load: " + source
-        return engine, roots[0]
-    finally:
-        # 引擎仍会持有 QML，所以即使删除文件也无影响
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+    # Compile from memory so no temporary file lands in the source tree.
+    # 直接从内存编译，不在源码树里留下临时文件。
+    engine.loadData(source.encode("utf-8"), SCENE_URL)
+    roots = engine.rootObjects()
+    assert roots, "QML failed to load: " + source
+    return engine, roots[0]
 
 
 def _find_by_object_name(root, name):

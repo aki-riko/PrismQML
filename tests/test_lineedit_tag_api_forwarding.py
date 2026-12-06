@@ -56,19 +56,14 @@ def _load_qml(app, source: str, name: str):
     engine = QQmlApplicationEngine()
     register_types(engine)
     engine.addImportPath(str(ROOT / "prismqml"))
-
-    tmp = ROOT / "tests" / f"_tmp_{name}.qml"
-    tmp.write_text(source, encoding="utf-8")
-    try:
-        engine.load(QUrl.fromLocalFile(str(tmp)))
-        roots = engine.rootObjects()
-        assert roots, "QML failed to load: " + source
-        return engine, roots[0]
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+    # Compile from memory under a virtual URL that is never written to disk. The scenes
+    # only use module imports, so the URL just names the scene in QML warnings.
+    # 以从不落盘的虚拟 URL 从内存编译。场景只用模块导入，URL 仅用于在 QML 告警中标识场景。
+    scene_url = QUrl.fromLocalFile(str(ROOT / "tests" / f"{name}.qml"))
+    engine.loadData(source.encode("utf-8"), scene_url)
+    roots = engine.rootObjects()
+    assert roots, "QML failed to load: " + source
+    return engine, roots[0]
 
 
 TAG_QML = """
