@@ -388,9 +388,24 @@ def test_timeline_virtual_continuous_same_direction_wheel_keeps_one_bounce(
         _send_wheel(window, list_view, 120)
         _pump(40)
         burst_offsets.append(float(helper.property("_visualOvershootOffset")))
-    large_timeline.setWidth(original_width)
-    _pump(40)
+    # 采样边界在宽度复位之前冻结: 复位会让外移归零, 那个归零样本属于"回弹结束",
+    # 不属于同一滚轮串, 若延后到补等之后切分会把它算进串内而误判。
+    # Freeze the sample boundary before the width restore: the restore drives the
+    # offset back to zero, and that zero belongs to the bounce ending, not to the
+    # same wheel burst -- slicing after a later wait would count it as in-burst.
     burst_sample_count = len(samples)
+    heights_before_restore = len(content_heights)
+    large_timeline.setWidth(original_width)
+    # 满负载下重测可能落在一帧之后, 补等到 contentHeight 真的变化; 这段等待发生在
+    # 采样边界之外, 不改变上面已经冻结的串内样本。
+    # Under load the re-measure can land a frame later, so wait for contentHeight to
+    # actually change. This wait sits outside the frozen boundary above and cannot
+    # alter the in-burst samples.
+    _wait_for(
+        lambda: len(content_heights) > heights_before_restore,
+        timeout_ms=3000,
+    )
+    _pump(40)
     # Settle against the live boundary, which delegate re-measurement may have moved.
     # 与实时边界比较落位，delegate 重新测量可能已移动它。
     assert _wait_for(
