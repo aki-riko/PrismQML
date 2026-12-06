@@ -89,24 +89,6 @@ Item {
             height: root._effectiveRadius
             color: parent.color
         }
-
-        // Leading corner fill. A surface that steps aside is cut by an interior
-        // seam, not by a window corner, so its leading top corner must square off
-        // the way the bottom-left corner already does; a rounded corner there
-        // would leave a notch between the seam and the border.
-        // 让位侧角填充。让位的表面由内部接缝切断、而非窗口圆角，因此其顶角须像已方掉的
-        // 左下角一样方掉；留着圆角会在接缝与描边之间豁出一个缺口。
-        Rectangle {
-            objectName: "contentFrameLeadingCornerFill"
-            visible: root._leadingInset > 0
-            // Anchors rather than x, so RTL mirroring keeps it beside the seam.
-            // 用锚点而非 x, 使 RTL 镜像时它仍贴着接缝。
-            anchors.left: parent.left
-            anchors.top: parent.top
-            width: root._effectiveRadius
-            height: root._effectiveRadius
-            color: parent.color
-        }
     }
 
     // Leading divider. While the surface steps aside, the line between the
@@ -127,13 +109,13 @@ Item {
     }
 
     // Leading cap. While the surface steps aside, the top edge has to keep
-    // starting at the frame's own left edge: the canvas below only covers the
-    // remaining surface, so its top edge begins after the radius and leaves the
-    // strip's top open. This walks the edge straight from the left corner to
-    // where the squared outline takes over, so the strip's top stays closed.
-    // 让位段首。表面让位期间顶边仍须从内容框自身左边缘起画：下方画布只覆盖剩余的
-    // 表面，其顶边从圆角之后才开始，会让条带顶部豁开。这里把顶边从左角直线拉到方角
-    // 轮廓接管处，使条带顶部保持闭合。
+    // starting at the frame's own left edge; the canvas below only covers the
+    // remaining surface, so its top border begins after the radius and the
+    // strip's top stays open. The cap fills exactly the strip, up to the
+    // surface's left edge, so the rounded corner stays a corner.
+    // 让位段首。表面让位期间顶边仍须从内容框自身左边缘起画；下方画布只覆盖剩余的
+    // 表面，其顶边从圆角之后才开始，条带顶部便豁着。段首只铺满条带、到表面左边缘
+    // 为止，圆角仍是圆角。
     Rectangle {
         objectName: "contentFrameLeadingCap"
         visible: root._leadingInset > 0
@@ -141,7 +123,7 @@ Item {
         // 用锚点而非 x: 0, 使 RTL 镜像时它仍贴着导航一侧。
         anchors.left: parent.left
         y: 0
-        width: Math.min(root._leadingInset + root._effectiveRadius, root.width)
+        width: Math.min(root._leadingInset, root.width)
         height: root._effectiveBorderWidth
         color: root._borderColor
     }
@@ -163,18 +145,6 @@ Item {
             if (r <= off) {
                 // Join square top and left strokes at one physical-pixel center.
                 // 方角顶边与左边在同一个物理像素中心连续转折。
-                ctx.beginPath()
-                ctx.moveTo(w, off)
-                ctx.lineTo(off, off)
-                ctx.lineTo(off, h)
-                ctx.stroke()
-            } else if (root._leadingInset > 0) {
-                // A surface cut by the leading seam has no window corner there: its
-                // top-left corner is an interior junction, so the outline squares off
-                // and the cap outside carries the top edge across the strip. Keeping
-                // the arc would draw it on top of that cap as a doubled curl.
-                // 被让位接缝切断的表面在那里不是窗口角：其左上角是内部交界，因此轮廓
-                // 走直角，由外层段首把顶边横过条带。保留圆弧会与段首叠成双线卷边。
                 ctx.beginPath()
                 ctx.moveTo(w, off)
                 ctx.lineTo(off, off)

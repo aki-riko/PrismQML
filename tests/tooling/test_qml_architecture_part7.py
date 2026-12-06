@@ -467,15 +467,13 @@ def test_content_frame_leading_inset_stays_gated_and_single_sourced():
     assert 'objectName: "contentFrameBackground"' in frame
     assert 'objectName: "contentFrameBorder"' in frame
     assert "patternOriginX: root.paperOriginX + root._leadingInset" in frame
-    # A stepped-aside surface is cut by an interior seam, so its outline must
-    # close there: the cap carries the top edge to the frame's left edge and the
-    # leading top corner squares off to meet it. Without both, the rail reads as
-    # a separate floating piece.
-    # 让位的表面由内部接缝切断, 其轮廓必须在接缝处闭合: 段首把顶边拉到内容框左边缘,
-    # 让位侧顶角方掉与之相接。缺任何一个, 窄栏都会看起来是块独立的漂浮碎片。
+    # A stepped-aside surface is cut by an interior seam, so the strip's top edge
+    # must close there. The cap fills the strip only: reaching further would
+    # square off the surface's rounded corner.
+    # 让位的表面由内部接缝切断, 条带顶边必须在接缝处闭合。段首只铺满条带:
+    # 再往前伸就会把表面的圆角方掉。
     assert 'objectName: "contentFrameLeadingCap"' in frame
-    assert 'objectName: "contentFrameLeadingCornerFill"' in frame
-    assert "root._leadingInset > 0" in frame
+    assert "width: Math.min(root._leadingInset, root.width)" in frame
 
     bar = _source("prismqml/PrismQML/_internal/WindowsBar.qml").read_text(
         encoding="utf-8"
