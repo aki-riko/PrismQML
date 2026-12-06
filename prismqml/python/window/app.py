@@ -179,7 +179,8 @@ class _ShutdownTrace:
     阶段，避免给正常退出刷日志噪音。
     """
 
-    # 低于该毫秒数的阶段不记录，母语路径保持安静。
+    # Steps (and totals) below this many milliseconds stay quiet on the normal path.
+    # 低于该毫秒数的阶段（及总耗时）不以告警记录，正常路径保持安静。
     SLOW_STEP_MS = 200.0
 
     def __init__(self) -> None:
@@ -200,9 +201,10 @@ class _ShutdownTrace:
     def finish(self) -> None:
         """Record total runtime teardown duration. 记录运行时释放总耗时。"""
         total_ms = (time.monotonic() - self._started) * 1000
-        from ..core.logger import info
+        from ..core.logger import debug, warning
 
-        info(f"[App退出] 运行时释放总耗时 {total_ms:.0f}ms")
+        log = debug if total_ms < self.SLOW_STEP_MS else warning
+        log(f"[App退出] 运行时释放总耗时 {total_ms:.0f}ms")
 
 
 def _delete_qt_object(value) -> None:
@@ -301,13 +303,16 @@ def _shutdown_app_runtime(owner) -> None:
         owner._fast_splash = None
     trace.step("fast splash")
     config_manager = get_config_manager()
-    if not config_manager.waitForPersistence(owner._task_shutdown_timeout_ms):
-        raise RuntimeError("配置持久化在应用关闭前未完成")
+    # Record each wait before raising so a stuck step still logs its duration.
+    # 先记录阶段再抛出，卡住的阶段同样会留下耗时日志。
+    persisted = config_manager.waitForPersistence(owner._task_shutdown_timeout_ms)
     trace.step("waitForPersistence")
+    if not persisted:
+        raise RuntimeError("配置持久化在应用关闭前未完成")
     report = shutdown_tasks(owner._task_shutdown_timeout_ms)
+    trace.step("shutdown_tasks")
     if not report.complete:
         raise TaskShutdownTimeoutError(report)
-    trace.step("shutdown_tasks")
     if owner._input_filter_started:
         _run_app_cleanup("input filter", reset_application_input_filter)
         owner._input_filter_started = False
@@ -351,12 +356,12 @@ def _shutdown_app_runtime(owner) -> None:
     _run_app_cleanup("QML windows", _delete_remaining_qml_windows)
     _run_app_cleanup("current window", _clear_current_window_reference)
     owner._windows.clear()
-    trace.step("erase QML widgets")
+    trace.step("delete QML windows")
     if owner._engine_publish_started:
         if is_published_qml_engine(owner._engine):
             _run_app_cleanup("engine bindings", reset_qml_engine)
         owner._engine_publish_started = False
-    trace.step("bindings set engine")
+    trace.step("reset_qml_engine")
     _run_app_cleanup("QML engine", lambda: _delete_qml_engine(owner._engine))
     owner._engine = None
     trace.step("erase engine")

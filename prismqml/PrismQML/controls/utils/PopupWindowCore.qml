@@ -309,7 +309,7 @@ Item {
         _clipHeight = popupHeight
         _shadowVisible = true
     }
-    // Force reset all state - for system tray menu reopen 强制重置所有状态（系统托盘菜单重新打开使用）
+    // Force reset all state; no hide animation runs, so arm the idle reclaim here 强制重置所有状态；不经隐藏动画，故在此安排闲置回收
     function forceReset() {
         PopupLifecycle.forceReset(control)
         _prewarmScheduled = false
@@ -319,7 +319,7 @@ Item {
         _isPickerMode = false
         _submenuPlacement = false
         if (_usesControlsPopup) inlinePopup.close()
-        else if (_popupWindow) _popupWindow.hide()
+        else if (_popupWindow) { _popupWindow.hide(); _reclaimTimer = PopupSurfaceReclaim.arm(control, Qt) }
     }
     
     function toggle() {

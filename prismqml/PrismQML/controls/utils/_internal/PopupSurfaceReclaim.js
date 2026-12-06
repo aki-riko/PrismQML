@@ -18,17 +18,11 @@
 // 这本身是对的；但该表面只是缓存：弹层闲置一段时间后应当丢弃窗口让渲染线程停止，
 // 下次预热再按需重建。
 //
-// The timer is created on demand, destroyed again as soon as it fires, and is never
-// added to the popup control's object tree (that tree is contract tested for
-// resident objects).
-// 计时器按需创建、触发后立即销毁，绝不加入弹层控件的对象树（该树有常驻对象契约测试）。
-
-// Idle delay before a hidden surface is released. 30s stays far above the popup's
-// own hide/closing delays, so a reopen during normal hover/click interactions
-// still finds a warm surface; only a genuinely idle popup pays the rebuild.
-// 隐藏表面被释放前的闲置延迟。30 秒远高于弹层自身的隐藏/关闭延迟，使正常
-// hover/点击节奏内的重开仍命中已预热的表面；只有真正闲置的弹层才承担重建成本。
-var IDLE_RECLAIM_DELAY_MS = 30000
+// The timer is created on demand, parented to the popup control so it dies with it,
+// and destroyed again as soon as it fires or is cancelled. While armed it is a child
+// of the popup control and shows up in that control's object tree.
+// 计时器按需创建，挂在弹层控件下以便随其一起销毁；触发或被取消后立即销毁。
+// 处于排队状态期间，它是弹层控件的子对象，会出现在该控件的对象树中。
 
 var TIMER_SOURCE = "import QtQuick\n"    + "Timer {\n"
     + "    repeat: false\n"
@@ -73,7 +67,12 @@ function reclaim(control) {
 function cancel(control) {
     var timer = control._reclaimTimer
     control._reclaimTimer = null
-    if (timer) timer.destroy()
+    if (!timer) return
+    // destroy() is deferred: stop and detach first so a due timer cannot fire.
+    // destroy() 是延迟的：先停止并解除关联，防止已到期的计时器仍然触发。
+    timer.stop()
+    timer.controller = null
+    timer.destroy()
 }
 
 // Arm the idle reclaim for a hidden, unused surface.
@@ -83,14 +82,15 @@ function arm(control, qt) {
     if (control._usesControlsPopup) return null
     if (_isBusy(control)) return null
     if (control._nativeWindowRequested !== true) return null
-    var window = control.Window ? control.Window.window : null
-    var parent = (window && window.contentItem) ? window.contentItem : control
-    // Delay is a policy of this module, not of the popup control: keep the
-    // popup-side surface deliberately minimal.
-    // 延迟属于本模块的策略，不属于弹层控件：保持弹层侧接口刻意精简。
-    var timer = qt.createQmlObject(TIMER_SOURCE, parent, "popupSurfaceReclaimTimer")
+    // The idle delay is the popupMetrics.surfaceReclaimDelayMs skin metric. A dead
+    // skin context only occurs during teardown, where the surface dies anyway.
+    // 闲置延迟取自皮肤度量 popupMetrics.surfaceReclaimDelayMs。皮肤上下文失效只会
+    // 发生在退出期间，此时表面本就会随之销毁。
+    var metrics = control._skin ? control._skin.popupMetrics : null
+    if (!metrics) return null
+    var timer = qt.createQmlObject(TIMER_SOURCE, control, "popupSurfaceReclaimTimer")
     if (!timer) return null
-    timer.interval = IDLE_RECLAIM_DELAY_MS
+    timer.interval = metrics.surfaceReclaimDelayMs
     timer.controller = control
     // A QML Timer does not run until it is started.
     // QML 的 Timer 默认不运行，必须显式启动。
