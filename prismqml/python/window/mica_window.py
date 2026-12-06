@@ -360,14 +360,16 @@ def _gaussian_blur_image(image: QImage, radius: int) -> QImage:
 
 def _resolve_acrylic_screen(window: QWindow) -> Any:
     """Resolve the capture screen or a private sentinel. 解析截图屏幕或私有哨兵。"""
-    screen = window.screen()
+    # QWindow.screen() parents the QScreen wrapper to the window wrapper; when a GC
+    # cycle collects that window wrapper, Shiboken deletes the application's QScreen.
+    # QWindow.screen() 会把 QScreen 包装挂为窗口包装的子对象; 窗口包装经 GC 环回收时,
+    # Shiboken 会删除应用的 QScreen。因此只用 QGuiApplication 静态查询。
+    screen = QApplication.screenAt(window.geometry().center())
     if not screen:
-        screens = QApplication.screens()
-        if screens:
-            screen = screens[0]
-        else:
-            error("No screen available")
-            return _NO_ACRYLIC_SCREEN
+        screen = QApplication.primaryScreen()
+    if not screen:
+        error("No screen available")
+        return _NO_ACRYLIC_SCREEN
     return screen
 
 

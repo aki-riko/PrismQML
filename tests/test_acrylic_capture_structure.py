@@ -39,15 +39,12 @@ _GRAB_STATEMENTS = (
     ''',
 )
 _RESOLVE_STATEMENTS = (
-    "screen = window.screen()",
+    "screen = QApplication.screenAt(window.geometry().center())",
+    "if not screen:\n    screen = QApplication.primaryScreen()",
     '''\
         if not screen:
-            screens = QApplication.screens()
-            if screens:
-                screen = screens[0]
-            else:
-                error("No screen available")
-                return _NO_ACRYLIC_SCREEN
+            error("No screen available")
+            return _NO_ACRYLIC_SCREEN
     ''',
     "return screen",
 )
