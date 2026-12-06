@@ -12,8 +12,10 @@ from PySide6.QtGui import QColor, QImage, QPixmap, QWindow
 from prismqml.python.window import mica_window
 from acrylic_capture_test_support import (
     CAUGHT_ERRORS as _CAUGHT_ERRORS,
+    FALLBACK_LOOKUP_STAGES as _FALLBACK_LOOKUP_STAGES,
     PIPELINE_STAGES as _PIPELINE_STAGES,
     PROPAGATED_ERRORS as _PROPAGATED_ERRORS,
+    CapturedApplication as _CapturedApplication,
     CapturedScreen as _CapturedScreen,
     CapturedWindow as _CapturedWindow,
     GuardNumber as _GuardNumber,
@@ -32,6 +34,10 @@ def _pattern_image() -> QImage:
         for x in range(6, 10):
             image.setPixelColor(x, y, QColor(255, 255, 255, 255))
     return image
+
+
+def _stages_through(stage):
+    return list(_PIPELINE_STAGES[:_PIPELINE_STAGES.index(stage) + 1])
 
 
 def _dispose_helper(helper):
@@ -122,8 +128,12 @@ def test_success_pipeline_preserves_order_coordinates_and_publication(monkeypatc
     result = _run(probe, monkeypatch)
 
     assert _event_names(probe) == [*_PIPELINE_STAGES]
+    screen_at = next(
+        event for event in probe.events if event[0] == "application.screenAt"
+    )
     grab = next(event for event in probe.events if event[0] == "screen.grab")
     blur = next(event for event in probe.events if event[0] == "blur")
+    assert screen_at[1:] == (QRect(30, 40, 200, 100).center(),)
     assert grab[1:] == (0, 137, -5, 20, 10)
     assert blur[1:] == (probe.source_image, 23)
     assert probe.state.current_image is probe.blurred_image
@@ -133,31 +143,27 @@ def test_success_pipeline_preserves_order_coordinates_and_publication(monkeypatc
     assert result == "image://acrylic/1"
 
 
-def test_primary_screen_fallback_uses_only_the_first_screen(monkeypatch):
+def test_screen_at_miss_falls_back_to_primary_screen(monkeypatch):
     probe = _PipelineProbe()
-    probe.use_fallback = True
+    probe.screen_at_misses = True
 
     result = _run(probe, monkeypatch)
 
     assert result == "image://acrylic/1"
-    assert _event_names(probe)[:3] == (
-        ["window.screen", "application.screens", "window.x"]
-    )
+    assert _event_names(probe)[:4] == [*_FALLBACK_LOOKUP_STAGES, "window.x"]
     grab = next(event for event in probe.events if event[0] == "screen.grab")
     assert grab[1:] == (0, 137, -5, 20, 10)
 
 
 def test_missing_screen_returns_without_state_or_signal(monkeypatch):
     probe = _PipelineProbe()
-    probe.use_fallback = True
-    probe.no_screens = True
+    probe.screen_at_misses = True
+    probe.no_primary_screen = True
 
     result = _run(probe, monkeypatch)
 
     assert result == ""
-    assert _event_names(probe) == [
-        "window.screen", "application.screens", "log.error"
-    ]
+    assert _event_names(probe) == [*_FALLBACK_LOOKUP_STAGES, "log.error"]
     assert probe.logs == [("error", "No screen available")]
     assert probe.state.current_id == 0
     assert probe.signal.emitted == []
@@ -170,7 +176,7 @@ def test_null_pixmap_returns_without_state_or_signal(monkeypatch):
     result = _run(probe, monkeypatch)
 
     assert result == ""
-    assert _event_names(probe) == [*_PIPELINE_STAGES[:6], "log.error"]
+    assert _event_names(probe) == [*_stages_through("pixmap.is_null"), "log.error"]
     assert probe.logs == [("error", "Failed to grab screen")]
     assert probe.state.current_id == 0
     assert probe.signal.emitted == []
@@ -205,12 +211,15 @@ def test_real_qimage_blur_publishes_through_existing_provider(qapp, monkeypatch)
         provider = helper.imageProvider
         emitted = []
         helper.imageReady.connect(emitted.append)
+        application = _CapturedApplication(screen)
+        monkeypatch.setattr(mica_window, "QApplication", application)
         monkeypatch.setattr(mica_window, "debug", lambda _message: None)
-        result = helper.grabAndBlur(_CapturedWindow(screen), 7, 5, 16, 16)
+        result = helper.grabAndBlur(_CapturedWindow(), 7, 5, 16, 16)
         captured = provider.requestImage("1", QSize(), QSize())
         expected = mica_window._gaussian_blur_image(source, 8)
         assert result == "image://acrylic/1"
         assert emitted == [result]
+        assert application.screen_at_points == [QRect(30, 40, 200, 100).center()]
         assert screen.calls == [(0, 137, -5, 16, 16)]
         assert captured == expected and captured.size() == source.size()
         assert captured.pixelColor(5, 5).red() > source.pixelColor(5, 5).red()
@@ -230,11 +239,14 @@ def test_real_qimage_window_frame_stays_unmodified(qapp, monkeypatch):
         provider = helper.imageProvider
         emitted = []
         helper.imageReady.connect(emitted.append)
+        application = _CapturedApplication(screen)
+        monkeypatch.setattr(mica_window, "QApplication", application)
         monkeypatch.setattr(mica_window, "debug", lambda _message: None)
-        result = helper.grabWindowFrame(_CapturedWindow(screen), 7, 5, 16, 16)
+        result = helper.grabWindowFrame(_CapturedWindow(), 7, 5, 16, 16)
         captured = provider.requestImage("1", QSize(), QSize())
         assert result == "image://acrylic/1"
         assert emitted == [result]
+        assert application.screen_at_points == [QRect(30, 40, 200, 100).center()]
         assert screen.calls == [(0, 137, -5, 16, 16)]
         assert captured.size() == source.size()
         assert captured.convertToFormat(source.format()) == source
@@ -310,27 +322,27 @@ def test_pipeline_stage_exceptions_preserve_boundary_and_partial_state(
         assert exc_info.value is error
         assert _event_names(probe) == list(_PIPELINE_STAGES[:stage_index + 1])
 
-    state_published = stage_index > 8
+    state_published = stage_index > _PIPELINE_STAGES.index("state.set_image")
     assert probe.state.current_id == int(state_published)
     assert probe.state.current_image is (
         probe.blurred_image if state_published else None
     )
     assert probe.signal.emitted == (
-        ["image://acrylic/1"] if stage_index > 10 else []
+        ["image://acrylic/1"]
+        if stage_index > _PIPELINE_STAGES.index("signal.emit") else []
     )
 
 
 @pytest.mark.parametrize("error_type", _CAUGHT_ERRORS + _PROPAGATED_ERRORS)
 def test_fallback_screen_lookup_preserves_exception_boundary(monkeypatch, error_type):
     error = error_type("fallback failed")
-    probe = _PipelineProbe("application.screens", error)
-    probe.use_fallback = True
+    probe = _PipelineProbe("application.primaryScreen", error)
+    probe.screen_at_misses = True
 
     if error_type in _CAUGHT_ERRORS:
         assert _run(probe, monkeypatch) == ""
-        assert _event_names(probe) == [
-            "window.screen", "application.screens", "log.error"
-        ]
+        assert _event_names(probe) == [*_FALLBACK_LOOKUP_STAGES, "log.error"]
+        assert probe.logs[-1] == ("error", f"Failed to grab and blur: {error}")
     else:
         probe.install(monkeypatch)
         with pytest.raises(error_type) as exc_info:
@@ -338,7 +350,7 @@ def test_fallback_screen_lookup_preserves_exception_boundary(monkeypatch, error_
                 probe.owner, probe.window, 7, 5, 20, 10
             )
         assert exc_info.value is error
-        assert _event_names(probe) == ["window.screen", "application.screens"]
+        assert _event_names(probe) == list(_FALLBACK_LOOKUP_STAGES)
 
     assert probe.state.current_id == 0
     assert probe.signal.emitted == []
@@ -370,11 +382,11 @@ def test_early_error_log_failure_preserves_nested_boundary(
     error = error_type("error log failed")
     probe = _PipelineProbe("log.error", error)
     if case == "missing_screen":
-        probe.use_fallback = probe.no_screens = True
-        prefix = ["window.screen", "application.screens"]
+        probe.screen_at_misses = probe.no_primary_screen = True
+        prefix = list(_FALLBACK_LOOKUP_STAGES)
     else:
         probe.null_pixmap = True
-        prefix = list(_PIPELINE_STAGES[:6])
+        prefix = _stages_through("pixmap.is_null")
     probe.install(monkeypatch)
 
     with pytest.raises(error_type) as exc_info:
@@ -405,7 +417,7 @@ def test_except_logger_failure_overrides_caught_pipeline_error(
         )
 
     assert exc_info.value is logger_error
-    assert _event_names(probe) == [*_PIPELINE_STAGES[:5], "log.error"]
+    assert _event_names(probe) == [*_stages_through("screen.grab"), "log.error"]
     assert probe.state.current_id == 0
 
 
@@ -413,7 +425,7 @@ def test_except_logger_failure_overrides_caught_pipeline_error(
 def test_existing_capture_survives_prepublication_failure(monkeypatch, failure):
     probe = _PipelineProbe()
     if failure == "missing_screen":
-        probe.use_fallback = probe.no_screens = True
+        probe.screen_at_misses = probe.no_primary_screen = True
     elif failure == "null_pixmap":
         probe.null_pixmap = True
     else:

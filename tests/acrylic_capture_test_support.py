@@ -15,7 +15,8 @@ from prismqml.python.window import mica_window
 CAUGHT_ERRORS = (ValueError, OSError, RuntimeError)
 PROPAGATED_ERRORS = (TypeError, AttributeError, KeyboardInterrupt, SystemExit)
 PIPELINE_STAGES = (
-    "window.screen",
+    "window.geometry",
+    "application.screenAt",
     "window.x",
     "window.y",
     "screen.geometry",
@@ -27,6 +28,11 @@ PIPELINE_STAGES = (
     "state.image_id",
     "signal.emit",
     "log.debug",
+)
+FALLBACK_LOOKUP_STAGES = (
+    "window.geometry",
+    "application.screenAt",
+    "application.primaryScreen",
 )
 
 
@@ -93,9 +99,9 @@ class WindowProbe:
     def __init__(self, probe):
         self._probe = probe
 
-    def screen(self):
-        self._probe.step("window.screen")
-        return None if self._probe.use_fallback else self._probe.screen
+    def geometry(self):
+        self._probe.step("window.geometry")
+        return self._probe.window_geometry()
 
     def x(self):
         self._probe.step("window.x")
@@ -113,11 +119,13 @@ class PipelineProbe:
             self.failures[fail_stage] = error
         self.events = []
         self.logs = []
-        self.use_fallback = False
-        self.no_screens = False
+        self.screen_at_misses = False
+        self.no_primary_screen = False
         self.null_pixmap = False
         self.window_x = 30
         self.window_y = 40
+        self.window_width = 200
+        self.window_height = 100
         self.geometry = QRect(-100, 50, 1920, 1080)
         self.source_image = make_image(QColor(10, 20, 30, 255))
         self.blurred_image = make_image(QColor(40, 50, 60, 255))
@@ -137,9 +145,18 @@ class PipelineProbe:
         if stage in self.failures:
             raise self.failures[stage]
 
-    def application_screens(self):
-        self.step("application.screens")
-        return [] if self.no_screens else [self.screen, object()]
+    def window_geometry(self):
+        return QRect(
+            self.window_x, self.window_y, self.window_width, self.window_height
+        )
+
+    def application_screen_at(self, point):
+        self.step("application.screenAt", point)
+        return None if self.screen_at_misses else self.screen
+
+    def application_primary_screen(self):
+        self.step("application.primaryScreen")
+        return None if self.no_primary_screen else self.screen
 
     def blur(self, image, radius):
         self.step("blur", image, radius)
@@ -150,7 +167,10 @@ class PipelineProbe:
         self.logs.append((level, message))
 
     def install(self, monkeypatch):
-        application = SimpleNamespace(screens=self.application_screens)
+        application = SimpleNamespace(
+            screenAt=self.application_screen_at,
+            primaryScreen=self.application_primary_screen,
+        )
         monkeypatch.setattr(mica_window, "QApplication", application)
         monkeypatch.setattr(mica_window, "_gaussian_blur_image", self.blur)
         monkeypatch.setattr(mica_window, "warning", lambda msg: self.log("warning", msg))
@@ -172,14 +192,28 @@ class CapturedScreen:
         return self._pixmap
 
 
-class CapturedWindow:
-    def __init__(self, screen, x=30, y=40):
+class CapturedApplication:
+    def __init__(self, screen):
         self._screen = screen
+        self.screen_at_points = []
+
+    def screenAt(self, point):
+        self.screen_at_points.append(point)
+        return self._screen
+
+    def primaryScreen(self):
+        raise AssertionError("primaryScreen must not be queried when screenAt hits")
+
+
+class CapturedWindow:
+    def __init__(self, x=30, y=40, width=200, height=100):
         self._x = x
         self._y = y
+        self._width = width
+        self._height = height
 
-    def screen(self):
-        return self._screen
+    def geometry(self):
+        return QRect(self._x, self._y, self._width, self._height)
 
     def x(self):
         return self._x
