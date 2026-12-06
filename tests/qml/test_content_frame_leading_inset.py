@@ -167,6 +167,47 @@ def _frame_layers(window):
     return background, border
 
 
+def _assert_leading_cap_and_corner(window, expected: float) -> None:
+    """The outline must stay closed where the surface is cut by the seam.
+
+    The canvas covers only the remaining surface, so its top border starts after
+    the radius; without a cap the leading strip's top stays open and the rail
+    reads as a separate floating piece. The cap walks the top edge straight to
+    the frame's left edge, and the surface's leading top corner squares off so
+    the fill, the border and the cap meet at one junction.
+    表面被接缝切断处, 轮廓必须保持闭合。画布只覆盖剩余表面, 其顶边从圆角之后才
+    开始; 没有段首时让位条带顶部一直豁着, 窄栏看起来是块独立的漂浮碎片。段首把
+    顶边直线拉回内容框左边缘, 表面让位侧顶角同时方掉, 使填充、描边与段首在同一
+    交界处汇合。
+    """
+    background, _border = _frame_layers(window)
+    frame = background.parentItem()
+    cap = window.findChild(QQuickItem, "contentFrameLeadingCap")
+    assert cap is not None
+    assert cap.parentItem() is frame
+    corner = background.findChild(QQuickItem, "contentFrameLeadingCornerFill")
+    assert corner is not None
+    if expected <= 0:
+        assert cap.isVisible() is False
+        assert corner.isVisible() is False
+        return
+    assert cap.isVisible() is True
+    assert cap.x() == 0
+    assert cap.y() == 0
+    # Spans the strip plus the radius the cap has to meet. 覆盖条带加上它要接上的圆角。
+    assert cap.width() > expected
+    assert cap.width() <= expected + frame.property("_effectiveRadius")
+    # One border wide, in the content border ink the divider already carries.
+    # 一个边框宽, 与竖线同用内容边框墨色。
+    assert 0 < cap.height() <= expected
+    probe_color = window.property("contentBorderColorProbe")
+    assert probe_color is not None
+    assert cap.property("color") == probe_color
+    assert corner.isVisible() is True
+    assert corner.width() == frame.property("_effectiveRadius")
+    assert corner.height() == frame.property("_effectiveRadius")
+
+
 def _select(window, index: int) -> None:
     window.setProperty("currentIndex", index)
     stack = window.property("stackedWidget")
@@ -188,6 +229,7 @@ def _assert_inset(window, expected: float) -> None:
     frame = background.parentItem()
     assert background.width() == frame.width() - expected
     _assert_leading_divider(window, frame, expected)
+    _assert_leading_cap_and_corner(window, expected)
 
 
 def _assert_leading_divider(window, frame, expected: float) -> None:
