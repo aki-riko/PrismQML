@@ -91,39 +91,102 @@ Item {
         }
     }
 
-    // Leading divider. While the surface steps aside, the line between the
-    // window navigation and the in-page rail stays where the frame's left
-    // edge used to be; it stays hidden when nothing steps aside.
-    // 左侧分隔线。表面让位期间，窗口导航与页内窄栏之间的分隔线留在内容框原左边缘；
-    // 不让位时隐藏。
-    Rectangle {
-        objectName: "contentFrameLeadingDivider"
+    // Leading outline. While the surface steps aside, the frame's own left edge
+    // is no longer drawn by the surface layers: they moved right by the inset.
+    // This draws it instead -- a vertical seam, plus the top and bottom corners
+    // of the frame's own left edge, with the same radius the other corners get.
+    // Keeping the corners rounded matters: a bare straight line leaves two hard
+    // 90-degree junctions where every other corner of the frame is rounded.
+    // 让位轮廓。表面让位后，内容框自身的左边不再由表面层绘制：它们已整体右移。
+    // 这里代画这条边——一根竖线，加上内容框左边缘的上下两角，圆角半径与其它角一致。
+    // 圆角必须保留：只画直条会留下两个 90 度硬角，而内容框其它角都是圆的。
+    Canvas {
+        id: leadingOutline
+        objectName: "contentFrameLeadingOutline"
         visible: root._leadingInset > 0
-        // An anchor rather than x: 0, so RTL mirroring moves it beside the navigation.
-        // 用锚点而非 x: 0, 使 RTL 镜像时它随导航移到另一侧。
+        // Anchors rather than x, so RTL mirroring keeps it beside the navigation.
+        // 用锚点而非 x, 使 RTL 镜像时它仍贴着导航一侧。
         anchors.left: parent.left
-        y: 0
-        width: root._effectiveBorderWidth
-        height: parent.height
-        color: root._borderColor
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        // Wide enough for the radius the top and bottom corners bend through.
+        // 宽度须容纳上下圆角弯曲的半径。
+        width: Math.min(root._effectiveRadius + root._effectiveBorderWidth,
+                        root.width)
+        clip: false
+
+        onPaint: {
+            var ctx = getContext("2d")
+            var h = height
+            var r = root._effectiveRadius
+            var off = root._effectiveBorderWidth / 2
+            ctx.clearRect(0, 0, width, h)
+            ctx.strokeStyle = root._borderColor.toString()
+            ctx.lineWidth = root._effectiveBorderWidth
+            if (r <= off) {
+                // Square corners everywhere; one continuous seam.
+                // 全部直角时，一条连续竖线即可。
+                ctx.beginPath()
+                ctx.moveTo(off, 0)
+                ctx.lineTo(off, h)
+                ctx.stroke()
+            } else {
+                // Vertical seam, stopping short of both rounded corners.
+                // 竖线：两端各留出圆角的高度。
+                ctx.beginPath()
+                ctx.moveTo(off, r)
+                ctx.lineTo(off, h - r)
+                ctx.stroke()
+                // Top-left arc, bending towards the top edge.
+                // 左上圆弧，朝顶边弯出。
+                ctx.beginPath()
+                ctx.arc(r, r, r - off, Math.PI, Math.PI * 1.5)
+                ctx.stroke()
+                // Bottom-left arc, bending towards the bottom edge.
+                // 左下圆弧，朝底边弯出。
+                ctx.beginPath()
+                ctx.arc(r, h - r, r - off, Math.PI * 0.5, Math.PI)
+                ctx.stroke()
+            }
+        }
+
+        Component.onCompleted: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        Connections {
+            function onIsDarkChanged() { leadingOutline.requestPaint() }
+            function onSkinChanged() { leadingOutline.requestPaint() }
+            target: root.effectiveSkinContext
+        }
+        // Stepping aside toggles this outline and changes the frame's width.
+        // 让位会切换这层轮廓并改变内容框宽度。
+        Connections {
+            function onLeadingInsetChanged() { leadingOutline.requestPaint() }
+            target: root
+        }
     }
 
-    // Leading cap. While the surface steps aside, the strip's top edge has to
-    // reach all the way to where the surface's rounded corner begins; the canvas
-    // only covers the surface, so its top border starts one radius in and leaves
-    // exactly that band open. The cap stops there, so the corner keeps its arc
-    // instead of being squared off.
-    // 让位段首。表面让位期间，条带顶边须一直伸到表面圆角开始处；画布只覆盖表面，
-    // 其顶边从圆角之后才开始，正好让出这一段。段首止于该处，圆角得以保留圆弧而
-    // 不会被方掉。
+    // Leading cap. The strip's top edge has to reach from the frame's left edge
+    // to where the surface's own rounded corner begins; the canvas only covers
+    // the surface, so its top border starts one radius in and leaves exactly that
+    // band open. The cap stops there, so the surface's corner keeps its arc.
+    // 让位段首。条带顶边须从内容框左边缘一直伸到表面圆角开始处；画布只覆盖表面，
+    // 其顶边从圆角之后才开始，正好让出这一段。段首止于该处，表面的圆角得以保留。
     Rectangle {
         objectName: "contentFrameLeadingCap"
         visible: root._leadingInset > 0
-        // An anchor rather than x: 0, so RTL mirroring keeps it by the navigation.
-        // 用锚点而非 x: 0, 使 RTL 镜像时它仍贴着导航一侧。
+        // Anchors rather than x, so RTL mirroring keeps it beside the navigation.
+        // 用锚点而非 x, 使 RTL 镜像时它仍贴着导航一侧。
         anchors.left: parent.left
+        // Starts where the arc finishes bending: the arc already carries the very
+        // beginning of the top edge, so a straight rule must not overlay it.
+        // 从圆弧弯完处起笔：顶边最开头那段已由圆弧承担，直条不得压上去。
+        anchors.leftMargin: root._effectiveRadius
         y: 0
-        width: Math.min(root._leadingInset + root._effectiveRadius, root.width)
+        // Runs to where the surface's own top border takes over.
+        // 一直铺到表面自身的顶边接上为止。
+        width: Math.max(0, Math.min(root._leadingInset - root._effectiveRadius,
+                                    root.width))
         height: root._effectiveBorderWidth
         color: root._borderColor
     }

@@ -223,8 +223,17 @@ Window {
 
 
 def test_ticket_content_frame_joins_square_corner_on_one_pixel_center():
+    """The frame's own border canvas must join both square strokes at one pixel.
+
+    Scope the search to the border canvas: the leading outline draws the same
+    ``if (r <= off)`` guard for its own seam, so an unscoped match can land on the
+    wrong canvas.
+    范围须限定在内容框自身的描边画布：让位轮廓为自己的竖线也写了同样的
+    ``if (r <= off)`` 判断，不限定范围会匹配到错误的画布。
+    """
     source = CONTENT_FRAME_SOURCE.read_text(encoding="utf-8")
-    branch_start = source.index("if (r <= off)")
+    canvas_start = source.index('objectName: "contentFrameBorder"')
+    branch_start = source.index("if (r <= off)", canvas_start)
     branch_end = source.index("} else {", branch_start)
     square_branch = source[branch_start:branch_end]
     assert "ctx.lineTo(off, off)" in square_branch

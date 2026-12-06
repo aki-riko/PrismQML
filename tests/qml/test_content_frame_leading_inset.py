@@ -167,17 +167,42 @@ def _frame_layers(window):
     return background, border
 
 
-def _assert_leading_cap(window, expected: float) -> None:
-    """The strip's top edge must span the seam *and* the arc's start.
+def _assert_leading_outline(window, expected: float) -> None:
+    """The frame's own left edge must stay rounded while the surface steps aside.
 
-    The canvas only covers the surface, so its top border begins one radius in.
-    Stopping the cap at the seam's edge therefore still left that radius-wide
-    band open -- the very gap the user kept seeing. The cap must run to the arc's
-    start; it does not square the corner off, because the arc is drawn by the
-    canvas underneath and the cap stops before the arc bends away.
-    画布只覆盖表面, 其顶边从圆角处才开始。段首若止于接缝边缘, 那个圆角宽的条带
-    仍然豁着——正是用户反复看到的断口。段首必须伸到圆弧起点; 它不会把圆角方掉,
-    因为圆弧由底下画布绘制, 段首止于圆弧开始弯曲之前。
+    Once the surface moves right, nothing draws the frame's left edge except this
+    outline; a bare straight rule leaves two hard 90-degree corners where every
+    other corner of the frame is rounded. The outline owns the seam *and* both
+    left corners, so it is a canvas rather than a rectangle.
+    表面右移后, 内容框左边只剩这层轮廓在画; 只画直条会留下两个 90 度硬角, 而内容框
+    其它角都是圆的。轮廓同时负责竖线与左侧上下两角, 因此是一块画布而非矩形。
+    """
+    background, _border = _frame_layers(window)
+    frame = background.parentItem()
+    outline = window.findChild(QQuickItem, "contentFrameLeadingOutline")
+    assert outline is not None
+    assert outline.parentItem() is frame
+    if expected <= 0:
+        assert outline.isVisible() is False
+        return
+    assert outline.isVisible() is True
+    assert outline.x() == 0
+    assert outline.y() == 0
+    assert outline.height() == frame.height()
+    # Wide enough to bend both arcs through, and no wider. 恰好容纳两段圆弧的宽度。
+    radius = frame.property("_effectiveRadius")
+    assert outline.width() >= radius
+    assert outline.width() <= expected
+
+
+def _assert_leading_cap(window, expected: float) -> None:
+    """The cap bridges the strip, starting where the left arc ends.
+
+    The arc owns the very start of the top edge; a straight rule laid over it
+    would double the stroke. The cap therefore begins one radius in and runs to
+    where the surface's own top border takes over.
+    顶边最开头那段由左侧圆弧承担, 直条压上去会叠成双线。因此段首从圆角半径处起笔,
+    铺到表面自身的顶边接上为止。
     """
     background, _border = _frame_layers(window)
     frame = background.parentItem()
@@ -188,19 +213,16 @@ def _assert_leading_cap(window, expected: float) -> None:
         assert cap.isVisible() is False
         return
     assert cap.isVisible() is True
-    assert cap.x() == 0
     assert cap.y() == 0
-    # Reaches the arc's start: the seam plus one radius. 伸到圆弧起点: 接缝加一个圆角。
     radius = frame.property("_effectiveRadius")
-    assert cap.width() == min(expected + radius, frame.width())
-    # One border wide, in the content border ink the divider already carries.
-    # 一个边框宽, 与竖线同用内容边框墨色。
+    assert cap.x() == radius
+    assert cap.width() == max(0, min(expected - radius, frame.width()))
     assert 0 < cap.height() <= expected
     probe_color = window.property("contentBorderColorProbe")
     assert probe_color is not None
     assert cap.property("color") == probe_color
-    # The rounded corner itself must stay rounded: no fill块 squares it off.
-    # 圆角本身必须保持圆角: 没有填充块把它方掉。
+    # No fill block may square off the surface's own rounded corner.
+    # 不得有任何填充块把表面的圆角方掉。
     assert background.findChild(QQuickItem, "contentFrameLeadingCornerFill") is None
 
 
@@ -224,34 +246,8 @@ def _assert_inset(window, expected: float) -> None:
     assert border.x() == expected
     frame = background.parentItem()
     assert background.width() == frame.width() - expected
-    _assert_leading_divider(window, frame, expected)
+    _assert_leading_outline(window, expected)
     _assert_leading_cap(window, expected)
-
-
-def _assert_leading_divider(window, frame, expected: float) -> None:
-    """The divider keeps the window-navigation edge while the surface steps aside.
-
-    Moving the border with the surface used to drop the line between the window
-    navigation and the in-page rail. The divider stays on the frame's original
-    left edge, one border wide, in the content border colour, and only exists
-    while something steps aside.
-    让位时描边随表面右移，窗口导航与页内窄栏之间的分隔线会丢失。分隔线留在内容框
-    原左边缘，宽度为一个边框、颜色为内容边框色，且只在让位时存在。
-    """
-    divider = window.findChild(QQuickItem, "contentFrameLeadingDivider")
-    assert divider is not None
-    assert divider.parentItem() is frame
-    if expected <= 0:
-        assert divider.isVisible() is False
-        return
-    assert divider.isVisible() is True
-    assert divider.x() == 0
-    assert divider.y() == 0
-    assert divider.height() == frame.height()
-    assert 0 < divider.width() <= expected
-    border_color = window.property("contentBorderColorProbe")
-    assert border_color is not None
-    assert divider.property("color") == border_color
 
 
 def _run_switch_contract(monkeypatch, shell: str, extra: str = "") -> None:
@@ -338,12 +334,12 @@ def test_leading_divider_mirrors_with_the_navigation_under_rtl(monkeypatch, qapp
         _set_mirrored(window, True)
         background, _border = _frame_layers(window)
         frame = background.parentItem()
-        divider = window.findChild(QQuickItem, "contentFrameLeadingDivider")
+        outline = window.findChild(QQuickItem, "contentFrameLeadingOutline")
         assert _wait_for(lambda: background.x() == 0)
         assert background.width() == frame.width() - PAGE_INSET
-        assert divider.isVisible() is True
-        assert divider.x() == frame.width() - divider.width()
-        assert divider.height() == frame.height()
+        assert outline.isVisible() is True
+        assert outline.x() == frame.width() - outline.width()
+        assert outline.height() == frame.height()
 
         # Leaving RTL restores the original left-edge geometry. 退出 RTL 恢复原左侧几何。
         _set_mirrored(window, False)
