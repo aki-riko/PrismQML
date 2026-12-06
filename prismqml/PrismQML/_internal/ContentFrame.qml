@@ -108,14 +108,14 @@ Item {
         color: root._borderColor
     }
 
-    // Leading cap. While the surface steps aside, the top edge has to keep
-    // starting at the frame's own left edge; the canvas below only covers the
-    // remaining surface, so its top border begins after the radius and the
-    // strip's top stays open. The cap fills exactly the strip, up to the
-    // surface's left edge, so the rounded corner stays a corner.
-    // 让位段首。表面让位期间顶边仍须从内容框自身左边缘起画；下方画布只覆盖剩余的
-    // 表面，其顶边从圆角之后才开始，条带顶部便豁着。段首只铺满条带、到表面左边缘
-    // 为止，圆角仍是圆角。
+    // Leading cap. While the surface steps aside, the strip's top edge has to
+    // reach all the way to where the surface's rounded corner begins; the canvas
+    // only covers the surface, so its top border starts one radius in and leaves
+    // exactly that band open. The cap stops there, so the corner keeps its arc
+    // instead of being squared off.
+    // 让位段首。表面让位期间，条带顶边须一直伸到表面圆角开始处；画布只覆盖表面，
+    // 其顶边从圆角之后才开始，正好让出这一段。段首止于该处，圆角得以保留圆弧而
+    // 不会被方掉。
     Rectangle {
         objectName: "contentFrameLeadingCap"
         visible: root._leadingInset > 0
@@ -123,7 +123,7 @@ Item {
         // 用锚点而非 x: 0, 使 RTL 镜像时它仍贴着导航一侧。
         anchors.left: parent.left
         y: 0
-        width: Math.min(root._leadingInset, root.width)
+        width: Math.min(root._leadingInset + root._effectiveRadius, root.width)
         height: root._effectiveBorderWidth
         color: root._borderColor
     }

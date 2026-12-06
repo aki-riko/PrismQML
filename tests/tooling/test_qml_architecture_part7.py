@@ -468,12 +468,16 @@ def test_content_frame_leading_inset_stays_gated_and_single_sourced():
     assert 'objectName: "contentFrameBorder"' in frame
     assert "patternOriginX: root.paperOriginX + root._leadingInset" in frame
     # A stepped-aside surface is cut by an interior seam, so the strip's top edge
-    # must close there. The cap fills the strip only: reaching further would
-    # square off the surface's rounded corner.
-    # 让位的表面由内部接缝切断, 条带顶边必须在接缝处闭合。段首只铺满条带:
-    # 再往前伸就会把表面的圆角方掉。
+    # must span the seam and the arc's start. Stopping at the seam alone leaves a
+    # radius-wide gap; the cap stops before the arc bends away, so the corner
+    # itself stays rounded rather than being squared off.
+    # 让位的表面由内部接缝切断, 条带顶边必须横跨接缝与圆弧起点。只铺到接缝会留下
+    # 一个圆角宽的缺口; 段首止于圆弧开始弯曲之前, 因此圆角本身仍是圆的而非被方掉。
     assert 'objectName: "contentFrameLeadingCap"' in frame
-    assert "width: Math.min(root._leadingInset, root.width)" in frame
+    assert (
+        "width: Math.min(root._leadingInset + root._effectiveRadius, root.width)"
+        in frame
+    )
 
     bar = _source("prismqml/PrismQML/_internal/WindowsBar.qml").read_text(
         encoding="utf-8"

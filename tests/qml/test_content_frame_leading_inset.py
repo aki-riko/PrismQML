@@ -168,15 +168,16 @@ def _frame_layers(window):
 
 
 def _assert_leading_cap(window, expected: float) -> None:
-    """The strip's top edge must be closed without stealing the rounded corner.
+    """The strip's top edge must span the seam *and* the arc's start.
 
-    The canvas covers only the remaining surface, so its top border starts after
-    the radius; without a cap the leading strip's top stays open and the rail
-    reads as a separate floating piece. The cap fills exactly the strip and stops
-    at the surface's left edge, so the surface keeps its rounded corner.
-    表面被接缝切断处, 条带顶边必须闭合。画布只覆盖剩余表面, 其顶边从圆角之后才
-    开始; 没有段首时条带顶部一直豁着, 窄栏看起来是块独立的漂浮碎片。段首只铺满
-    条带、止于表面左边缘, 因此表面的圆角得以保留。
+    The canvas only covers the surface, so its top border begins one radius in.
+    Stopping the cap at the seam's edge therefore still left that radius-wide
+    band open -- the very gap the user kept seeing. The cap must run to the arc's
+    start; it does not square the corner off, because the arc is drawn by the
+    canvas underneath and the cap stops before the arc bends away.
+    画布只覆盖表面, 其顶边从圆角处才开始。段首若止于接缝边缘, 那个圆角宽的条带
+    仍然豁着——正是用户反复看到的断口。段首必须伸到圆弧起点; 它不会把圆角方掉,
+    因为圆弧由底下画布绘制, 段首止于圆弧开始弯曲之前。
     """
     background, _border = _frame_layers(window)
     frame = background.parentItem()
@@ -189,15 +190,18 @@ def _assert_leading_cap(window, expected: float) -> None:
     assert cap.isVisible() is True
     assert cap.x() == 0
     assert cap.y() == 0
-    # Fills the strip only; it must not reach into the surface and square it off.
-    # 只铺满条带; 不得伸进表面把它方掉。
-    assert cap.width() == expected
+    # Reaches the arc's start: the seam plus one radius. 伸到圆弧起点: 接缝加一个圆角。
+    radius = frame.property("_effectiveRadius")
+    assert cap.width() == min(expected + radius, frame.width())
     # One border wide, in the content border ink the divider already carries.
     # 一个边框宽, 与竖线同用内容边框墨色。
     assert 0 < cap.height() <= expected
     probe_color = window.property("contentBorderColorProbe")
     assert probe_color is not None
     assert cap.property("color") == probe_color
+    # The rounded corner itself must stay rounded: no fill块 squares it off.
+    # 圆角本身必须保持圆角: 没有填充块把它方掉。
+    assert background.findChild(QQuickItem, "contentFrameLeadingCornerFill") is None
 
 
 def _select(window, index: int) -> None:
