@@ -85,7 +85,6 @@ Window {{
         height: 300
         currentIndex: root.requestedIndex
         movable: true
-        scrollable: true
         tabs: [
             {{ title: "Alpha", content: page }},
             {{ title: "Bravo", content: page }},

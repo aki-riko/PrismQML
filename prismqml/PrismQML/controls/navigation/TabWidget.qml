@@ -21,7 +21,6 @@ Widget {
     property alias closable: tabBar.closable
     property alias shadowEnabled: tabBar.shadowEnabled
     property alias movable: tabBar.movable
-    property alias scrollable: tabBar.scrollable
     property alias showAddButton: tabBar.showAddButton
     property alias detailsEnabled: tabBar.detailsEnabled
     property alias contextMenuEnabled: tabBar.contextMenuEnabled

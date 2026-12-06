@@ -27,7 +27,6 @@ Widget {
     property bool closable: false
     property bool shadowEnabled: true
     property bool movable: false  // Whether tabs can be reordered 是否可重排标签
-    property bool scrollable: false  // Reserved compatibility flag 兼容保留属性
     property bool showAddButton: false  // Show add button 显示添加按钮
     property bool detailsEnabled: false  // Show subtitle/badge rows 显示副标题和状态
     property bool contextMenuEnabled: false  // Report tab right-clicks 报告标签右键请求
@@ -292,9 +291,8 @@ Widget {
             orientation: control.vertical ? Qt.Vertical : Qt.Horizontal
             enabled: true
             bounceEnabled: true
-            // Keep the historical TabWidget behavior: wheel input remains active
-            // even when callers leave the compatibility property at its default.
-            // 保持旧 TabWidget 行为：即使调用方使用默认值，滚轮仍可用。
+            // The strip always owns wheel input so overflowing tabs can be panned.
+            // 标签条始终接管滚轮，溢出的标签可直接滚动查看。
             handleWheel: true
         }
 
