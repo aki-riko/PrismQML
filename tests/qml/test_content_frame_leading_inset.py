@@ -168,14 +168,14 @@ def _frame_layers(window):
 
 
 def _assert_leading_outline(window, expected: float) -> None:
-    """The frame's own left edge must stay rounded while the surface steps aside.
+    """The frame's own left edge must keep a rounded top corner and a square base.
 
     Once the surface moves right, nothing draws the frame's left edge except this
-    outline; a bare straight rule leaves two hard 90-degree corners where every
-    other corner of the frame is rounded. The outline owns the seam *and* both
-    left corners, so it is a canvas rather than a rectangle.
-    表面右移后, 内容框左边只剩这层轮廓在画; 只画直条会留下两个 90 度硬角, 而内容框
-    其它角都是圆的。轮廓同时负责竖线与左侧上下两角, 因此是一块画布而非矩形。
+    outline. The top corner keeps the frame's usual radius; the bottom stays
+    square, so the seam runs all the way to the bottom edge instead of stopping
+    one radius short and leaving a notch.
+    表面右移后, 内容框左边只剩这层轮廓在画; 顶角沿用内容框常用半径, 底端保持直角,
+    因此竖线一直画到底边, 不会提前一个半径停止留下缺口。
     """
     background, _border = _frame_layers(window)
     frame = background.parentItem()
@@ -189,20 +189,22 @@ def _assert_leading_outline(window, expected: float) -> None:
     assert outline.x() == 0
     assert outline.y() == 0
     assert outline.height() == frame.height()
-    # Wide enough to bend both arcs through, and no wider. 恰好容纳两段圆弧的宽度。
+    # Wide enough to bend the top arc through, and no wider. 恰好容纳顶部圆弧的宽度。
     radius = frame.property("_effectiveRadius")
     assert outline.width() >= radius
     assert outline.width() <= expected
 
 
 def _assert_leading_cap(window, expected: float) -> None:
-    """The cap bridges the strip, starting where the left arc ends.
+    """The cap must bridge the seam *through* the surface's corner radius.
 
-    The arc owns the very start of the top edge; a straight rule laid over it
-    would double the stroke. The cap therefore begins one radius in and runs to
-    where the surface's own top border takes over.
-    顶边最开头那段由左侧圆弧承担, 直条压上去会叠成双线。因此段首从圆角半径处起笔,
-    铺到表面自身的顶边接上为止。
+    The surface's own border starts one radius in. If the cap also stopped at the
+    seam, the two rounded ends would sit apart with a gap between them and the top
+    edge would read as broken. The cap therefore runs past the seam and through
+    that radius, ending where the surface's top border takes over.
+    表面自身的描边从一个半径处起笔。段首若同样止于接缝, 两个收圆的端点会隔着一段
+    空白并排, 顶边就看得出是断的。因此段首越过接缝、贯穿这段半径, 在表面顶边接管
+    处结束。
     """
     background, _border = _frame_layers(window)
     frame = background.parentItem()
@@ -216,7 +218,10 @@ def _assert_leading_cap(window, expected: float) -> None:
     assert cap.y() == 0
     radius = frame.property("_effectiveRadius")
     assert cap.x() == radius
-    assert cap.width() == max(0, min(expected - radius, frame.width()))
+    # Reaches through the seam plus the surface's radius. 铺过接缝与表面半径。
+    assert cap.width() == max(
+        0, min(expected + radius, frame.width()) - radius
+    )
     assert 0 < cap.height() <= expected
     probe_color = window.property("contentBorderColorProbe")
     assert probe_color is not None

@@ -131,21 +131,17 @@ Item {
                 ctx.lineTo(off, h)
                 ctx.stroke()
             } else {
-                // Vertical seam, stopping short of both rounded corners.
-                // 竖线：两端各留出圆角的高度。
+                // Vertical seam runs all the way to the bottom edge: the frame's
+                // bottom-left corner stays square, so nothing may stop short there.
+                // 竖线一直画到底边：内容框左下角保持直角，底端不得留缺口。
                 ctx.beginPath()
                 ctx.moveTo(off, r)
-                ctx.lineTo(off, h - r)
+                ctx.lineTo(off, h)
                 ctx.stroke()
                 // Top-left arc, bending towards the top edge.
                 // 左上圆弧，朝顶边弯出。
                 ctx.beginPath()
                 ctx.arc(r, r, r - off, Math.PI, Math.PI * 1.5)
-                ctx.stroke()
-                // Bottom-left arc, bending towards the bottom edge.
-                // 左下圆弧，朝底边弯出。
-                ctx.beginPath()
-                ctx.arc(r, h - r, r - off, Math.PI * 0.5, Math.PI)
                 ctx.stroke()
             }
         }
@@ -166,27 +162,28 @@ Item {
         }
     }
 
-    // Leading cap. The strip's top edge has to reach from the frame's left edge
-    // to where the surface's own rounded corner begins; the canvas only covers
-    // the surface, so its top border starts one radius in and leaves exactly that
-    // band open. The cap stops there, so the surface's corner keeps its arc.
-    // 让位段首。条带顶边须从内容框左边缘一直伸到表面圆角开始处；画布只覆盖表面，
-    // 其顶边从圆角之后才开始，正好让出这一段。段首止于该处，表面的圆角得以保留。
+    // Leading cap. The strip's top edge must join the surface's top edge without
+    // a break. The surface's own border starts one radius in, because that radius
+    // is where its rounded corner bends away -- so the cap has to run past the
+    // seam and through that radius, otherwise two separately-rounded ends sit
+    // side by side with a gap between them and the edge reads as broken.
+    // 让位段首。条带顶边必须与表面的顶边连成一条,中间不能断开。表面自身的描边从
+    // 一个半径处才开始,因为那段正是它圆角弯走的地方;因此段首必须越过接缝、贯穿
+    // 这段半径。否则两个各自收圆的端点并排放着,中间空出一块,顶边看起来就是断的。
     Rectangle {
         objectName: "contentFrameLeadingCap"
         visible: root._leadingInset > 0
         // Anchors rather than x, so RTL mirroring keeps it beside the navigation.
         // 用锚点而非 x, 使 RTL 镜像时它仍贴着导航一侧。
         anchors.left: parent.left
-        // Starts where the arc finishes bending: the arc already carries the very
-        // beginning of the top edge, so a straight rule must not overlay it.
-        // 从圆弧弯完处起笔：顶边最开头那段已由圆弧承担，直条不得压上去。
+        // Starts where the left arc finishes bending. 从左侧圆弧弯完处起笔。
         anchors.leftMargin: root._effectiveRadius
         y: 0
-        // Runs to where the surface's own top border takes over.
-        // 一直铺到表面自身的顶边接上为止。
-        width: Math.max(0, Math.min(root._leadingInset - root._effectiveRadius,
-                                    root.width))
+        // Runs through the seam and the surface's corner radius, ending exactly
+        // where the surface's own top border takes over.
+        // 铺过接缝与表面圆角半径,恰好在表面自身顶边接管处结束。
+        width: Math.max(0, Math.min(root._leadingInset + root._effectiveRadius,
+                                    root.width) - root._effectiveRadius)
         height: root._effectiveBorderWidth
         color: root._borderColor
     }

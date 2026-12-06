@@ -468,15 +468,16 @@ def test_content_frame_leading_inset_stays_gated_and_single_sourced():
     assert 'objectName: "contentFrameBorder"' in frame
     assert "patternOriginX: root.paperOriginX + root._leadingInset" in frame
     # A stepped-aside surface leaves the frame's own left edge unowned, so the
-    # outline must redraw it as a seam *plus* both left corners at the same
-    # radius. A bare straight rule leaves two hard 90-degree corners where every
-    # other corner of the frame is rounded.
-    # 表面让位后内容框自身的左边无人认领, 轮廓必须把它重画成竖线加上左侧上下两角,
-    # 且半径与其它角一致。只画直条会在其余角都是圆的内容框上留下两个 90 度硬角。
+    # outline must redraw it: the seam plus a rounded top corner. The bottom stays
+    # square, so the seam runs all the way to the bottom edge -- stopping one
+    # radius short would leave a notch there.
+    # 表面让位后内容框自身的左边无人认领, 轮廓必须重画: 竖线加圆角顶角。底端保持
+    # 直角, 因此竖线一直画到底边; 若提前一个半径停下, 底边就会留缺口。
     assert 'objectName: "contentFrameLeadingOutline"' in frame
     assert 'objectName: "contentFrameLeadingCap"' in frame
     assert "ctx.arc(r, r, r - off, Math.PI, Math.PI * 1.5)" in frame
-    assert "ctx.arc(r, h - r, r - off, Math.PI * 0.5, Math.PI)" in frame
+    # The bottom-left arc must be gone. 左下圆弧必须已移除。
+    assert "ctx.arc(r, h - r, r - off, Math.PI * 0.5, Math.PI)" not in frame
 
     bar = _source("prismqml/PrismQML/_internal/WindowsBar.qml").read_text(
         encoding="utf-8"
