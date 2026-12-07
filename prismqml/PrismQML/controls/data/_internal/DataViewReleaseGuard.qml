@@ -48,6 +48,18 @@ QtObject {
             var liveItem = view.itemAtIndex(liveIndex)
             if (liveItem) liveItems.push(liveItem)
         }
+        // 🔴🔴 2026-12-07 补：**模型整体重建期间必须跳过**。
+        //
+        //    `count > 0` 但 `itemAtIndex(i)` **一个都取不到**，说明视图正在
+        //    clear + 重填的中间态（`TreeView.onModelChanged → Core.rebuildModel`
+        //    会先 `internalModel.clear()` 再逐行 append）。此时若按下面逻辑扫，
+        //    每一个子项都会因为「不在 liveItems 里」而被隐藏 —— 表现为
+        //    **整个列表空掉一帧**，然后再恢复，肉眼就是「整片闪烁」。
+        //
+        //    实测（Kaleidos 左栏树，一次整体换 model）：
+        //      rows per frame = [0, 6, 6, 6, ...]   ← 第一帧整列消失
+        //    跳过这个中间态后，重建那一拍不做隐藏，画面直接从旧内容换到新内容。
+        if (view.count > 0 && liveItems.length === 0) return
         var children = layer.children
         for (var childIndex = 0; childIndex < children.length; ++childIndex) {
             var child = children[childIndex]
