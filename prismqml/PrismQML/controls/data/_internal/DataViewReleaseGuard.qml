@@ -13,6 +13,17 @@ import QtQuick  // After library import: unprefixed native types stay unshadowed
 // after the exit transition should have finished and hides every row the view no longer owns.
 // 后续模型变化会取消退场过渡，Qt 释放该行时不会重置 opacity，该行会以半透明状态继续显示。
 // 本兜底在退场过渡应已结束之后复查，并隐藏视图已不再持有的行。
+//
+// 🔴 2026-12-07 修订：原来的实现**只**在退场过渡播完之后复查（`releaseTimer`），
+// 于是整个过渡期间（约 150ms）那些「已被模型移除、却还没淡完」的行会一直
+// 停在原地，与正在位移的真实行**重叠**，视觉上是「一行叠一行」。
+// 实测（Kaleidos 左栏树，收起 30ms 后）：
+//   y=237 idx=-1 opacity=0.998   ← 已从模型移除
+//   y=296 idx=1                  （真实行正在上移）
+//
+// 现在增加**立即复查**：`count` 一变就同步扫一次，把此刻已不再归属视图的行
+// 当场隐藏；原来的延时复查保留，用于兜底「退场过渡被后续变更取消」的情形
+// （那种行在 count 变化的瞬间仍归属视图，只有等过渡结束后才会露出来）。
 QtObject {
     id: guard
 
@@ -25,6 +36,10 @@ QtObject {
     property bool active: true
 
     // ==================== Internal Methods 内部方法 ====================
+    /// 隐藏「视图已不再持有」的行。
+    ///
+    /// `liveItems` 的取法决定判据：`view.itemAtIndex(i)` 返回的是**当前应有**的
+    /// 行对象；不在这个集合里的子项，就是已经被释放/正在退场、不该再显示的行。
     function hideReleasedRows() {
         var layer = view.contentItem
         if (!layer) return
@@ -37,6 +52,18 @@ QtObject {
         for (var childIndex = 0; childIndex < children.length; ++childIndex) {
             var child = children[childIndex]
             if (liveItems.indexOf(child) >= 0) continue
+            // 🔴 判据必须精确到「这个行**确定不该显示**」，不能只看「不在 liveItems 里」：
+            //    模型刚变化的那一拍，`itemAtIndex` 可能还没覆盖到**新增**的行，
+            //    把它们一起隐藏会让展开后的行凭空消失
+            //    （实测撞上 `test_tree_pointer_gestures` 的展开断言）。
+            //
+            //    QML 侧读不到 `metaObject()`（那是 Python API），所以用
+            //    `typeof` 探测委托是否声明了 `index`：被释放/正在退场的行，
+            //    其 index 会变成 -1；仍归属视图的行是 >= 0。
+            //    只有读不到 index（自定义委托没声明）时，才退回 liveItems 判据。
+            var hasIndex = (child.index !== undefined && child.index !== null)
+            var released = hasIndex ? (Number(child.index) < 0) : true
+            if (!released) continue
             if (child.opacity > 0) child.opacity = 0
         }
     }
@@ -51,7 +78,13 @@ QtObject {
         target: guard.view
 
         function onCountChanged() {
-            if (guard.active) guard.releaseTimer.restart()
+            if (!guard.active) return
+            // 🔴 立即扫一次：此时已不再归属视图的行必须马上隐藏，
+            //    否则它会在整个退场过渡期间（150ms）停留原处与新行重叠。
+            guard.hideReleasedRows()
+            // 延时复查保留：兜底「退场过渡被后续变更取消」那种行 ——
+            // 它在 count 变化的瞬间还归属视图，只有过渡结束后才变成孤儿。
+            guard.releaseTimer.restart()
         }
     }
 }

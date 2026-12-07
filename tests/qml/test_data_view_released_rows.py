@@ -190,3 +190,48 @@ def test_released_rows_are_hidden_for_shared_data_views(qapp):
         component.deleteLater()
         engine.deleteLater()
         _pump(1)
+
+
+def test_released_rows_are_hidden_during_the_exit_transition(qapp):
+    """Released rows must not stay visible **while** the exit transition is still running.
+
+    退场过渡**进行中**就不许看到已释放的行。
+
+    🔴 这是 2026-12-07 补的用例。原来的兜底（`DataViewReleaseGuard`）只在
+    `Enums.duration.exit + Enums.duration.fast` 之后才扫一次，于是整个过渡期间
+    （约 150ms）那些「已被模型移除、但还没淡完」的行会停在原位，与正在位移的
+    真实行叠加 —— 视觉上就是「一行叠一行」。Kaleidos 的左栏树（收起）实测到过：
+        y=237 idx=-1 opacity=0.998   ← 已从模型移除
+        y=296 idx=1                  （真实行正在上移）
+
+    所以判据必须是「过渡期间」的采样，而不是等 `_pump(1500)` 稳定之后。
+    """
+    engine = QQmlApplicationEngine()
+    register_types(engine)
+    component, window, list_view, table_view = _create_scene(engine)
+    try:
+        assert [index for index, _ in _rendered_rows(list_view)] == list(range(10))
+
+        # 删掉尾部 6 行 → 触发 remove 过渡；在过渡进行中的每一帧采样。
+        window.setCounts(4)
+        leaked = []
+        # 过渡时长约 Enums.duration.exit + fast（本仓约 150ms），这里覆盖 120ms。
+        for step in range(8):
+            _pump(15)
+            bad = [(idx, text) for idx, text in _rendered_rows(list_view) if idx < 0]
+            if bad:
+                leaked.append((step * 15 + 15, bad))
+
+        assert not leaked, (
+            "退场过渡进行中仍能看到已释放的行（会与真实行重叠）：\n"
+            + "\n".join(f"  t={ms}ms -> {bad!r}" for ms, bad in leaked)
+        )
+
+        # 过渡结束后同样只能是剩下的 4 行。
+        _pump(600)
+        assert [index for index, _ in _rendered_rows(list_view)] == [0, 1, 2, 3]
+    finally:
+        window.deleteLater()
+        component.deleteLater()
+        engine.deleteLater()
+        _pump(1)
