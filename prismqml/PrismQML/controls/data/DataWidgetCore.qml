@@ -63,6 +63,16 @@ Rectangle {
 
     // Animation 动画
     property bool animated: true
+    // Fade new rows in from transparent 新行是否从透明淡入
+    //
+    // 🔴 2026-12-07 新增。`add` 过渡里那条 `opacity: 0 → 1` 对**树**语义是负面的：
+    //    一次 insert 多行时，整批行同时从全透明淡到不透明，肉眼就是「整片闪烁」，
+    //    而不是「新行出现」。列表/表格偶尔插几行时它看着还行，树形展开时很明显。
+    //
+    //    默认 true 保持所有现有页面的观感不变；需要「新行立刻可见、靠 displaced
+    //    做出层级推开效果」的页面（如树形展开）可以置 false —— 只关淡入，
+    //    `displaced` 的纵向滑入滑出**不受影响**。
+    property bool rowFadeIn: true
     property bool hoverElevation: false
     property bool loading: false
     property int staggerDelay: Enums.duration.stagger

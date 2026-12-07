@@ -281,7 +281,12 @@ Item {
                             // 新行就地出现并把后面的行向下推开，不再从视口顶部飞入。
                             NumberAnimation {
                                 property: "opacity"
-                                from: 0
+                                // 🔴 2026-12-07：`from` 由 `control.rowFadeIn` 决定。
+                                //    true（默认）→ 从 0 淡入（原行为，列表/表格照旧）。
+                                //    false → `from: 1`，新行**立刻**以不透明出现，不再整批
+                                //    淡入（树形展开时「整片闪烁」的根因）；
+                                //    `displaced` 的纵向推开动画不受影响。
+                                from: control.rowFadeIn ? 0 : 1
                                 to: 1
                                 duration: Enums.duration.enter
                                 easing.type: Easing.OutCubic
