@@ -8,14 +8,14 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_WIDGET_CONTENT = (
+DATA_WIDGET_STATUS_AREA = (
     ROOT
     / "prismqml"
     / "PrismQML"
     / "controls"
     / "data"
     / "_internal"
-    / "DataWidgetContent.qml"
+    / "DataWidgetStatusArea.qml"
 )
 DATE_TIME_PICKER = (
     ROOT
@@ -45,9 +45,9 @@ def _section(path: Path, start: str, end: str) -> str:
 
 def test_data_widget_skeleton_delegate_guards_parent_teardown():
     """A destroyed Column may clear a live Repeater delegate parent. 销毁列时委托父项可先置空。"""
-    section = _section(DATA_WIDGET_CONTENT, "// Loading skeleton", "// Footer")
+    section = DATA_WIDGET_STATUS_AREA.read_text(encoding="utf-8")
 
-    assert "model: control.loading ? Math.min(" in section
+    assert "model: dataControl.loading ? Math.min(" in section
     assert "width: parent ? parent.width : 0" in section
     assert "width: parent.width" not in section
 

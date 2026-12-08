@@ -123,7 +123,7 @@ Item {
         }
 
         // Expand button 展开按钮 (Fluent Design: 30x30)
-        ExpanderHeaderButton {
+        HeaderChevronButton {
             expanderControl: headerRoot.expanderControl
             pressed: headerRoot.pressed
             touchActive: headerRoot._touchActive

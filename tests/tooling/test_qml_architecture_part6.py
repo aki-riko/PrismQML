@@ -863,7 +863,7 @@ def test_expander_keeps_header_visuals_modularized():
     )
     button = _source(
         "prismqml/PrismQML/controls/containers/Expander/_internal/"
-        "ExpanderHeaderButton.qml"
+        "HeaderChevronButton.qml"
     )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
@@ -883,7 +883,7 @@ def test_expander_keeps_header_visuals_modularized():
     # The expand affordance owns its background and rotating chevron.
     # 展开入口独占背景与旋转箭头。
     assert button.exists()
-    assert "ExpanderHeaderButton {" in helper_source
+    assert "HeaderChevronButton {" in helper_source
     assert len(button_source.splitlines()) < 60
     assert "required property var expanderControl" in button_source
     assert "required property bool pressed" in button_source

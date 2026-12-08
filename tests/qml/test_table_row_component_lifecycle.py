@@ -53,7 +53,10 @@ SCENE_URL = QUrl.fromLocalFile(
 # 983 -> 984：TableWidget 把拖拽编排抽到 `_internal/TableColumnDragController.qml`
 # （+1 个 QtObject），使入口从 459 行回到 341 行、重新落回 400 行架构预算内。
 # 该控制器不持有拖拽状态（源/目标下标仍在表格上供表头绑定），只承载落点换算与提交。
-EXPECTED_NORMAL_OBJECTS = 984
+# 984 -> 985：DataWidgetContent 把空状态/骨架屏外提为 DataWidgetStatusArea
+# （+1 个视觉所有者 Item）；底栏外提为 DataWidgetFooter，其根对象与原 footerBar 1:1，
+# 不增加对象。两层占位与底栏仍各只有一个实例。
+EXPECTED_NORMAL_OBJECTS = 985
 SCENE_SOURCE = b"""
 import QtQuick
 import QtQuick.Window

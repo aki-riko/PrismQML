@@ -966,6 +966,7 @@ CONCLUSION_PATH = (
     / "_internal"
     / "ScrollViewportConclusion.js"
 )
+PHASE_LOGIC_PATH = GATE_SOURCE_PATH.parent / "_internal" / "ScrollViewportPhaseLogic.js"
 SCENE_URL = _GateQUrl.fromLocalFile(
     str(GATE_ROOT / "tests" / "qml" / "scroll-viewport-state-content-range-gate.qml")
 )
@@ -1477,13 +1478,16 @@ def test_content_range_gate_stays_on_the_content_update_path():
     """The gate may only guard the content-range path. 结论门只允许作用于内容范围路径。"""
     source = GATE_SOURCE_PATH.read_text(encoding="utf-8")
     helper = CONCLUSION_PATH.read_text(encoding="utf-8")
+    logic = PHASE_LOGIC_PATH.read_text(encoding="utf-8")
     # Each gutter round measures once, and the gate commits the pending layout
     # once instead of running a round, so counting rounds is the observable form
     # of counting gutter re-measures.
     # 每轮避让槽重测测量一次；结论门则以一次布局提交取代一整轮，因此统计轮次即
     # 统计避让槽重测次数。
-    assert source.count("target.forceLayout()") == 1
-    assert source.count("typeof target.forceLayout") == 1
+    assert source.count("target.forceLayout()") == 0
+    assert source.count("typeof target.forceLayout") == 0
+    assert logic.count("target.forceLayout()") == 1
+    assert logic.count("typeof control.target.forceLayout") == 1
     assert helper.count("target.forceLayout()") == 1
     assert helper.count("typeof target.forceLayout") == 1
     # Exactly one call site: the deferred content-range phase. Explicit
