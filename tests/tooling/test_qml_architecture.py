@@ -180,8 +180,12 @@ def test_native_window_startup_keeps_delay_timer_modularized():
     helper = _source(
         "prismqml/PrismQML/_internal/NativeWindowStartupDelayTimer.qml"
     )
+    shadow = _source(
+        "prismqml/PrismQML/_internal/NativeWindowShadowController.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    shadow_source = shadow.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 160
     assert helper.exists()
@@ -190,6 +194,15 @@ def test_native_window_startup_keeps_delay_timer_modularized():
     assert "id: delayTimer" in source
     assert "host: root" in source
     assert "\n    Timer {" not in source
+    # Native shadow enable/disable state lives in its own controller.
+    # 原生阴影开关状态独立成控制器。
+    assert shadow.exists()
+    assert "NativeWindowShadowController {" in source
+    assert len(shadow_source.splitlines()) < 60
+    assert "required property var host" in shadow_source
+    assert "ShadowManager.enableShadowForWindow(" in shadow_source
+    assert "ShadowManager.disableShadowForWindow(" in shadow_source
+    assert "ShadowManager.enableShadowForWindow(" not in source
     assert "required property var host" in helper_source
     assert 'objectName: "nativeWindowStartupDelayTimer"' in helper_source
     assert "interval: Enums.duration.instant" in helper_source

@@ -20,7 +20,6 @@ Item {
     property bool waitingForFirstFrame: false
     property bool showAnimationStarted: false
     property int showAnimationStartCount: 0
-    property bool nativeShadowEnabled: false
     property bool visibleFramePresented: false
     property bool nativeHookReadyPending: false
     property int nativeHookAttemptCount: 0
@@ -35,26 +34,9 @@ Item {
         root._attemptNativeHook()
     }
     // ==================== Internal Methods 内部方法 ====================
-    function _syncNativeShadow(enabled) {
-        if (enabled) root._enableNativeShadow()
-        else root._disableNativeShadow()
-    }
-    function _enableNativeShadow() {
-        if (nativeShadowEnabled || !useNativeShadow || !targetWindow
-                || !visibleFramePresented || !targetWindow.visible
-                || targetWindow._closeInProgress
-                || typeof ShadowManager === "undefined" || !ShadowManager) return
-        targetWindow.profileTime("ShadowManager.enableShadowForWindow start")
-        var applied = ShadowManager.enableShadowForWindow(targetWindow)
-        targetWindow.profileTime("ShadowManager.enableShadowForWindow done")
-        if (applied) nativeShadowEnabled = true
-    }
-    function _disableNativeShadow() {
-        if (!nativeShadowEnabled || !targetWindow
-                || typeof ShadowManager === "undefined" || !ShadowManager) return
-        var applied = ShadowManager.disableShadowForWindow(targetWindow)
-        if (applied) nativeShadowEnabled = false
-    }
+    function _syncNativeShadow(enabled) { shadowController.sync(enabled) }
+    function _enableNativeShadow() { shadowController.enable() }
+    function _disableNativeShadow() { shadowController.disable() }
     function _armStartupVisibility() {
         if (showAnimationStarted) return
         if (firstFramePresented) {
@@ -154,6 +136,11 @@ Item {
 
     NativeWindowStartupDelayTimer {
         id: delayTimer
+        host: root
+    }
+
+    NativeWindowShadowController {
+        id: shadowController
         host: root
     }
 }
