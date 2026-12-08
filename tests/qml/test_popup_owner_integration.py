@@ -231,12 +231,16 @@ def test_hiding_owner_releases_open_qt_popup_owner(qapp):
 def test_owner_repair_uses_shared_event_queue_without_per_instance_timer():
     """Repair from onOpened without per-popup queued work. 从onOpened修复且不增加逐弹层排队对象。"""
     source = POPUP_SOURCE_PATH.read_text(encoding="utf-8")
+    inline_source = (
+        POPUP_SOURCE_PATH.parent / "_internal" / "PopupInlineSurface.qml"
+    ).read_text(encoding="utf-8")
 
     assert "popupStackingTimer" not in source
     assert "_scheduleQtPopupStackingRepair" not in source
-    assert "onOpened:" in source
+    assert "onOwnerEnsureRequested:" in source
     assert "WindowHelper.ensurePopupWindowOwner(" in source
-    assert "onAboutToHide:" in source
+    assert "onOpened: inlinePopup.ownerEnsureRequested()" in inline_source
+    assert "onAboutToHide: inlinePopup.ownerClearRequested()" in inline_source
     assert "WindowHelper.clearPopupWindowOwner(" in source
     assert "WindowHelper.releasePopupWindowCapture(" in source
     assert "function onNativeCloseAccepted()" in source

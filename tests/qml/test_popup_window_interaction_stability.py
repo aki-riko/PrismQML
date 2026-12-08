@@ -371,7 +371,9 @@ def _controls_popup(popup):
     matches = [
         child
         for child in popup.findChildren(QObject)
-        if child.metaObject().className().startswith("Popup_QMLTYPE_")
+        if child.metaObject().className().startswith(
+            ("Popup_QMLTYPE_", "PopupInlineSurface_QMLTYPE_")
+        )
     ]
     assert len(matches) == 1, [
         child.metaObject().className() for child in popup.findChildren(QObject)

@@ -8,7 +8,6 @@ import "_internal/PopupLifecycle.js" as PopupLifecycle
 import "_internal/PopupPositioning.js" as PopupPositioning
 import "_internal/PopupPrewarm.js" as PopupPrewarm
 import "_internal/PopupSurfaceReclaim.js" as PopupSurfaceReclaim
-import QtQuick.Controls as Controls
 import QtQuick  // After library import: unprefixed native types stay unshadowed 置于库import后:去前缀后保原生类型不被库覆盖
 import QtQuick.Window  // After library import: native Window type stays unshadowed 置于库import后:去前缀后保原生Window不被库覆盖
 
@@ -169,7 +168,7 @@ Item {
         if (!useQtPopupWindow
                 || typeof WindowHelper === "undefined" || !WindowHelper
                 || typeof WindowHelper.clearPopupWindowOwner !== "function") return
-        var popup = inlinePopupContent.Window.window
+        var popup = inlinePopup.contentLayer.Window.window
         var owner = control._targetWindow ? control._targetWindow : control.Window.window
         if (popup && owner) WindowHelper.clearPopupWindowOwner(popup, owner)
     }
@@ -180,7 +179,7 @@ Item {
         if (!useQtPopupWindow
                 || typeof WindowHelper === "undefined" || !WindowHelper
                 || typeof WindowHelper.releasePopupWindowCapture !== "function") return
-        var popup = inlinePopupContent.Window.window
+        var popup = inlinePopup.contentLayer.Window.window
         var owner = control._targetWindow ? control._targetWindow : control.Window.window
         if (popup && owner) WindowHelper.releasePopupWindowCapture(popup, owner)
     }
@@ -368,40 +367,26 @@ Item {
         onTargetOutOfView: control.close()
     }
 
-    Controls.Popup {
+    PopupInlineSurface {
         id: inlinePopup
 
-        parent: control._inlineParent ? control._inlineParent : control
-        width: control._outerWidth
-        height: control._outerHeight
-        padding: _skin.spacing.none
-        // Preserve the requested anchor instead of centering an oversized popup.
-        // 保持请求的锚点，避免超宽弹层被 Qt 自动居中后发生水平漂移。
-        margins: -1
-        modal: control.modal
-        focus: control.stealFocus && !control._prewarmingQtPopup
-        popupType: control.useQtPopupWindow
-            ? Controls.Popup.Window
-            : Controls.Popup.Item
-        closePolicy: control.closeOnClickOutside
-            ? Controls.Popup.CloseOnPressOutside | Controls.Popup.CloseOnEscape
-            : Controls.Popup.NoAutoClose
-        background: null
-        contentItem: Item { id: inlinePopupContent }
+        host: control
+        skin: control._skin
+        prewarming: control._prewarmingQtPopup
 
-        onAboutToHide: control._clearQtPopupOwner()
-        onClosed: {
+        onOwnerClearRequested: control._clearQtPopupOwner()
+        onSurfaceClosed: {
             PopupLifecycle.handleSurfaceClosed(control)
             if (!control._openRequested) {
                 control._isPickerMode = false
                 control._submenuPlacement = false
             }
         }
-        onOpened: {
+        onOwnerEnsureRequested: {
             if (control.useQtPopupWindow
                     && typeof WindowHelper !== "undefined" && WindowHelper) {
                 WindowHelper.ensurePopupWindowOwner(
-                    inlinePopupContent.Window.window,
+                    inlinePopup.contentLayer.Window.window,
                     control._targetWindow ? control._targetWindow : control.Window.window
                 )
             }
@@ -435,7 +420,7 @@ Item {
         skinContext: control.effectiveSkinContext
         _interactionHost: control
         parent: control._usesControlsPopup
-            ? inlinePopupContent
+            ? inlinePopup.contentLayer
             : (control._popupWindow ? control._popupWindow.contentItem : null)
         outerWidth: control._outerWidth
         outerHeight: control._outerHeight

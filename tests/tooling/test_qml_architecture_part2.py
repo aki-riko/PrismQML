@@ -338,8 +338,12 @@ def test_popup_window_core_keeps_open_position_lifecycle_modularized():
     lifecycle = _source(
         "prismqml/PrismQML/controls/utils/_internal/PopupLifecycle.js"
     )
+    inline_surface = _source(
+        "prismqml/PrismQML/controls/utils/_internal/PopupInlineSurface.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     lifecycle_source = lifecycle.read_text(encoding="utf-8")
+    inline_surface_source = inline_surface.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 460
     assert len(lifecycle_source.splitlines()) < 250
@@ -347,6 +351,17 @@ def test_popup_window_core_keeps_open_position_lifecycle_modularized():
     assert "PopupLifecycle.openAtPosition(" in source
     assert "inlinePopup, prewarmTimer" in source
     assert "function openAtPosition(control, x, y, preservePlacement" in lifecycle_source
+    # The Qt Controls popup surface lives in its own internal component.
+    # Qt Controls 弹层表面独立成内部组件。
+    assert inline_surface.exists()
+    assert len(inline_surface_source.splitlines()) < 80
+    assert "required property var host" in inline_surface_source
+    assert "required property var skin" in inline_surface_source
+    assert "Controls.Popup {" in inline_surface_source
+    assert "property alias contentLayer: inlinePopupContent" in inline_surface_source
+    assert "PopupInlineSurface {" in source
+    assert "Controls.Popup {" not in source
+    assert "contentItem: Item { id: inlinePopupContent }" not in source
     for token in (
         "control.aboutToShow()",
         "control._showCurrentSurface()",
