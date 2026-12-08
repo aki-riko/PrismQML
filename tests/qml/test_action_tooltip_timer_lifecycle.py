@@ -47,6 +47,9 @@ TOOLTIP_SOURCE_PATH = (
 TOOLTIP_TIMER_SOURCE_PATH = TOOLTIP_SOURCE_PATH.parent / "_internal" / (
     "TooltipFollowAnchorTimer.qml"
 )
+TOOLTIP_WINDOW_SOURCE_PATH = TOOLTIP_SOURCE_PATH.parent / "_internal" / (
+    "TooltipCoreWindow.qml"
+)
 SCENE_URL = QUrl.fromLocalFile(
     str(ROOT / "tests" / "qml" / "action-tooltip-timer-lifecycle.qml")
 )
@@ -266,8 +269,10 @@ def test_action_source_loads_timer_with_tooltip():
 def test_tooltip_source_loads_follow_timer_with_window_host():
     """The follow timer must share the native host lifecycle. 跟随计时器必须跟随原生宿主生命周期。"""
     source = TOOLTIP_SOURCE_PATH.read_text(encoding="utf-8")
+    window_source = TOOLTIP_WINDOW_SOURCE_PATH.read_text(encoding="utf-8")
     timer_source = TOOLTIP_TIMER_SOURCE_PATH.read_text(encoding="utf-8")
     assert "running: control.followAnchor && control._windowVisible" not in source
-    assert "TooltipInternal.TooltipFollowAnchorTimer {" in source
-    assert "nativeHost: windowHost" in source
+    assert "TooltipInternal.TooltipCoreWindow {" in source
+    assert "TooltipFollowAnchorTimer {" in window_source
+    assert "nativeHost: windowHost" in window_source
     assert "running: host.followAnchor && nativeHost.windowVisible" in timer_source

@@ -51,17 +51,31 @@ def test_tooltip_core_keeps_follow_anchor_timer_modularized():
         "prismqml/PrismQML/controls/feedback/Tooltip/_internal/"
         "TooltipFollowAnchorTimer.qml"
     )
+    window_helper = _source(
+        "prismqml/PrismQML/controls/feedback/Tooltip/_internal/"
+        "TooltipCoreWindow.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    window_source = window_helper.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 232
     assert helper.exists()
     assert len(helper_source.splitlines()) < 25
     assert 'import "_internal" as TooltipInternal' in source
-    assert "TooltipInternal.TooltipFollowAnchorTimer {" in source
-    assert "id: followTimer" in source
-    assert "host: control" in source
-    assert "nativeHost: windowHost" in source
+    assert "TooltipInternal.TooltipCoreWindow {" in source
+    # The native tooltip surface owns its window, visuals and follow timer.
+    # 原生提示表面独占窗口、视觉与跟随定时器。
+    assert window_helper.exists()
+    assert len(window_source.splitlines()) < 130
+    assert "TooltipFollowAnchorTimer {" in window_source
+    assert "id: followTimer" in window_source
+    assert "host: windowHost.tooltipControl" in window_source
+    assert "nativeHost: windowHost" in window_source
+    assert 'objectName: "tooltipWindowHost"' in window_source
+    assert 'objectName: "tooltipContent"' in window_source
+    assert 'objectName: "tooltipWindowHost"' not in source
+    assert 'objectName: "tooltipContent"' not in source
     assert "\n            Timer {" not in source
     assert "required property var host" in helper_source
     assert "required property var nativeHost" in helper_source
