@@ -99,7 +99,10 @@ def test_line_edit_core_keeps_variant_factories_modularized():
     assert len(helper_source.splitlines()) < 180
     assert 'import "_internal" as LineEditInternal' in source
     assert "LineEditInternal.LineEditVariants {" in source
+    assert "lineEditVariants.componentFor(control.inputType)" in source
+    assert "switch (control.inputType)" not in source
     assert "required property var lineEditControl" in helper_source
+    assert "function componentFor(inputType)" in helper_source
     for component_name in ("normalComponent", "labelComponent", "tagComponent"):
         assert f"property alias {component_name}:" in helper_source
     for marker in (

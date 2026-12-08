@@ -152,20 +152,7 @@ InputCore {
         // Keep embedded controls above InputCore's focus interaction layer 高于基类焦点交互层
         z: Enums.zIndex.inputControls
         anchors.fill: parent
-        sourceComponent: {
-            switch (control.inputType) {
-                case Enums.input.type_normal:
-                case Enums.input.type_password:
-                case Enums.input.type_search:
-                    return lineEditVariants.normalComponent
-                case Enums.input.type_label:
-                    return lineEditVariants.labelComponent
-                case Enums.input.type_tag:
-                    return lineEditVariants.tagComponent
-                default:
-                    return lineEditVariants.normalComponent
-            }
-        }
+        sourceComponent: lineEditVariants.componentFor(control.inputType)
         // Loader 加载完成时同步初始文本
         onLoaded: {
             if (item && control.text && item.text !== control.text) {

@@ -20,6 +20,22 @@ Item {
     property alias labelComponent: labelComponent
     property alias tagComponent: tagComponent
 
+    // ==================== Public Methods 公开方法 ====================
+    function componentFor(inputType) {
+        switch (inputType) {
+            case Enums.input.type_normal:
+            case Enums.input.type_password:
+            case Enums.input.type_search:
+                return variants.normalComponent
+            case Enums.input.type_label:
+                return variants.labelComponent
+            case Enums.input.type_tag:
+                return variants.tagComponent
+            default:
+                return variants.normalComponent
+        }
+    }
+
     // ==================== Size 尺寸 ====================
     width: 0
     height: 0
