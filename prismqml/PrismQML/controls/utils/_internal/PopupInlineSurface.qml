@@ -29,7 +29,11 @@ Controls.Popup {
                                             : inlinePopup.host
     width: inlinePopup.host._outerWidth
     height: inlinePopup.host._outerHeight
-    padding: inlinePopup.skin.spacing.none
+    // Guard against `skin` being nulled during teardown: re-evaluating the binding
+    // would throw "Cannot read property 'spacing' of null". Falls back to 0 only
+    // while the popup is being destroyed; the non-null value is unchanged.
+    // 兜底 skin 在退出销毁阶段被置空导致读 spacing 抛错；非空时取值不变，仅销毁期回退 0。
+    padding: inlinePopup.skin ? inlinePopup.skin.spacing.none : 0
     // Preserve the requested anchor instead of centering an oversized popup.
     // 保持请求的锚点，避免超宽弹层被 Qt 自动居中后发生水平漂移。
     margins: -1
