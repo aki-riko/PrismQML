@@ -271,8 +271,16 @@ def test_data_widget_core_keeps_visual_content_modularized():
     helper = _source(
         "prismqml/PrismQML/controls/data/_internal/DataWidgetContent.qml"
     )
+    status = _source(
+        "prismqml/PrismQML/controls/data/_internal/DataWidgetStatusArea.qml"
+    )
+    footer = _source(
+        "prismqml/PrismQML/controls/data/_internal/DataWidgetFooter.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    status_source = status.read_text(encoding="utf-8")
+    footer_source = footer.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 250
     assert helper.exists()
@@ -286,11 +294,26 @@ def test_data_widget_core_keeps_visual_content_modularized():
     assert "function createHorizontalScrollMixin()" in helper_source
     assert "horizontalScrollMixinComponent.createObject(contentArea)" in helper_source
     assert "Rectangle {" in helper_source
-    assert 'footerText.replace("{count}", control.itemCount)' in helper_source
     assert "contentLayer.createHorizontalScrollMixin()" in source
     assert "RectangularShadow {" not in source
     assert "QtQ.ListView {" not in source
     assert "HorizontalScrollMixin {" not in source
+    # Placeholder layers and footer stay in their own helpers.
+    # 占位层与底栏各自独占视觉实现。
+    assert "DataWidgetStatusArea {" in helper_source
+    assert "DataWidgetFooter {" in helper_source
+    assert "id: emptyArea" not in helper_source
+    assert "id: skeletonArea" not in helper_source
+    assert "id: footerBar" not in helper_source
+    assert len(status_source.splitlines()) < 200
+    assert "required property var dataControl" in status_source
+    assert "id: emptyArea" in status_source
+    assert "id: skeletonArea" in status_source
+    assert "dataControl.itemCount === 0 && !dataControl.loading" in status_source
+    assert len(footer_source.splitlines()) < 100
+    assert "required property var dataControl" in footer_source
+    assert 'footerText.replace("{count}", dataControl.itemCount)' in footer_source
+    assert 'Enums.trCount("total_items", dataControl.itemCount)' in footer_source
 
 def test_navigation_window_core_keeps_orchestration_modularized():
     entry = _source("prismqml/PrismQML/NavigationWindowCore.qml")

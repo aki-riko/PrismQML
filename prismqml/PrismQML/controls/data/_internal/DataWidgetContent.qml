@@ -385,114 +385,15 @@ Item {
                     }
                 }
 
-                // Empty state 空状态
-                Item {
-                    id: emptyArea
-
-                    anchors.fill: parent
-                    visible: control.itemCount === 0 && !control.loading
-                    opacity: visible ? 1 : 0
-                    scale: visible ? 1 : 0.95
-
-                    Behavior on opacity {
-                        enabled: control.animated
-                        NumberAnimation {
-                            duration: Enums.duration.enter
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    Behavior on scale {
-                        enabled: control.animated
-                        NumberAnimation {
-                            duration: Enums.duration.enter
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-
-                    Label {
-                        anchors.centerIn: parent
-                        type: Enums.label.type_body
-                        text: control.emptyText
-                        color: control.secondaryColor
-                    }
-                }
-
-                // Loading skeleton 骨架屏
-                Item {
-                    id: skeletonArea
-
-                    anchors.fill: parent
-                    visible: control.loading
-                    opacity: control.loading ? 1 : 0
-
-                    Behavior on opacity {
-                        enabled: control.animated
-                        NumberAnimation {
-                            duration: Enums.duration.enter
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-
-                    Column {
-                        anchors.fill: parent
-                        anchors.margins: Enums.spacing.m
-                        spacing: Enums.spacing.s
-
-                        Repeater {
-                            model: control.loading ? Math.min(
-                                5,
-                                Math.max(3, Math.floor(
-                                    (skeletonArea.height - Enums.spacing.m * 2)
-                                    / (control.rowHeight + Enums.spacing.s)
-                                ))
-                            ) : 0
-
-                            Skeleton {
-                                width: parent ? parent.width : 0
-                                height: control.rowHeight - Enums.spacing.s
-                                loading: control.loading
-                            }
-                        }
-                    }
+                // Empty state and loading skeleton 空状态与骨架屏
+                DataWidgetStatusArea {
+                    dataControl: control
                 }
             }
 
             // Footer 底栏
-            Rectangle {
-                id: footerBar
-
-                Layout.fillWidth: true
-                height: Enums.controlSize.inputHeightCompact
-                color: control.headerColor
-                radius: control._effectiveBorderRadius
-                visible: control.showFooter && control.itemCount > 0
-                opacity: visible ? 1 : 0
-
-                Behavior on opacity {
-                    enabled: control.animated
-                    NumberAnimation {
-                        duration: Enums.duration.normal
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                // Top half fill 顶部半圆填充
-                Rectangle {
-                    anchors.top: parent.top
-                    width: parent.width
-                    height: parent.height / 2
-                    color: parent.color
-                }
-
-                Label {
-                    anchors.centerIn: parent
-                    type: Enums.label.type_caption
-                    text: control.footerText
-                          ? control.footerText.replace("{count}", control.itemCount)
-                          : Enums.trCount("total_items", control.itemCount)
-                    font.pixelSize: Enums.typography.captionCompact
-                    color: control.secondaryColor
-                }
+            DataWidgetFooter {
+                dataControl: control
             }
         }
     }
