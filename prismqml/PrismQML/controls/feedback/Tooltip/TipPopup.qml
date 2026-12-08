@@ -272,40 +272,9 @@ Item {
         asynchronous: false
 
         sourceComponent: Component {
-            Window {
-                id: arrowWindow
-
-                function showAt(position) {
-                    x = position.x
-                    y = position.y
-                    show()
-                    raise()
-                    requestArrowPaint()
-                }
-
-                function requestArrowPaint() { arrowCanvas.requestPaint() }
-
-                objectName: "tipArrowWindow"
-                flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint | Qt.WindowStaysOnTopHint
-                color: Enums.transparent
-                width: (posHelper.isLeft || posHelper.isRight) ? (posHelper.tailSize + 28) : 44
-                height: (posHelper.isTop || posHelper.isBottom) ? (posHelper.tailSize + 28) : 44
-                visible: false
-                opacity: 0
-
-                Item {
-                    id: arrowContainer
-                    anchors.centerIn: parent
-                    width: (posHelper.isLeft || posHelper.isRight) ? (posHelper.tailSize + 4) : 20
-                    height: (posHelper.isTop || posHelper.isBottom) ? (posHelper.tailSize + 4) : 20
-
-                    TooltipInternal.TipArrowCanvas {
-                        id: arrowCanvas
-                        anchors.fill: parent
-                        positionHelper: posHelper
-                        popupControl: control
-                    }
-                }
+            TooltipInternal.TipArrowWindow {
+                popupControl: control
+                positionHelper: posHelper
             }
         }
     }

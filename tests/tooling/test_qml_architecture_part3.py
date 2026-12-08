@@ -896,15 +896,30 @@ def test_tip_popup_keeps_main_window_surface_modularized():
     mover = _source(
         "prismqml/PrismQML/controls/feedback/Tooltip/_internal/TipContentMover.qml"
     )
+    arrow = _source(
+        "prismqml/PrismQML/controls/feedback/Tooltip/_internal/TipArrowWindow.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
     mover_source = mover.read_text(encoding="utf-8")
+    arrow_source = arrow.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 370
     assert helper.exists()
     assert len(helper_source.splitlines()) < 180
     assert 'import "_internal" as TooltipInternal' in source
     assert "TooltipInternal.TipPopupWindow {" in source
+    # The native arrow surface owns its window and canvas.
+    # 原生箭头表面独占窗口与画布。
+    assert arrow.exists()
+    assert len(arrow_source.splitlines()) < 100
+    assert "required property var popupControl" in arrow_source
+    assert "required property var positionHelper" in arrow_source
+    assert 'objectName: "tipArrowWindow"' in arrow_source
+    assert "TipArrowCanvas {" in arrow_source
+    assert "TooltipInternal.TipArrowWindow {" in source
+    assert 'objectName: "tipArrowWindow"' not in source
+    assert "TipArrowCanvas {" not in source
     # 调用方内容先由 default property alias 收进暂存 Item,再必须由 TipContentMover
     # 显式 reparent 进原生弹层:跨窗口直接赋值 QQmlListProperty 不会搬运对象,
     # 旧写法(转发 control.contentData)实测一个字符都渲染不出来。
