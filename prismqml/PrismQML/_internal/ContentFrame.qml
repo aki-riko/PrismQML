@@ -108,8 +108,8 @@ Item {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        // Wide enough for the radius the top and bottom corners bend through.
-        // 宽度须容纳上下圆角弯曲的半径。
+        // Wide enough for the radius the top-left corner bends through.
+        // 宽度须容纳左上圆角弯曲的半径。
         width: Math.min(root._effectiveRadius + root._effectiveBorderWidth,
                         root.width)
         clip: false

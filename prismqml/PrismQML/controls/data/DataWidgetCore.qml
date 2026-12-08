@@ -65,6 +65,11 @@ Rectangle {
     property bool animated: true
     // Fade new rows in from transparent 新行是否从透明淡入
     //
+    // 🔴 2026-12-07: the add transition's `opacity: 0 → 1` reads badly for a tree:
+    //    one insert of many rows fades the whole batch in at once, which looks
+    //    like a flash rather than new rows appearing. Default true keeps every
+    //    existing page unchanged; pages that want rows opaque at once (e.g. tree
+    //    expand) may set false -- the fade is off, `displaced` still animates.
     // 🔴 2026-12-07 新增。`add` 过渡里那条 `opacity: 0 → 1` 对**树**语义是负面的：
     //    一次 insert 多行时，整批行同时从全透明淡到不透明，肉眼就是「整片闪烁」，
     //    而不是「新行出现」。列表/表格偶尔插几行时它看着还行，树形展开时很明显。
