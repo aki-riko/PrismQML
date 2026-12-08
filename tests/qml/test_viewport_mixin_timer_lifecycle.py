@@ -36,6 +36,7 @@ SOURCE_PATH = (
 )
 TIMER_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "ViewportInitTimer.qml"
 WATCHER_SOURCE_PATH = TIMER_SOURCE_PATH.with_name("ViewportTargetWatcher.qml")
+VISIBILITY_SOURCE_PATH = TIMER_SOURCE_PATH.with_name("ViewportVisibility.js")
 SCENE_SOURCE = b"""
 import QtQuick
 import QtQuick.Window
@@ -180,10 +181,11 @@ def test_viewport_mixin_keeps_single_ancestor_and_visibility_contract():
     """
     source = SOURCE_PATH.read_text(encoding="utf-8")
     watcher_source = WATCHER_SOURCE_PATH.read_text(encoding="utf-8")
+    visibility_source = VISIBILITY_SOURCE_PATH.read_text(encoding="utf-8")
 
     assert "if (p instanceof Flickable) return p" in source
     assert "p.contentY !== undefined" not in source
-    assert "isInViewport = target.visible" in source
+    assert "mixin.isInViewport = target.visible" in visibility_source
 
     assert "UtilsInternal.ViewportTargetWatcher {" in source
     assert "required property var host" in watcher_source

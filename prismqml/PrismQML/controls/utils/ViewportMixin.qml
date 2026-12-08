@@ -4,6 +4,7 @@
 
 import QtQuick
 import "_internal" as UtilsInternal
+import "_internal/ViewportVisibility.js" as ViewportVisibility
 
 // ViewportMixin - Viewport visibility detection mixin 可视区域检测混入组件
 // Used to optimize scroll performance, pauses animations when not visible 用于优化滚动性能，不可见时暂停动画
@@ -53,38 +54,7 @@ QtObject {
 
     // Calculate if target is in visible viewport 计算是否在可视区域
     function _updateViewport() {
-        try {
-            // An invisible target never animates, with or without a Flickable.
-            // 不可见目标一律不动画，无论有没有 Flickable。
-            if (!target) {
-                isInViewport = false
-                return
-            }
-            // No Flickable found, fall back to plain visibility 找不到 Flickable 时退回可见性
-            if (!_flickableAncestor || !target.visible) {
-                isInViewport = target.visible
-                return
-            }
-            // Check if contentItem exists 检查contentItem是否存在
-            if (!_flickableAncestor.contentItem) {
-                isInViewport = true
-                return
-            }
-            // Check if height is valid 检查高度是否有效
-            if (_flickableAncestor.height <= 0) {
-                isInViewport = true
-                return
-            }
-            var pos = target.mapToItem(_flickableAncestor.contentItem, 0, 0)
-            var viewTop = _flickableAncestor.contentY
-            var viewBottom = viewTop + _flickableAncestor.height
-            // Buffer to avoid edge flickering 缓冲区避免边缘闪烁
-            var buffer = target.height
-            isInViewport = (pos.y + target.height + buffer > viewTop) && (pos.y - buffer < viewBottom)
-        } catch (e) {
-            // Fallback to visible if any error occurs 发生任何错误时回退到可见
-            isInViewport = true
-        }
+        ViewportVisibility.updateViewport(mixin)
     }
     
     // Resolve the ancestor and recompute 解析祖先并重算

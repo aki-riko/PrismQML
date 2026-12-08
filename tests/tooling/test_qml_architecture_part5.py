@@ -22,8 +22,12 @@ def test_viewport_mixin_keeps_init_timer_modularized():
     helper = _source(
         "prismqml/PrismQML/controls/utils/_internal/ViewportInitTimer.qml"
     )
+    visibility = _source(
+        "prismqml/PrismQML/controls/utils/_internal/ViewportVisibility.js"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    visibility_source = visibility.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 110
     assert helper.exists()
@@ -34,6 +38,14 @@ def test_viewport_mixin_keeps_init_timer_modularized():
     assert "property Timer initTimer:" in source
     assert "UtilsInternal.ViewportInitTimer {" in source
     assert "host: mixin" in source
+    # Viewport math lives in a pure library script.
+    # 视口可见性计算放在纯逻辑脚本中。
+    assert visibility.exists()
+    assert len(visibility_source.splitlines()) < 60
+    assert ".pragma library" in visibility_source
+    assert "function updateViewport(mixin)" in visibility_source
+    assert "ViewportVisibility.updateViewport(mixin)" in source
+    assert "mapToItem" not in source
     assert "required property var host" in helper_source
     assert 'objectName: "viewportInitTimer"' in helper_source
     assert "interval: 50" in helper_source
