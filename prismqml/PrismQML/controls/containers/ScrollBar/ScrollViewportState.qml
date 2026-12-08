@@ -6,6 +6,7 @@ import QtQuick
 import "../../.."
 import "_internal" as ScrollBarInternal
 import "_internal/ScrollViewportConclusion.js" as ScrollViewportConclusion
+import "_internal/ScrollViewportPhaseLogic.js" as ScrollViewportPhaseLogic
 
 // ScrollViewportState - Stable scrollbar viewport state 稳定的滚动条视口状态
 // Measures overflow without gutters first, then adds only cross-axis overflow.
@@ -162,78 +163,15 @@ Item {
     }
 
     function _settleCrossAxis() {
-        if (_destroying) return
-        if (!target) {
-            _reserveVerticalGutter = false
-            _reserveHorizontalGutter = false
-            _needsVertical = false
-            _needsHorizontal = false
-            _updatePending = false
-            return
-        }
-        var verticalEmpty = itemCount === 0 && !alwaysShowVertical
-        var horizontalEmpty = itemCount === 0 && !alwaysShowHorizontal
-        _needsVertical = !verticalEmpty && (_baseVertical
-            || (scrollBarsEnabled && verticalEnabled
-                && target.contentHeight > target.height))
-        _needsHorizontal = !horizontalEmpty && (_baseHorizontal
-            || (scrollBarsEnabled && horizontalEnabled
-                && target.contentWidth > target.width))
-        _reserveVerticalGutter = _needsVertical
-        _reserveHorizontalGutter = _needsHorizontal
-        // Keep geometry notifications suppressed until bindings and delegates settle.
-        // 在绑定与委托完成布局前持续抑制由避让槽自身触发的几何通知。
-        _queuePhase(_phaseClear)
+        ScrollViewportPhaseLogic.settleCrossAxis(control)
     }
 
     function _measureWithoutGutters() {
-        if (_destroying) return
-        if (!target) {
-            _reserveVerticalGutter = false
-            _reserveHorizontalGutter = false
-            _needsVertical = false
-            _needsHorizontal = false
-            _updatePending = false
-            return
-        }
-        // ListView/GridView may retain the layout from the gutter-reduced width
-        // for another turn. Commit that layout before reading content extents.
-        // ListView/GridView 可能再保留一轮避让后宽度对应的布局；读取内容范围前先提交布局。
-        if (typeof target.forceLayout === "function") target.forceLayout()
-        var verticalEmpty = itemCount === 0 && !alwaysShowVertical
-        var horizontalEmpty = itemCount === 0 && !alwaysShowHorizontal
-        _baseVertical = !verticalEmpty && scrollBarsEnabled && verticalEnabled
-            && (alwaysShowVertical || target.contentHeight > target.height)
-        _baseHorizontal = !horizontalEmpty && scrollBarsEnabled && horizontalEnabled
-            && (alwaysShowHorizontal || target.contentWidth > target.width)
-        _lastTargetWidth = target.width
-        _lastTargetHeight = target.height
-        // Apply only the base gutters for cross-axis measurement. Keep the
-        // committed visibility unchanged until the final state is known.
-        // 仅为交叉轴测量应用基础 gutter，最终状态确定前不改变已提交可见性。
-        _reserveVerticalGutter = _baseVertical
-        _reserveHorizontalGutter = _baseHorizontal
-        _queuePhase(_phaseSettle)
+        ScrollViewportPhaseLogic.measureWithoutGutters(control)
     }
 
     function _beginMeasurement() {
-        if (_destroying) return
-        if (!target || !scrollBarsEnabled) {
-            _reserveVerticalGutter = false
-            _reserveHorizontalGutter = false
-            _needsVertical = false
-            _needsHorizontal = false
-            _updatePending = false
-            _rerunRequested = false
-            return
-        }
-        _lastTargetWidth = target.width
-        _lastTargetHeight = target.height
-        // Remove gutters without exposing the measurement phase as committed
-        // scrollbar visibility. 仅撤销测量 gutter，不把测量中间态暴露为滚动条可见性。
-        _reserveVerticalGutter = false
-        _reserveHorizontalGutter = false
-        _queuePhase(_phaseMeasure)
+        ScrollViewportPhaseLogic.beginMeasurement(control)
     }
 
     // ==================== Public Methods 公开方法 ====================

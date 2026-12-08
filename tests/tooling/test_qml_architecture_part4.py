@@ -626,8 +626,13 @@ def test_scroll_viewport_state_keeps_phase_timer_modularized():
         "prismqml/PrismQML/controls/containers/ScrollBar/_internal/"
         "ScrollViewportPhaseTimer.qml"
     )
+    logic = _source(
+        "prismqml/PrismQML/controls/containers/ScrollBar/_internal/"
+        "ScrollViewportPhaseLogic.js"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    logic_source = logic.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 320
     assert helper.exists()
@@ -638,6 +643,16 @@ def test_scroll_viewport_state_keeps_phase_timer_modularized():
     assert "ScrollBarInternal.ScrollViewportPhaseTimer {" in source
     assert "id: phaseTimer" in source
     assert "host: control" in source
+    # Phase decisions live in a pure library script.
+    # 阶段判定放在纯逻辑脚本中。
+    assert logic.exists()
+    assert len(logic_source.splitlines()) < 110
+    assert ".pragma library" in logic_source
+    assert "function settleCrossAxis(control)" in logic_source
+    assert "function measureWithoutGutters(control)" in logic_source
+    assert "function beginMeasurement(control)" in logic_source
+    assert "ScrollViewportPhaseLogic.settleCrossAxis(control)" in source
+    assert "contentHeight > target.height" not in source
     assert "required property var host" in helper_source
     assert 'objectName: "scrollViewportPhaseTimer"' in helper_source
     assert "host._phase === host._phaseContentUpdate" in helper_source
