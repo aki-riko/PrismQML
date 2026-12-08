@@ -116,7 +116,7 @@ OverlayDialogCore {
         }
         
         // Content - Horizontal layout 内容-水平布局
-        ProgressDialogContent {
+        DialogInternal.ProgressDialogContent {
             id: contentRow
             dialogControl: control
         }
