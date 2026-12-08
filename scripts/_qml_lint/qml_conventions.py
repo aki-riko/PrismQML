@@ -49,6 +49,11 @@ QTQUICK_CONTROLS_EXCEPTIONS = {
     # PopupWindowCore is the reviewed internal Qt Popup infrastructure wrapper.
     # PopupWindowCore 是已评审的内部 Qt Popup 基础设施封装。
     PurePosixPath("prismqml/PrismQML/controls/utils/PopupWindowCore.qml"),
+    # Its extracted Qt Controls surface remains inside the same reviewed wrapper.
+    # 其拆分出的 Qt Controls 表面仍属于同一已评审封装。
+    PurePosixPath(
+        "prismqml/PrismQML/controls/utils/_internal/PopupInlineSurface.qml"
+    ),
 }
 MATRIX_RAIN_PRESETS_PATH = PurePosixPath(
     "prismqml/PrismQML/effects/_internal/MatrixRainPresets.js"

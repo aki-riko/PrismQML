@@ -37,12 +37,6 @@ Timer {
     // _visibleSince 写入时求值一次, 此后不再增长, 会让上报的 "visibleFor" 恒为 0。
     property real _visibleElapsed: 0
 
-    // ==================== Content 内容 ====================
-    objectName: "lazyOverlayLifecycleGuard"
-    interval: Enums.duration.fast
-    repeat: true
-    running: guard.overlay.visible
-
     // ==================== Internal Methods 内部方法 ====================
     function _overlayHasGoneStale() {
         if (!guard.overlay.visible) return false
@@ -55,6 +49,12 @@ Timer {
         // 内容区, 用户看到的就是旧页或空背景闪一下。目标就绪后由正常揭幕结束遮罩。
         return guard.host.pendingTargetIndex < 0
     }
+
+    // ==================== Content 内容 ====================
+    objectName: "lazyOverlayLifecycleGuard"
+    interval: Enums.duration.fast
+    repeat: true
+    running: guard.overlay.visible
 
     onRunningChanged: {
         guard._visibleSince = running ? Date.now() : 0
