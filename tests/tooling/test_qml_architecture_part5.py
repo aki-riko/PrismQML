@@ -177,8 +177,12 @@ def test_toast_keeps_visual_content_modularized():
     helper = _source(
         "prismqml/PrismQML/controls/feedback/Notification/_internal/ToastContent.qml"
     )
+    progress = _source(
+        "prismqml/PrismQML/controls/feedback/Notification/_internal/ToastProgressLayer.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    progress_source = progress.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 250
     assert helper.exists()
@@ -190,6 +194,18 @@ def test_toast_keeps_visual_content_modularized():
     assert "readonly property real calculatedContentWidth" in helper_source
     assert "readonly property real horizontalHeight" in helper_source
     assert "readonly property real verticalHeight" in helper_source
+
+    # Progress branches own their visuals in a dedicated layer.
+    # 进度分支的视觉由独立层持有。
+    assert progress.exists()
+    assert "ToastProgressLayer {" in helper_source
+    assert "toastProgressModeLoader" not in helper_source
+    assert "ProgressBar {" not in helper_source
+    assert "ProgressRing {" not in helper_source
+    assert len(progress_source.splitlines()) < 160
+    assert "required property var toast" in progress_source
+    assert "ProgressBar {" in progress_source
+    assert "ProgressRing {" in progress_source
 
     for marker in (
         "RectangularShadow {",

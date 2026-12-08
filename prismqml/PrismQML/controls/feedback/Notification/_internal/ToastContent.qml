@@ -168,9 +168,8 @@ Item {
         // Horizontal layout 水平布局
         Label {
             id: titleText
-            anchors.left: toast._isRingMode
-                ? toastProgressModeLoader.right
-                : (toast._isBarMode ? toastIconContainer.right : parent.left)
+            anchors.left: (toast._isRingMode || toast._isBarMode)
+                ? toastIconContainer.right : parent.left
             anchors.leftMargin: (toast._isRingMode || toast._isBarMode)
                 ? Enums.infoBarMetrics.textLeftGap : Enums.spacing.xl
             anchors.top: parent.top
@@ -196,9 +195,8 @@ Item {
                 ? closeBtn.width + Enums.spacing.l + Enums.spacing.m
                 : Enums.spacing.l
 
-            anchors.left: toast._isRingMode
-                ? toastProgressModeLoader.right
-                : (toast._isBarMode ? toastIconContainer.right : parent.left)
+            anchors.left: (toast._isRingMode || toast._isBarMode)
+                ? toastIconContainer.right : parent.left
             anchors.leftMargin: (toast._isRingMode || toast._isBarMode)
                 ? Enums.infoBarMetrics.textLeftGap : Enums.spacing.xl
             anchors.top: titleText.visible ? titleText.bottom : parent.top
@@ -221,9 +219,8 @@ Item {
         // Vertical layout 垂直布局
         Column {
             id: verticalLayout
-            anchors.left: toast._isRingMode
-                ? toastProgressModeLoader.right
-                : (toast._isBarMode ? toastIconContainer.right : parent.left)
+            anchors.left: (toast._isRingMode || toast._isBarMode)
+                ? toastIconContainer.right : parent.left
             anchors.leftMargin: (toast._isRingMode || toast._isBarMode)
                 ? Enums.infoBarMetrics.textLeftGap : Enums.spacing.xl
             anchors.right: closeBtn.left
@@ -283,117 +280,9 @@ Item {
             onClicked: toast.hide()
         }
 
-        // Load only the active progress shape; normal toasts keep both heavy branches absent.
-        // 仅加载当前进度形态；普通 Toast 不常驻两个重型分支。
-        Loader {
-            id: toastProgressModeLoader
-
-            active: toast._isBarMode || toast._isRingMode
-            x: toast._isRingMode ? Enums.infoBarMetrics.margin : 0
-            y: toast._isRingMode
-                ? (toast._isVertical ? Enums.spacing.l : (card.height - height) / 2)
-                : 0
-            width: toast._isRingMode ? Enums.infoBarMetrics.iconContainerSize : card.width
-            height: toast._isRingMode ? Enums.infoBarMetrics.iconContainerSize : card.height
-            sourceComponent: toast._isBarMode
-                ? toastProgressBarComponent
-                : (toast._isRingMode ? toastProgressRingComponent : null)
-        }
-
-        Component {
-            id: toastProgressBarComponent
-
-            // Progress bar 进度条（参考 Button 圆角裁剪方案）
-            Item {
-                Rectangle {
-                    id: toastProgressMask
-
-                    objectName: "toastProgressMask"
-                    anchors.fill: parent
-                    radius: card.radius
-                    layer.enabled: toast._isBarMode
-                    visible: false
-                }
-
-                Item {
-                    id: toastProgressContent
-
-                    objectName: "toastProgressContent"
-                    anchors.fill: parent
-                    layer.enabled: toast._isBarMode
-                    layer.effect: MultiEffect {
-                        maskEnabled: true
-                        maskSource: toastProgressMask
-                        maskThresholdMin: 0.5
-                        maskSpreadAtMin: 0.0
-                    }
-
-                    ProgressBar {
-                        objectName: "toastProgressBar"
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: Enums.spacing.xs
-                        value: toast.progress * 100
-                        from: 0
-                        to: 100
-                        indeterminate: toast.feature === Enums.notification.feature_indeterminate_bar
-                    }
-                }
-            }
-        }
-
-        Component {
-            id: toastProgressRingComponent
-
-            // Progress ring container: ref InfoBar margins and size 进度环容器：参考 InfoBar 的边距和尺寸
-            Item {
-                id: toastRingContainer
-
-                ProgressRing {
-                    objectName: "toastProgressRing"
-                    anchors.centerIn: parent
-                    width: Enums.infoBarMetrics.iconSize
-                    height: width
-                    strokeWidth: Enums.border.normal
-                    value: toast.progress * 100
-                    from: 0
-                    to: 100
-                    indeterminate: toast.feature === Enums.notification.feature_indeterminate_ring
-                                   && toastRingContainer.visible && toast.visible
-                    visible: !toast._progressComplete && (
-                        toast.feature === Enums.notification.feature_progress_ring ||
-                        (toast.feature === Enums.notification.feature_indeterminate_ring
-                         && toast.visible)
-                    )
-                }
-
-                Icon {
-                    objectName: "toastProgressStateIcon"
-                    anchors.centerIn: parent
-                    iconSize: Enums.iconSize.micro
-                    icon: toast.progressIcon
-                    color: Enums.accentColor
-                    visible: !toast._progressComplete && icon !== ""
-                }
-
-                // Complete icon 完成图标
-                Icon {
-                    objectName: "toastProgressCompleteIcon"
-                    anchors.centerIn: parent
-                    iconSize: Enums.infoBarMetrics.iconSize
-                    icon: Enums.icon.checkmark
-                    color: Enums.accentColor
-                    visible: toast._progressComplete
-                    opacity: 0
-
-                    NumberAnimation on opacity {
-                        running: toast._progressComplete
-                        from: 0; to: 1
-                        duration: Enums.duration.normal
-                    }
-                }
-            }
+        // Progress layer 进度层
+        ToastProgressLayer {
+            toast: content.toast
         }
     }
 }
