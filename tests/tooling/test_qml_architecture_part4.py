@@ -391,8 +391,13 @@ def test_notification_animator_keeps_geometry_update_timer_modularized():
         "prismqml/PrismQML/controls/feedback/Notification/_internal/"
         "NotificationAnimatorGeometryUpdateTimer.qml"
     )
+    geometry = _source(
+        "prismqml/PrismQML/controls/feedback/Notification/_internal/"
+        "NotificationAnimatorGeometry.js"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    geometry_source = geometry.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 270
     assert helper.exists()
@@ -403,6 +408,20 @@ def test_notification_animator_keeps_geometry_update_timer_modularized():
     assert "property Timer _geometryUpdateTimer:" in source
     assert "NotificationInternal.NotificationAnimatorGeometryUpdateTimer {" in source
     assert "host: animator" in source
+    # Slide geometry lives in a pure library script.
+    # 滑动几何计算放在纯逻辑脚本中。
+    assert geometry.exists()
+    assert len(geometry_source.splitlines()) < 90
+    assert ".pragma library" in geometry_source
+    assert (
+        "function calculateBasePosition(animator, availableGeometry, screenMargin)"
+        in geometry_source
+    )
+    assert "function setStartPosition(animator)" in geometry_source
+    assert "NotificationAnimatorGeometry.calculateBasePosition(" in source
+    assert "NotificationAnimatorGeometry.setStartPosition(" in source
+    assert "var originX = 0" not in source
+    assert "_baseX = originX" not in source
     assert "required property var host" in helper_source
     assert (
         'objectName: "notificationAnimatorGeometryUpdateTimer"'
@@ -428,9 +447,14 @@ def test_window_outside_notification_keeps_native_overlay_lifecycle_internal():
     animator = _source(
         "prismqml/PrismQML/controls/feedback/Notification/NotificationAnimator.qml"
     )
+    animator_geometry = _source(
+        "prismqml/PrismQML/controls/feedback/Notification/_internal/"
+        "NotificationAnimatorGeometry.js"
+    )
     source = entry.read_text(encoding="utf-8")
     geometry_source = geometry.read_text(encoding="utf-8")
     animator_source = animator.read_text(encoding="utf-8")
+    animator_geometry_source = animator_geometry.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 210
     assert len(geometry_source.splitlines()) < 45
@@ -456,8 +480,8 @@ def test_window_outside_notification_keeps_native_overlay_lifecycle_internal():
     assert "required property real targetWidth" in geometry_source
     assert "required property real targetHeight" in geometry_source
     assert "WindowHelper.windowAttachmentGeometry(" in geometry_source
-    assert "parentItem && typeof parentItem.calculate === \"function\"" in animator_source
-    assert "var attachedGeometry = parentItem" in animator_source
+    assert "typeof animator.parentItem.calculate === \"function\"" in animator_geometry_source
+    assert "var attachedGeometry = animator.parentItem" in animator_geometry_source
     assert "property var hostWindow" not in animator_source
 
 def test_notification_manager_keeps_outside_mode_as_internal_component_wiring():

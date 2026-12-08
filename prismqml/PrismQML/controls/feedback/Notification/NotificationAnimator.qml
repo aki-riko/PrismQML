@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Window
 import "../../.."
 import "_internal" as NotificationInternal
+import "_internal/NotificationAnimatorGeometry.js" as NotificationAnimatorGeometry
 // NotificationAnimator - Shared slide animation for notifications 通知滑动动画共享组件
 // Used by Toast, InfoBar and desktop windows 供Toast、InfoBar和桌面窗口使用
 // Supports both window-relative and available-screen positioning 支持窗口相对定位和屏幕可用工作区定位
@@ -177,41 +178,9 @@ QtObject {
         }
     }
     function _calculateBasePosition() {
-        if (!target) return
-        var attachedGeometry = parentItem && typeof parentItem.calculate === "function"
-            ? parentItem.calculate() : null
-        if (attachedGeometry) { _baseX = attachedGeometry.x; _baseY = attachedGeometry.y; return }
-        var margin = Enums.notification.layout.screenMargin
-        var originX = 0
-        var originY = 0
-        var pw = 0
-        var ph = 0
-
-        if (desktopMode) {
-            var available = _desktopAvailableGeometry()
-            originX = available.x
-            originY = available.y
-            pw = available.width
-            ph = available.height
-        } else {
-            if (!parentItem) return
-            pw = parentItem.width
-            ph = parentItem.height
-        }
-
-        if (_isLeft)
-            _baseX = originX + margin
-        else if (_isRight)
-            _baseX = originX + pw - _targetWidth - margin
-        else
-            _baseX = originX + (pw - _targetWidth) / 2
-
-        if (_isTop)
-            _baseY = originY + margin + stackOffset
-        else if (_isBottom)
-            _baseY = originY + ph - _targetHeight - margin - stackOffset
-        else
-            _baseY = originY + (ph - _targetHeight) / 2 + stackOffset
+        var available = desktopMode ? _desktopAvailableGeometry() : null
+        NotificationAnimatorGeometry.calculateBasePosition(
+            animator, available, Enums.notification.layout.screenMargin)
     }
 
     function _schedulePositionUpdate() {
@@ -220,18 +189,7 @@ QtObject {
     }
 
     function _setStartPosition() {
-        var direction = reverseShowDirection ? -1 : 1
-        if (_isLeft) {
-            target.x = _baseX - _slideOffset * direction
-            target.y = _baseY
-        } else if (_isRight) {
-            target.x = _baseX + _slideOffset * direction
-            target.y = _baseY
-        } else {
-            target.x = _baseX
-            target.y = _isTop ? _baseY - _slideOffsetY * direction
-                : (_isBottom ? _baseY + _slideOffsetY * direction : _baseY)
-        }
+        NotificationAnimatorGeometry.setStartPosition(animator)
     }
 
     // ==================== Public Methods 公开方法 ====================
