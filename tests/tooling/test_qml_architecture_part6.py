@@ -214,8 +214,12 @@ def test_pivot_keeps_indicator_sync_timer_modularized():
         "prismqml/PrismQML/controls/navigation/_internal/"
         "PivotIndicatorSyncTimer.qml"
     )
+    logic = _source(
+        "prismqml/PrismQML/controls/navigation/_internal/PivotIndicatorLogic.js"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    logic_source = logic.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 215
     assert helper.exists()
@@ -225,6 +229,18 @@ def test_pivot_keeps_indicator_sync_timer_modularized():
     assert "id: indicatorSyncTimer" in source
     assert "host: control" in source
     assert "\n    Timer {" not in source
+    # Indicator geometry and retargeting live in a pure library script.
+    # 指示器几何与改道计算放在纯逻辑脚本中。
+    assert logic.exists()
+    assert len(logic_source.splitlines()) < 90
+    assert ".pragma library" in logic_source
+    assert "function rectAt(control, item, qt, enums)" in logic_source
+    assert (
+        "function updateIndicator(control, repeater, indicator, syncTimer, qt, enums)"
+        in logic_source
+    )
+    assert "PivotIndicatorLogic.updateIndicator(" in source
+    assert "Qt.rect(" not in source
     assert "required property var host" in helper_source
     assert 'objectName: "pivotIndicatorSyncTimer"' in helper_source
     assert "interval: Enums.duration.tick" in helper_source

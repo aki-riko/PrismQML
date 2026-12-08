@@ -5,6 +5,7 @@
 import QtQuick
 import "../.."
 import "_internal"
+import "_internal/PivotIndicatorLogic.js" as PivotIndicatorLogic
 
 // Pivot - Pivot navigation component 透视导航组件
 // Uses Button to provide stable hover behavior 使用Button提供稳定的悬停行为
@@ -54,65 +55,12 @@ Item {
     // Indicator rect; vertical pins the bar left, horizontal keeps the underline.
     // 指示器矩形; 纵向竖条贴左, 横向保持下划线几何。
     function _rectAt(item) {
-        if (!item) return Qt.rect(0, 0, 0, 0)
-        if (vertical) {
-            return Qt.rect(item.x,
-                           item.y + (item.height - indicatorSize) / 2,
-                           Enums.border.thick,
-                           indicatorSize)
-        }
-        return Qt.rect(item.x + (item.width - indicatorSize) / 2,
-                       control.height - Enums.border.thick,
-                       indicatorSize,
-                       Enums.border.thick)
+        return PivotIndicatorLogic.rectAt(control, item, Qt, Enums)
     }
 
     function _updateIndicatorWithAnimation() {
-        var newItem = repeater.itemAt(currentIndex)
-        if (!newItem) {
-            if (currentIndex >= 0 && currentIndex < _safeItems.length) {
-                // A valid model may briefly have no delegate while Repeater rebuilds
-                // Repeater重建期间合法索引可能暂时没有delegate，延后一帧重试
-                if (!indicatorSyncTimer.running) indicatorSyncTimer.restart()
-                return
-            }
-            // Drop stale geometry while selection is invalid
-            // 选择真实失效时撤销旧几何，避免指示器停在错误项目
-            indicatorSyncTimer.stop()
-            navIndicator.stopAnimation()
-            _initialized = false
-            _prevIndex = -1
-            return
-        }
-        indicatorSyncTimer.stop()
-
-        var endRect = _rectAt(newItem)
-
-        if (!_initialized) {
-            navIndicator.setGeometry(endRect)
-            _initialized = true
-            _prevIndex = currentIndex
-            return
-        }
-
-        if (!indicatorAnimationEnabled || _prevIndex === currentIndex) {
-            navIndicator.setGeometry(endRect)
-            _prevIndex = currentIndex
-            return
-        }
-
-        var prevItem = repeater.itemAt(_prevIndex)
-        if (prevItem) {
-            // Retarget from the rendered frame instead of the previous destination
-            // 连续切换时从当前渲染帧改道，避免瞬跳到上一个目标位置
-            var startRect = navIndicator.running
-                ? navIndicator.getIndicatorRect() : _rectAt(prevItem)
-            navIndicator.startAnimation(startRect, endRect)
-        } else {
-            navIndicator.setGeometry(endRect)
-        }
-
-        _prevIndex = currentIndex
+        PivotIndicatorLogic.updateIndicator(
+            control, repeater, navIndicator, indicatorSyncTimer, Qt, Enums)
     }
 
     // ==================== Public Methods 公开方法 ====================
