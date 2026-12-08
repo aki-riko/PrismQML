@@ -40,6 +40,7 @@ SOURCE_PATH = (
     / "_internal"
     / "LazyLoadingHelper.qml"
 )
+OVERLAY_GUARD_PATH = SOURCE_PATH.parent / "LazyLoadingOverlayGuard.qml"
 SCENE_URL = QUrl.fromLocalFile(
     str(ROOT / "tests" / "qml" / "lazy-loading-helper-timer-lifecycle.qml")
 )
@@ -571,14 +572,18 @@ def test_initial_loading_overlay_finishes_after_fast_page_ready(qapp):
 def test_lazy_loading_helper_source_reuses_one_stage_timer():
     """Sequential phases reuse one timer. 串行阶段复用一个计时器。"""
     source = SOURCE_PATH.read_text(encoding="utf-8")
-    # Exactly two direct timers: the single phase timer plus the overlay
-    # lifecycle guard, which never owns a phase.
-    # 直接子计时器只有两个: 唯一阶段计时器 + 遮罩生命周期守卫, 后者不持有阶段。
-    assert source.count("Timer {") == 2
+    guard_source = OVERLAY_GUARD_PATH.read_text(encoding="utf-8")
+    # One direct phase timer in the helper; the overlay lifecycle guard is its
+    # own component and never owns a phase.
+    # 入口只保留一个直接阶段计时器; 遮罩生命周期守卫独立成组件, 不持有阶段。
+    assert source.count("Timer {") == 1
     assert source.count('objectName: "lazyLoaderActivateTimer"') == 1
-    assert source.count('objectName: "lazyOverlayLifecycleGuard"') == 1
+    assert "LazyLoadingOverlayGuard {" in source
     assert "id: stageTimer" in source
     assert "id: overlayLifecycleGuard" in source
+    assert guard_source.count("Timer {") == 1
+    assert guard_source.count('objectName: "lazyOverlayLifecycleGuard"') == 1
+    assert "id: guard" in guard_source
     assert "id: loaderActivateTimer" not in source
     assert "id: lazyLoadTimer" not in source
     assert "id: pageRenderTimer" not in source
@@ -600,12 +605,12 @@ def test_overlay_guard_samples_the_clock_on_every_tick():
     ``_visibleElapsed >= _ownedBudget`` 永远不成立，遮罩便无界停留。守卫必须每拍
     现读时钟。
     """
-    source = SOURCE_PATH.read_text(encoding="utf-8")
+    source = OVERLAY_GUARD_PATH.read_text(encoding="utf-8")
     assert "property real _visibleElapsed: 0" in source
     # The frozen-binding form must not come back.
     # 冻结式绑定形式不得回归。
     assert "readonly property real _visibleElapsed" not in source
-    assert "_visibleElapsed = _visibleSince > 0 ? Date.now() - _visibleSince : 0" in source
+    assert "guard._visibleElapsed = guard._visibleSince > 0 ? Date.now() - guard._visibleSince : 0" in source
     # Sampling must live in the tick handler, not only in onRunningChanged.
     # 采样必须位于每拍处理器内，而非只在 onRunningChanged 中。
     triggered_block = source.split("onTriggered:", 1)[1].split("_overlayHasGoneStale", 1)[0]

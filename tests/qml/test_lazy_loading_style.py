@@ -53,6 +53,7 @@ STACKED_WIDGET_SOURCE = QML_ROOT / "controls" / "navigation" / "StackedWidget.qm
 LAZY_HELPER_SOURCE = (
     QML_ROOT / "controls" / "navigation" / "_internal" / "LazyLoadingHelper.qml"
 )
+LAZY_OVERLAY_SOURCE = LAZY_HELPER_SOURCE.with_name("LazyLoadingOverlay.qml")
 LAZY_CONTROLLER_SOURCE = (
     QML_ROOT / "controls" / "navigation" / "_internal" / "StackedLazyController.qml"
 )
@@ -253,10 +254,12 @@ def test_style_forwarding_chain_is_declared_layer_by_layer():
     )
 
     helper_source = LAZY_HELPER_SOURCE.read_text(encoding="utf-8")
+    overlay_source = LAZY_OVERLAY_SOURCE.read_text(encoding="utf-8")
     assert (
         "property int loadingStyle: Enums.lazyLoadingStyle.style_ring" in helper_source
     )
-    assert "style: helper.loadingStyle" in helper_source
+    assert "LazyLoadingOverlay {" in helper_source
+    assert "style: loadingOverlay.host.loadingStyle" in overlay_source
 
     page_stack_source = PAGE_STACK_SOURCE.read_text(encoding="utf-8")
     assert "lazyLoadingStyle: root.host" in page_stack_source

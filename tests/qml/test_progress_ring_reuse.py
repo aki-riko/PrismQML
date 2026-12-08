@@ -24,6 +24,7 @@ LOADING_OVERLAY = QML_ROOT / "_internal" / "LoadingOverlay.qml"
 LAZY_LOADING_HELPER = (
     QML_ROOT / "controls" / "navigation" / "_internal" / "LazyLoadingHelper.qml"
 )
+LAZY_OVERLAY = LAZY_LOADING_HELPER.with_name("LazyLoadingOverlay.qml")
 LAZY_PAGE_CIRCLE_TRANSITION = LAZY_LOADING_HELPER.with_name(
     "LazyPageCircleTransition.qml"
 )
@@ -273,8 +274,10 @@ def test_ring_consumers_delegate_to_canonical_progress_ring():
 def test_lazy_pages_use_one_circle_without_close_ripple_layers():
     """真实懒加载页面使用单层圆形遮罩，不复用窗口关闭涟漪。"""
     helper_source = LAZY_LOADING_HELPER.read_text(encoding="utf-8")
-    assert "QMLPage {" in helper_source
-    assert "backgroundColor: Enums.transparent" in helper_source
+    overlay_source = LAZY_OVERLAY.read_text(encoding="utf-8")
+    assert "LazyLoadingOverlay {" in helper_source
+    assert "QMLPage {" in overlay_source
+    assert "backgroundColor: Enums.transparent" in overlay_source
     assert "required property var pageTransition" in helper_source
     assert "pageTransition.collapse(currentLoader)" in helper_source
     assert "pageTransition.expand(targetLoader)" in helper_source
