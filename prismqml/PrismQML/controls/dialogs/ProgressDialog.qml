@@ -116,68 +116,9 @@ OverlayDialogCore {
         }
         
         // Content - Horizontal layout 内容-水平布局
-        Row {
+        ProgressDialogContent {
             id: contentRow
-            anchors.centerIn: parent
-            spacing: Enums.spacing.xxxl
-            
-            // Progress indicator 进度指示器
-            Item {
-                id: progressIndicator
-
-                width: control.ringSize
-                height: control.ringSize
-                anchors.verticalCenter: parent.verticalCenter
-
-                ProgressRing {
-                    id: progressRing
-
-                    anchors.fill: parent
-                    strokeWidth: control.ringStrokeWidth
-                    // Negative progress is indeterminate; otherwise use the bounded range.
-                    // 负进度表示不确定状态，否则使用固定百分比范围。
-                    indeterminate: control._isIndeterminate
-                    value: control._isIndeterminate
-                        ? control._progressMinimum
-                        : control.progress
-                    from: control._progressMinimum
-                    to: control._progressMaximum
-                }
-
-                Icon {
-                    objectName: "progressDialogCompletionIcon"
-                    anchors.centerIn: parent
-                    iconSize: Enums.iconSize.xxl
-                    icon: control._progressComplete
-                        ? Enums.icon.checkmark : control.progressIcon
-                    color: progressRing.progressColor
-                    visible: icon !== ""
-                }
-            }
-            
-            // Text column 文字列
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Enums.spacing.s
-                
-                // Title 标题 - 20px bold
-                Label {
-                    text: control.title
-                    type: Enums.label.type_subtitle
-                    color: Enums.textColor.primary
-                    visible: text !== ""
-                }
-                
-                // Content 内容 - 14px accent color
-                Label {
-                    text: control.content
-                    type: Enums.label.type_body
-                    color: Enums.accentColor  // Theme color 主题色
-                    wrapMode: Text.WordWrap
-                    width: Math.min(implicitWidth, 300)
-                    visible: text !== ""
-                }
-            }
+            dialogControl: control
         }
     }
     

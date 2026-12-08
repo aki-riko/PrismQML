@@ -123,36 +123,10 @@ Item {
         }
 
         // Expand button 展开按钮 (Fluent Design: 30x30)
-        Item {
-            width: Enums.controlSize.expanderIconSize
-            height: Enums.controlSize.expanderIconSize
-            anchors.verticalCenter: parent.verticalCenter
-
-            Rectangle {
-                anchors.fill: parent
-                radius: Enums.surfaceRadius(Enums.radius.small)
-                color: {
-                    if (headerRoot.pressed) return Enums.stateColor.expandBtnPressed
-                    if (headerRoot._touchActive) return Enums.stateColor.expandBtnHover
-                    return Enums.transparent
-                }
-            }
-
-            // Arrow icon with rotation 带旋转的箭头图标
-            Icon {
-                anchors.centerIn: parent
-                iconSize: Enums.iconSize.tiny
-                icon: Enums.icon.chevron_down
-                color: Enums.textColor.secondary
-                rotation: expanderControl.expanded ? 180 : 0
-
-                Behavior on rotation {
-                    NumberAnimation {
-                        duration: Enums.duration.medium
-                        easing.type: Easing.OutQuad
-                    }
-                }
-            }
+        ExpanderHeaderButton {
+            expanderControl: headerRoot.expanderControl
+            pressed: headerRoot.pressed
+            touchActive: headerRoot._touchActive
         }
     }
     // Click handler 点击处理

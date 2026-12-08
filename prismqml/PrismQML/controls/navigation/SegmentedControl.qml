@@ -62,7 +62,7 @@ Rectangle {
     }
 
     function _updateSlidePosition(animate) {
-        var item = repeater.itemAt(currentIndex)
+        var item = segmentRow.repeater.itemAt(currentIndex)
         if (!item || typeof item.x !== "number") {
             navIndicator.stopAnimation()
             return
@@ -87,7 +87,7 @@ Rectangle {
     // ==================== Public Methods 公开方法 ====================
     function setCurrentItem(key) {
         for (var i = 0; i < _safeItems.length; i++) {
-            var item = repeater.itemAt(i)
+            var item = segmentRow.repeater.itemAt(i)
             if (item && item.key === key) {
                 setCurrentIndex(i)
                 return
@@ -103,7 +103,7 @@ Rectangle {
 
     // Get current page key 获取当前页面键
     function getCurrentKey() {
-        var item = repeater.itemAt(currentIndex)
+        var item = segmentRow.repeater.itemAt(currentIndex)
         return item ? item.key : ""
     }
 
@@ -125,7 +125,7 @@ Rectangle {
     onOrientationChanged: slideSyncTimer.schedule(false)
     onCurrentIndexChanged: {
         slideSyncTimer.schedule(true)
-        var item = repeater.itemAt(currentIndex); if (item) currentItemChanged(item.key)
+        var item = segmentRow.repeater.itemAt(currentIndex); if (item) currentItemChanged(item.key)
     }
 
     // ==================== Content 内容 ====================
@@ -149,26 +149,15 @@ Rectangle {
 
         host: control
         segmentRow: segmentRow
-        itemRepeater: repeater
+        itemRepeater: segmentRow.repeater
     }
 
     // Items strip; Flow switches the main axis without a second delegate tree
     // 项目条带; Flow 切换主轴, 无需第二棵委托树
-    Flow {
+    NavigationInternal.SegmentedStrip {
         id: segmentRow
-        flow: control.vertical ? Flow.TopToBottom : Flow.LeftToRight
-        anchors.centerIn: parent
-        spacing: Enums.spacing.none
+        segmentedControl: control
         onXChanged: slideSyncTimer.schedule(false)
         onYChanged: slideSyncTimer.schedule(false)
-
-        Repeater {
-            id: repeater
-            model: control._safeItems
-
-            NavigationInternal.SegmentedItem {
-                segmentedControl: control
-            }
-        }
     }
 }

@@ -23,8 +23,13 @@ def test_progress_dialog_keeps_timeout_timer_modularized():
         "prismqml/PrismQML/controls/dialogs/_internal/"
         "ProgressDialogTimeoutTimer.qml"
     )
+    content = _source(
+        "prismqml/PrismQML/controls/dialogs/_internal/"
+        "ProgressDialogContent.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    content_source = content.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 190
     assert helper.exists()
@@ -34,6 +39,15 @@ def test_progress_dialog_keeps_timeout_timer_modularized():
     assert "id: timeoutTimer" in source
     assert "host: control" in source
     assert "\n    Timer {" not in source
+    # Ring and text layout stay in their own helper.
+    # 进度环与文字布局独立成组件。
+    assert content.exists()
+    assert "ProgressDialogContent {" in source
+    assert len(content_source.splitlines()) < 100
+    assert "required property var dialogControl" in content_source
+    assert "ProgressRing {" in content_source
+    assert "ProgressRing {" not in source
+    assert 'objectName: "progressDialogCompletionIcon"' not in source
     assert "required property var host" in helper_source
     assert 'objectName: "progressDialogTimeoutTimer"' in helper_source
     assert "interval: host.maxWaitingTime" in helper_source
@@ -337,14 +351,19 @@ def test_segmented_control_keeps_delegate_visuals_modularized():
     helper = _source(
         "prismqml/PrismQML/controls/navigation/_internal/SegmentedItem.qml"
     )
+    strip = _source(
+        "prismqml/PrismQML/controls/navigation/_internal/SegmentedStrip.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    strip_source = strip.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 230
     assert helper.exists()
     assert len(helper_source.splitlines()) < 130
     assert 'import "_internal" as NavigationInternal' in source
-    assert "NavigationInternal.SegmentedItem {" in source
+    assert "NavigationInternal.SegmentedItem {" not in source
+    assert "SegmentedItem {" in strip_source
     assert "required property var segmentedControl" in helper_source
     assert "required property int index" in helper_source
     assert "required property var modelData" in helper_source
@@ -354,7 +373,11 @@ def test_segmented_control_keeps_delegate_visuals_modularized():
     assert "repeater.itemAt" in source
 
     violations = []
-    for path, candidate in ((entry, source), (helper, helper_source)):
+    for path, candidate in (
+        (entry, source),
+        (helper, helper_source),
+        (strip, strip_source),
+    ):
         violations.extend(
             violation
             for violation in scan_source_text(
@@ -379,8 +402,12 @@ def test_segmented_control_keeps_slide_sync_timer_modularized():
         "prismqml/PrismQML/controls/navigation/_internal/"
         "SegmentedSlideSyncTimer.qml"
     )
+    strip = _source(
+        "prismqml/PrismQML/controls/navigation/_internal/SegmentedStrip.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    strip_source = strip.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 175
     assert helper.exists()
@@ -390,8 +417,18 @@ def test_segmented_control_keeps_slide_sync_timer_modularized():
     assert "id: slideSyncTimer" in source
     assert "host: control" in source
     assert "segmentRow: segmentRow" in source
-    assert "itemRepeater: repeater" in source
+    assert "itemRepeater: segmentRow.repeater" in source
     assert "\n    Timer {" not in source
+    # The item strip and its delegates live in their own helper.
+    # 项目条带与委托独立成组件。
+    assert strip.exists()
+    assert "NavigationInternal.SegmentedStrip {" in source
+    assert len(strip_source.splitlines()) < 60
+    assert "required property var segmentedControl" in strip_source
+    assert "property alias repeater: repeater" in strip_source
+    assert "Flow {" in strip_source
+    assert "SegmentedItem {" in strip_source
+    assert "SegmentedItem {" not in source
     assert "required property var host" in helper_source
     assert "required property Item segmentRow" in helper_source
     assert "required property var itemRepeater" in helper_source
@@ -805,8 +842,13 @@ def test_expander_keeps_header_visuals_modularized():
         "prismqml/PrismQML/controls/containers/Expander/_internal/"
         "HeaderContent.qml"
     )
+    button = _source(
+        "prismqml/PrismQML/controls/containers/Expander/_internal/"
+        "ExpanderHeaderButton.qml"
+    )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
+    button_source = button.read_text(encoding="utf-8")
 
     assert len(source.splitlines()) < 240
     assert helper.exists()
@@ -819,6 +861,15 @@ def test_expander_keeps_header_visuals_modularized():
     assert "property alias headerContent: headerContentLoader.sourceComponent" in helper_source
     assert "property alias headerContentLoader: headerContentLoader" in helper_source
     assert "expanderControl.toggled(expanderControl.expanded)" in helper_source
+    # The expand affordance owns its background and rotating chevron.
+    # 展开入口独占背景与旋转箭头。
+    assert button.exists()
+    assert "ExpanderHeaderButton {" in helper_source
+    assert len(button_source.splitlines()) < 60
+    assert "required property var expanderControl" in button_source
+    assert "required property bool pressed" in button_source
+    assert "icon: Enums.icon.chevron_down" in button_source
+    assert "icon: Enums.icon.chevron_down" not in helper_source
 
     for marker in (
         "\n        Row {\n            id: headerRow",
