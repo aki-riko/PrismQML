@@ -119,11 +119,7 @@ Widget {
     readonly property color _styleTextColor: styleHelper.textColor
 
     // Appearance and animated colors 外观与动画颜色
-    property int radius: shape === _skin.button.shape_pill ? height / 2
-                         : (_skin.isNeobrutalism ? _skin.neo.radius
-                         : (_skin.isNeumorphism ? _skin.neumorphism.radius
-                            : (_skin.isVintageTicket ? _skin.ticket.radius
-                               : _skin.radius.small)))
+    property int radius: ButtonLogic.radius(control, _skin)
     property color color: _styleBgColor
     // Optional icon-only appearance overrides. Unset keeps the computed style snapshot;
     // a supplied face also bypasses the colour animation, as a lightweight close/remove
@@ -147,20 +143,19 @@ Widget {
         (_skin.isNeobrutalism && pressed && !flat) ? _skin.neo.pressOffset : 0
     // The loaded Neo surface owns animation; Fluent keeps no resident Behavior. 动画由已加载的Neo表面持有，Fluent不常驻Behavior。
     property real _neoPressShift: surface.animatedPressShift
-    readonly property bool _hasMenuFeature: feature === _skin.button.feature_dropdown ||
-                                            feature === _skin.button.feature_split
+    readonly property bool _hasMenuFeature: ButtonLogic.hasMenuFeature(control, _skin)
     readonly property bool _hasProgressBarFeature:
-        feature === _skin.button.feature_progress_bar ||
-        feature === _skin.button.feature_indeterminate_bar
+        ButtonLogic.hasProgressBarFeature(control, _skin)
     readonly property bool _hasFeatureVisual:
-        _hasProgressBarFeature || feature === _skin.button.feature_toggle
-    readonly property bool _showsDropdownIndicator: feature === _skin.button.feature_dropdown &&
-                                                    showDropdownIndicator
-    readonly property int _menuFeatureTrailingWidth: feature === _skin.button.feature_split
-        ? _skin.controlSize.splitButtonArrowWidth
-        : (_showsDropdownIndicator ? _skin.controlSize.dropdownArrowWidth : 0)
-    readonly property int _contentLeadingPadding: _hasMenuFeature ? _skin.spacing.l : _skin.spacing.m
-    readonly property int _contentTrailingPadding: _hasMenuFeature ? _skin.spacing.xs : _skin.spacing.m
+        ButtonLogic.hasFeatureVisual(control, _skin)
+    readonly property bool _showsDropdownIndicator:
+        ButtonLogic.showsDropdownIndicator(control, _skin)
+    readonly property int _menuFeatureTrailingWidth:
+        ButtonLogic.menuFeatureTrailingWidth(control, _skin)
+    readonly property int _contentLeadingPadding:
+        ButtonLogic.contentLeadingPadding(control, _skin)
+    readonly property int _contentTrailingPadding:
+        ButtonLogic.contentTrailingPadding(control, _skin)
 
     // Animated colors with instant press, smooth release 动画颜色：按下瞬间，释放平滑
     property color _animatedBgColor

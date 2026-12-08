@@ -38,6 +38,7 @@ SOURCE_PATH = (
 )
 OUTSIDE_WINDOW_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "DrawerOutsideWindow.qml"
 OUTSIDE_SHADOW_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "DrawerOutsideShadow.qml"
+OUTSIDE_LOGIC_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "DrawerOutsideLogic.js"
 SURFACE_SOURCE_PATH = SOURCE_PATH.parent / "_internal" / "DrawerSurface.qml"
 ANIMATION_HELPER_SOURCE_PATH = (
     ROOT / "prismqml" / "PrismQML" / "_internal" / "WindowAnimationHelper.qml"
@@ -69,14 +70,15 @@ def test_drawer_source_follows_conventions():
 def test_drawer_source_uses_clipped_native_window_following():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     helper_source = OUTSIDE_WINDOW_SOURCE_PATH.read_text(encoding="utf-8")
+    logic_source = OUTSIDE_LOGIC_SOURCE_PATH.read_text(encoding="utf-8")
 
     assert "Qt.NoFluentShadowWindowHint" not in source
     assert "Qt.NoDropShadowWindowHint" not in source
     assert "ShadowManager.enableShadowForWindow" not in source
     assert "_outsideShadowExtent" not in source
     assert 'objectName: "outsideDrawerShadow"' not in source
-    assert "ShadowManager.disableShadowForWindow(_outsideDrawerWindow)" in source
-    assert "MicaManager.setWindowCorner(_outsideDrawerWindow, false)" in source
+    assert "shadowManager.disableShadowForWindow(control._outsideDrawerWindow)" in logic_source
+    assert "micaManager.setWindowCorner(control._outsideDrawerWindow, false)" in logic_source
     assert "id: outsideOpeningTimer" not in source
     assert "id: outsideVisibilityTimer" not in source
     assert "Behavior on width" not in source
@@ -87,11 +89,11 @@ def test_drawer_source_uses_clipped_native_window_following():
     assert "clip: true" in helper_source
     assert "on_OutsideExtentChanged" not in source
     assert "control._syncOutsideWindowGeometry()" not in source
-    assert source.count("WindowHelper.updateWindowFollowerGeometry(") == 1
-    assert "WindowHelper.registerWindowFollower(" in source
-    assert "WindowHelper.unregisterWindowFollower(_outsideDrawerWindow)" in source
+    assert logic_source.count("windowHelper.updateWindowFollowerGeometry(") == 1
+    assert "windowHelper.registerWindowFollower(" in logic_source
+    assert "windowHelper.unregisterWindowFollower(control._outsideDrawerWindow)" in logic_source
     assert "property bool _outsideNativeShadowCleared: false" in source
-    assert "if (control._outsideNativeShadowCleared || !_outsideDrawerWindow" in source
+    assert "if (control._outsideNativeShadowCleared || !control._outsideDrawerWindow" in logic_source
     assert "onItemChanged: control._outsideNativeShadowCleared = false" in source
 
 
@@ -290,14 +292,15 @@ def test_outside_drawer_side_band_matches_the_dwm_side_edge():
 def test_drawer_source_keeps_native_window_above_host_without_overlap():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     helper_source = OUTSIDE_WINDOW_SOURCE_PATH.read_text(encoding="utf-8")
+    logic_source = OUTSIDE_LOGIC_SOURCE_PATH.read_text(encoding="utf-8")
 
     assert "transientParent: control._hostWindow" in helper_source
     assert "outsideDrawerWindow.requestActivate()" not in helper_source
     assert "_outsideSeamOverlap" not in helper_source
     assert (
         "control._outsideWindowExtent,\n"
-        "            true,\n"
-        "            control._outsideShadowSpread)" in source
+        "        true,\n"
+        "        control._outsideShadowSpread)" in logic_source
     )
     # The panel keeps its requested extent. The HWND grows by `spread` away from the host
     # edge and by `spread` on both sides across it, exactly like
@@ -389,13 +392,14 @@ def test_outside_window_size_matches_the_native_follower_rect():
 def test_drawer_source_guards_native_window_during_destruction():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     helper_source = OUTSIDE_WINDOW_SOURCE_PATH.read_text(encoding="utf-8")
+    logic_source = OUTSIDE_LOGIC_SOURCE_PATH.read_text(encoding="utf-8")
 
     assert "readonly property var _outsideDrawerWindow: outsideDrawerWindowLoader.item" in source
     assert "id: outsideDrawerWindowLoader" in source
     assert "active: control._isOutside" in source
     assert "asynchronous: false" in source
-    assert "if (_outsideDrawerWindow" in source
-    assert "|| !_outsideDrawerWindow" in source
+    assert "if (control._outsideDrawerWindow" in logic_source
+    assert "|| !control._outsideDrawerWindow" in logic_source
     assert "x: outsideDrawerWindow.panelOffsetX - outsideDrawerViewport.x" in helper_source
     assert "y: outsideDrawerWindow.panelOffsetY - outsideDrawerViewport.y" in helper_source
     assert "width: outsideDrawerWindow.panelWidth" in _lines(helper_source)

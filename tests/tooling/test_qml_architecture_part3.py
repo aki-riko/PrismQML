@@ -70,6 +70,20 @@ def test_drawer_keeps_outside_window_modularized():
     assert "readonly property alias panel: outsideDrawerPanel" in helper_source
     assert "readonly property var control: drawerControl" in helper_source
     assert 'objectName: "outsideDrawerWindow"' in helper_source
+    # Native outside-window lifecycle lives in a pure library script.
+    # 外侧原生窗口生命周期放在纯逻辑脚本中。
+    logic = _source(
+        "prismqml/PrismQML/controls/containers/Drawer/_internal/"
+        "DrawerOutsideLogic.js"
+    )
+    logic_source = logic.read_text(encoding="utf-8")
+    assert logic.exists()
+    assert len(logic_source.splitlines()) < 160
+    assert ".pragma library" in logic_source
+    assert "function register(control, windowHelper)" in logic_source
+    assert "function startAnimation(control, animation, targetExtent, duration)" in logic_source
+    assert "DrawerOutsideLogic.startAnimation(" in source
+    assert "WindowHelper.registerWindowFollower(" not in source
     for token in (
         'objectName: "outsideDrawerViewport"',
         'objectName: "outsideDrawerPanel"',

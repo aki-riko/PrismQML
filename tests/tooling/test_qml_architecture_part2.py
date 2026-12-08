@@ -72,6 +72,12 @@ def test_button_core_keeps_behavior_modularized():
     assert "ButtonLogic.click(control, _skin)" in source
     assert "ButtonLogic.updateTargetColors(" in source
     assert "ButtonLogic.prewarmMenu(control, _skin," in source
+    # Feature-derived flags, paddings and radius math stay in ButtonLogic.
+    # 功能派生标志、内边距与圆角计算放在 ButtonLogic。
+    assert "function hasMenuFeature(control, enums)" in logic_source
+    assert "function radius(control, enums)" in logic_source
+    assert "ButtonLogic.hasMenuFeature(control, _skin)" in source
+    assert "ButtonLogic.radius(control, _skin)" in source
 
 def test_button_surface_owns_the_lazy_glow_module():
     """The glow adapter stays surface-owned and lazily created; the effect is shared.

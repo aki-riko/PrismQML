@@ -7,6 +7,7 @@ import QtQuick.Window
 import "../../.."
 import "../../dialogs"
 import "_internal" as DrawerInternal
+import "_internal/DrawerOutsideLogic.js" as DrawerOutsideLogic
 
 // Drawer - Drawer component 抽屉组件
 // Inherits OverlayDialogCore for overlay functionality 继承OverlayDialogCore获得覆盖功能
@@ -166,122 +167,65 @@ OverlayDialogCore {
     // Animate only the clip extent; the HWND and content keep their final geometry
     // 只动画裁剪范围,HWND 与内容始终保持最终几何
     function _startOutsideAnimation(targetExtent, duration) {
-        outsideGeometryAnimation.stop()
-        outsideGeometryAnimation.from = control._outsideExtent
-        outsideGeometryAnimation.to = targetExtent
-        outsideGeometryAnimation.duration = duration === undefined
-            ? control.animationDuration : duration
-        if (outsideGeometryAnimation.duration <= 0
-                || control._outsideExtent === targetExtent) {
-            control._outsideExtent = targetExtent
-            control._finishOutsideAnimation()
-            return
-        }
-        outsideGeometryAnimation.start()
+        DrawerOutsideLogic.startAnimation(
+            control, outsideGeometryAnimation, targetExtent, duration)
     }
 
     // Correct Qt's post-show geometry once, then reveal the fixed window
     // 在 Qt 完成 show 后校正一次几何,随后再显露固定窗口
     function _beginOutsideReveal() {
-        if (!control._isOutside || !control._outsideVisible
-                || control._outsidePrepared || control._isOpen) return
-        control._updateOutsideWindowGeometry()
-        control._outsidePrepared = true
-        control._registerOutsideWindow()
-        control._isOpen = true
-        control._startOutsideAnimation(control._outsideFullExtent)
+        DrawerOutsideLogic.beginReveal(control)
     }
 
     // Register native edge following for the visible outside window
     // 为可见外侧窗口注册原生边缘跟随
     function _registerOutsideWindow() {
-        if (!control._isOutside || !control._hostWindow
-                || !_outsideDrawerWindow || !_outsideDrawerWindow.visible
-                || typeof WindowHelper === "undefined" || !WindowHelper) return
-        control._outsideFollowRegistered = WindowHelper.registerWindowFollower(
-            control._hostWindow,
-            _outsideDrawerWindow,
-            control.position,
-            control._outsideWindowExtent,
-            true,
-            control._outsideShadowSpread)
+        DrawerOutsideLogic.register(control,
+            typeof WindowHelper !== "undefined" ? WindowHelper : null)
     }
 
     // Remove the native follower before hiding or destruction
     // 在隐藏或销毁前移除原生跟随
     function _unregisterOutsideWindow() {
-        if (_outsideDrawerWindow
-                && typeof WindowHelper !== "undefined" && WindowHelper) {
-            WindowHelper.unregisterWindowFollower(_outsideDrawerWindow)
-        }
-        control._outsideFollowRegistered = false
+        DrawerOutsideLogic.unregister(control,
+            typeof WindowHelper !== "undefined" ? WindowHelper : null)
     }
 
     // Submit position and size together with one native geometry call
     // 通过一次原生几何调用同时提交位置与尺寸
     function _updateOutsideWindowGeometry() {
-        if (!control._isOutside || !control._hostWindow
-                || !_outsideDrawerWindow
-                || typeof WindowHelper === "undefined" || !WindowHelper) return false
-        return WindowHelper.updateWindowFollowerGeometry(
-            control._hostWindow,
-            _outsideDrawerWindow,
-            control.position,
-            control._outsideWindowExtent,
-            control._outsideShadowSpread)
+        return DrawerOutsideLogic.updateGeometry(control,
+            typeof WindowHelper !== "undefined" ? WindowHelper : null)
     }
 
     // Coalesce host geometry notifications outside the drawer animation
     // 在抽屉动画以外合并宿主几何通知
     function _scheduleOutsideHostSync() {
-        if (!control._isOutside || !control._outsideVisible
-                || control._outsideHostSyncPending) return
-        control._outsideHostSyncPending = true
-        Qt.callLater(control._flushOutsideHostSync)
+        DrawerOutsideLogic.scheduleHostSync(control, Qt)
     }
 
     function _flushOutsideHostSync() {
-        control._outsideHostSyncPending = false
-        if (control._isOutside && control._outsideVisible
-                && control._outsidePrepared) {
-            control._updateOutsideWindowGeometry()
-        }
+        DrawerOutsideLogic.flushHostSync(control)
     }
 
     // Finish visibility and following from the real animation lifecycle
     // 根据真实动画生命周期收尾可见性与窗口跟随
     function _finishOutsideAnimation() {
-        if (!control._isOutside || control._outsideResetting
-                || !control._outsideVisible) return
-        if (outsideGeometryAnimation.running) return
-        if (control._isOpen) {
-            if (!control._outsideFollowRegistered) {
-                control._registerOutsideWindow()
-            }
-            return
-        }
-        control._unregisterOutsideWindow()
-        control._outsideVisible = false
-        control._outsidePrepared = false
+        DrawerOutsideLogic.finishAnimation(control, outsideGeometryAnimation)
     }
 
     // Keep native antialiasing; DWM corners stay square so the QML shadow keeps its shape
     // 保留原生抗锯齿; DWM 圆角保持直角, 避免裁掉 QML 阴影与接缝侧的方角
     function _applyOutsideNativeFrame() {
-        if (_outsideDrawerWindow
-                && typeof MicaManager !== "undefined" && MicaManager) {
-            MicaManager.setWindowCorner(_outsideDrawerWindow, false)
-        }
+        DrawerOutsideLogic.applyNativeFrame(control,
+            typeof MicaManager !== "undefined" ? MicaManager : null)
     }
 
     // The HWND keeps no DWM shadow: the seam-side band would land on the host window
     // 该 HWND 始终不带 DWM 阴影: 否则接缝侧的阴影带会压到宿主窗口上
     function _clearOutsideNativeShadow() {
-        if (control._outsideNativeShadowCleared || !_outsideDrawerWindow
-                || typeof ShadowManager === "undefined" || !ShadowManager) return
-        if (ShadowManager.disableShadowForWindow(_outsideDrawerWindow)) {
-            control._outsideNativeShadowCleared = true
-        }
+        DrawerOutsideLogic.clearNativeShadow(control,
+            typeof ShadowManager !== "undefined" ? ShadowManager : null)
     }
 
     // Overlay overrides 覆盖层配置

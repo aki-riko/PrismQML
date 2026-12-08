@@ -160,3 +160,50 @@ function effectiveBgColor(control, stateColor) {
     return hasPressedBgOverride(control) ? control._styleBgColor
                                          : control._animatedBgColor
 }
+
+// ==================== Derived feature geometry 派生功能几何 ====================
+// Feature-derived flags and paddings stay here so the entry only binds values.
+// 功能派生标志与内边距放在此处，入口只负责绑定。
+
+function hasMenuFeature(control, enums) {
+    return control.feature === enums.button.feature_dropdown
+        || control.feature === enums.button.feature_split
+}
+
+function hasProgressBarFeature(control, enums) {
+    return control.feature === enums.button.feature_progress_bar
+        || control.feature === enums.button.feature_indeterminate_bar
+}
+
+function hasFeatureVisual(control, enums) {
+    return hasProgressBarFeature(control, enums)
+        || control.feature === enums.button.feature_toggle
+}
+
+function showsDropdownIndicator(control, enums) {
+    return control.feature === enums.button.feature_dropdown
+        && control.showDropdownIndicator
+}
+
+function menuFeatureTrailingWidth(control, enums) {
+    if (control.feature === enums.button.feature_split)
+        return enums.controlSize.splitButtonArrowWidth
+    return showsDropdownIndicator(control, enums)
+        ? enums.controlSize.dropdownArrowWidth : 0
+}
+
+function contentLeadingPadding(control, enums) {
+    return hasMenuFeature(control, enums) ? enums.spacing.l : enums.spacing.m
+}
+
+function contentTrailingPadding(control, enums) {
+    return hasMenuFeature(control, enums) ? enums.spacing.xs : enums.spacing.m
+}
+
+function radius(control, enums) {
+    if (control.shape === enums.button.shape_pill) return control.height / 2
+    if (enums.isNeobrutalism) return enums.neo.radius
+    if (enums.isNeumorphism) return enums.neumorphism.radius
+    if (enums.isVintageTicket) return enums.ticket.radius
+    return enums.radius.small
+}
