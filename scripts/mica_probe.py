@@ -68,6 +68,9 @@ def main() -> int:
     )
     window = app.create_window(WindowType.BAR)
     window.setWindowTitle(TITLE)
+    # Disable the fast splash before showing; the probe must not capture it.
+    # 显示前关闭快速启动页；探针不能把 splash 截进去。
+    window.setSplashEnabled(False)
     window.show()
 
     deadline = time.monotonic() + 4.0
@@ -79,6 +82,15 @@ def main() -> int:
     if quick_window is None:
         print("MICA_FOREGROUND_FAIL no QQuickWindow")
         return 2
+    if not quick_window.isVisible():
+        print("MICA_WINDOW_NOT_VISIBLE")
+        return 2
+    controller = getattr(app, "_fast_splash", None)
+    splash = getattr(controller, "splash", None) if controller is not None else None
+    if splash is not None and splash.isVisible():
+        print("MICA_SPLASH_STILL_VISIBLE")
+        return 4
+    print("MICA_SPLASH_CLOSED")
 
     quick_window.setPosition(120, 120)
     hwnd = int(quick_window.winId())

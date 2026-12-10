@@ -175,15 +175,17 @@ Rust 应用
 |------|------|------|------|
 | **R0 探针** | 引擎 + ThemeManager + import path + 真实窗口（自写服务） | 2–4 天 | ✅ 已完成，见第二节 |
 | **R0.5 链接探针** | 链接 C++ `prism` 静态库，`WindowsCore` 窗口壳 + Rust 后端对象 | 1–2 天 | ✅ 已完成，见第二·五节；路线已定为复用 `prism` |
-| **R1-A 文档与小修** | 文档改为复用路线；构建脚本编码修正 | 约 0.5 天 | 文档与脚本门禁通过 |
-| **R1-B 正式 crate** | `rust/prism-host`：类型化 `App` / `Window` API、示例、自检 | 3–5 天 | 真实 `WindowsBar` 窗口、2 页、Rust QObject、自检全过 |
-| **R1-C 防漂移门禁** | 比对 `cpp/CMakeLists.txt` 链接接口与 `build.rs` 声明 | 0.5–1 天 | 定向测试能捕获不一致 |
-| **R2 窗口服务** | **由 `prism` 提供，不重写**；Rust 侧只做 API 暴露与真实验收 | 3–5 天 | Mica/DWM/NativeWindow 直接复用 |
-| **R3 providers** | **由 `prism` 提供，不重写**；Rust 侧只做暴露与验收 | 1–2 天 | `svg` / `acrylic` / `qrcode` 可用 |
-| **R4 剩余能力** | 按需覆盖 SqlListModel / TableListModel / Updater / 托盘 / 单实例等公开符号 | 2–4 周 | 与 C++ 公开 API 对齐 |
+| **R1-A 文档与小修** | 文档改为复用路线；构建脚本编码修正 | 约 0.5 天 | ✅ 已完成：1005c2b5、3ebb7ee8 |
+| **R1-B 正式 crate** | `rust/prism-host`：类型化 `App` / `Window` API、示例、自检 | 3–5 天 | ✅ 已完成：d22a70b3、9263df2c、3d228ec6 |
+| **R1-C 防漂移门禁** | 比对 `cpp/CMakeLists.txt` 链接接口与 `build.rs` 声明 | 0.5–1 天 | ✅ 已完成：05a8d5f5 |
+| **R2 窗口服务** | **由 `prism` 提供，不重写**；Rust 侧只做 API 暴露与真实验收 | 3–5 天 | ✅ 已完成：2aa74423（同步 API）、c2a7b0fa（回调）、4dfa7f47（弹层/device lost）、39fe5128（DWM 属性）、0c497244（探针目录） |
+| **R3 providers** | **由 `prism` 提供，不重写**；Rust 侧只做暴露与验收 | 1–2 天 | ⏳ 进行中：`svg` / `acrylic` / `qrcode` 真实验收 |
+| **R4-A Logger / Store / SingleInstance** | 类型化绑定与真实进程验收 | 2–4 天 | ⏳ 待开展 |
+| **R4-B SystemTray / Updater** | Updater 用本地 mock HTTP 服务验收 | 2–4 天 | ⏳ 待开展 |
+| **R4-C SqlListModel / TableListModel** | 自写 `QAbstractListModel` shim 或 C++ 等价绑定 | 2–4 周 | ⏳ 待开展 |
 
-R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。可用宿主约 2 周；
-100% 对齐视 R4 范围，约 1–2 个月，以真实窗口验收为准。
+R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1/R2 已完成；
+R3/R4 以真实窗口与真实进程验收为准。
 
 ## 六、风险与未验证项
 
@@ -195,13 +197,22 @@ R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。可用宿
 4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
    是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**。
 5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
+6. **关闭路径时序（prism 既有问题）**：`SetWindowLongPtrW ... error 1400` 与
+   `NativeWindow.detach failed` 出现在关闭后销毁阶段；Rust example 5/5、
+   C++ `prism_demo.exe` 5/5 均复现，属 prism 既有问题，另有修复任务。
+7. **弹层 `External WM_DESTROY`（prism 既有问题）**：`QQuickPopupWindow` 在宿主
+   关闭时被外部销毁；C++ demo 3/3 复现，另有修复任务。
+8. **Mica 像素对比未验证**：此前截图受启动画面与背景不一致影响。R3-0 已让
+   `scripts/mica_probe.py` 关闭 splash 并在截图前断言 splash 已结束；像素对比
+   仍需前台条件。DWM 属性已一致（`backdrop=2` / `dark=0` / `corner=2` /
+   `border=-1`），作为 Mica 一致性的主证据。
 
 ## 七、构建与运行
 
 ```powershell
 $env:PRISM_VCVARS64 = "<VS 2022>\VC\Auxiliary\Build\vcvars64.bat"
 $env:QT_HOST_PATH = "<Qt MSVC SDK>"
-powershell -ExecutionPolicy Bypass -File rust\prism-host-spike\build.ps1
+powershell -ExecutionPolicy Bypass -File rust\prism-host\build.ps1
 ```
 
 运行（需要 Qt bin 与插件路径）：
@@ -209,7 +220,7 @@ powershell -ExecutionPolicy Bypass -File rust\prism-host-spike\build.ps1
 ```powershell
 $env:PATH = "$env:QT_HOST_PATH\bin;$env:PATH"
 $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
-.\.artifacts\rust\target\debug\prism-host-spike.exe
+.\.artifacts\rust\target\release\examples\basic.exe
 ```
 
 脚本和代码只读取环境变量，不保存个人机器路径。
@@ -222,7 +233,15 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] QML 调用 Rust invokable 并触发属性通知；
 - [x] Translator 本地 i18n 无 XHR 警告；
 - [x] 干净退出（退出码 0）；
-- [ ] 像素级视觉截图（R0 未取）；
 - [x] 其余 context 对象与 `WindowsCore` 窗口壳（R0.5，见第二·五节）；
-- [ ] `svg` / `acrylic` / `qrcode` provider；
-- [ ] 跨平台构建。
+- [x] `App` / `Window` 类型化 API、导航、主题、皮肤、强调色（R1）；
+- [x] 窗口回调、弹层独立 QWindow、首击、Escape、关闭 ignore/allow（R2）；
+- [x] DWM 属性一致：`backdrop=2` / `dark=0` / `corner=2` / `border=-1`（R2）；
+- [x] device lost 为 0（R2）；
+- [x] C++ demo 同时复现关闭 1400/detach 与弹层 `External WM_DESTROY`（R2 定性）；
+- [ ] Mica 像素对比（未验证：启动画面/背景/前台条件；见第六节第 8 条）；
+- [ ] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
+- [ ] Logger / Store / SingleInstance（R4-A）；
+- [ ] SystemTray / Updater（R4-B）；
+- [ ] SqlListModel / TableListModel（R4-C）；
+- [ ] 跨平台构建（Android/iOS/WASM）。
