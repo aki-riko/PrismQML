@@ -4,6 +4,7 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 #include "prism_host_shim.h"
+#include "selfcheck_ui.h"
 
 #include "prism/App.h"
 #include "prism/Window.h"
@@ -67,6 +68,7 @@ const char *const kProbeAppIcon =
     "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg";
 
 int g_warningCount = 0;
+int g_deviceLostCount = 0;
 QtMessageHandler g_previousHandler = nullptr;
 int g_bottomHits = 0;
 int g_captionHits = 0;
@@ -79,6 +81,11 @@ void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
     if (type != QtDebugMsg && type != QtInfoMsg)
         ++g_warningCount;
+    if (message.contains(QLatin1String("device lost"), Qt::CaseInsensitive) ||
+        message.contains(QLatin1String("DXGI_ERROR_DEVICE_REMOVED"),
+                         Qt::CaseInsensitive)) {
+        ++g_deviceLostCount;
+    }
     if (g_previousHandler)
         g_previousHandler(type, context, message);
     else
@@ -564,6 +571,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
     g_closingAllowHits = 0;
     g_pauseHits = 0;
     g_resumeHits = 0;
+    g_deviceLostCount = 0;
 
     ProbeState state;
     state.artifactDir = artifactDir;
@@ -607,6 +615,10 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                 QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
                     checkFinalFrame(state);
                     checkWindowState(state, window, secondIndex);
+                    state.failures +=
+                        run_ui_checks(state.window, state.artifactDir);
+                    check(state, "no device lost", g_deviceLostCount == 0,
+                          QStringLiteral("deviceLost=%1").arg(g_deviceLostCount));
                     // Check warnings before closing; window destruction after
                     // the close is outside this self-check's scope.
                     // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。

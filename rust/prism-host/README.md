@@ -146,6 +146,10 @@ unsafe {
   进程继续执行后续检查
 - pause / resume 回调被调用
 - 关闭请求第一次 `ignore()` 后窗口仍可见；第二次放行后窗口关闭
+- 弹层首次打开时是独立 QWindow；首个菜单项点击生效；Escape 可关闭
+- `mica-margin.png` 带 48 逻辑像素外边距，供 Mica/DWM 比较
+- 运行日志无 `device lost`
+- `drop(app)` 后打印 `SHUTDOWN warnings=N`，仅观测退出阶段告警
 - 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true
 - `goBack()` 返回 true，`currentIndex` 回到 0，根页不能继续返回
 - D3D11 场景回读非空白

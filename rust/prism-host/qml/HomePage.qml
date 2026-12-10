@@ -10,6 +10,9 @@ import PrismQML as Fluent
 Rectangle {
     id: page
 
+    property int menuClickCount: 0
+
+    objectName: "probeHomePage"
     color: Fluent.Enums.backgroundColor
 
     // ==================== Content 内容 ====================
@@ -45,6 +48,14 @@ Rectangle {
             objectName: "probeButton"
             text: "Call Rust invokable"
             onClicked: backend.bump()
+        }
+
+        Fluent.Button {
+            objectName: "probeDropdownButton"
+            text: "Open menu"
+            feature: Fluent.Enums.button.feature_dropdown
+            menuItems: ["First item", "Second item"]
+            onMenuItemClicked: page.menuClickCount += 1
         }
     }
 }

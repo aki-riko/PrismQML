@@ -146,7 +146,7 @@ fn main() {
 
     let mut window = app.create_window(WindowType::Bar);
     window.set_window_title("PrismQML Rust host");
-    window.resize(960, 640);
+    window.resize(1200, 800);
     window.set_splash(false, "", "", "");
     window.set_window_icon(
         "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg",

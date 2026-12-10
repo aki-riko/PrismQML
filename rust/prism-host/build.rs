@@ -55,6 +55,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_ui.h");
     println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
@@ -104,6 +106,7 @@ fn main() {
             cc.file("src/prism_host_shim.cpp");
             if selfcheck_enabled {
                 cc.file("src/selfcheck.cpp");
+                cc.file("src/selfcheck_ui.cpp");
             } else {
                 cc.file("src/selfcheck_stub.cpp");
             }
