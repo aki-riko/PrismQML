@@ -11,12 +11,14 @@
 
 ### 1.1 可以做什么
 
-- Rust 应用自己创建 Qt QML 引擎（`QGuiApplication` + `QQmlApplicationEngine`），
-  加载现有 `PrismQML` 模块。
+- Rust 应用复用现有 C++ `prism` 静态库：`prism::App` 创建 `QGuiApplication` 与
+  `QQmlApplicationEngine`，`prism::registerTypes` 注入全部 context 对象与
+  image provider，并加载现有 `PrismQML` 模块。
 - QML 层对宿主语言无感知：**零 `qmlRegisterType`**，只通过同名 context 属性访问后端
   （见 `cpp/README.md` 的宿主说明）。Rust 只要提供同名 context 对象即可。
-- Rust 侧用 cxx-qt 定义 QObject、属性和 invokable，用一个小型 C++ shim 完成
-  `setContextProperty`、image provider 和 QML 环境配置。
+- Rust 侧通过类型化绑定调用 `prism::App` / `prism::Window`（R1 建立），并用 cxx-qt
+  定义应用自己的 QObject，注册为 context property。窗口服务、Mica/DWM、providers
+  直接复用 `prism`，不在 Rust 侧重写。
 
 ### 1.2 不能做什么
 
@@ -118,9 +120,9 @@ Debug 构建；Android/iOS/WASM 交叉编译；Rust 侧对 `prism::App`/`Window`
 |------|--------|----|------|
 | `ThemeManager` | 4 | ✅ | `Enums.qml` 强依赖 |
 | `ConfigManager` | 5 | — | QML 用 `typeof` 守卫，可后补 |
-| `NativeWindow` | 11 | — | 开 `WindowsCore` 窗口必需 |
+| `NativeWindow` | 4 | — | 开 `WindowsCore` 窗口必需 |
 | `WindowHelper` | 11 | — | 同上 |
-| `ShadowManager` | 5 | — | 窗口阴影 |
+| `ShadowManager` | 4 | — | 窗口阴影 |
 | `MicaManager` | 4 | — | Mica |
 | `PlatformInfo` | 4 | — | 防御式读取，建议一并给 |
 | `ClipboardHelper` | 2 | — | 可后补 |
@@ -138,56 +140,59 @@ Debug 构建；Android/iOS/WASM 交叉编译；Rust 侧对 `prism::App`/`Window`
   `fontFamily`、`fontMonospace`、`accentColor`、`accentColorLight`、`accentColorDark`；
 - 方法：`setThemeFromQml`、`setSkinFromQml`、`setAccentColor`。
 
-`accentScale` 当前无组件直接读取，R0 未实现。
+`accentScale`：`Enums.qml:146` 直接读取 `ThemeManager.accentScale`；在 R0 自写
+`ThemeManager` 下该属性为 `undefined`，Enums 不会回退到 `_constants.accentScale`
+（因为 `ThemeManager` 存在）。复用 `prism` 路线下由 prism 的 `ThemeManager` 正常提供。
 
 ## 四、架构
 
 ```text
 Rust 应用
- └── cxx-qt 0.10：QObject / Q_PROPERTY / invokable
-      ├── QQmlApplicationEngine（Qt 6.11.1 MSVC SDK）
-      ├── C++ shim
-      │    ├── rootContext()->setContextProperty(...)
-      │    ├── addImageProvider("svg" | "acrylic" | "qrcode")
-      │    └── qputenv("QML_XHR_ALLOW_FILE_READ", "1")
-      └── addImportPath(<含 PrismQML 的目录>)
+ ├── 类型化 Rust API（cxx / cxx-qt）──▶ C++ prism 静态库
+ │      ├── prism::App（QGuiApplication + QQmlApplicationEngine）
+ │      ├── prism::Window（WindowsCore / WindowsBar / 导航 / 懒加载）
+ │      └── prism::registerTypes（11 个 context + 3 个 image provider）
+ └── Rust QObject（cxx-qt）── setContextProperty ── 应用自有后端
 ```
 
-- **QML 组件零改动**。
-- **不链接 PySide6**；Qt SDK 是构建期依赖，产物是原生二进制/库。
+- **QML 组件零改动**；`prism` 的 C++ 源码也一行不改。
+- **不链接 PySide6**；Qt SDK 是构建期依赖，`prism` 静态库由 `cmake` crate 在
+  `build.rs` 中按 Release 构建，再链接进 Rust 程序。
 - 构建产物统一进入 `.artifacts/rust/target`（仓库根 `.cargo/config.toml`）。
 
 ### 4.1 cxx-qt 0.10 能力边界（已查源码）
 
-- 可用：QObject 属性/信号/invokable、`#[qml_element]`、`addImportPath`、
-  `addImageProvider`、`QColor/QString/QVariant`。
-- 需自写 C++ shim：
-  - `QQmlContext` / `setContextProperty` 没有绑定；
-  - `QQuickImageProvider` 没有绑定；
-  - `QAbstractListModel` 没有绑定（SQL 模型阶段才需要）。
+- 可用：QObject 属性/信号/invokable、`#[qml_element]`、`QColor/QString/QVariant`。
+- 复用路线下不再需要自写 `setContextProperty`、`QQuickImageProvider`、
+  `QAbstractListModel` shim：这些由 `prism` 的 `Registry` 与 providers 提供。
+- Rust 侧仍需要一个极薄 C++ shim（或 cxx 绑定）来桥接 `prism::App` / `Window`
+  的 C++ API；R1 将它做成类型化的 Rust API。
 
 ## 五、阶段计划
 
 | 阶段 | 内容 | 周期 | 验收 |
 |------|------|------|------|
-| **R0 探针** | 引擎 + ThemeManager + import path + 真实窗口 | 2–4 天 | ✅ 已完成，见第二节 |
-| **R0.5 链接探针** | 链接 C++ `prism` 静态库，`WindowsCore` 窗口壳 + Rust 后端对象 | 1–2 天 | ✅ 已完成，见第二·五节；R1–R4 的路线选择待定 |
-| **R1 API 骨架** | `App` / `Window` / 导航 / 主题 / 皮肤 / 强调色 / 配置 / 日志 / Store | 1–2 周 | demo/gallery 可导航、切肤、配置持久化 |
-| **R2 窗口服务** | NativeWindow、DWM 阴影、Mica、Acrylic、弹层 owner、剪贴板、WindowHelper、启动动画 | 2–3 周 | 真实窗口 + Mica/阴影验收；非 Windows 按平台降级 |
-| **R3 providers** | `svg` / `acrylic` / `qrcode` image provider | 约 1 周 | 窗口图标、亚克力、二维码显示 |
-| **R4 可选能力** | SqlListModel / TableListModel（自写 `QAbstractListModel` shim）、Updater、托盘、单实例、QR、取色 | 3–4 周 | 与 C++ 公开 API 对齐 |
+| **R0 探针** | 引擎 + ThemeManager + import path + 真实窗口（自写服务） | 2–4 天 | ✅ 已完成，见第二节 |
+| **R0.5 链接探针** | 链接 C++ `prism` 静态库，`WindowsCore` 窗口壳 + Rust 后端对象 | 1–2 天 | ✅ 已完成，见第二·五节；路线已定为复用 `prism` |
+| **R1-A 文档与小修** | 文档改为复用路线；构建脚本编码修正 | 约 0.5 天 | 文档与脚本门禁通过 |
+| **R1-B 正式 crate** | `rust/prism-host`：类型化 `App` / `Window` API、示例、自检 | 3–5 天 | 真实 `WindowsBar` 窗口、2 页、Rust QObject、自检全过 |
+| **R1-C 防漂移门禁** | 比对 `cpp/CMakeLists.txt` 链接接口与 `build.rs` 声明 | 0.5–1 天 | 定向测试能捕获不一致 |
+| **R2 窗口服务** | **由 `prism` 提供，不重写**；Rust 侧只做 API 暴露与真实验收 | 3–5 天 | Mica/DWM/NativeWindow 直接复用 |
+| **R3 providers** | **由 `prism` 提供，不重写**；Rust 侧只做暴露与验收 | 1–2 天 | `svg` / `acrylic` / `qrcode` 可用 |
+| **R4 剩余能力** | 按需覆盖 SqlListModel / TableListModel / Updater / 托盘 / 单实例等公开符号 | 2–4 周 | 与 C++ 公开 API 对齐 |
 
-可用宿主约 6 周；100% 对齐约 2–3 个月，以真实窗口验收为准。
+R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。可用宿主约 2 周；
+100% 对齐视 R4 范围，约 1–2 个月，以真实窗口验收为准。
 
 ## 六、风险与未验证项
 
 1. **cxx-qt 0.10 的组合尚未覆盖全部阶段**：R0 已验证当前机器，
    但 Qt 6.11 + MSVC 的完整宿主（特别是 `QAbstractListModel` shim）仍需逐阶段实测。
-2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）要用 `windows` crate
-   重写，必须真实窗口验收，不能只靠单元测试。
+2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）由 `prism` 直接提供；
+   Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
 3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
 4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
-   建议 R0 通过后冻结 `cpp/` 新特性，避免三线漂移。
+   是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**。
 5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
 
 ## 七、构建与运行
