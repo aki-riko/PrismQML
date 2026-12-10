@@ -206,6 +206,16 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
    `scripts/mica_probe.py` 关闭 splash 并在截图前断言 splash 已结束；像素对比
    仍需前台条件。DWM 属性已一致（`backdrop=2` / `dark=0` / `corner=2` /
    `border=-1`），作为 Mica 一致性的主证据。
+9. **SHUTDOWN 告警数上升（观察项，未定性）**：R2 时 `SHUTDOWN warnings` 为
+   2–3 条，R4-C 为 7 条。`countingMessageHandler` 把告警转交给 prism 原来的
+   handler，stdout 里看不到告警文本，因此暂时无法确认新增告警是 prism 既有的
+   `1400` / `WM_DESTROY`，还是托盘或模型析构新引入的。收尾阶段可让自检把告警
+   文本同时落盘后再定性。
+10. **`model sql scrolled row` 的可见性边界**：该检查用
+    `contentItem.childItems()` 是否包含 `row_0500` 判断滚动结果；`first=row_0000`
+    说明 childItems 不按位置排序。它足以证明第 10 页委托已创建、分页加载在
+    QML 侧生效，但**不能证明该委托位于可见区域**。若需要可见区域证据，应按
+    委托的 y 坐标与视口求交后再断言。
 
 ## 七、构建与运行
 
