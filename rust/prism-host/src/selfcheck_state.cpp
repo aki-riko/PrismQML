@@ -10,7 +10,12 @@
 
 #include "selfcheck_state.h"
 
+#include <QDir>
+#include <QFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QString>
+#include <QTextStream>
 #include <QtGlobal>
 
 #include <cstdio>
@@ -30,11 +35,62 @@ int g_trayActionHits = 0;
 namespace {
 
 QtMessageHandler g_previousHandler = nullptr;
+QMutex g_warningLogMutex;
+QString g_warningLogPath;
+int g_warningSeq = 0;
+int g_warningPhase = 0;
+
+const char *warningPhaseName(int phase) {
+    switch (phase) {
+    case 0:
+        return "before_selfcheck_done";
+    case 1:
+        return "after_selfcheck_ok";
+    case 2:
+        return "app_drop";
+    default:
+        return "unknown";
+    }
+}
+
+const char *warningTypeName(QtMsgType type) {
+    switch (type) {
+    case QtDebugMsg:
+        return "debug";
+    case QtInfoMsg:
+        return "info";
+    case QtWarningMsg:
+        return "warning";
+    case QtCriticalMsg:
+        return "critical";
+    case QtFatalMsg:
+        return "fatal";
+    }
+    return "unknown";
+}
+
+void appendWarningLog(QtMsgType type, const QMessageLogContext &context,
+                      const QString &message) {
+    QMutexLocker locker(&g_warningLogMutex);
+    if (g_warningLogPath.isEmpty())
+        return;
+    QFile file(g_warningLogPath);
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream out(&file);
+    out << ++g_warningSeq << '\t' << warningPhaseName(g_warningPhase) << '\t'
+        << warningTypeName(type) << '\t'
+        << (context.category ? context.category : "") << '\t'
+        << (context.file ? context.file : "") << ':' << context.line << '\t'
+        << message << '\n';
+}
 
 void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
-    if (type != QtDebugMsg && type != QtInfoMsg)
+    if (type != QtDebugMsg && type != QtInfoMsg) {
         ++g_warningCount;
+        appendWarningLog(type, context, message);
+    }
     if (message.contains(QLatin1String("device lost"), Qt::CaseInsensitive) ||
         message.contains(QLatin1String("DXGI_ERROR_DEVICE_REMOVED"),
                          Qt::CaseInsensitive)) {
@@ -47,6 +103,19 @@ void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
 }
 
 }  // namespace
+
+void prism_host_set_warning_log_dir(const QString &artifactDir) {
+    QMutexLocker locker(&g_warningLogMutex);
+    g_warningLogPath = QDir(artifactDir).filePath(QStringLiteral("warnings.log"));
+    g_warningSeq = 0;
+    g_warningPhase = 0;
+    QFile::remove(g_warningLogPath);
+}
+
+void prism_host_set_warning_phase(int phase) {
+    QMutexLocker locker(&g_warningLogMutex);
+    g_warningPhase = phase;
+}
 
 void prism_host_install_message_handler() {
     g_previousHandler = qInstallMessageHandler(countingMessageHandler);

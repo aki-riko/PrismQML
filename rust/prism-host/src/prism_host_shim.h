@@ -186,6 +186,7 @@ bool prism_app_register_sql_model(prism::App &app, const QString &name,
                                   prism::SqlListModel *model);
 bool prism_host_create_model_probe_database(const QString &path);
 int prism_host_run_model_checks(QQuickWindow *window);
+void prism_host_set_warning_phase(int phase);
 
 void prism_close_event_ignore(prism::WindowCloseEvent &event);
 void prism_close_event_request_hide(prism::WindowCloseEvent &event);

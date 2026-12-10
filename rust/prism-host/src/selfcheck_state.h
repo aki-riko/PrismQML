@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <QString>
+
 extern int g_warningCount;
 extern int g_deviceLostCount;
 extern int g_bottomHits;
@@ -24,3 +26,9 @@ extern int g_trayActionHits;
 void prism_host_install_message_handler();
 void prism_host_reset_callback_counters();
 int prism_host_device_lost_count();
+
+// R4-C 收尾调查：把每条非 debug/info 消息追加到 <artifactDir>/warnings.log。
+// R4-C wrap-up investigation: append every non-debug/info message to
+// <artifactDir>/warnings.log.
+void prism_host_set_warning_log_dir(const QString &artifactDir);
+void prism_host_set_warning_phase(int phase);

@@ -334,11 +334,20 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         std::process::exit(2);
     }
 
-    // R4-C: register the table model before creating the window; the handle
-    // borrows App mutably, so it must be moved in while no window exists.
-    // R4-C：在创建窗口前注册表格模型；句柄可变借用 App，必须在无窗口时移入。
-    let mut table_model =
-        TableListModel::new().expect("prism::TableListModel construction failed");
+    // Optional control switches for warning attribution experiments.
+    // 告警归因实验用的可选开关。
+    let skip = std::env::var("PRISM_HOST_SELFCHECK_SKIP").unwrap_or_default();
+    let skip_tray = skip.split(',').any(|item| item.trim() == "tray");
+    let skip_models = skip.split(',').any(|item| item.trim() == "models");
+    let mut model_index = -1;
+    let mut db_path_for_cleanup: Option<PathBuf> = None;
+
+    if !skip_models {
+        // R4-C: register the table model before creating the window; the handle
+        // borrows App mutably, so it must be moved in while no window exists.
+        // R4-C：在创建窗口前注册表格模型；句柄可变借用 App，必须在无窗口时移入。
+        let mut table_model =
+            TableListModel::new().expect("prism::TableListModel construction failed");
     let mut table_rows = Vec::new();
     for i in 0..10i32 {
         let mut row = ModelRow::new();
@@ -376,6 +385,7 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         eprintln!("HOST_SELFCHECK_FAIL model database creation failed");
         std::process::exit(2);
     }
+    db_path_for_cleanup = Some(db_path.clone());
     let mut sql_model =
         SqlListModel::new().expect("prism::SqlListModel construction failed");
     if !sql_model.open_database(&db_text) {
@@ -402,6 +412,7 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if !app.register_sql_model("sqlModel", sql_model) {
         eprintln!("HOST_SELFCHECK_FAIL sql model registration failed");
         std::process::exit(2);
+    }
     }
 
     let mut window = app.create_window(WindowType::Bar);
@@ -491,19 +502,21 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
     // R4-C: model page with the two QML list views.
     // R4-C：带两个 QML 列表视图的模型页。
-    let model_page = qml_dir.join("ModelPage.qml");
-    let model_index = window.add_page(
-        model_page.to_string_lossy().as_ref(),
-        "Table",
-        "Model",
-        NavPosition::Top,
-        true,
-        true,
-        "",
-    );
-    if model_index < 0 {
-        eprintln!("HOST_SELFCHECK_FAIL add model page failed");
-        std::process::exit(2);
+    if !skip_models {
+        let model_page = qml_dir.join("ModelPage.qml");
+        model_index = window.add_page(
+            model_page.to_string_lossy().as_ref(),
+            "Table",
+            "Model",
+            NavPosition::Top,
+            true,
+            true,
+            "",
+        );
+        if model_index < 0 {
+            eprintln!("HOST_SELFCHECK_FAIL add model page failed");
+            std::process::exit(2);
+        }
     }
 
     // run_selfcheck shows the window after checking it is invalid before show.
@@ -516,54 +529,68 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         "backend",
         second_app_rejected,
     );
+    // Attribution experiment: self-check window phase is done.
+    // 归因实验：自检窗口阶段结束。
+    prism_host::selfcheck::set_warning_phase(1);
     // The window handle borrows App; release it before creating the tray.
     // 窗口句柄借用 App；创建托盘前先释放。
     drop(window);
 
-    // R4-B: real system tray acceptance. The tray is created from Rust and the
-    // C++ checks trigger its signals through the meta-object.
-    // R4-B：真实托盘验收。托盘由 Rust 创建，C++ 检查通过元对象触发其信号。
-    let mut tray = app.create_system_tray_icon(
-        "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg",
-        "PrismQML Rust host probe",
-        true,
-    );
-    if !tray.on_activated(|reason| prism_host::selfcheck::callback_hit(6, reason)) {
-        eprintln!("HOST_SELFCHECK_FAIL tray activated callback registration failed");
-        std::process::exit(2);
+    let mut tray_failures = 0;
+    if !skip_tray {
+        // R4-B: real system tray acceptance. The tray is created from Rust and
+        // the C++ checks trigger its signals through the meta-object.
+        // R4-B：真实托盘验收。托盘由 Rust 创建，C++ 检查通过元对象触发其信号。
+        let mut tray = app.create_system_tray_icon(
+            "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg",
+            "PrismQML Rust host probe",
+            true,
+        );
+        if !tray.on_activated(|reason| prism_host::selfcheck::callback_hit(6, reason)) {
+            eprintln!("HOST_SELFCHECK_FAIL tray activated callback registration failed");
+            std::process::exit(2);
+        }
+        if !tray.on_message_clicked(|| prism_host::selfcheck::callback_hit(7, 0)) {
+            eprintln!("HOST_SELFCHECK_FAIL tray message callback registration failed");
+            std::process::exit(2);
+        }
+        let mut tray_options = prism_host::TrayActionOptions::default();
+        tray_options.action_id = "probe-action".to_owned();
+        tray_options.checkable = true;
+        tray_options.tool_tip = "Probe action".to_owned();
+        tray.add_action("Probe action", tray_options, || {
+            prism_host::selfcheck::callback_hit(8, 0)
+        });
+        tray_failures = tray.run_tray_checks();
+        // Always remove the icon; the C++ checks also hide it.
+        // 始终移除图标；C++ 检查中也会隐藏。
+        tray.hide();
+        println!("TRAY_ICON hidden=1");
+        drop(tray);
     }
-    if !tray.on_message_clicked(|| prism_host::selfcheck::callback_hit(7, 0)) {
-        eprintln!("HOST_SELFCHECK_FAIL tray message callback registration failed");
-        std::process::exit(2);
-    }
-    let mut tray_options = prism_host::TrayActionOptions::default();
-    tray_options.action_id = "probe-action".to_owned();
-    tray_options.checkable = true;
-    tray_options.tool_tip = "Probe action".to_owned();
-    tray.add_action("Probe action", tray_options, || {
-        prism_host::selfcheck::callback_hit(8, 0)
-    });
-    let tray_failures = tray.run_tray_checks();
-    // Always remove the icon; the C++ checks also hide it.
-    // 始终移除图标；C++ 检查中也会隐藏。
-    tray.hide();
-    println!("TRAY_ICON hidden=1");
-    drop(tray);
 
     // Destroy the prism::App (and with it the QML engine / QApplication) before
     // exiting, so Qt shuts down cleanly instead of leaking its vsync service.
     // 退出前销毁 prism::App（连同 QML 引擎与 QApplication），让 Qt 干净退出。
+    // Attribution experiment: everything from here is App teardown.
+    // 归因实验：从这里开始都是 App 拆解阶段。
+    prism_host::selfcheck::set_warning_phase(2);
     drop(app);
 
     // R4-C: the SqlListModel connections must be closed with the engine so the
     // database file is deletable after shutdown.
     // R4-C：SqlListModel 连接必须随引擎关闭，退出后数据库文件才可删除。
-    let db_removed = std::fs::remove_file(&db_path).is_ok();
-    println!(
-        "CHECK model db removed          {}  path={}",
-        if db_removed { "PASS" } else { "FAIL" },
-        db_path.display()
-    );
+    let db_removed = match db_path_for_cleanup.as_ref() {
+        Some(path) => std::fs::remove_file(path).is_ok(),
+        None => true,
+    };
+    if let Some(path) = db_path_for_cleanup.as_ref() {
+        println!(
+            "CHECK model db removed          {}  path={}",
+            if db_removed { "PASS" } else { "FAIL" },
+            path.display()
+        );
+    }
 
     // Observation only: shutdown-time warnings are after the last CHECK.
     // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。

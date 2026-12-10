@@ -338,6 +338,9 @@ mod ffi {
         #[cfg(feature = "selfcheck")]
         fn prism_host_create_model_probe_database(path: &QString) -> bool;
 
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_set_warning_phase(phase: i32);
+
         fn prism_close_event_ignore(event: Pin<&mut WindowCloseEvent>);
         fn prism_close_event_request_hide(event: Pin<&mut WindowCloseEvent>);
         fn prism_window_set_bottom_callback(
@@ -556,5 +559,12 @@ pub mod selfcheck {
         crate::ffi::prism_host_create_model_probe_database(
             &cxx_qt_lib::QString::from(path),
         )
+    }
+
+    /// Mark the warning-log phase: 0 before the self-check returns, 1 after it
+    /// returns, 2 while the App is being destroyed.
+    /// 标记告警日志阶段：0 自检返回前，1 自检返回后，2 App 销毁期间。
+    pub fn set_warning_phase(phase: i32) {
+        crate::ffi::prism_host_set_warning_phase(phase);
     }
 }

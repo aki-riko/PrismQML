@@ -507,6 +507,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected) {
+    prism_host_set_warning_log_dir(artifactDir);
     prism_host_install_message_handler();
     // Closing the probe window must not end the event loop before the final
     // visibility check runs.
