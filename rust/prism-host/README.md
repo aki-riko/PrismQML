@@ -22,6 +22,8 @@ powershell -ExecutionPolicy Bypass -File rust\prism-host\build.ps1
 脚本固定 `cargo -j 4` 与 `CMAKE_BUILD_PARALLEL_LEVEL=4`，Release 构建，
 产物进入 `.artifacts/rust/target`。
 
+库默认不编译自检工具；示例构建带 `--features selfcheck`。
+
 ## 运行
 
 ```powershell
@@ -30,9 +32,27 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 .\.artifacts\rust\target\release\examples\basic.exe
 ```
 
-示例是纯 Rust 装配：`App::new` → `install_backend` → `create_window` →
-`set_window_title` / `resize` / `set_splash` / `add_page` → `show` →
-`run_selfcheck`。
+示例是纯 Rust 装配：`App::new` → 下游 QObject → `register_object` →
+`create_window` → `set_window_title` / `resize` / `set_splash` / `add_page` →
+`show` → `run_selfcheck`（仅 `selfcheck` feature）。
+
+## 下游 QObject 注册
+
+`App::register_object` 接受任何实现 `cxx_qt::Upcast<cxx_qt::QObject>` 的
+cxx-qt QObject：
+
+```rust
+let mut app = prism_host::App::new(None, None, None)?;
+app.register_object("backend", &my_qobject);
+```
+
+- cxx-qt 0.10 的 `Upcast<QObject>` 由 `#[qobject]` 自动生成（见
+  `cxx-qt-gen` 的 `generator/rust/fragment.rs`）。
+- **cxx-qt 0.10 没有 Rust 侧 QObject 构造入口**；下游需要用一个小型 C++ 工厂
+  创建自己的 QObject，示例见 `examples/consumer_factory.cpp`。
+- `register_object` 会把对象挂到 QML 引擎上，引擎接管所有权；调用方注册后
+  不得再删除它。
+- 库自身不再定义任何 QObject；`HostBackend` 已移到示例，作为下游用法示范。
 
 ## API 最小集合
 
@@ -41,7 +61,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 | `App::new(import_path, config_path, persist)` | `prism::App(int&, char**, QString, bool, QString, optional<bool>)` |
 | `App::create_window(WindowType)` | `App::createWindow(WindowType)` |
 | `App::exec()` | `App::exec()` |
-| `App::install_backend(name)` | 创建 Rust `HostBackend` QObject，挂到引擎并注册 context property |
+| `App::register_object(name, &QObject)` | `rootContext()->setContextProperty` |
 | `Window::set_window_title` | `Window::setWindowTitle` |
 | `Window::resize` | `Window::resize` |
 | `Window::set_splash` | `Window::setSplash` |
@@ -51,17 +71,33 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 
 签名以 `cpp/include/prism/App.h` 与 `Window.h` 为准；`prism` 的 C++ 源码未改。
 
+## 生命周期与线程安全
+
+- `App` 与 `Window` 都是 `!Send + !Sync`：Qt GUI 对象必须留在创建线程。
+- `Window<'a>` 借用 `App`，编译器保证窗口不能比 App 活得久。
+- `Window` 提供 `exec` / `run_selfcheck`，因为它们需要在借用期间同时驱动 App。
+- `App` 每进程只能构造一次；第二次 `App::new` 返回 `Err`，不会触发 prism 的 qFatal。
+- `cargo test --doc` 通过两个 `compile_fail` doctest 锁住“先 drop App 再用
+  Window”和“把 Window 移进线程”两种误用。
+
+## import path 警告
+
+`App::new(import_path = None)` 使用 `prism` 编译期写入的**源码树绝对路径**
+（`PRISM_QML_DIR_DEFAULT`），因此产物只能在构建机上运行。分发时必须传入
+明确的 `import_path`，或设置 `PRISMQML_QML_DIR`。
+
 ## 自检
 
-`prism_host_run_selfcheck` 真实可见窗口运行并输出 `CHECK ... PASS/FAIL`：
+`run_selfcheck` 仅在 `selfcheck` feature 下编译；它真实可见窗口运行并输出
+`CHECK ... PASS/FAIL`：
 
 - 11 个 context 对象齐全
 - 静态库 qrc 资源存在
 - `PrismQmlAsynchronousPageLoaderEnabled` 与 C++/Python 一致
 - 图形后端为 `Direct3D11`
 - 根对象继承 `WindowsCore`
-- QML 读取 Rust 属性
-- QML 点击 → Rust invokable → 属性通知
+- QML 读取下游 QObject 的 Rust 属性
+- QML 点击 → 下游 Rust invokable → 属性通知
 - 导航到第二页
 - D3D11 场景回读非空白
 - 屏幕抓图前确认窗口中心归探针所有，抓图非空白

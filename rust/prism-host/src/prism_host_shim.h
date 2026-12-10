@@ -13,6 +13,7 @@ namespace prism {
 class App;
 class Window;
 }
+class QObject;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -22,7 +23,8 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
                                           bool hasPersist);
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
-bool prism_app_install_backend(prism::App &app, const QString &name);
+bool prism_app_register_object(prism::App &app, const QString &name,
+                               const QObject &object);
 
 void prism_window_set_title(prism::Window &window, const QString &title);
 void prism_window_resize(prism::Window &window, int width, int height);

@@ -27,5 +27,5 @@ $manifest = Join-Path $PSScriptRoot 'Cargo.toml'
 
 # Release matches the /MD CRT used by the release Qt libraries prism links.
 # Release 与 prism 链接的 Qt 发布版库所用 /MD CRT 一致。
-cmd.exe /d /c "call `"$VcVars`" >nul 2>&1 && cargo build --release -j $Jobs --manifest-path `"$manifest`" --example basic"
+cmd.exe /d /c "call `"$VcVars`" >nul 2>&1 && cargo build --release -j $Jobs --manifest-path `"$manifest`" --example basic --features selfcheck"
 exit $LASTEXITCODE

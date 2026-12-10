@@ -51,6 +51,9 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
+    println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
+    println!("cargo:rerun-if-changed=examples/consumer_factory.h");
+    println!("cargo:rerun-if-changed=examples/basic.rs");
 
     // Release keeps prism on /MD, matching Rust's MSVC CRT and the release Qt libs.
     // Release 让 prism 使用 /MD，与 Rust 的 MSVC CRT 及 Qt 发布版库一致。
@@ -74,7 +77,11 @@ fn main() {
         println!("cargo:rustc-link-lib={lib}");
     }
 
-    let mut builder = cxx_qt_build::CxxQtBuilder::new().file("src/lib.rs");
+    let mut builder = cxx_qt_build::CxxQtBuilder::new()
+        .file("src/lib.rs")
+        // The example defines its own downstream QObject; cxx-qt builds it too.
+        // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
+        .file("examples/basic.rs");
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
@@ -85,10 +92,12 @@ fn main() {
     let builder = unsafe {
         builder.cc_builder(|cc| {
             cc.include("src");
+            cc.include("examples");
             cc.include(&prism_include);
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
+            cc.file("examples/consumer_factory.cpp");
         })
     };
 

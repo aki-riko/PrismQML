@@ -12,3 +12,8 @@ cxx-qt-lib = { version = "0.10", features = ["qt_qml", "qt_gui"] }
 [build-dependencies]
 cxx-qt-build = "0.10"
 cmake = "0.1"
+
+[features]
+# The real-window self-check is a test tool; keep it out of the default API.
+# 真实窗口自检属于测试工具，默认 API 不暴露。
+selfcheck = []

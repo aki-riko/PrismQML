@@ -5,8 +5,6 @@
 
 #include "prism_host_shim.h"
 
-#include "prism-host/src/lib.cxxqt.h"
-
 #include "prism/App.h"
 #include "prism/Window.h"
 
@@ -64,16 +62,18 @@ std::size_t prism_app_create_window(prism::App &app, int kind) {
 
 int prism_app_exec(prism::App &app) { return app.exec(); }
 
-bool prism_app_install_backend(prism::App &app, const QString &name) {
+bool prism_app_register_object(prism::App &app, const QString &name,
+                               const QObject &object) {
     auto *engine = app.engine();
     if (!engine)
         return false;
 
-    // Rust-defined QObject; cxx-qt only emits a parentless constructor.
-    // Rust 定义的 QObject；cxx-qt 只生成无 parent 的构造函数。
-    auto *backend = new HostBackend();
-    backend->setParent(engine);
-    engine->rootContext()->setContextProperty(name, backend);
+    // The engine owns the caller's QObject; the caller must not delete it
+    // after registration.
+    // 引擎接管调用方 QObject 的所有权；注册后调用方不得再删除它。
+    auto *mutableObject = const_cast<QObject *>(&object);
+    mutableObject->setParent(engine);
+    engine->rootContext()->setContextProperty(name, mutableObject);
     return true;
 }
 

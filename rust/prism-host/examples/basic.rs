@@ -3,12 +3,69 @@
 // This file is part of PrismQML, licensed under MIT.
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
-//! R1 example: pure Rust setup of a WindowsBar window through the typed API.
-//! R1 示例：用纯 Rust 通过类型化 API 装配 WindowsBar 窗口。
+//! R1 example: a downstream app defines its own cxx-qt QObject, registers it
+//! through `prism_host::App`, and drives a WindowsBar window from pure Rust.
+//! R1 示例：下游应用定义自己的 cxx-qt QObject，经 `prism_host::App` 注册，
+//! 并用纯 Rust 驱动 WindowsBar 窗口。
+
+#![allow(non_snake_case)]
 
 use std::path::PathBuf;
+use std::pin::Pin;
 
+use cxx_qt_lib::QString;
 use prism_host::{App, NavPosition, WindowType};
+
+#[cxx_qt::bridge]
+mod consumer {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+
+        include!("consumer_factory.h");
+        fn consumer_backend_new() -> usize;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qproperty(i32, clicks)]
+        #[qproperty(QString, hostName)]
+        type ConsumerBackend = super::ConsumerBackendRust;
+
+        #[qinvokable]
+        fn bump(self: Pin<&mut ConsumerBackend>);
+    }
+
+    impl cxx_qt::Constructor<()> for ConsumerBackend {}
+}
+
+/// Downstream application state exposed to QML as `backend`.
+/// 以 `backend` 暴露给 QML 的下游应用状态。
+pub struct ConsumerBackendRust {
+    pub clicks: i32,
+    pub hostName: QString,
+}
+
+impl Default for ConsumerBackendRust {
+    fn default() -> Self {
+        Self {
+            clicks: 0,
+            hostName: QString::from("rust"),
+        }
+    }
+}
+
+impl consumer::ConsumerBackend {
+    pub fn bump(mut self: Pin<&mut Self>) {
+        let next = *self.clicks() + 1;
+        self.as_mut().set_clicks(next);
+    }
+}
+
+impl cxx_qt::Initialize for consumer::ConsumerBackend {
+    #[allow(unused_variables)]
+    fn initialize(self: Pin<&mut Self>) {}
+}
 
 fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -31,12 +88,27 @@ fn main() {
     let config_path = artifact_dir.join("config.json");
     let config_text = config_path.to_string_lossy().into_owned();
 
+    // The downstream QObject is created by a tiny C++ factory; cxx-qt 0.10
+    // does not expose a Rust-side QObject constructor.
+    // 下游 QObject 由一个小型 C++ 工厂创建；cxx-qt 0.10 没有 Rust 侧构造入口。
+    let backend_ptr = consumer::consumer_backend_new();
+    if backend_ptr == 0 {
+        eprintln!("HOST_SELFCHECK_FAIL consumer backend creation failed");
+        std::process::exit(2);
+    }
+    // Safety: the factory returns a fresh C++ QObject; ownership is handed to
+    // the QML engine by App::register_object below.
+    // 安全性：工厂返回全新的 C++ QObject；其所有权随后交给 App::register_object
+    // 挂到 QML 引擎上。
+    let backend: &consumer::ConsumerBackend =
+        unsafe { &*(backend_ptr as *const consumer::ConsumerBackend) };
+
     // Keep probe config out of the user's home directory; never persist appearance.
     // 探针配置不写入用户主目录，也不持久化外观。
     let mut app = App::new(None, Some(config_text.as_str()), Some(false))
         .expect("prism::App construction failed");
 
-    if !app.install_backend("backend") {
+    if !app.register_object("backend", backend) {
         eprintln!("HOST_SELFCHECK_FAIL backend registration failed");
         std::process::exit(2);
     }
@@ -75,12 +147,7 @@ fn main() {
     window.show();
 
     let artifact_text = artifact_dir.to_string_lossy().into_owned();
-    let exit_code = app.run_selfcheck(
-        &mut window,
-        second_index,
-        artifact_text.as_str(),
-        "backend",
-    );
+    let exit_code = window.run_selfcheck(second_index, artifact_text.as_str(), "backend");
 
     // Destroy the prism::App (and with it the QML engine / QApplication) before
     // exiting, so Qt shuts down cleanly instead of leaking its vsync service.

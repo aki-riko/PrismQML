@@ -7,16 +7,22 @@
 //! 在现有 C++ `prism` 静态库之上提供类型化的 Rust 宿主 API。
 //!
 //! The framework services (engine, context objects, image providers, window
-//! shell, Mica/DWM) stay in `prism`; this crate only adds a typed Rust facade
-//! and an application-owned QObject backend.
+//! shell, Mica/DWM) stay in `prism`; this crate only adds a typed Rust facade.
+//! Applications define and own their own cxx-qt QObjects and register them
+//! through [`App::register_object`].
 //! 框架服务（引擎、context、image provider、窗口壳、Mica/DWM）仍由 `prism`
-//! 提供；本 crate 只增加类型化 Rust 门面和应用自有 QObject 后端。
+//! 提供；本 crate 只增加类型化 Rust 门面。应用自己定义并持有 cxx-qt QObject，
+//! 通过 [`App::register_object`] 注册。
 
 #![allow(non_snake_case)]
 
+use std::marker::PhantomData;
 use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cxx::UniquePtr;
+use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 #[cxx_qt::bridge]
@@ -33,6 +39,9 @@ pub mod qobject {
         #[namespace = "prism"]
         type Window;
 
+        include!(<QtCore/QObject>);
+        type QObject = cxx_qt::QObject;
+
         include!("prism_host_shim.h");
 
         fn prism_app_new(
@@ -44,7 +53,11 @@ pub mod qobject {
 
         fn prism_app_create_window(app: Pin<&mut App>, kind: i32) -> usize;
         fn prism_app_exec(app: Pin<&mut App>) -> i32;
-        fn prism_app_install_backend(app: Pin<&mut App>, name: &QString) -> bool;
+        fn prism_app_register_object(
+            app: Pin<&mut App>,
+            name: &QString,
+            object: &QObject,
+        ) -> bool;
 
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
         fn prism_window_resize(window: Pin<&mut Window>, width: i32, height: i32);
@@ -76,18 +89,6 @@ pub mod qobject {
             backend_name: &QString,
         ) -> i32;
     }
-
-    extern "RustQt" {
-        #[qobject]
-        #[qproperty(i32, clicks)]
-        #[qproperty(QString, hostName)]
-        type HostBackend = super::HostBackendRust;
-
-        #[qinvokable]
-        fn bump(self: Pin<&mut HostBackend>);
-    }
-
-    impl cxx_qt::Constructor<()> for HostBackend {}
 }
 
 /// Window type, matching `prism::WindowType` (0/1/2).
@@ -109,50 +110,56 @@ pub enum NavPosition {
     Bottom = 1,
 }
 
-/// Application-owned QObject exposed to QML as a context property.
-/// 以 context property 暴露给 QML 的应用自有 QObject。
-pub struct HostBackendRust {
-    pub clicks: i32,
-    pub hostName: QString,
-}
+/// `prism::App` may only be constructed once per process; a second call would
+/// hit prism's internal qFatal.
+/// `prism::App` 每进程只能构造一次；第二次会触发 prism 内部的 qFatal。
+static APP_CREATED: AtomicBool = AtomicBool::new(false);
 
-impl Default for HostBackendRust {
-    fn default() -> Self {
-        Self {
-            clicks: 0,
-            hostName: QString::from("rust"),
-        }
-    }
-}
-
-impl qobject::HostBackend {
-    pub fn bump(mut self: Pin<&mut Self>) {
-        let next = *self.clicks() + 1;
-        self.as_mut().set_clicks(next);
-    }
-}
-
-impl cxx_qt::Initialize for qobject::HostBackend {
-    #[allow(unused_variables)]
-    fn initialize(self: Pin<&mut Self>) {}
-}
-
-/// Typed facade over `prism::App`. `prism::App` owns the Qt application,
-/// QML engine, and every window created from it.
+/// Typed facade over `prism::App`. It owns the Qt application, QML engine, and
+/// every window created from it.
 /// `prism::App` 的类型化门面；Qt 应用、QML 引擎和所有窗口都由它持有。
+///
+/// `App` is neither `Send` nor `Sync`: Qt GUI objects must stay on the thread
+/// that created them.
+/// `App` 既不是 `Send` 也不是 `Sync`：Qt GUI 对象必须留在创建它的线程上。
+///
+/// ```compile_fail
+/// use prism_host::{App, WindowType};
+///
+/// let mut app = App::new(None, None, None).unwrap();
+/// let mut window = app.create_window(WindowType::Bar);
+/// drop(app);
+/// window.show();
+/// ```
+///
+/// ```compile_fail
+/// use prism_host::App;
+///
+/// let app = App::new(None, None, None).unwrap();
+/// std::thread::spawn(move || drop(app));
+/// ```
 pub struct App {
     inner: UniquePtr<qobject::App>,
+    // Rc is !Send + !Sync, so App can never cross a thread boundary.
+    // Rc 是 !Send + !Sync，保证 App 永远不能跨线程移动。
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl App {
     /// Create the prism application. `import_path` empty lets prism resolve the
-    /// QML module directory from its compiled-in default.
-    /// 创建 prism 应用；`import_path` 为空时由 prism 使用编译期默认值解析 QML 目录。
+    /// QML module directory from its compiled-in default (a source-tree
+    /// absolute path, so the binary only runs on the build machine).
+    /// 创建 prism 应用；`import_path` 为空时由 prism 使用编译期默认值解析 QML
+    /// 目录（源码树绝对路径，因此产物只能在构建机上运行）。
     pub fn new(
         import_path: Option<&str>,
         config_path: Option<&str>,
         persist_appearance: Option<bool>,
     ) -> Result<Self, String> {
+        if APP_CREATED.swap(true, Ordering::SeqCst) {
+            return Err("prism::App can only be constructed once per process".to_owned());
+        }
+
         let inner = qobject::prism_app_new(
             &QString::from(import_path.unwrap_or("")),
             &QString::from(config_path.unwrap_or("")),
@@ -160,48 +167,71 @@ impl App {
             persist_appearance.is_some(),
         );
         if inner.is_null() {
-            Err("prism::App construction failed".to_owned())
-        } else {
-            Ok(Self { inner })
+            APP_CREATED.store(false, Ordering::SeqCst);
+            return Err("prism::App construction failed".to_owned());
         }
+
+        Ok(Self {
+            inner,
+            _not_send_sync: PhantomData,
+        })
     }
 
-    /// Create a window owned by this App. The returned handle must not outlive
-    /// the App.
-    /// 创建由 App 持有的窗口；返回的句柄不得比 App 活得更久。
-    pub fn create_window(&mut self, kind: WindowType) -> Window {
+    /// Create a window owned by this App. The returned handle borrows the App,
+    /// so it cannot outlive it or cross a thread boundary.
+    /// 创建由 App 持有的窗口；返回句柄借用 App，因此不会比 App 活得更久，
+    /// 也不能跨线程。
+    pub fn create_window<'a>(&'a mut self, kind: WindowType) -> Window<'a> {
+        let ptr = qobject::prism_app_create_window(self.inner.pin_mut(), kind as i32);
         Window {
-            ptr: qobject::prism_app_create_window(self.inner.pin_mut(), kind as i32),
+            app: self,
+            ptr,
+            _not_send_sync: PhantomData,
         }
     }
 
-    /// Create the crate's Rust `HostBackend` QObject, parent it to the engine,
-    /// and expose it as the named context property.
-    /// 创建本 crate 的 Rust `HostBackend` QObject，挂到引擎上并注册为指定名称的
-    /// context property。
-    pub fn install_backend(&mut self, name: &str) -> bool {
-        qobject::prism_app_install_backend(self.inner.pin_mut(), &QString::from(name))
+    /// Register a caller-defined cxx-qt QObject as a QML context property.
+    /// The object is parented to the QML engine, so the engine owns it.
+    /// 把调用方自定义的 cxx-qt QObject 注册为 QML context property。
+    /// 对象会挂到 QML 引擎上，由引擎接管所有权。
+    pub fn register_object<Q>(&mut self, name: &str, object: &Q) -> bool
+    where
+        Q: Upcast<cxx_qt::QObject>,
+    {
+        let qobject: &cxx_qt::QObject = object.upcast();
+        qobject::prism_app_register_object(
+            self.inner.pin_mut(),
+            &QString::from(name),
+            qobject,
+        )
     }
 
     /// Enter the Qt event loop.
     /// 进入 Qt 事件循环。
     pub fn exec(&mut self) -> i32 {
+        self.exec_inner()
+    }
+
+    fn exec_inner(&mut self) -> i32 {
         qobject::prism_app_exec(self.inner.pin_mut())
     }
 
-    /// Run the R1 self-check against an already-built window; this starts the
-    /// event loop and returns the process exit code.
-    /// 对已构建好的窗口运行 R1 自检；它会启动事件循环并返回进程退出码。
-    pub fn run_selfcheck(
+    #[cfg(feature = "selfcheck")]
+    fn run_selfcheck_inner(
         &mut self,
-        window: &mut Window,
+        window_ptr: usize,
         second_index: i32,
         artifact_dir: &str,
         backend_name: &str,
     ) -> i32 {
+        // Safety: the pointer comes from this App's create_window and the
+        // Window handle keeps the App borrowed for the duration of the call.
+        // 安全性：指针来自本 App 的 create_window，且调用期间 Window 句柄
+        // 一直借用着 App。
+        let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut qobject::Window)) };
         qobject::prism_host_run_selfcheck(
             self.inner.pin_mut(),
-            window.pin(),
+            window,
             second_index,
             &QString::from(artifact_dir),
             &QString::from(backend_name),
@@ -209,18 +239,32 @@ impl App {
     }
 }
 
-/// Typed facade over `prism::Window`. The pointer is owned by `prism::App`.
-/// `prism::Window` 的类型化门面；指针所有权属于 `prism::App`。
-pub struct Window {
+/// Typed facade over `prism::Window`. The handle borrows the App and is neither
+/// `Send` nor `Sync`.
+/// `prism::Window` 的类型化门面；句柄借用 App，且既不是 `Send` 也不是 `Sync`。
+///
+/// ```compile_fail
+/// use prism_host::{App, WindowType};
+///
+/// let mut app = App::new(None, None, None).unwrap();
+/// let mut window = app.create_window(WindowType::Bar);
+/// std::thread::spawn(move || {
+///     window.show();
+/// });
+/// ```
+pub struct Window<'a> {
+    app: &'a mut App,
     ptr: usize,
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
-impl Window {
+impl Window<'_> {
     fn pin(&mut self) -> Pin<&mut qobject::Window> {
         assert!(self.ptr != 0, "prism::Window pointer is null");
         // Safety: the pointer comes from prism::App::createWindow and the App
-        // outlives this handle by API contract.
-        // 安全性：指针来自 prism::App::createWindow，且按 API 合同 App 比本句柄活得久。
+        // is borrowed by this handle for its whole lifetime.
+        // 安全性：指针来自 prism::App::createWindow，且本句柄在其整个生命周期内
+        // 借用着 App。
         unsafe { Pin::new_unchecked(&mut *(self.ptr as *mut qobject::Window)) }
     }
 
@@ -281,5 +325,28 @@ impl Window {
 
     pub fn show(&mut self) {
         qobject::prism_window_show(self.pin());
+    }
+
+    /// Enter the Qt event loop through the App borrowed by this window.
+    /// 通过本窗口借用的 App 进入 Qt 事件循环。
+    pub fn exec(&mut self) -> i32 {
+        self.app.exec_inner()
+    }
+
+    /// Run the R1 self-check against this window; enabled by the `selfcheck`
+    /// feature only. This starts the event loop and returns the process exit
+    /// code.
+    /// 对本窗口运行 R1 自检；仅在 `selfcheck` feature 下编译。它会启动事件
+    /// 循环并返回进程退出码。
+    #[cfg(feature = "selfcheck")]
+    pub fn run_selfcheck(
+        &mut self,
+        second_index: i32,
+        artifact_dir: &str,
+        backend_name: &str,
+    ) -> i32 {
+        let ptr = self.ptr;
+        self.app
+            .run_selfcheck_inner(ptr, second_index, artifact_dir, backend_name)
     }
 }
