@@ -150,6 +150,8 @@ unsafe {
 - Mica 一致性以 DWM 属性为准：自检打印 `MICA_HWND` 与
   backdrop/dark/corner/border；像素截图只在前台时采集，否则打印
   `MICA_PIXEL_SKIPPED foreground_unavailable`，不抢前台
+- Mica 一致性手动探针：`scripts/mica_probe.py`（最小 Python 宿主）与
+  `scripts/compare_mica_attrs.py`（两边属性逐项比对）
 - 运行日志无 `device lost`
 - `drop(app)` 后打印 `SHUTDOWN warnings=N`，仅观测退出阶段告警
 - 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true

@@ -15,7 +15,7 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 # Probe rule: insert the source-tree repo root before importing prismqml.
 # 探针规则：导入 prismqml 前先插入源码树仓库根目录。
 sys.path.insert(0, str(REPO_ROOT))
