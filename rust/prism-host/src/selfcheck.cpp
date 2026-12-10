@@ -4,6 +4,7 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 #include "prism_host_shim.h"
+#include "selfcheck_state.h"
 #include "selfcheck_ui.h"
 
 #include "prism/App.h"
@@ -66,34 +67,6 @@ const char *const kProbeWindowIcon =
     "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg";
 const char *const kProbeAppIcon =
     "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg";
-
-int g_warningCount = 0;
-int g_deviceLostCount = 0;
-QtMessageHandler g_previousHandler = nullptr;
-int g_bottomHits = 0;
-int g_captionHits = 0;
-int g_closingIgnoreHits = 0;
-int g_closingAllowHits = 0;
-int g_pauseHits = 0;
-int g_resumeHits = 0;
-int g_trayActivatedHits = 0;
-int g_trayMessageClickedHits = 0;
-int g_trayActionHits = 0;
-
-void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
-                            const QString &message) {
-    if (type != QtDebugMsg && type != QtInfoMsg)
-        ++g_warningCount;
-    if (message.contains(QLatin1String("device lost"), Qt::CaseInsensitive) ||
-        message.contains(QLatin1String("DXGI_ERROR_DEVICE_REMOVED"),
-                         Qt::CaseInsensitive)) {
-        ++g_deviceLostCount;
-    }
-    if (g_previousHandler)
-        g_previousHandler(type, context, message);
-    else
-        std::fprintf(stderr, "%s\n", message.toLocal8Bit().constData());
-}
 
 struct ProbeState {
     QQuickWindow *window = nullptr;
@@ -529,89 +502,16 @@ void checkFinalFrame(ProbeState &state) {
 
 }  // namespace
 
-// Called by the example's Rust callbacks; the counters are read by the checks.
-// 由示例的 Rust 回调调用；计数器由各项检查读取。
-void prism_host_callback_hit(int kind, int value) {
-    Q_UNUSED(value);
-    switch (kind) {
-    case 0:
-        ++g_bottomHits;
-        break;
-    case 1:
-        ++g_captionHits;
-        break;
-    case 2:
-        ++g_closingIgnoreHits;
-        break;
-    case 3:
-        ++g_closingAllowHits;
-        break;
-    case 4:
-        ++g_pauseHits;
-        break;
-    case 5:
-        ++g_resumeHits;
-        break;
-    case 6:
-        ++g_trayActivatedHits;
-        break;
-    case 7:
-        ++g_trayMessageClickedHits;
-        break;
-    case 8:
-        ++g_trayActionHits;
-        break;
-    default:
-        break;
-    }
-}
-
-int prism_host_callback_count(int kind) {
-    switch (kind) {
-    case 0:
-        return g_bottomHits;
-    case 1:
-        return g_captionHits;
-    case 2:
-        return g_closingIgnoreHits;
-    case 3:
-        return g_closingAllowHits;
-    case 4:
-        return g_pauseHits;
-    case 5:
-        return g_resumeHits;
-    case 6:
-        return g_trayActivatedHits;
-    case 7:
-        return g_trayMessageClickedHits;
-    case 8:
-        return g_trayActionHits;
-    default:
-        return 0;
-    }
-}
-
-int prism_host_warning_count() { return g_warningCount; }
-
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              int secondIndex, const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected) {
-    g_previousHandler = qInstallMessageHandler(countingMessageHandler);
+    prism_host_install_message_handler();
     // Closing the probe window must not end the event loop before the final
     // visibility check runs.
     // 关闭探针窗口不能让事件循环在最终可见性检查前结束。
     QGuiApplication::setQuitOnLastWindowClosed(false);
-    g_bottomHits = 0;
-    g_captionHits = 0;
-    g_closingIgnoreHits = 0;
-    g_closingAllowHits = 0;
-    g_pauseHits = 0;
-    g_resumeHits = 0;
-    g_trayActivatedHits = 0;
-    g_trayMessageClickedHits = 0;
-    g_trayActionHits = 0;
-    g_deviceLostCount = 0;
+    prism_host_reset_callback_counters();
 
     ProbeState state;
     state.artifactDir = artifactDir;

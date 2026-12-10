@@ -54,7 +54,9 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
+    println!("cargo:rerun-if-changed=src/shim_services.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_state.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_tray.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.h");
@@ -105,8 +107,10 @@ fn main() {
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
+            cc.file("src/shim_services.cpp");
             if selfcheck_enabled {
                 cc.file("src/selfcheck.cpp");
+                cc.file("src/selfcheck_state.cpp");
                 cc.file("src/selfcheck_tray.cpp");
                 cc.file("src/selfcheck_ui.cpp");
             } else {
