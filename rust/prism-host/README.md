@@ -147,7 +147,9 @@ unsafe {
 - pause / resume 回调被调用
 - 关闭请求第一次 `ignore()` 后窗口仍可见；第二次放行后窗口关闭
 - 弹层首次打开时是独立 QWindow；首个菜单项点击生效；Escape 可关闭
-- `mica-margin.png` 带 48 逻辑像素外边距，供 Mica/DWM 比较
+- Mica 一致性以 DWM 属性为准：自检打印 `MICA_HWND` 与
+  backdrop/dark/corner/border；像素截图只在前台时采集，否则打印
+  `MICA_PIXEL_SKIPPED foreground_unavailable`，不抢前台
 - 运行日志无 `device lost`
 - `drop(app)` 后打印 `SHUTDOWN warnings=N`，仅观测退出阶段告警
 - 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true

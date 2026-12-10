@@ -33,6 +33,7 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
+#  include <dwmapi.h>
 #endif
 
 namespace {
@@ -199,6 +200,35 @@ void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
         settle();
         QThread::msleep(20);
     }
+
+#if defined(Q_OS_WIN)
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    // DWM attributes are independent of foreground activation; read them first.
+    // DWM 属性与前台激活无关，先读取。
+    std::printf("MICA_HWND %llu\n",
+                static_cast<unsigned long long>(
+                    reinterpret_cast<quintptr>(hwnd)));
+    auto readAttribute = [hwnd](DWORD attribute) -> long {
+        DWORD value = 0;
+        const HRESULT result =
+            ::DwmGetWindowAttribute(hwnd, attribute, &value, sizeof(value));
+        return SUCCEEDED(result) ? static_cast<long>(value) : -1;
+    };
+    std::printf("MICA_ATTR backdrop %ld\n", readAttribute(38));
+    std::printf("MICA_ATTR dark %ld\n", readAttribute(20));
+    std::printf("MICA_ATTR corner %ld\n", readAttribute(33));
+    std::printf("MICA_ATTR border %ld\n", readAttribute(34));
+
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground != hwnd) {
+        std::printf(
+            "MICA_PIXEL_SKIPPED foreground_unavailable foreground=%llu "
+            "hwnd=%llu\n",
+            static_cast<unsigned long long>(reinterpret_cast<quintptr>(foreground)),
+            static_cast<unsigned long long>(reinterpret_cast<quintptr>(hwnd)));
+        return;
+    }
+#endif
 
     QScreen *screen = window->screen();
     const QRect windowRect = window->geometry();
