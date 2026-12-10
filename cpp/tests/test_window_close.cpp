@@ -13,9 +13,18 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTest>
+#include <QWindow>
+
+#ifdef Q_OS_WIN
+#  include <windows.h>
+#endif
 
 static int g_failed = 0;
 #define CHECK(cond, name) do { \
@@ -96,6 +105,34 @@ QQuickItem *findFrameLayer(QObject *rootObject) {
     return nullptr;
 }
 
+// 找到 transientParent 为主窗口的 Qt Quick 弹层窗口。
+// Find the Qt Quick popup window whose transient parent is the host window.
+QQuickWindow *findPopupWindow(QWindow *owner) {
+    for (QWindow *window : QGuiApplication::topLevelWindows()) {
+        if (window == owner || window->transientParent() != owner)
+            continue;
+        if (QString::fromLatin1(window->metaObject()->className())
+                .contains(QStringLiteral("QQuickPopupWindow"))) {
+            return qobject_cast<QQuickWindow *>(window);
+        }
+    }
+    return nullptr;
+}
+
+// 递归查找菜单 Action 项 (以 actionId 属性识别)。
+// Recursively find a menu Action item (identified by its actionId property).
+QQuickItem *findActionItem(QQuickItem *root) {
+    if (!root)
+        return nullptr;
+    if (root->property("actionId").toString() == QStringLiteral("probe"))
+        return root;
+    for (QQuickItem *child : root->childItems()) {
+        if (QQuickItem *hit = findActionItem(child))
+            return hit;
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -122,6 +159,55 @@ int main(int argc, char *argv[]) {
 
     CloseController controller;
     window.onClosing([&controller](WindowCloseEvent &event) { controller(event); });
+
+    // 弹层 owner 探针: 一个可打开 MenuCore 的覆盖 Item。
+    // Popup owner probe: an overlay Item that can open a MenuCore.
+    QQmlComponent popupComponent(app.engine());
+    popupComponent.setData(R"qml(
+import QtQuick
+import PrismQML as Fluent
+
+Item {
+    id: popupProbe
+
+    anchors.fill: parent
+    property int actionCount: 0
+
+    Item {
+        id: anchor
+
+        width: 120
+        height: 40
+    }
+
+    Fluent.MenuCore {
+        id: menu
+
+        targetControl: anchor
+        useQtPopupWindow: true
+        onActionTriggered: popupProbe.actionCount += 1
+    }
+
+    Component.onCompleted: {
+        menu.addAction("Probe", "Settings", "", { "actionId": "probe" })
+        menu.prewarm()
+    }
+
+    function openMenu() { menu.open(200, 200) }
+    function isMenuOpen() { return menu.isOpen }
+}
+)qml", QUrl(QStringLiteral("popup-owner-probe.qml")));
+    QQuickItem *popupProbe = nullptr;
+    if (popupComponent.status() == QQmlComponent::Ready) {
+        popupProbe = qobject_cast<QQuickItem *>(
+            popupComponent.create(app.engine()->rootContext()));
+        if (popupProbe) {
+            auto *rootWindow = qobject_cast<QQuickWindow *>(rootObject);
+            if (rootWindow)
+                popupProbe->setParentItem(rootWindow->contentItem());
+        }
+    }
+    CHECK(popupProbe != nullptr, "弹层 owner 探针已创建");
 
     // ---- 1. 默认接受: 回调收到一次已接受请求, 关闭动画正常收尾 ----
     controller.reply = CloseController::Reply::Accept;
@@ -200,6 +286,65 @@ int main(int argc, char *argv[]) {
     QQuickItem *frameLayer = findFrameLayer(rootObject);
     CHECK(frameLayer != nullptr, "关闭后可定位窗口内容层");
     CHECK(frameLayer && frameLayer->isVisible(), "再次显示后内容层可见");
+
+#if defined(Q_OS_WIN)
+    // ---- 4b. hide-on-close 不清弹层 owner; 再次显示后弹层首击有效 ----
+    // Only a real close clears the native owner; hide-on-close keeps it so the
+    // popup hierarchy survives a hide/show cycle and its first click still works.
+    // 只有真实关闭才清原生 owner; 隐藏式关闭必须保留层级关系, 使再次显示后的
+    // 弹层首击仍然有效。
+    if (popupProbe && QGuiApplication::platformName() == QStringLiteral("windows")) {
+        auto *rootWindow = qobject_cast<QQuickWindow *>(rootObject);
+        const HWND hostHwnd = reinterpret_cast<HWND>(rootWindow->winId());
+        CHECK(QMetaObject::invokeMethod(popupProbe, "openMenu"),
+              "可调用弹层打开方法");
+        QTest::qWait(400);
+        QQuickWindow *popup = findPopupWindow(rootWindow);
+        CHECK(popup != nullptr, "弹层是独立 QWindow");
+        CHECK(popup
+                  && GetWindow(reinterpret_cast<HWND>(popup->winId()), GW_OWNER)
+                         == hostHwnd,
+              "弹层 owner 指向主窗口");
+
+        controller.reply = CloseController::Reply::HideOnly;
+        controller.calls = 0;
+        CHECK(invokeRequestClose(window), "弹层场景下 hide-on-close 可调用");
+        QTest::qWait(kCloseSettleMs);
+        CHECK(!hostVisible(hostWindow), "弹层场景下 hide-on-close 隐藏窗口");
+        // Owner availability guard clears the native owner when the host hides
+        // (PopupWindowCore._releasePopupForUnavailableOwner), matching Python;
+        // the popup window itself must survive the hide.
+        // 宿主隐藏时 owner 可用性守卫会解除原生 owner (与 Python 一致);
+        // 弹层窗口本身必须存活, 供再次显示后重新打开。
+        CHECK(findPopupWindow(rootWindow) != nullptr,
+              "hide-on-close 不销毁弹层窗口");
+
+        controller.reply = CloseController::Reply::Accept;
+        CHECK(showHost(hostWindow), "弹层场景下窗口可再次显示");
+        QTest::qWait(kShowSettleMs);
+        CHECK(QMetaObject::invokeMethod(popupProbe, "openMenu"),
+              "再次显示后可打开弹层");
+        QTest::qWait(400);
+        popup = findPopupWindow(rootWindow);
+        CHECK(popup != nullptr && popup->isVisible(), "再次显示后弹层可见");
+        QQuickItem *actionItem =
+            popup ? findActionItem(popup->contentItem()) : nullptr;
+        CHECK(actionItem != nullptr, "可定位弹层菜单项");
+        if (actionItem && popup) {
+            const QPointF center(actionItem->width() / 2.0,
+                                 actionItem->height() / 2.0);
+            QTest::mouseClick(popup, Qt::LeftButton, Qt::NoModifier,
+                              actionItem->mapToScene(center).toPoint());
+            QTest::qWait(200);
+            CHECK(popupProbe->property("actionCount").toInt() == 1,
+                  "hide-on-close 后弹层首击有效");
+        }
+        if (popup)
+            popup->close();
+        QTest::qWait(200);
+        controller.reply = CloseController::Reply::HideOnly;
+    }
+#endif
 
     // ---- 5. 再次关闭必须完整重跑握手, 并仍然隐藏而非销毁 ----
     controller.calls = 0;

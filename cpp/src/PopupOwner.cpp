@@ -68,6 +68,58 @@ bool WindowHelper::ensurePopupWindowOwner(
 #endif
 }
 
+bool WindowHelper::clearPopupWindowOwner(
+    const QVariant &popupWindow, const QVariant &ownerWindow) {
+#ifdef Q_OS_WIN
+    // Mirror Python _clear_popup_owner_with_api: only a same-process Popup
+    // window owned by the given owner may be detached. Detaching lets Qt
+    // destroy the popup itself during teardown instead of Windows cascading
+    // the destroy from the owner HWND, which produced External WM_DESTROY.
+    // 对齐 Python _clear_popup_owner_with_api: 只允许解除同进程、由指定宿主
+    // 拥有的 Popup 窗口。解除后由 Qt 在拆解期自行销毁弹层, 避免 Windows 从宿主
+    // HWND 级联销毁而报 External WM_DESTROY。
+    QObject *popupObject = qvariant_cast<QObject *>(popupWindow);
+    QObject *ownerObject = qvariant_cast<QObject *>(ownerWindow);
+    auto *nativePopupWindow = qobject_cast<QWindow *>(popupObject);
+    auto *nativeOwnerWindow = qobject_cast<QWindow *>(ownerObject);
+    if (!nativePopupWindow || !nativeOwnerWindow
+        || (nativePopupWindow->flags() & Qt::WindowType_Mask) != Qt::Popup) {
+        return false;
+    }
+
+    const HWND popupHwnd = reinterpret_cast<HWND>(nativePopupWindow->winId());
+    const HWND ownerHwnd = reinterpret_cast<HWND>(nativeOwnerWindow->winId());
+    if (!popupHwnd || !ownerHwnd || popupHwnd == ownerHwnd)
+        return false;
+
+    DWORD popupProcessId = 0;
+    DWORD ownerProcessId = 0;
+    if (!GetWindowThreadProcessId(popupHwnd, &popupProcessId)
+        || !GetWindowThreadProcessId(ownerHwnd, &ownerProcessId)
+        || popupProcessId != GetCurrentProcessId()
+        || ownerProcessId != popupProcessId) {
+        return false;
+    }
+
+    const HWND currentOwner = GetWindow(popupHwnd, GW_OWNER);
+    if (!currentOwner)
+        return true;
+    if (currentOwner != ownerHwnd)
+        return false;
+
+    SetLastError(ERROR_SUCCESS);
+    const LONG_PTR previousOwner =
+        SetWindowLongPtrW(popupHwnd, GWLP_HWNDPARENT, 0);
+    if (!previousOwner && GetLastError() != ERROR_SUCCESS)
+        return false;
+    return GetWindow(popupHwnd, GW_OWNER) == nullptr;
+#else
+    Q_UNUSED(popupWindow);
+    Q_UNUSED(ownerWindow);
+    return false;
+#endif
+}
+
 bool WindowHelper::releasePopupWindowCapture(
     const QVariant &popupWindow, const QVariant &ownerWindow) {
 #ifdef Q_OS_WIN

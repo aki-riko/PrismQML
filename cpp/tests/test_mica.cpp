@@ -121,6 +121,19 @@ int main(int argc, char *argv[]) {
               "releasePopupWindowCapture 释放空闲宿主捕获");
         CHECK(GetCapture() == nullptr,
               "弹层修复后宿主不再持有鼠标捕获");
+        QVariant followerOwnerVariant =
+            QVariant::fromValue(static_cast<QObject *>(&follower));
+        CHECK(!helper->clearPopupWindowOwner(popupVariant, followerOwnerVariant),
+              "clearPopupWindowOwner 拒绝 owner 不匹配");
+        CHECK(GetWindow(reinterpret_cast<HWND>(popupId), GW_OWNER)
+                  == reinterpret_cast<HWND>(nativeId),
+              "owner 不匹配时不清除既有 owner");
+        CHECK(helper->clearPopupWindowOwner(popupVariant, wv),
+              "clearPopupWindowOwner 解除弹层 owner");
+        CHECK(GetWindow(reinterpret_cast<HWND>(popupId), GW_OWNER) == nullptr,
+              "清除后弹层原生 owner 为空");
+        CHECK(helper->clearPopupWindowOwner(popupVariant, wv),
+              "owner 已为 0 时 clearPopupWindowOwner 返回 true");
         QVariant followerVariant = QVariant::fromValue(static_cast<QObject *>(&follower));
         CHECK(GetWindow(reinterpret_cast<HWND>(followerId), GW_OWNER) == nullptr,
               "外侧附属窗口没有 owner, 可位于宿主下层");

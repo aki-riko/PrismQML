@@ -29,6 +29,9 @@ public slots:
     qreal easingValueForProgress(int easingType, qreal progress) const;
     bool ensurePopupWindowOwner(
         const QVariant &popupWindow, const QVariant &ownerWindow);
+    // clearPopupWindowOwner - 解除弹层与宿主窗口的原生 owner 关系
+    bool clearPopupWindowOwner(
+        const QVariant &popupWindow, const QVariant &ownerWindow);
     bool releasePopupWindowCapture(
         const QVariant &popupWindow, const QVariant &ownerWindow);
     bool registerWindowFollower(
