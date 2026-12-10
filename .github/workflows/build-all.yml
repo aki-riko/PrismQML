@@ -308,6 +308,73 @@ jobs:
             .artifacts/cpp/ci-desktop/prism.lib
           if-no-files-found: warn
 
+  # ==================== Rust 宿主 (仅 Windows) ====================
+  # prism-host 链接 dwmapi/user32/shell32, 目前只支持 Windows, 因此不加 Linux/macOS
+  # 矩阵。真实窗口自检 basic.exe 不进 CI: 它需要可见窗口、前台、截屏与托盘, 在
+  # 无人值守桌面上不可靠; CI 只编译它, 防止 selfcheck 代码腐化。
+  # The Rust host links Win32 system libraries, so it is Windows only. The
+  # real-window probe stays local; CI only compiles it.
+  rust_host:
+    name: Rust host (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python for the link-contract gate
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            cpp/tests/requirements.txt
+      - name: Install pytest for the link-contract gate
+        run: python -m pip install --disable-pip-version-check "pytest>=8.4"
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Setup MSVC (Windows)
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Export Rust host toolchain variables
+        shell: pwsh
+        run: |
+          "QT_HOST_PATH=$env:QT_ROOT_DIR" >> $env:GITHUB_ENV
+          "QMAKE=$env:QT_ROOT_DIR/bin/qmake.exe" >> $env:GITHUB_ENV
+          "CMAKE_BUILD_PARALLEL_LEVEL=$env:NUMBER_OF_PROCESSORS" >> $env:GITHUB_ENV
+      # [lints.rust] warnings = "deny" keeps this step warning-free for the
+      # prism-host package without denying third-party dependency warnings.
+      # [lints.rust] 只对本包拒绝警告, 不波及第三方依赖。
+      - name: Build prism-host (release, zero warnings)
+        run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
+      - name: Test prism-host (release, incl. doctests and mock integration tests)
+        run: cargo test --manifest-path rust/prism-host/Cargo.toml --release
+      - name: Test selfcheck model probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test models
+      - name: Compile selfcheck example
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example basic --features selfcheck
+      - name: Run Rust host link contract gate
+        run: >-
+          python scripts/test_process.py --timeout 300 --
+          python -m pytest tests/tooling/test_rust_host_link_contract.py -q
+
   # ==================== Android arm64 ====================
   android:
     name: Android arm64-v8a

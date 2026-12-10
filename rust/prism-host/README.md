@@ -194,6 +194,22 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
   `cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住“先 drop App 再用
   Window/Tray/Updater”“把 Window 移进线程”“注册模型后继续使用句柄”等误用。
 
+## CI
+
+`.github/workflows/build-all.yml` 的 `rust_host` job 在 `windows-latest` 上运行：
+Qt 6.10.3（与 C++ desktop job 同一套安装与 `setup-python: false`）、MSVC、
+Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
+`.artifacts/rust/target`。
+
+步骤：默认 feature 的 `cargo build --release`（`[lints.rust] warnings = "deny"`）、
+`cargo test --release`（doctest / single_instance / updater mock）、
+`--features selfcheck --test models`、编译 `--example basic --features selfcheck`，
+以及经 `scripts/test_process.py` 运行的链接合同门禁。
+
+真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）**只在本机执行，不进 CI**；
+CI 只编译它，保证 selfcheck 代码不会腐化。prism-host 目前只支持 Windows，因此
+CI 没有 Linux/macOS 矩阵。
+
 ## import path 警告
 
 `App::new(import_path = None)` 使用 `prism` 编译期写入的**源码树绝对路径**

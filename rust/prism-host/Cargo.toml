@@ -18,6 +18,12 @@ cmake = "0.1"
 # 真实窗口自检属于测试工具，默认 API 不暴露。
 selfcheck = []
 
+# CI requires a warning-free Rust build; deny warnings for this package's
+# targets only, so third-party dependency warnings stay out of the policy.
+# CI 要求 Rust 构建零警告；只对本包目标拒绝警告，避免受第三方依赖警告影响。
+[lints.rust]
+warnings = "deny"
+
 # The example calls run_selfcheck and the selfcheck counters.
 # 示例调用 run_selfcheck 与自检计数器。
 [[example]]
