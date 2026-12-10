@@ -76,6 +76,9 @@ int g_closingIgnoreHits = 0;
 int g_closingAllowHits = 0;
 int g_pauseHits = 0;
 int g_resumeHits = 0;
+int g_trayActivatedHits = 0;
+int g_trayMessageClickedHits = 0;
+int g_trayActionHits = 0;
 
 void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
@@ -549,8 +552,42 @@ void prism_host_callback_hit(int kind, int value) {
     case 5:
         ++g_resumeHits;
         break;
+    case 6:
+        ++g_trayActivatedHits;
+        break;
+    case 7:
+        ++g_trayMessageClickedHits;
+        break;
+    case 8:
+        ++g_trayActionHits;
+        break;
     default:
         break;
+    }
+}
+
+int prism_host_callback_count(int kind) {
+    switch (kind) {
+    case 0:
+        return g_bottomHits;
+    case 1:
+        return g_captionHits;
+    case 2:
+        return g_closingIgnoreHits;
+    case 3:
+        return g_closingAllowHits;
+    case 4:
+        return g_pauseHits;
+    case 5:
+        return g_resumeHits;
+    case 6:
+        return g_trayActivatedHits;
+    case 7:
+        return g_trayMessageClickedHits;
+    case 8:
+        return g_trayActionHits;
+    default:
+        return 0;
     }
 }
 
@@ -571,6 +608,9 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
     g_closingAllowHits = 0;
     g_pauseHits = 0;
     g_resumeHits = 0;
+    g_trayActivatedHits = 0;
+    g_trayMessageClickedHits = 0;
+    g_trayActionHits = 0;
     g_deviceLostCount = 0;
 
     ProbeState state;

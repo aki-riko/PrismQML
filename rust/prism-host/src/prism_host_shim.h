@@ -19,6 +19,8 @@ class WindowCloseEvent;
 class Store;
 class BatchGuard;
 class SingleInstance;
+class SystemTrayIcon;
+class Updater;
 }
 class QObject;
 struct BottomClickedCallback;
@@ -29,6 +31,15 @@ struct ResumeCallback;
 struct WatchCallback;
 struct GlobalWatchCallback;
 struct SecondInstanceCallback;
+struct ActionTriggeredCallback;
+struct TrayActivatedCallback;
+struct MessageClickedCallback;
+struct UpdateAvailableCallback;
+struct UpToDateCallback;
+struct CheckFailedCallback;
+struct DownloadProgressCallback;
+struct DownloadFinishedCallback;
+struct DownloadFailedCallback;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -83,6 +94,64 @@ bool prism_window_go_back(prism::Window &window);
 bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
+
+std::size_t prism_app_create_system_tray(prism::App &app, const QString &icon,
+                                         const QString &tooltip,
+                                         bool menuOnLeftClick);
+void prism_tray_set_icon(prism::SystemTrayIcon &tray, const QString &icon);
+void prism_tray_set_tool_tip(prism::SystemTrayIcon &tray,
+                             const QString &tooltip);
+void prism_tray_add_action(prism::SystemTrayIcon &tray, const QString &text,
+                           rust::Box<ActionTriggeredCallback> callback,
+                           const QString &actionId, const QString &icon,
+                           const QString &shortcut, bool checkable,
+                           bool checked, bool enabled, const QString &tooltip);
+bool prism_tray_set_action_checked(prism::SystemTrayIcon &tray,
+                                   const QString &actionId, bool checked);
+bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
+                                   const QString &actionId, bool enabled);
+void prism_tray_add_separator(prism::SystemTrayIcon &tray);
+void prism_tray_show_message(prism::SystemTrayIcon &tray, const QString &title,
+                             const QString &message, int icon, int msecs);
+void prism_tray_show(prism::SystemTrayIcon &tray);
+void prism_tray_hide(prism::SystemTrayIcon &tray);
+bool prism_tray_is_available();
+bool prism_tray_uses_prism_menu(const prism::SystemTrayIcon &tray);
+bool prism_tray_set_activated_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<TrayActivatedCallback> callback);
+bool prism_tray_set_message_clicked_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<MessageClickedCallback> callback);
+int prism_host_run_tray_checks(prism::SystemTrayIcon &tray);
+int prism_host_callback_count(int kind);
+
+prism::Updater *prism_app_enable_auto_update(prism::App &app,
+                                             const QString &repo,
+                                             const QString &currentVersion,
+                                             const QString &assetKeyword);
+void prism_updater_set_api_base_url(prism::Updater &updater,
+                                    const QString &url);
+QString prism_updater_api_base_url(const prism::Updater &updater);
+QString prism_updater_repository(const prism::Updater &updater);
+QString prism_updater_current_version(const prism::Updater &updater);
+bool prism_updater_require_artifact_digest(const prism::Updater &updater);
+void prism_updater_check_for_update(prism::Updater &updater);
+void prism_updater_download_update(prism::Updater &updater, const QString &url);
+bool prism_updater_open_in_browser(prism::Updater &updater, const QString &url);
+bool prism_updater_run_installer_and_quit(prism::Updater &updater,
+                                          const QString &installerPath,
+                                          const QString &silentArgs);
+bool prism_updater_set_update_available_callback(
+    const prism::Updater &updater, rust::Box<UpdateAvailableCallback> callback);
+bool prism_updater_set_up_to_date_callback(
+    const prism::Updater &updater, rust::Box<UpToDateCallback> callback);
+bool prism_updater_set_check_failed_callback(
+    const prism::Updater &updater, rust::Box<CheckFailedCallback> callback);
+bool prism_updater_set_download_progress_callback(
+    const prism::Updater &updater, rust::Box<DownloadProgressCallback> callback);
+bool prism_updater_set_download_finished_callback(
+    const prism::Updater &updater, rust::Box<DownloadFinishedCallback> callback);
+bool prism_updater_set_download_failed_callback(
+    const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback);
 
 void prism_close_event_ignore(prism::WindowCloseEvent &event);
 void prism_close_event_request_hide(prism::WindowCloseEvent &event);

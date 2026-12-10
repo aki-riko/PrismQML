@@ -13,6 +13,8 @@
 #include "prism/Logger.h"
 #include "prism/Store.h"
 #include "prism/SingleInstance.h"
+#include "prism/SystemTray.h"
+#include "prism/Updater.h"
 
 #include <QCoreApplication>
 
@@ -484,4 +486,205 @@ void prism_quit() {
     if (QCoreApplication *app = QCoreApplication::instance()) {
         app->quit();
     }
+}
+
+// ==================== SystemTray ====================
+
+std::size_t prism_app_create_system_tray(prism::App &app, const QString &icon,
+                                         const QString &tooltip,
+                                         bool menuOnLeftClick) {
+    prism::SystemTrayIcon &tray =
+        app.createSystemTrayIcon(icon, tooltip, menuOnLeftClick);
+    return reinterpret_cast<std::size_t>(&tray);
+}
+
+void prism_tray_set_icon(prism::SystemTrayIcon &tray, const QString &icon) {
+    tray.setIcon(icon);
+}
+
+void prism_tray_set_tool_tip(prism::SystemTrayIcon &tray,
+                             const QString &tooltip) {
+    tray.setToolTip(tooltip);
+}
+
+void prism_tray_add_action(prism::SystemTrayIcon &tray, const QString &text,
+                           rust::Box<ActionTriggeredCallback> callback,
+                           const QString &actionId, const QString &icon,
+                           const QString &shortcut, bool checkable,
+                           bool checked, bool enabled, const QString &tooltip) {
+    auto holder = std::make_shared<rust::Box<ActionTriggeredCallback>>(
+        std::move(callback));
+    prism::TrayActionOptions options;
+    options.actionId = actionId;
+    options.icon = icon;
+    options.shortcut = shortcut;
+    options.checkable = checkable;
+    options.checked = checked;
+    options.enabled = enabled;
+    options.toolTip = tooltip;
+    // The std::function copies the shared_ptr; the Box drops with the tray.
+    // std::function 复制 shared_ptr；Box 随托盘销毁而释放。
+    tray.addAction(text, [holder]() { (*holder)->call(); }, options);
+}
+
+bool prism_tray_set_action_checked(prism::SystemTrayIcon &tray,
+                                   const QString &actionId, bool checked) {
+    return tray.setActionChecked(actionId, checked);
+}
+
+bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
+                                   const QString &actionId, bool enabled) {
+    return tray.setActionEnabled(actionId, enabled);
+}
+
+void prism_tray_add_separator(prism::SystemTrayIcon &tray) {
+    tray.addSeparator();
+}
+
+void prism_tray_show_message(prism::SystemTrayIcon &tray, const QString &title,
+                             const QString &message, int icon, int msecs) {
+    tray.showMessage(title, message, static_cast<prism::MessageIcon>(icon),
+                     msecs);
+}
+
+void prism_tray_show(prism::SystemTrayIcon &tray) { tray.show(); }
+
+void prism_tray_hide(prism::SystemTrayIcon &tray) { tray.hide(); }
+
+bool prism_tray_is_available() { return prism::SystemTrayIcon::isAvailable(); }
+
+bool prism_tray_uses_prism_menu(const prism::SystemTrayIcon &tray) {
+    return tray.usesPrismMenu();
+}
+
+bool prism_tray_set_activated_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<TrayActivatedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<TrayActivatedCallback>>(
+        std::move(callback));
+    QObject::connect(&tray, &prism::SystemTrayIcon::activated, &tray,
+                     [holder](int reason) { (*holder)->call(reason); });
+    return true;
+}
+
+bool prism_tray_set_message_clicked_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<MessageClickedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<MessageClickedCallback>>(
+        std::move(callback));
+    QObject::connect(&tray, &prism::SystemTrayIcon::messageClicked, &tray,
+                     [holder]() { (*holder)->call(); });
+    return true;
+}
+
+// ==================== Updater ====================
+
+prism::Updater *prism_app_enable_auto_update(prism::App &app,
+                                             const QString &repo,
+                                             const QString &currentVersion,
+                                             const QString &assetKeyword) {
+    return app.enableAutoUpdate(repo, currentVersion, assetKeyword);
+}
+
+void prism_updater_set_api_base_url(prism::Updater &updater,
+                                    const QString &url) {
+    updater.setApiBaseUrl(url);
+}
+
+QString prism_updater_api_base_url(const prism::Updater &updater) {
+    return updater.apiBaseUrl();
+}
+
+QString prism_updater_repository(const prism::Updater &updater) {
+    return updater.repository();
+}
+
+QString prism_updater_current_version(const prism::Updater &updater) {
+    return updater.currentVersion();
+}
+
+bool prism_updater_require_artifact_digest(const prism::Updater &updater) {
+    return updater.requireArtifactDigest();
+}
+
+void prism_updater_check_for_update(prism::Updater &updater) {
+    updater.checkForUpdate();
+}
+
+void prism_updater_download_update(prism::Updater &updater,
+                                   const QString &url) {
+    updater.downloadUpdate(url);
+}
+
+bool prism_updater_open_in_browser(prism::Updater &updater,
+                                   const QString &url) {
+    return updater.openInBrowser(url);
+}
+
+bool prism_updater_run_installer_and_quit(prism::Updater &updater,
+                                          const QString &installerPath,
+                                          const QString &silentArgs) {
+    return updater.runInstallerAndQuit(installerPath, silentArgs);
+}
+
+bool prism_updater_set_update_available_callback(
+    const prism::Updater &updater, rust::Box<UpdateAvailableCallback> callback) {
+    auto holder = std::make_shared<rust::Box<UpdateAvailableCallback>>(
+        std::move(callback));
+    QObject::connect(
+        &updater, &prism::Updater::updateAvailable, &updater,
+        [holder](const QString &version, const QString &notes,
+                 const QString &downloadUrl, const QString &htmlUrl) {
+            (*holder)->call(version, notes, downloadUrl, htmlUrl);
+        });
+    return true;
+}
+
+bool prism_updater_set_up_to_date_callback(
+    const prism::Updater &updater, rust::Box<UpToDateCallback> callback) {
+    auto holder =
+        std::make_shared<rust::Box<UpToDateCallback>>(std::move(callback));
+    QObject::connect(&updater, &prism::Updater::upToDate, &updater,
+                     [holder](const QString &currentVersion) {
+                         (*holder)->call(currentVersion);
+                     });
+    return true;
+}
+
+bool prism_updater_set_check_failed_callback(
+    const prism::Updater &updater, rust::Box<CheckFailedCallback> callback) {
+    auto holder =
+        std::make_shared<rust::Box<CheckFailedCallback>>(std::move(callback));
+    QObject::connect(&updater, &prism::Updater::checkFailed, &updater,
+                     [holder](const QString &error) { (*holder)->call(error); });
+    return true;
+}
+
+bool prism_updater_set_download_progress_callback(
+    const prism::Updater &updater, rust::Box<DownloadProgressCallback> callback) {
+    auto holder = std::make_shared<rust::Box<DownloadProgressCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::downloadProgress, &updater,
+                     [holder](qint64 received, qint64 total) {
+                         (*holder)->call(received, total);
+                     });
+    return true;
+}
+
+bool prism_updater_set_download_finished_callback(
+    const prism::Updater &updater, rust::Box<DownloadFinishedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<DownloadFinishedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::downloadFinished, &updater,
+                     [holder](const QString &localPath) {
+                         (*holder)->call(localPath);
+                     });
+    return true;
+}
+
+bool prism_updater_set_download_failed_callback(
+    const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<DownloadFailedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::downloadFailed, &updater,
+                     [holder](const QString &error) { (*holder)->call(error); });
+    return true;
 }

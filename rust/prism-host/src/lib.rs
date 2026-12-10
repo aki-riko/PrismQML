@@ -39,6 +39,15 @@ mod ffi {
         #[namespace = "prism"]
         type WindowCloseEvent;
 
+        include!("prism/SystemTray.h");
+        #[namespace = "prism"]
+        #[cxx_name = "SystemTrayIcon"]
+        type SystemTray;
+
+        include!("prism/Updater.h");
+        #[namespace = "prism"]
+        type Updater;
+
         include!("prism/Store.h");
         #[namespace = "prism"]
         type Store;
@@ -147,6 +156,101 @@ mod ffi {
         fn prism_window_has_previous_page(window: Pin<&mut Window>) -> bool;
         fn prism_window_is_valid(window: Pin<&mut Window>) -> bool;
 
+        fn prism_app_create_system_tray(
+            app: Pin<&mut App>,
+            icon: &QString,
+            tooltip: &QString,
+            menu_on_left_click: bool,
+        ) -> usize;
+        fn prism_tray_set_icon(tray: Pin<&mut SystemTray>, icon: &QString);
+        fn prism_tray_set_tool_tip(tray: Pin<&mut SystemTray>, tooltip: &QString);
+        fn prism_tray_add_action(
+            tray: Pin<&mut SystemTray>,
+            text: &QString,
+            callback: Box<ActionTriggeredCallback>,
+            action_id: &QString,
+            icon: &QString,
+            shortcut: &QString,
+            checkable: bool,
+            checked: bool,
+            enabled: bool,
+            tooltip: &QString,
+        );
+        fn prism_tray_set_action_checked(
+            tray: Pin<&mut SystemTray>,
+            action_id: &QString,
+            checked: bool,
+        ) -> bool;
+        fn prism_tray_set_action_enabled(
+            tray: Pin<&mut SystemTray>,
+            action_id: &QString,
+            enabled: bool,
+        ) -> bool;
+        fn prism_tray_add_separator(tray: Pin<&mut SystemTray>);
+        fn prism_tray_show_message(
+            tray: Pin<&mut SystemTray>,
+            title: &QString,
+            message: &QString,
+            icon: i32,
+            msecs: i32,
+        );
+        fn prism_tray_show(tray: Pin<&mut SystemTray>);
+        fn prism_tray_hide(tray: Pin<&mut SystemTray>);
+        fn prism_tray_is_available() -> bool;
+        fn prism_tray_uses_prism_menu(tray: &SystemTray) -> bool;
+        fn prism_tray_set_activated_callback(
+            tray: &SystemTray,
+            callback: Box<TrayActivatedCallback>,
+        ) -> bool;
+        fn prism_tray_set_message_clicked_callback(
+            tray: &SystemTray,
+            callback: Box<MessageClickedCallback>,
+        ) -> bool;
+
+        unsafe fn prism_app_enable_auto_update(
+            app: Pin<&mut App>,
+            repo: &QString,
+            current_version: &QString,
+            asset_keyword: &QString,
+        ) -> *mut Updater;
+        fn prism_updater_set_api_base_url(updater: Pin<&mut Updater>, url: &QString);
+        fn prism_updater_api_base_url(updater: &Updater) -> QString;
+        fn prism_updater_repository(updater: &Updater) -> QString;
+        fn prism_updater_current_version(updater: &Updater) -> QString;
+        fn prism_updater_require_artifact_digest(updater: &Updater) -> bool;
+        fn prism_updater_check_for_update(updater: Pin<&mut Updater>);
+        fn prism_updater_download_update(updater: Pin<&mut Updater>, url: &QString);
+        fn prism_updater_open_in_browser(updater: Pin<&mut Updater>, url: &QString) -> bool;
+        fn prism_updater_run_installer_and_quit(
+            updater: Pin<&mut Updater>,
+            installer_path: &QString,
+            silent_args: &QString,
+        ) -> bool;
+        fn prism_updater_set_update_available_callback(
+            updater: &Updater,
+            callback: Box<UpdateAvailableCallback>,
+        ) -> bool;
+        fn prism_updater_set_up_to_date_callback(
+            updater: &Updater,
+            callback: Box<UpToDateCallback>,
+        ) -> bool;
+        fn prism_updater_set_check_failed_callback(
+            updater: &Updater,
+            callback: Box<CheckFailedCallback>,
+        ) -> bool;
+        fn prism_updater_set_download_progress_callback(
+            updater: &Updater,
+            callback: Box<DownloadProgressCallback>,
+        ) -> bool;
+        fn prism_updater_set_download_finished_callback(
+            updater: &Updater,
+            callback: Box<DownloadFinishedCallback>,
+        ) -> bool;
+        fn prism_updater_set_download_failed_callback(
+            updater: &Updater,
+            callback: Box<DownloadFailedCallback>,
+        ) -> bool;
+
         fn prism_set_theme(theme: i32);
         fn prism_get_theme() -> i32;
         fn prism_set_skin(skin: i32);
@@ -193,6 +297,8 @@ mod ffi {
         fn prism_host_callback_hit(kind: i32, value: i32);
         #[cfg(feature = "selfcheck")]
         fn prism_host_warning_count() -> i32;
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_run_tray_checks(tray: Pin<&mut SystemTray>) -> i32;
 
         fn prism_log_debug(message: &QString, tag: &QString);
         fn prism_log_info(message: &QString, tag: &QString);
@@ -291,6 +397,39 @@ mod ffi {
 
         type SecondInstanceCallback;
         fn call(self: &SecondInstanceCallback);
+
+        type ActionTriggeredCallback;
+        fn call(self: &ActionTriggeredCallback);
+
+        type TrayActivatedCallback;
+        fn call(self: &TrayActivatedCallback, reason: i32);
+
+        type MessageClickedCallback;
+        fn call(self: &MessageClickedCallback);
+
+        type UpdateAvailableCallback;
+        fn call(
+            self: &UpdateAvailableCallback,
+            version: &QString,
+            notes: &QString,
+            download_url: &QString,
+            html_url: &QString,
+        );
+
+        type UpToDateCallback;
+        fn call(self: &UpToDateCallback, current_version: &QString);
+
+        type CheckFailedCallback;
+        fn call(self: &CheckFailedCallback, error: &QString);
+
+        type DownloadProgressCallback;
+        fn call(self: &DownloadProgressCallback, received: i64, total: i64);
+
+        type DownloadFinishedCallback;
+        fn call(self: &DownloadFinishedCallback, local_path: &QString);
+
+        type DownloadFailedCallback;
+        fn call(self: &DownloadFailedCallback, error: &QString);
     }
 }
 
@@ -299,13 +438,23 @@ mod app;
 pub mod logger;
 mod single_instance;
 mod store;
+mod system_tray;
 mod theme;
+mod updater;
 mod window;
 
 pub use app::{quit, App};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
+};
+pub use system_tray::{
+    ActionTriggeredCallback, MessageClickedCallback, MessageIcon, SystemTray,
+    TrayActionOptions, TrayActivatedCallback,
+};
+pub use updater::{
+    CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,
+    DownloadProgressCallback, UpToDateCallback, UpdateAvailableCallback, Updater,
 };
 pub use callbacks::{
     BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback, PauseCallback,

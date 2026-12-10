@@ -95,7 +95,35 @@ unsafe {
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
 | `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
 | `SingleInstance::new(&App, app_id, cb)` / `is_running` | `prism::SingleInstance` |
+| `App::create_system_tray_icon(icon, tooltip, menu_on_left_click)` | `App::createSystemTrayIcon` |
+| `SystemTray` 的 `set_icon` / `set_tool_tip` / `add_action` / `set_action_checked` / `set_action_enabled` / `add_separator` / `show_message` / `show` / `hide` / `is_available` / `uses_prism_menu` | `prism::SystemTrayIcon` 同名方法 |
+| `SystemTray::on_activated` / `on_message_clicked` | `activated(int)` / `messageClicked()` 信号 |
+| `App::enable_auto_update(repo, current, keyword)` | `App::enableAutoUpdate` |
+| `Updater` 的 `set_api_base_url` / `check_for_update` / `download_update` / `open_in_browser` / `run_installer_and_quit` / `exec` | `prism::Updater` 同名方法 |
+| `Updater::on_*`（updateAvailable / upToDate / checkFailed / downloadProgress / downloadFinished / downloadFailed） | 对应信号 |
 | `selfcheck::callback_hit` / `warning_count` | 自检计数器（仅 `selfcheck` feature） |
+
+### 托盘（R4-B）
+
+- 真实窗口验收使用 `App` 的 QML 引擎创建托盘，实测菜单路径为 **PrismQML QML 菜单**
+  （自检打印 `TRAY_MENU_PATH usesPrismMenu=1`）。
+- 自检通过元对象触发 `activated`、`messageClicked` 与菜单项回调，并读回
+  `setActionChecked` / `setActionEnabled` 的 QML 菜单项状态；`show_message`
+  只断言调用后没有新增告警，不断言气泡显示。
+- 自检结束前调用 `hide()` 并销毁托盘对象，不在通知区留下图标。
+
+### 更新器（R4-B）
+
+- `requireArtifactDigest` 默认 true；摘要格式为 `sha256:<64 位十六进制>`，
+  由 release 资产的 `digest` 字段提供。
+- 验收只访问本机 mock HTTP 服务（`127.0.0.1` 随机端口），覆盖：有新版本
+  `updateAvailable`、版本相同 `upToDate`、500 与非法 JSON `checkFailed`、
+  下载小文件的 `downloadProgress` + `downloadFinished`（核对内容并删除文件）、
+  错误摘要 `downloadFailed`。
+- 下载文件由 `prism::Updater` 写入系统临时目录，探针在完成后删除；错误摘要
+  路径由 C++ 清理。
+- `open_in_browser` 与 `run_installer_and_quit` 只做了绑定，**未做运行时验证**
+  （会打开浏览器/启动安装包），探针不调用。
 
 ### 原始 FFI 不公开
 
@@ -136,9 +164,10 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
 - `Window<'a>` 借用 `App`，编译器保证窗口不能比 App 活得久。
 - `Window` 提供 `exec` / `run_selfcheck`，因为它们需要在借用期间同时驱动 App。
 - `App` 每进程只能构造一次；第二次 `App::new` 返回 `Err`，不会触发 prism 的 qFatal。
-- `Store` / `BatchGuard` / `WatchGuard` 都是 `!Send`；`WatchGuard` 借用 `Store`，
-  不能比它活得久。`cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住
-  “先 drop App 再用 Window”“把 Window 移进线程”两种误用。
+- `Store` / `BatchGuard` / `WatchGuard` / `SystemTray` / `Updater` 都是 `!Send`；
+  `WatchGuard` 借用 `Store`，`SystemTray` / `Updater` 借用 `App`，都不能比宿主活得久。
+  `cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住“先 drop App 再用
+  Window/Tray/Updater”“把 Window 移进线程”等误用。
 
 ## import path 警告
 

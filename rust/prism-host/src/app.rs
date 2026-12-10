@@ -16,6 +16,8 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
+use crate::system_tray::SystemTray;
+use crate::updater::Updater;
 use crate::window::{Window, WindowType};
 
 /// `prism::App` may only be constructed once per process; a second call would
@@ -90,6 +92,67 @@ impl App {
     pub fn create_window<'a>(&'a mut self, kind: WindowType) -> Window<'a> {
         let ptr = ffi::prism_app_create_window(self.inner.pin_mut(), kind as i32);
         Window::new(self, ptr)
+    }
+
+    /// Create a system tray icon owned by this App. The returned handle borrows
+    /// the App and cannot outlive it.
+    /// 创建由 App 拥有的托盘图标；返回句柄借用 App，不能比 App 活得久。
+    ///
+    /// ```compile_fail,E0505
+    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let tray = app.create_system_tray_icon("", "", true);
+    /// drop(app);
+    /// tray.show();
+    /// ```
+    pub fn create_system_tray_icon<'a>(
+        &'a mut self,
+        icon: &str,
+        tooltip: &str,
+        menu_on_left_click: bool,
+    ) -> SystemTray<'a> {
+        let ptr = ffi::prism_app_create_system_tray(
+            self.inner.pin_mut(),
+            &QString::from(icon),
+            &QString::from(tooltip),
+            menu_on_left_click,
+        );
+        SystemTray::new(self, ptr)
+    }
+
+    /// Create the updater owned by this App and inject it as the `appUpdater`
+    /// QML context property. Returns `None` when the QML engine is missing.
+    /// 创建由 App 拥有的更新器并注入 `appUpdater` QML 上下文属性；引擎缺失时
+    /// 返回 `None`。
+    ///
+    /// ```compile_fail,E0505
+    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let updater = app.enable_auto_update("owner/name", "1.0.0", "Setup").unwrap();
+    /// drop(app);
+    /// updater.check_for_update();
+    /// ```
+    pub fn enable_auto_update<'a>(
+        &'a mut self,
+        repo: &str,
+        current_version: &str,
+        asset_keyword: &str,
+    ) -> Option<Updater<'a>> {
+        // Safety: the pointer is owned by this App (unique_ptr) and the handle
+        // borrows the App for its whole lifetime.
+        // 安全性：指针由本 App 的 unique_ptr 持有，句柄在其整个生命周期内借用
+        // 着 App。
+        let ptr = unsafe {
+            ffi::prism_app_enable_auto_update(
+                self.inner.pin_mut(),
+                &QString::from(repo),
+                &QString::from(current_version),
+                &QString::from(asset_keyword),
+            )
+        };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Updater::new(self, ptr as usize))
+        }
     }
 
     /// Register a caller-defined cxx-qt QObject as a QML context property.

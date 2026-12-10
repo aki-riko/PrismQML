@@ -406,11 +406,43 @@ fn main() {
         "backend",
         second_app_rejected,
     );
+    // The window handle borrows App; release it before creating the tray.
+    // 窗口句柄借用 App；创建托盘前先释放。
+    drop(window);
+
+    // R4-B: real system tray acceptance. The tray is created from Rust and the
+    // C++ checks trigger its signals through the meta-object.
+    // R4-B：真实托盘验收。托盘由 Rust 创建，C++ 检查通过元对象触发其信号。
+    let mut tray = app.create_system_tray_icon(
+        "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg",
+        "PrismQML Rust host probe",
+        true,
+    );
+    if !tray.on_activated(|reason| prism_host::selfcheck::callback_hit(6, reason)) {
+        eprintln!("HOST_SELFCHECK_FAIL tray activated callback registration failed");
+        std::process::exit(2);
+    }
+    if !tray.on_message_clicked(|| prism_host::selfcheck::callback_hit(7, 0)) {
+        eprintln!("HOST_SELFCHECK_FAIL tray message callback registration failed");
+        std::process::exit(2);
+    }
+    let mut tray_options = prism_host::TrayActionOptions::default();
+    tray_options.action_id = "probe-action".to_owned();
+    tray_options.checkable = true;
+    tray_options.tool_tip = "Probe action".to_owned();
+    tray.add_action("Probe action", tray_options, || {
+        prism_host::selfcheck::callback_hit(8, 0)
+    });
+    let tray_failures = tray.run_tray_checks();
+    // Always remove the icon; the C++ checks also hide it.
+    // 始终移除图标；C++ 检查中也会隐藏。
+    tray.hide();
+    println!("TRAY_ICON hidden=1");
+    drop(tray);
 
     // Destroy the prism::App (and with it the QML engine / QApplication) before
     // exiting, so Qt shuts down cleanly instead of leaking its vsync service.
     // 退出前销毁 prism::App（连同 QML 引擎与 QApplication），让 Qt 干净退出。
-    drop(window);
     drop(app);
     // Observation only: shutdown-time warnings are after the last CHECK.
     // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。
@@ -418,5 +450,10 @@ fn main() {
         "SHUTDOWN warnings={}",
         prism_host::selfcheck::warning_count()
     );
-    std::process::exit(exit_code);
+    let final_code = if exit_code == 0 && tray_failures == 0 {
+        0
+    } else {
+        1
+    };
+    std::process::exit(final_code);
 }
