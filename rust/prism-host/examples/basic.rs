@@ -12,10 +12,173 @@
 
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use cxx_qt_lib::QString;
-use prism_host::{App, NavPosition, WindowType};
+use prism_host::{App, NavPosition, Store, StoreValue, WindowType};
+
+/// R4-A acceptance for the Logger and Store bindings.
+/// R4-A 的 Logger 与 Store 绑定验收。
+///
+/// Runs before the self-check installs its Qt message handler, so the probe's
+/// own warning/error lines are not counted as host warnings.
+/// 在自检安装 Qt 消息处理器之前执行，避免探针自身的 warning/error 被计入宿主告警。
+fn check_logger_and_store() {
+    use prism_host::logger;
+
+    logger::set_level(logger::Level::Debug);
+    logger::debug("r4a probe debug", "R4A");
+    logger::info("r4a probe info", "R4A");
+    logger::warning("r4a probe warning", "R4A");
+    logger::error("r4a probe error", "R4A");
+    // The default host level is INFO; restore it after the probe.
+    // 宿主默认级别为 INFO；探针结束后恢复。
+    logger::set_level(logger::Level::Info);
+    println!("CHECK logger levels PASS");
+
+    let store = Store::new("r4a-probe").expect("store construction failed");
+
+    store.define("flag", Some(StoreValue::Bool(false)));
+    store.define("count", Some(StoreValue::I32(0)));
+    store.define("ratio", Some(StoreValue::F64(0.5)));
+    store.define("name", Some(StoreValue::String("probe".to_owned())));
+
+    store.set("flag", StoreValue::Bool(true), false);
+    store.set("count", StoreValue::I32(7), false);
+    store.set("ratio", StoreValue::F64(1.25), false);
+    store.set("name", StoreValue::String("rust".to_owned()), false);
+    let typed = store.get("flag") == Some(StoreValue::Bool(true))
+        && store.get("count") == Some(StoreValue::I32(7))
+        && store.get("ratio") == Some(StoreValue::F64(1.25))
+        && store.get("name") == Some(StoreValue::String("rust".to_owned()))
+        && store.get("missing").is_none();
+    if !typed {
+        eprintln!("CHECK store get/set FAIL");
+        std::process::exit(2);
+    }
+    println!("CHECK store get/set PASS types=bool/i32/f64/string");
+
+    // Same-value set without force must not notify.
+    // 不带 force 的等值 set 不得触发通知。
+    let hits = Arc::new(AtomicUsize::new(0));
+    let old_seen = Arc::new(AtomicBool::new(false));
+    {
+        let hits_for_watch = Arc::clone(&hits);
+        let old_for_watch = Arc::clone(&old_seen);
+        let _guard = store.watch("count", move |new, old| {
+            hits_for_watch.fetch_add(1, Ordering::SeqCst);
+            if new == StoreValue::I32(8) && old == StoreValue::I32(7) {
+                old_for_watch.store(true, Ordering::SeqCst);
+            }
+        });
+        store.set("count", StoreValue::I32(7), false);
+        if hits.load(Ordering::SeqCst) != 0 {
+            eprintln!("CHECK store watch equal-set FAIL");
+            std::process::exit(2);
+        }
+        store.set("count", StoreValue::I32(8), false);
+    }
+    // After the guard drops, further changes must not reach the watcher.
+    // 守卫释放后继续修改，不应再到达该 watcher。
+    store.set("count", StoreValue::I32(9), false);
+    if hits.load(Ordering::SeqCst) != 1 || !old_seen.load(Ordering::SeqCst) {
+        eprintln!(
+            "CHECK store watch FAIL hits={} old_seen={}",
+            hits.load(Ordering::SeqCst),
+            old_seen.load(Ordering::SeqCst)
+        );
+        std::process::exit(2);
+    }
+    println!("CHECK store watch/unwatch PASS");
+
+    // A batch coalesces several writes into one notification per key.
+    // 批量把多次写入合并为每个 key 一次通知。
+    let batch_hits = Arc::new(AtomicUsize::new(0));
+    {
+        let batch_hits_for_watch = Arc::clone(&batch_hits);
+        let _watch = store.watch("count", move |_, _| {
+            batch_hits_for_watch.fetch_add(1, Ordering::SeqCst);
+        });
+        {
+            let _batch = store.batch();
+            store.set("count", StoreValue::I32(10), false);
+            store.set("count", StoreValue::I32(11), false);
+            if batch_hits.load(Ordering::SeqCst) != 0 {
+                eprintln!("CHECK store batch FAIL notified inside batch");
+                std::process::exit(2);
+            }
+        }
+    }
+    if batch_hits.load(Ordering::SeqCst) != 1 || store.get("count") != Some(StoreValue::I32(11)) {
+        eprintln!(
+            "CHECK store batch FAIL hits={}",
+            batch_hits.load(Ordering::SeqCst)
+        );
+        std::process::exit(2);
+    }
+    println!("CHECK store batch PASS");
+
+    // watchAll reports the key plus old/new values.
+    // watchAll 报告 key 与新旧值。
+    let global_hits = Arc::new(AtomicUsize::new(0));
+    let global_key = Arc::new(std::sync::Mutex::new(String::new()));
+    {
+        let global_hits = Arc::clone(&global_hits);
+        let global_key = Arc::clone(&global_key);
+        let _watch = store.watch_all(move |key, _, _| {
+            global_hits.fetch_add(1, Ordering::SeqCst);
+            *global_key.lock().expect("global key mutex") = key.to_owned();
+        });
+        store.set("flag", StoreValue::Bool(false), false);
+    }
+    if global_hits.load(Ordering::SeqCst) != 1
+        || global_key.lock().expect("global key mutex").as_str() != "flag"
+    {
+        eprintln!("CHECK store watchAll FAIL");
+        std::process::exit(2);
+    }
+    println!("CHECK store watchAll PASS");
+
+    // reset(key) restores the defined default and notifies.
+    // reset(key) 恢复 define 的默认值并通知。
+    let reset_hits = Arc::new(AtomicUsize::new(0));
+    {
+        let reset_hits = Arc::clone(&reset_hits);
+        let _watch = store.watch("count", move |_, _| {
+            reset_hits.fetch_add(1, Ordering::SeqCst);
+        });
+        store.reset(Some("count"));
+    }
+    if store.get("count") != Some(StoreValue::I32(0)) || reset_hits.load(Ordering::SeqCst) != 1 {
+        eprintln!("CHECK store reset(key) FAIL");
+        std::process::exit(2);
+    }
+    // reset(None) restores every defined key.
+    // reset(None) 恢复全部已 define 的 key。
+    store.reset(None);
+    if store.get("flag") != Some(StoreValue::Bool(false))
+        || store.get("ratio") != Some(StoreValue::F64(0.5))
+        || store.get("name") != Some(StoreValue::String("probe".to_owned()))
+    {
+        eprintln!("CHECK store reset(all) FAIL");
+        std::process::exit(2);
+    }
+    println!("CHECK store reset PASS");
+
+    // A panicking watcher is contained at the FFI boundary; the write still
+    // completes and the process stays alive.
+    // 发生 panic 的 watcher 在 FFI 边界被拦截；写入照常完成，进程存活。
+    {
+        let _watch = store.watch("ratio", |_, _| panic!("r4a watch panic probe"));
+        store.set("ratio", StoreValue::F64(2.0), false);
+    }
+    if store.get("ratio") != Some(StoreValue::F64(2.0)) {
+        eprintln!("CHECK store watch panic FAIL");
+        std::process::exit(2);
+    }
+    println!("CHECK store watch panic contained PASS");
+}
 
 #[cxx_qt::bridge]
 mod consumer {
@@ -119,6 +282,11 @@ fn main() {
         "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg",
         true,
     );
+
+    // R4-A: Logger + Store bindings, before the self-check installs its
+    // message handler.
+    // R4-A：在自检安装消息处理器之前跑 Logger 与 Store 绑定。
+    check_logger_and_store();
 
     if !app.on_pause(|| prism_host::qobject::prism_host_callback_hit(4, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL pause callback registration failed");

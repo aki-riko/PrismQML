@@ -120,7 +120,7 @@ impl ResumeCallback {
 
 // A panic must never unwind across the FFI boundary; log it and keep running.
 // panic 绝不能跨 FFI 边界展开；记录日志后继续运行。
-fn run_guarded<F: FnOnce()>(name: &str, callback: F) {
+pub(crate) fn run_guarded<F: FnOnce()>(name: &str, callback: F) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(callback)) {
         let message = payload
             .downcast_ref::<&str>()

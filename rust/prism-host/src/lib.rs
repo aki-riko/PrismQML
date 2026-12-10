@@ -32,6 +32,16 @@ pub mod qobject {
         #[namespace = "prism"]
         type WindowCloseEvent;
 
+        include!("prism/Store.h");
+        #[namespace = "prism"]
+        type Store;
+        #[namespace = "prism"]
+        type BatchGuard;
+
+        include!("prism/SingleInstance.h");
+        #[namespace = "prism"]
+        type SingleInstance;
+
         include!(<QtCore/QObject>);
         type QObject = cxx_qt::QObject;
 
@@ -173,6 +183,53 @@ pub mod qobject {
         ) -> bool;
         fn prism_host_callback_hit(kind: i32, value: i32);
         fn prism_host_warning_count() -> i32;
+
+        fn prism_log_debug(message: &QString, tag: &QString);
+        fn prism_log_info(message: &QString, tag: &QString);
+        fn prism_log_warning(message: &QString, tag: &QString);
+        fn prism_log_error(message: &QString, tag: &QString);
+        fn prism_log_set_level(level: i32);
+
+        fn prism_store_new(name: &QString) -> UniquePtr<Store>;
+        unsafe fn prism_store_define(store: *mut Store, key: &QString);
+        unsafe fn prism_store_define_bool(store: *mut Store, key: &QString, value: bool);
+        unsafe fn prism_store_define_i32(store: *mut Store, key: &QString, value: i32);
+        unsafe fn prism_store_define_f64(store: *mut Store, key: &QString, value: f64);
+        unsafe fn prism_store_define_string(store: *mut Store, key: &QString, value: &QString);
+        unsafe fn prism_store_set_bool(store: *mut Store, key: &QString, value: bool, force: bool);
+        unsafe fn prism_store_set_i32(store: *mut Store, key: &QString, value: i32, force: bool);
+        unsafe fn prism_store_set_f64(store: *mut Store, key: &QString, value: f64, force: bool);
+        unsafe fn prism_store_set_string(
+            store: *mut Store,
+            key: &QString,
+            value: &QString,
+            force: bool,
+        );
+        unsafe fn prism_store_set_null(store: *mut Store, key: &QString, force: bool);
+        unsafe fn prism_store_get_kind(store: *const Store, key: &QString) -> i32;
+        unsafe fn prism_store_get_bool(store: *const Store, key: &QString) -> bool;
+        unsafe fn prism_store_get_i32(store: *const Store, key: &QString) -> i32;
+        unsafe fn prism_store_get_f64(store: *const Store, key: &QString) -> f64;
+        unsafe fn prism_store_get_string(store: *const Store, key: &QString) -> QString;
+        unsafe fn prism_store_reset(store: *mut Store, key: &QString);
+        unsafe fn prism_store_batch(store: *mut Store) -> UniquePtr<BatchGuard>;
+        unsafe fn prism_store_watch(
+            store: *mut Store,
+            key: &QString,
+            callback: Box<WatchCallback>,
+        ) -> u64;
+        unsafe fn prism_store_watch_all(
+            store: *mut Store,
+            callback: Box<GlobalWatchCallback>,
+        ) -> u64;
+        fn prism_store_unwatch(token: u64);
+
+        fn prism_single_instance_new(
+            app_id: &QString,
+            callback: Box<SecondInstanceCallback>,
+        ) -> UniquePtr<SingleInstance>;
+        fn prism_single_instance_is_running(single: &SingleInstance) -> bool;
+        fn prism_single_instance_quit();
     }
 
     extern "Rust" {
@@ -190,15 +247,56 @@ pub mod qobject {
 
         type ResumeCallback;
         fn call(self: &ResumeCallback);
+
+        type WatchCallback;
+        fn call(
+            self: &WatchCallback,
+            new_kind: i32,
+            new_bool: bool,
+            new_int: i32,
+            new_real: f64,
+            new_string: &QString,
+            old_kind: i32,
+            old_bool: bool,
+            old_int: i32,
+            old_real: f64,
+            old_string: &QString,
+        );
+
+        type GlobalWatchCallback;
+        fn call(
+            self: &GlobalWatchCallback,
+            key: &QString,
+            new_kind: i32,
+            new_bool: bool,
+            new_int: i32,
+            new_real: f64,
+            new_string: &QString,
+            old_kind: i32,
+            old_bool: bool,
+            old_int: i32,
+            old_real: f64,
+            old_string: &QString,
+        );
+
+        type SecondInstanceCallback;
+        fn call(self: &SecondInstanceCallback);
     }
 }
 
 mod callbacks;
 mod app;
+pub mod logger;
+mod single_instance;
+mod store;
 mod theme;
 mod window;
 
 pub use app::App;
+pub use single_instance::{SecondInstanceCallback, SingleInstance};
+pub use store::{
+    BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
+};
 pub use callbacks::{
     BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback, PauseCallback,
     ResumeCallback,

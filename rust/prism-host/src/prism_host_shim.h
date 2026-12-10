@@ -9,12 +9,16 @@
 
 #include <QString>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace prism {
 class App;
 class Window;
 class WindowCloseEvent;
+class Store;
+class BatchGuard;
+class SingleInstance;
 }
 class QObject;
 struct BottomClickedCallback;
@@ -22,6 +26,9 @@ struct CaptionActionCallback;
 struct ClosingCallback;
 struct PauseCallback;
 struct ResumeCallback;
+struct WatchCallback;
+struct GlobalWatchCallback;
+struct SecondInstanceCallback;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -91,6 +98,46 @@ bool prism_app_set_resume_callback(prism::App &app,
                                   rust::Box<ResumeCallback> callback);
 void prism_host_callback_hit(int kind, int value);
 int prism_host_warning_count();
+
+void prism_log_debug(const QString &message, const QString &tag);
+void prism_log_info(const QString &message, const QString &tag);
+void prism_log_warning(const QString &message, const QString &tag);
+void prism_log_error(const QString &message, const QString &tag);
+void prism_log_set_level(int level);
+
+std::unique_ptr<prism::Store> prism_store_new(const QString &name);
+void prism_store_define(prism::Store *store, const QString &key);
+void prism_store_define_bool(prism::Store *store, const QString &key, bool value);
+void prism_store_define_i32(prism::Store *store, const QString &key, int value);
+void prism_store_define_f64(prism::Store *store, const QString &key, double value);
+void prism_store_define_string(prism::Store *store, const QString &key,
+                               const QString &value);
+void prism_store_set_bool(prism::Store *store, const QString &key, bool value,
+                          bool force);
+void prism_store_set_i32(prism::Store *store, const QString &key, int value,
+                         bool force);
+void prism_store_set_f64(prism::Store *store, const QString &key, double value,
+                         bool force);
+void prism_store_set_string(prism::Store *store, const QString &key,
+                            const QString &value, bool force);
+void prism_store_set_null(prism::Store *store, const QString &key, bool force);
+int prism_store_get_kind(const prism::Store *store, const QString &key);
+bool prism_store_get_bool(const prism::Store *store, const QString &key);
+int prism_store_get_i32(const prism::Store *store, const QString &key);
+double prism_store_get_f64(const prism::Store *store, const QString &key);
+QString prism_store_get_string(const prism::Store *store, const QString &key);
+void prism_store_reset(prism::Store *store, const QString &key);
+std::unique_ptr<prism::BatchGuard> prism_store_batch(prism::Store *store);
+std::uint64_t prism_store_watch(prism::Store *store, const QString &key,
+                                rust::Box<WatchCallback> callback);
+std::uint64_t prism_store_watch_all(prism::Store *store,
+                                    rust::Box<GlobalWatchCallback> callback);
+void prism_store_unwatch(std::uint64_t token);
+
+std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
+    const QString &appId, rust::Box<SecondInstanceCallback> callback);
+bool prism_single_instance_is_running(const prism::SingleInstance &single);
+void prism_single_instance_quit();
 
 void prism_set_theme(int theme);
 int prism_get_theme();

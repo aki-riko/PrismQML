@@ -10,8 +10,16 @@
 #include "prism/App.h"
 #include "prism/Window.h"
 #include "prism/Theme.h"
+#include "prism/Logger.h"
+#include "prism/Store.h"
+#include "prism/SingleInstance.h"
 
 #include <QCoreApplication>
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <unordered_map>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -258,3 +266,214 @@ void prism_set_reduce_motion(bool enabled) {
 }
 
 bool prism_is_reduce_motion() { return prism::isReduceMotion(); }
+
+// ==================== Logger ====================
+
+void prism_log_debug(const QString &message, const QString &tag) {
+    prism::log::debug(message, tag);
+}
+
+void prism_log_info(const QString &message, const QString &tag) {
+    prism::log::info(message, tag);
+}
+
+void prism_log_warning(const QString &message, const QString &tag) {
+    prism::log::warning(message, tag);
+}
+
+void prism_log_error(const QString &message, const QString &tag) {
+    prism::log::error(message, tag);
+}
+
+void prism_log_set_level(int level) {
+    prism::log::setLevel(static_cast<prism::log::Level>(level));
+}
+
+// ==================== Store ====================
+
+namespace {
+
+struct ValueParts {
+    int kind = 0;
+    bool boolValue = false;
+    int intValue = 0;
+    double realValue = 0.0;
+    QString stringValue;
+};
+
+ValueParts partsOf(const QVariant &value) {
+    ValueParts parts;
+    switch (value.typeId()) {
+    case QMetaType::Bool:
+        parts.kind = 1;
+        parts.boolValue = value.toBool();
+        break;
+    case QMetaType::Int:
+        parts.kind = 2;
+        parts.intValue = value.toInt();
+        break;
+    case QMetaType::Double:
+        parts.kind = 3;
+        parts.realValue = value.toDouble();
+        break;
+    case QMetaType::QString:
+        parts.kind = 4;
+        parts.stringValue = value.toString();
+        break;
+    default:
+        break;
+    }
+    return parts;
+}
+
+std::mutex g_storeUnwatchMutex;
+std::uint64_t g_storeNextToken = 1;
+std::unordered_map<std::uint64_t, std::function<void()>> g_storeUnwatch;
+
+}  // namespace
+
+std::unique_ptr<prism::Store> prism_store_new(const QString &name) {
+    return std::make_unique<prism::Store>(name);
+}
+
+void prism_store_define(prism::Store *store, const QString &key) {
+    store->define(key);
+}
+
+void prism_store_define_bool(prism::Store *store, const QString &key,
+                             bool value) {
+    store->define(key, QVariant(value));
+}
+
+void prism_store_define_i32(prism::Store *store, const QString &key, int value) {
+    store->define(key, QVariant(value));
+}
+
+void prism_store_define_f64(prism::Store *store, const QString &key,
+                            double value) {
+    store->define(key, QVariant(value));
+}
+
+void prism_store_define_string(prism::Store *store, const QString &key,
+                               const QString &value) {
+    store->define(key, QVariant(value));
+}
+
+void prism_store_set_bool(prism::Store *store, const QString &key, bool value,
+                          bool force) {
+    store->set(key, QVariant(value), force);
+}
+
+void prism_store_set_i32(prism::Store *store, const QString &key, int value,
+                         bool force) {
+    store->set(key, QVariant(value), force);
+}
+
+void prism_store_set_f64(prism::Store *store, const QString &key, double value,
+                         bool force) {
+    store->set(key, QVariant(value), force);
+}
+
+void prism_store_set_string(prism::Store *store, const QString &key,
+                            const QString &value, bool force) {
+    store->set(key, QVariant(value), force);
+}
+
+void prism_store_set_null(prism::Store *store, const QString &key, bool force) {
+    store->set(key, QVariant(), force);
+}
+
+int prism_store_get_kind(const prism::Store *store, const QString &key) {
+    return partsOf(store->get(key)).kind;
+}
+
+bool prism_store_get_bool(const prism::Store *store, const QString &key) {
+    return store->get(key).toBool();
+}
+
+int prism_store_get_i32(const prism::Store *store, const QString &key) {
+    return store->get(key).toInt();
+}
+
+double prism_store_get_f64(const prism::Store *store, const QString &key) {
+    return store->get(key).toDouble();
+}
+
+QString prism_store_get_string(const prism::Store *store, const QString &key) {
+    return store->get(key).toString();
+}
+
+void prism_store_reset(prism::Store *store, const QString &key) {
+    store->reset(key);
+}
+
+std::unique_ptr<prism::BatchGuard> prism_store_batch(prism::Store *store) {
+    return std::make_unique<prism::BatchGuard>(store);
+}
+
+std::uint64_t prism_store_watch(prism::Store *store, const QString &key,
+                                rust::Box<WatchCallback> callback) {
+    auto holder =
+        std::make_shared<rust::Box<WatchCallback>>(std::move(callback));
+    auto unwatch = store->watch(
+        key, [holder](const QVariant &newValue, const QVariant &oldValue) {
+            const ValueParts n = partsOf(newValue);
+            const ValueParts o = partsOf(oldValue);
+            (*holder)->call(n.kind, n.boolValue, n.intValue, n.realValue,
+                            n.stringValue, o.kind, o.boolValue, o.intValue,
+                            o.realValue, o.stringValue);
+        });
+    std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
+    const std::uint64_t token = g_storeNextToken++;
+    g_storeUnwatch.emplace(token, std::move(unwatch));
+    return token;
+}
+
+std::uint64_t prism_store_watch_all(
+    prism::Store *store, rust::Box<GlobalWatchCallback> callback) {
+    auto holder = std::make_shared<rust::Box<GlobalWatchCallback>>(
+        std::move(callback));
+    auto unwatch = store->watchAll(
+        [holder](const QString &key, const QVariant &newValue,
+                 const QVariant &oldValue) {
+            const ValueParts n = partsOf(newValue);
+            const ValueParts o = partsOf(oldValue);
+            (*holder)->call(key, n.kind, n.boolValue, n.intValue, n.realValue,
+                            n.stringValue, o.kind, o.boolValue, o.intValue,
+                            o.realValue, o.stringValue);
+        });
+    std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
+    const std::uint64_t token = g_storeNextToken++;
+    g_storeUnwatch.emplace(token, std::move(unwatch));
+    return token;
+}
+
+void prism_store_unwatch(std::uint64_t token) {
+    std::function<void()> unwatch;
+    {
+        std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
+        auto it = g_storeUnwatch.find(token);
+        if (it == g_storeUnwatch.end())
+            return;
+        unwatch = std::move(it->second);
+        g_storeUnwatch.erase(it);
+    }
+    if (unwatch)
+        unwatch();
+}
+
+// ==================== SingleInstance ====================
+
+std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
+    const QString &appId, rust::Box<SecondInstanceCallback> callback) {
+    auto holder = std::make_shared<rust::Box<SecondInstanceCallback>>(
+        std::move(callback));
+    return std::make_unique<prism::SingleInstance>(
+        appId, [holder]() { (*holder)->call(); });
+}
+
+bool prism_single_instance_is_running(const prism::SingleInstance &single) {
+    return single.isRunning();
+}
+
+void prism_single_instance_quit() { QCoreApplication::quit(); }
