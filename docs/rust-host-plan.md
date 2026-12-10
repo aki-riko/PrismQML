@@ -182,10 +182,10 @@ Rust 应用
 | **R3 providers** | **由 `prism` 提供，不重写**；Rust 侧只做暴露与验收 | 1–2 天 | ✅ 已完成：`svg` / `qrcode` / `acrylic` 均 Ready、sourceSize 非零、场景像素非纯色 |
 | **R4-A Logger / Store / SingleInstance** | 类型化绑定与真实进程验收 | 2–4 天 | ✅ 已完成：4b6935ce（Logger/Store 自检 + 双进程单实例验收） |
 | **R4-B SystemTray / Updater** | Updater 用本地 mock HTTP 服务验收 | 2–4 天 | ✅ 已完成：a69d8e25（真实托盘验收；127.0.0.1 mock 覆盖六类场景） |
-| **R4-C SqlListModel / TableListModel** | 绑定 `prism::SqlListModel` / `TableListModel` 并以 context 对象暴露 | 2–4 周 | ⏳ 待开展 |
+| **R4-C SqlListModel / TableListModel** | 绑定 `prism::SqlListModel` / `TableListModel` 并以 context 对象暴露 | 2–4 周 | ✅ 已完成：ab7c8de1（Rust 侧 1000 行/分页/游标；真实 QML 委托与滚动；退出后可删库） |
 
-R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1–R4-B 已完成；
-R4-C 及后续阶段以真实窗口与真实进程验收为准。
+R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1–R4-C 已完成，
+R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 
 ## 六、风险与未验证项
 
@@ -243,5 +243,5 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
-- [ ] SqlListModel / TableListModel（R4-C）；
+- [x] SqlListModel / TableListModel（R4-C）：模型由 Rust 创建并按值注册给 QML；1000 行、OFFSET/keyset 跨页、真实窗口委托与滚动；退出后数据库可删除；
 - [ ] 跨平台构建（Android/iOS/WASM）。
