@@ -24,7 +24,7 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
 bool prism_app_register_object(prism::App &app, const QString &name,
-                               const QObject &object);
+                               QObject &object);
 
 void prism_window_set_title(prism::Window &window, const QString &title);
 void prism_window_resize(prism::Window &window, int width, int height);

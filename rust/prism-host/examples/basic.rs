@@ -96,19 +96,23 @@ fn main() {
         eprintln!("HOST_SELFCHECK_FAIL consumer backend creation failed");
         std::process::exit(2);
     }
-    // Safety: the factory returns a fresh C++ QObject; ownership is handed to
-    // the QML engine by App::register_object below.
-    // 安全性：工厂返回全新的 C++ QObject；其所有权随后交给 App::register_object
-    // 挂到 QML 引擎上。
-    let backend: &consumer::ConsumerBackend =
-        unsafe { &*(backend_ptr as *const consumer::ConsumerBackend) };
 
     // Keep probe config out of the user's home directory; never persist appearance.
     // 探针配置不写入用户主目录，也不持久化外观。
     let mut app = App::new(None, Some(config_text.as_str()), Some(false))
         .expect("prism::App construction failed");
 
-    if !app.register_object("backend", backend) {
+    // Safety: the factory returns a fresh heap-allocated QObject with no other
+    // owner; register_object transfers ownership to the QML engine.
+    // 安全性：工厂返回全新的堆分配 QObject，没有其他所有者；
+    // register_object 会把所有权交给 QML 引擎。
+    let registered = unsafe {
+        let backend = Pin::new_unchecked(
+            &mut *(backend_ptr as *mut consumer::ConsumerBackend),
+        );
+        app.register_object("backend", backend)
+    };
+    if !registered {
         eprintln!("HOST_SELFCHECK_FAIL backend registration failed");
         std::process::exit(2);
     }

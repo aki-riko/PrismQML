@@ -38,20 +38,25 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 
 ## 下游 QObject 注册
 
-`App::register_object` 接受任何实现 `cxx_qt::Upcast<cxx_qt::QObject>` 的
-cxx-qt QObject：
+`App::register_object` 是 `unsafe fn`，接受任何实现
+`cxx_qt::Upcast<cxx_qt::QObject>` 的 cxx-qt QObject 的 `Pin<&mut Q>`：
 
 ```rust
 let mut app = prism_host::App::new(None, None, None)?;
-app.register_object("backend", &my_qobject);
+unsafe {
+    app.register_object("backend", backend_pin);
+}
 ```
+
+`# Safety` 契约：对象必须分配在堆上（例如 `new`），没有其他所有者，注册后
+所有权交给 QML 引擎，调用方不得再释放它。`Pin<&mut Q>` 让 shim 直接拿到可变
+引用，不再需要 `const_cast`。
 
 - cxx-qt 0.10 的 `Upcast<QObject>` 由 `#[qobject]` 自动生成（见
   `cxx-qt-gen` 的 `generator/rust/fragment.rs`）。
 - **cxx-qt 0.10 没有 Rust 侧 QObject 构造入口**；下游需要用一个小型 C++ 工厂
   创建自己的 QObject，示例见 `examples/consumer_factory.cpp`。
-- `register_object` 会把对象挂到 QML 引擎上，引擎接管所有权；调用方注册后
-  不得再删除它。
+- 注册后引擎接管所有权；调用方不得再删除对象。
 - 库自身不再定义任何 QObject；`HostBackend` 已移到示例，作为下游用法示范。
 
 ## API 最小集合

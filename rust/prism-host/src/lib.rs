@@ -56,7 +56,7 @@ pub mod qobject {
         fn prism_app_register_object(
             app: Pin<&mut App>,
             name: &QString,
-            object: &QObject,
+            object: Pin<&mut QObject>,
         ) -> bool;
 
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
@@ -123,7 +123,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// that created them.
 /// `App` 既不是 `Send` 也不是 `Sync`：Qt GUI 对象必须留在创建它的线程上。
 ///
-/// ```compile_fail
+/// ```compile_fail,E0505
 /// use prism_host::{App, WindowType};
 ///
 /// let mut app = App::new(None, None, None).unwrap();
@@ -132,11 +132,9 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// window.show();
 /// ```
 ///
-/// ```compile_fail
-/// use prism_host::App;
-///
-/// let app = App::new(None, None, None).unwrap();
-/// std::thread::spawn(move || drop(app));
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prism_host::App>();
 /// ```
 pub struct App {
     inner: UniquePtr<qobject::App>,
@@ -191,14 +189,24 @@ impl App {
     }
 
     /// Register a caller-defined cxx-qt QObject as a QML context property.
-    /// The object is parented to the QML engine, so the engine owns it.
+    /// The QML engine takes ownership of the object.
     /// 把调用方自定义的 cxx-qt QObject 注册为 QML context property。
-    /// 对象会挂到 QML 引擎上，由引擎接管所有权。
-    pub fn register_object<Q>(&mut self, name: &str, object: &Q) -> bool
+    /// QML 引擎接管对象所有权。
+    ///
+    /// # Safety
+    ///
+    /// `object` must be heap-allocated (for example with `new`), must have no
+    /// other owner, and must not be freed by the caller after registration.
+    /// Ownership transfers to the QML engine, which deletes it when the engine
+    /// is destroyed.
+    ///
+    /// `object` 必须分配在堆上（例如 `new`），没有其他所有者，注册后调用方
+    /// 不得再释放它。所有权交给 QML 引擎，引擎析构时删除该对象。
+    pub unsafe fn register_object<Q>(&mut self, name: &str, object: Pin<&mut Q>) -> bool
     where
         Q: Upcast<cxx_qt::QObject>,
     {
-        let qobject: &cxx_qt::QObject = object.upcast();
+        let qobject: Pin<&mut cxx_qt::QObject> = object.upcast_pin();
         qobject::prism_app_register_object(
             self.inner.pin_mut(),
             &QString::from(name),
@@ -243,14 +251,9 @@ impl App {
 /// `Send` nor `Sync`.
 /// `prism::Window` 的类型化门面；句柄借用 App，且既不是 `Send` 也不是 `Sync`。
 ///
-/// ```compile_fail
-/// use prism_host::{App, WindowType};
-///
-/// let mut app = App::new(None, None, None).unwrap();
-/// let mut window = app.create_window(WindowType::Bar);
-/// std::thread::spawn(move || {
-///     window.show();
-/// });
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prism_host::Window<'static>>();
 /// ```
 pub struct Window<'a> {
     app: &'a mut App,

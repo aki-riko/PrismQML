@@ -63,17 +63,17 @@ std::size_t prism_app_create_window(prism::App &app, int kind) {
 int prism_app_exec(prism::App &app) { return app.exec(); }
 
 bool prism_app_register_object(prism::App &app, const QString &name,
-                               const QObject &object) {
+                               QObject &object) {
     auto *engine = app.engine();
     if (!engine)
         return false;
 
-    // The engine owns the caller's QObject; the caller must not delete it
-    // after registration.
-    // 引擎接管调用方 QObject 的所有权；注册后调用方不得再删除它。
-    auto *mutableObject = const_cast<QObject *>(&object);
-    mutableObject->setParent(engine);
-    engine->rootContext()->setContextProperty(name, mutableObject);
+    // Ownership transfers to the engine; the caller must not delete the object
+    // after registration (documented as `# Safety` on App::register_object).
+    // 所有权交给引擎；注册后调用方不得删除对象（见 App::register_object 的
+    // `# Safety` 契约）。
+    object.setParent(engine);
+    engine->rootContext()->setContextProperty(name, &object);
     return true;
 }
 
