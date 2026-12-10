@@ -13,11 +13,18 @@
 //! 框架服务（引擎、context、image provider、窗口壳、Mica/DWM）仍由 `prism`
 //! 提供；本 crate 只增加类型化 Rust 门面。应用自己定义并持有 cxx-qt QObject，
 //! 通过 [`App::register_object`] 注册。
+//!
+//! The raw C++ bridge is private; downstream code can only use the typed
+//! facades. 原始 C++ 桥接模块是私有的，下游代码只能使用类型化门面。
+//!
+//! ```compile_fail,E0603
+//! prism_host::ffi::prism_store_unwatch(1);
+//! ```
 
 #![allow(non_snake_case)]
 
 #[cxx_qt::bridge]
-pub mod qobject {
+mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
@@ -56,7 +63,7 @@ pub mod qobject {
 
         fn prism_app_create_window(app: Pin<&mut App>, kind: i32) -> usize;
         fn prism_app_exec(app: Pin<&mut App>) -> i32;
-        fn prism_app_register_object(
+        unsafe fn prism_app_register_object(
             app: Pin<&mut App>,
             name: &QString,
             object: Pin<&mut QObject>,
@@ -150,6 +157,7 @@ pub mod qobject {
         fn prism_set_reduce_motion(enabled: bool);
         fn prism_is_reduce_motion() -> bool;
 
+        #[cfg(feature = "selfcheck")]
         fn prism_host_run_selfcheck(
             app: Pin<&mut App>,
             window: Pin<&mut Window>,
@@ -181,7 +189,9 @@ pub mod qobject {
             app: Pin<&mut App>,
             callback: Box<ResumeCallback>,
         ) -> bool;
+        #[cfg(feature = "selfcheck")]
         fn prism_host_callback_hit(kind: i32, value: i32);
+        #[cfg(feature = "selfcheck")]
         fn prism_host_warning_count() -> i32;
 
         fn prism_log_debug(message: &QString, tag: &QString);
@@ -222,14 +232,14 @@ pub mod qobject {
             store: *mut Store,
             callback: Box<GlobalWatchCallback>,
         ) -> u64;
-        fn prism_store_unwatch(token: u64);
+        unsafe fn prism_store_unwatch(token: u64);
 
         fn prism_single_instance_new(
             app_id: &QString,
             callback: Box<SecondInstanceCallback>,
         ) -> UniquePtr<SingleInstance>;
         fn prism_single_instance_is_running(single: &SingleInstance) -> bool;
-        fn prism_single_instance_quit();
+        fn prism_quit();
     }
 
     extern "Rust" {
@@ -292,7 +302,7 @@ mod store;
 mod theme;
 mod window;
 
-pub use app::App;
+pub use app::{quit, App};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
@@ -303,3 +313,22 @@ pub use callbacks::{
 };
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};
+
+/// Test counters shared with the C++ self-check. Only available with the
+/// `selfcheck` feature; downstream code gets no raw FFI access.
+/// 与 C++ 自检共用的测试计数器。仅在 `selfcheck` feature 下可用；下游代码
+/// 拿不到任何原始 FFI 访问入口。
+#[cfg(feature = "selfcheck")]
+pub mod selfcheck {
+    /// Record one callback hit for the C++ self-check counters.
+    /// 记录一次回调命中，供 C++ 自检计数。
+    pub fn callback_hit(kind: i32, value: i32) {
+        crate::ffi::prism_host_callback_hit(kind, value);
+    }
+
+    /// Number of Qt/QML warnings the C++ self-check has observed.
+    /// C++ 自检观察到的 Qt/QML 告警数。
+    pub fn warning_count() -> i32 {
+        crate::ffi::prism_host_warning_count()
+    }
+}

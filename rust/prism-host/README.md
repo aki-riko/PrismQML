@@ -91,6 +91,28 @@ unsafe {
 | `Window::on_caption_action_triggered` | `Window::onCaptionActionTriggered` |
 | `Window::on_closing` | `Window::onClosing` |
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
+| `prism_host::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
+| `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
+| `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
+| `SingleInstance::new(&App, app_id, cb)` / `is_running` | `prism::SingleInstance` |
+| `selfcheck::callback_hit` / `warning_count` | 自检计数器（仅 `selfcheck` feature） |
+
+### 原始 FFI 不公开
+
+cxx-qt bridge 模块是私有的（`mod ffi`），下游只能使用上表的类型化门面；
+`cargo test --doc` 用 `compile_fail,E0603` 锁住 `prism_host::ffi::*` 不可访问。
+bridge 内所有带所有权转移或裸指针语义的函数（`register_object`、
+`store_unwatch` 等）同时是 `unsafe fn`，作为第二道防线。
+
+### 单实例与事件循环
+
+`SingleInstance::new` 需要传入 `&App`：底层 `QLocalServer` / `QLocalSocket`
+依赖 `QCoreApplication` 及其事件循环。首个进程必须运行 `App::exec()`，
+第二实例的通知回调才会送达；第二个进程构造成功后读取 `is_running()` 并自行退出。
+
+`prism_host::quit()` 是自由函数而不是 `App::quit(&self)`：典型调用方是
+`'static` 回调（例如第二实例通知），无法借用 `App`。C++ 侧先检查应用实例，
+所以在 `App::new` 之前或 `App` 销毁之后调用都是 no-op。
 
 ## 回调
 
@@ -114,8 +136,9 @@ unsafe {
 - `Window<'a>` 借用 `App`，编译器保证窗口不能比 App 活得久。
 - `Window` 提供 `exec` / `run_selfcheck`，因为它们需要在借用期间同时驱动 App。
 - `App` 每进程只能构造一次；第二次 `App::new` 返回 `Err`，不会触发 prism 的 qFatal。
-- `cargo test --doc` 通过两个 `compile_fail` doctest 锁住“先 drop App 再用
-  Window”和“把 Window 移进线程”两种误用。
+- `Store` / `BatchGuard` / `WatchGuard` 都是 `!Send`；`WatchGuard` 借用 `Store`，
+  不能比它活得久。`cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住
+  “先 drop App 再用 Window”“把 Window 移进线程”两种误用。
 
 ## import path 警告
 

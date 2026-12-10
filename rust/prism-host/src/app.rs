@@ -15,7 +15,7 @@ use cxx::UniquePtr;
 use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
-use crate::qobject;
+use crate::ffi;
 use crate::window::{Window, WindowType};
 
 /// `prism::App` may only be constructed once per process; a second call would
@@ -45,7 +45,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// assert_send::<prism_host::App>();
 /// ```
 pub struct App {
-    inner: UniquePtr<qobject::App>,
+    inner: UniquePtr<ffi::App>,
     // Rc is !Send + !Sync, so App can never cross a thread boundary.
     // Rc 是 !Send + !Sync，保证 App 永远不能跨线程移动。
     _not_send_sync: PhantomData<Rc<()>>,
@@ -66,7 +66,7 @@ impl App {
             return Err("prism::App can only be constructed once per process".to_owned());
         }
 
-        let inner = qobject::prism_app_new(
+        let inner = ffi::prism_app_new(
             &QString::from(import_path.unwrap_or("")),
             &QString::from(config_path.unwrap_or("")),
             persist_appearance.unwrap_or(false),
@@ -88,7 +88,7 @@ impl App {
     /// 创建由 App 持有的窗口；返回句柄借用 App，因此不会比 App 活得更久，
     /// 也不能跨线程。
     pub fn create_window<'a>(&'a mut self, kind: WindowType) -> Window<'a> {
-        let ptr = qobject::prism_app_create_window(self.inner.pin_mut(), kind as i32);
+        let ptr = ffi::prism_app_create_window(self.inner.pin_mut(), kind as i32);
         Window::new(self, ptr)
     }
 
@@ -111,17 +111,23 @@ impl App {
         Q: Upcast<cxx_qt::QObject>,
     {
         let qobject: Pin<&mut cxx_qt::QObject> = object.upcast_pin();
-        qobject::prism_app_register_object(
-            self.inner.pin_mut(),
-            &QString::from(name),
-            qobject,
-        )
+        // Safety: the caller upholds `register_object`'s documented contract;
+        // this function only forwards it to the C++ shim.
+        // 安全性：调用方满足 `register_object` 的文档契约；本函数只把它转发
+        // 给 C++ shim。
+        unsafe {
+            ffi::prism_app_register_object(
+                self.inner.pin_mut(),
+                &QString::from(name),
+                qobject,
+            )
+        }
     }
 
     /// Set the shared application icon for Qt, windows, splash, and trays.
     /// 设置 Qt、窗口、启动画面与托盘的共享应用图标。
     pub fn set_application_icon(&mut self, icon: &str, colored: bool) {
-        qobject::prism_app_set_application_icon(
+        ffi::prism_app_set_application_icon(
             self.inner.pin_mut(),
             &QString::from(icon),
             colored,
@@ -141,7 +147,7 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        qobject::prism_app_set_pause_callback(
+        ffi::prism_app_set_pause_callback(
             self.inner.pin_mut(),
             Box::new(crate::PauseCallback::new(callback)),
         )
@@ -154,14 +160,14 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        qobject::prism_app_set_resume_callback(
+        ffi::prism_app_set_resume_callback(
             self.inner.pin_mut(),
             Box::new(crate::ResumeCallback::new(callback)),
         )
     }
 
     pub(crate) fn exec_inner(&mut self) -> i32 {
-        qobject::prism_app_exec(self.inner.pin_mut())
+        ffi::prism_app_exec(self.inner.pin_mut())
     }
 
     #[cfg(feature = "selfcheck")]
@@ -177,8 +183,8 @@ impl App {
         // Window handle keeps the App borrowed for the duration of the call.
         // 安全性：指针来自本 App 的 create_window，且调用期间 Window 句柄
         // 一直借用着 App。
-        let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut qobject::Window)) };
-        qobject::prism_host_run_selfcheck(
+        let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut ffi::Window)) };
+        ffi::prism_host_run_selfcheck(
             self.inner.pin_mut(),
             window,
             second_index,
@@ -187,4 +193,22 @@ impl App {
             second_app_rejected,
         )
     }
+}
+
+/// Ask the running [`App`] event loop to quit.
+/// 请求正在运行的 [`App`] 事件循环退出。
+///
+/// This is a free function instead of `App::quit(&self)` because the typical
+/// caller is a `'static` callback (for example the [`SingleInstance`]
+/// second-instance handler), which cannot borrow the `App`. The C++ side
+/// checks for an application instance first, so calling it before `App::new`
+/// or after the `App` is destroyed is a no-op.
+/// 这是自由函数而不是 `App::quit(&self)`：典型调用方是 `'static` 回调
+/// （例如 [`SingleInstance`] 的第二实例处理器），无法借用 `App`。C++ 侧会
+/// 先检查应用实例是否存在，因此在 `App::new` 之前或 `App` 销毁之后调用都是
+/// 空操作。
+///
+/// [`SingleInstance`]: crate::SingleInstance
+pub fn quit() {
+    ffi::prism_quit();
 }

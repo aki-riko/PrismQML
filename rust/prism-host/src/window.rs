@@ -13,7 +13,7 @@ use std::rc::Rc;
 use cxx_qt_lib::QString;
 
 use crate::app::App;
-use crate::qobject;
+use crate::ffi;
 
 /// Window type, matching `prism::WindowType` (0/1/2).
 /// 窗口类型，与 `prism::WindowType`（0/1/2）对齐。
@@ -59,28 +59,28 @@ impl<'a> Window<'a> {
 }
 
 impl Window<'_> {
-    fn pin(&mut self) -> Pin<&mut qobject::Window> {
+    fn pin(&mut self) -> Pin<&mut ffi::Window> {
         assert!(self.ptr != 0, "prism::Window pointer is null");
         // Safety: the pointer comes from prism::App::createWindow and the App
         // is borrowed by this handle for its whole lifetime.
         // 安全性：指针来自 prism::App::createWindow，且本句柄在其整个生命周期内
         // 借用着 App。
-        unsafe { Pin::new_unchecked(&mut *(self.ptr as *mut qobject::Window)) }
+        unsafe { Pin::new_unchecked(&mut *(self.ptr as *mut ffi::Window)) }
     }
 
     pub fn set_window_title(&mut self, title: &str) {
-        qobject::prism_window_set_title(self.pin(), &QString::from(title));
+        ffi::prism_window_set_title(self.pin(), &QString::from(title));
     }
 
     pub fn set_translated_window_title(&mut self, translation_key: &str) {
-        qobject::prism_window_set_translated_title(
+        ffi::prism_window_set_translated_title(
             self.pin(),
             &QString::from(translation_key),
         );
     }
 
     pub fn set_window_icon(&mut self, url: &str, colored: bool) {
-        qobject::prism_window_set_icon(self.pin(), &QString::from(url), colored);
+        ffi::prism_window_set_icon(self.pin(), &QString::from(url), colored);
     }
 
     pub fn set_caption_action(
@@ -90,7 +90,7 @@ impl Window<'_> {
         enabled: bool,
         visible: bool,
     ) {
-        qobject::prism_window_set_caption_action(
+        ffi::prism_window_set_caption_action(
             self.pin(),
             &QString::from(icon),
             &QString::from(tooltip),
@@ -100,15 +100,15 @@ impl Window<'_> {
     }
 
     pub fn clear_caption_action(&mut self) {
-        qobject::prism_window_clear_caption_action(self.pin());
+        ffi::prism_window_clear_caption_action(self.pin());
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {
-        qobject::prism_window_resize(self.pin(), width, height);
+        ffi::prism_window_resize(self.pin(), width, height);
     }
 
     pub fn set_splash(&mut self, enabled: bool, icon: &str, title: &str, subtitle: &str) {
-        qobject::prism_window_set_splash(
+        ffi::prism_window_set_splash(
             self.pin(),
             enabled,
             &QString::from(icon),
@@ -124,7 +124,7 @@ impl Window<'_> {
         title_key: &str,
         subtitle_key: &str,
     ) {
-        qobject::prism_window_set_translated_splash(
+        ffi::prism_window_set_translated_splash(
             self.pin(),
             enabled,
             &QString::from(icon),
@@ -144,7 +144,7 @@ impl Window<'_> {
         visible: bool,
         parent_text: &str,
     ) -> i32 {
-        qobject::prism_window_add_page(
+        ffi::prism_window_add_page(
             self.pin(),
             &QString::from(page_qml_url),
             &QString::from(icon),
@@ -177,7 +177,7 @@ impl Window<'_> {
         visible: bool,
         parent_text: &str,
     ) -> i32 {
-        qobject::prism_window_add_translated_page(
+        ffi::prism_window_add_translated_page(
             self.pin(),
             &QString::from(page_qml_url),
             &QString::from(icon),
@@ -196,7 +196,7 @@ impl Window<'_> {
         position: NavPosition,
         visible: bool,
     ) -> i32 {
-        qobject::prism_window_add_group(
+        ffi::prism_window_add_group(
             self.pin(),
             &QString::from(text),
             &QString::from(icon),
@@ -211,7 +211,7 @@ impl Window<'_> {
         icon: &str,
         visible: bool,
     ) -> i32 {
-        qobject::prism_window_add_translated_group(
+        ffi::prism_window_add_translated_group(
             self.pin(),
             &QString::from(translation_key),
             &QString::from(icon),
@@ -220,27 +220,27 @@ impl Window<'_> {
     }
 
     pub fn navigate_to(&mut self, index: i32) {
-        qobject::prism_window_navigate_to(self.pin(), index);
+        ffi::prism_window_navigate_to(self.pin(), index);
     }
 
     pub fn show(&mut self) {
-        qobject::prism_window_show(self.pin());
+        ffi::prism_window_show(self.pin());
     }
 
     pub fn go_back(&mut self) -> bool {
-        qobject::prism_window_go_back(self.pin())
+        ffi::prism_window_go_back(self.pin())
     }
 
     pub fn can_go_back(&mut self) -> bool {
-        qobject::prism_window_can_go_back(self.pin())
+        ffi::prism_window_can_go_back(self.pin())
     }
 
     pub fn has_previous_page(&mut self) -> bool {
-        qobject::prism_window_has_previous_page(self.pin())
+        ffi::prism_window_has_previous_page(self.pin())
     }
 
     pub fn is_valid(&mut self) -> bool {
-        qobject::prism_window_is_valid(self.pin())
+        ffi::prism_window_is_valid(self.pin())
     }
 
     /// Register the bottom navigation-item callback. The closure is owned by
@@ -250,7 +250,7 @@ impl Window<'_> {
     where
         F: Fn(i32) + 'static,
     {
-        qobject::prism_window_set_bottom_callback(
+        ffi::prism_window_set_bottom_callback(
             self.pin(),
             Box::new(crate::BottomClickedCallback::new(callback)),
         )
@@ -263,7 +263,7 @@ impl Window<'_> {
     where
         F: Fn() + 'static,
     {
-        qobject::prism_window_set_caption_callback(
+        ffi::prism_window_set_caption_callback(
             self.pin(),
             Box::new(crate::CaptionActionCallback::new(callback)),
         )
@@ -276,7 +276,7 @@ impl Window<'_> {
     where
         F: Fn(&mut crate::CloseEvent) + 'static,
     {
-        qobject::prism_window_set_closing_callback(
+        ffi::prism_window_set_closing_callback(
             self.pin(),
             Box::new(crate::ClosingCallback::new(callback)),
         )

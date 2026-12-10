@@ -476,4 +476,12 @@ bool prism_single_instance_is_running(const prism::SingleInstance &single) {
     return single.isRunning();
 }
 
-void prism_single_instance_quit() { QCoreApplication::quit(); }
+void prism_quit() {
+    // QCoreApplication::quit() needs a live instance; keep the check here so
+    // the Rust facade is safe to call from a 'static callback.
+    // QCoreApplication::quit() 需要活动实例；在这里检查，使 Rust 门面可从
+    // 'static 回调安全调用。
+    if (QCoreApplication *app = QCoreApplication::instance()) {
+        app->quit();
+    }
+}

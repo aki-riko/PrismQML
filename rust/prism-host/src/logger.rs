@@ -8,7 +8,7 @@
 
 use cxx_qt_lib::QString;
 
-use crate::qobject;
+use crate::ffi;
 
 /// Log level, matching `prism::log::Level`.
 /// 日志级别，与 `prism::log::Level` 对齐。
@@ -22,21 +22,21 @@ pub enum Level {
 }
 
 pub fn debug(message: &str, tag: &str) {
-    qobject::prism_log_debug(&QString::from(message), &QString::from(tag));
+    ffi::prism_log_debug(&QString::from(message), &QString::from(tag));
 }
 
 pub fn info(message: &str, tag: &str) {
-    qobject::prism_log_info(&QString::from(message), &QString::from(tag));
+    ffi::prism_log_info(&QString::from(message), &QString::from(tag));
 }
 
 pub fn warning(message: &str, tag: &str) {
-    qobject::prism_log_warning(&QString::from(message), &QString::from(tag));
+    ffi::prism_log_warning(&QString::from(message), &QString::from(tag));
 }
 
 pub fn error(message: &str, tag: &str) {
-    qobject::prism_log_error(&QString::from(message), &QString::from(tag));
+    ffi::prism_log_error(&QString::from(message), &QString::from(tag));
 }
 
 pub fn set_level(level: Level) {
-    qobject::prism_log_set_level(level as i32);
+    ffi::prism_log_set_level(level as i32);
 }

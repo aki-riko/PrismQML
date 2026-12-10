@@ -137,7 +137,9 @@ void prism_store_unwatch(std::uint64_t token);
 std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
     const QString &appId, rust::Box<SecondInstanceCallback> callback);
 bool prism_single_instance_is_running(const prism::SingleInstance &single);
-void prism_single_instance_quit();
+// Quit the running QCoreApplication; a no-op when none exists.
+// 退出正在运行的 QCoreApplication；没有实例时为空操作。
+void prism_quit();
 
 void prism_set_theme(int theme);
 int prism_get_theme();

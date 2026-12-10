@@ -17,3 +17,9 @@ cmake = "0.1"
 # The real-window self-check is a test tool; keep it out of the default API.
 # 真实窗口自检属于测试工具，默认 API 不暴露。
 selfcheck = []
+
+# The example calls run_selfcheck and the selfcheck counters.
+# 示例调用 run_selfcheck 与自检计数器。
+[[example]]
+name = "basic"
+required-features = ["selfcheck"]

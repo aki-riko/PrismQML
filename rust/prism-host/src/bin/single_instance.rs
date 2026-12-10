@@ -41,9 +41,9 @@ fn create_app() -> App {
 
 fn run_first() -> i32 {
     let mut app = create_app();
-    let single = match SingleInstance::new(APP_ID, || {
+    let single = match SingleInstance::new(&app, APP_ID, || {
         SECOND_SEEN.fetch_add(1, Ordering::SeqCst);
-        prism_host::qobject::prism_single_instance_quit();
+        prism_host::quit();
     }) {
         Ok(single) => single,
         Err(error) => {
@@ -76,7 +76,7 @@ fn run_first() -> i32 {
 
 fn run_second() -> i32 {
     let app = create_app();
-    let single = match SingleInstance::new(APP_ID, || {}) {
+    let single = match SingleInstance::new(&app, APP_ID, || {}) {
         Ok(single) => single,
         Err(error) => {
             eprintln!("SECOND_FAIL {error}");

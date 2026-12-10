@@ -288,11 +288,11 @@ fn main() {
     // R4-A：在自检安装消息处理器之前跑 Logger 与 Store 绑定。
     check_logger_and_store();
 
-    if !app.on_pause(|| prism_host::qobject::prism_host_callback_hit(4, 0)) {
+    if !app.on_pause(|| prism_host::selfcheck::callback_hit(4, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL pause callback registration failed");
         std::process::exit(2);
     }
-    if !app.on_resume(|| prism_host::qobject::prism_host_callback_hit(5, 0)) {
+    if !app.on_resume(|| prism_host::selfcheck::callback_hit(5, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL resume callback registration failed");
         std::process::exit(2);
     }
@@ -323,13 +323,13 @@ fn main() {
     window.set_caption_action("Settings", "Probe action", true, true);
 
     if !window.on_bottom_item_clicked(|index| {
-        prism_host::qobject::prism_host_callback_hit(0, index);
+        prism_host::selfcheck::callback_hit(0, index);
     }) {
         eprintln!("HOST_SELFCHECK_FAIL bottom callback registration failed");
         std::process::exit(2);
     }
     if !window.on_caption_action_triggered(|| {
-        prism_host::qobject::prism_host_callback_hit(1, 0);
+        prism_host::selfcheck::callback_hit(1, 0);
         panic!("probe callback panic");
     }) {
         eprintln!("HOST_SELFCHECK_FAIL caption callback registration failed");
@@ -340,9 +340,9 @@ fn main() {
         let count = close_count.fetch_add(1, Ordering::SeqCst);
         if count == 0 {
             event.ignore();
-            prism_host::qobject::prism_host_callback_hit(2, 0);
+            prism_host::selfcheck::callback_hit(2, 0);
         } else {
-            prism_host::qobject::prism_host_callback_hit(3, 0);
+            prism_host::selfcheck::callback_hit(3, 0);
         }
     }) {
         eprintln!("HOST_SELFCHECK_FAIL closing callback registration failed");
@@ -416,7 +416,7 @@ fn main() {
     // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。
     println!(
         "SHUTDOWN warnings={}",
-        prism_host::qobject::prism_host_warning_count()
+        prism_host::selfcheck::warning_count()
     );
     std::process::exit(exit_code);
 }

@@ -17,7 +17,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 
-use crate::qobject;
+use crate::ffi;
 
 #[doc(hidden)]
 pub struct BottomClickedCallback(Box<dyn Fn(i32) + 'static>);
@@ -48,7 +48,7 @@ impl CaptionActionCallback {
 /// Cancellable close event passed to `Window::on_closing`.
 /// 传给 `Window::on_closing` 的可取消关闭事件。
 pub struct CloseEvent {
-    ptr: *mut qobject::WindowCloseEvent,
+    ptr: *mut ffi::WindowCloseEvent,
 }
 
 impl CloseEvent {
@@ -59,7 +59,7 @@ impl CloseEvent {
         // duration of the callback.
         // 安全性：指针是回调期间由 prism 提供的活动事件对象。
         unsafe {
-            qobject::prism_close_event_ignore(Pin::new_unchecked(&mut *self.ptr));
+            ffi::prism_close_event_ignore(Pin::new_unchecked(&mut *self.ptr));
         }
     }
 
@@ -69,7 +69,7 @@ impl CloseEvent {
         // Safety: same live event as `ignore`.
         // 安全性：与 `ignore` 相同的活动事件对象。
         unsafe {
-            qobject::prism_close_event_request_hide(Pin::new_unchecked(&mut *self.ptr));
+            ffi::prism_close_event_request_hide(Pin::new_unchecked(&mut *self.ptr));
         }
     }
 }
@@ -82,11 +82,11 @@ impl ClosingCallback {
         Self(Box::new(callback))
     }
 
-    pub(crate) fn call(&self, event: Pin<&mut qobject::WindowCloseEvent>) {
+    pub(crate) fn call(&self, event: Pin<&mut ffi::WindowCloseEvent>) {
         // Safety: the event pointer is valid for the callback body; `CloseEvent`
         // never escapes the closure.
         // 安全性：事件指针在回调体内有效；`CloseEvent` 不会逃出闭包。
-        let ptr = unsafe { event.get_unchecked_mut() as *mut qobject::WindowCloseEvent };
+        let ptr = unsafe { event.get_unchecked_mut() as *mut ffi::WindowCloseEvent };
         let mut event = CloseEvent { ptr };
         run_guarded("onClosing", || (self.0)(&mut event));
     }
