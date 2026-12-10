@@ -33,6 +33,14 @@ Rectangle {
             font.pixelSize: Fluent.Enums.typography.body
         }
 
+        Rectangle {
+            objectName: "probeAccentSwatch"
+            width: height
+            height: Fluent.Enums.spacing.m
+            radius: Fluent.Enums.radius.small
+            color: Fluent.Enums.accentColor
+        }
+
         Fluent.Button {
             objectName: "probeButton"
             text: "Call Rust invokable"

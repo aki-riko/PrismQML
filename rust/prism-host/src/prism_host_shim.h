@@ -38,10 +38,52 @@ int prism_window_add_page(prism::Window &window, const QString &url,
 void prism_window_navigate_to(prism::Window &window, int index);
 void prism_window_show(prism::Window &window);
 
+void prism_app_set_application_icon(prism::App &app, const QString &icon,
+                                    bool colored);
+
+void prism_window_set_translated_title(prism::Window &window,
+                                       const QString &key);
+void prism_window_set_icon(prism::Window &window, const QString &url,
+                           bool colored);
+void prism_window_set_caption_action(prism::Window &window,
+                                     const QString &icon,
+                                     const QString &tooltip, bool enabled,
+                                     bool visible);
+void prism_window_clear_caption_action(prism::Window &window);
+int prism_window_add_translated_page(prism::Window &window, const QString &url,
+                                     const QString &icon,
+                                     const QString &translationKey,
+                                     int position, bool selectable,
+                                     bool visible, const QString &parentText);
+int prism_window_add_group(prism::Window &window, const QString &text,
+                           const QString &icon, int position, bool visible);
+int prism_window_add_translated_group(prism::Window &window,
+                                      const QString &translationKey,
+                                      const QString &icon, bool visible);
+void prism_window_set_translated_splash(prism::Window &window, bool enabled,
+                                        const QString &icon,
+                                        const QString &titleKey,
+                                        const QString &subtitleKey);
+bool prism_window_go_back(prism::Window &window);
+bool prism_window_can_go_back(prism::Window &window);
+bool prism_window_has_previous_page(prism::Window &window);
+bool prism_window_is_valid(prism::Window &window);
+
+void prism_set_theme(int theme);
+int prism_get_theme();
+void prism_set_skin(int skin);
+int prism_get_skin();
+bool prism_is_dark();
+void prism_set_accent_color(const QString &color);
+QString prism_get_accent_color();
+void prism_set_reduce_motion(bool enabled);
+bool prism_is_reduce_motion();
+
 // R1 self-check: context objects, D3D11, QML -> Rust invokable, navigation,
 // scene readback, ownership-checked screen grab, zero warnings.
 // R1 自检：context 对象、D3D11、QML -> Rust invokable、导航、场景回读、
 // 归属校验后的屏幕抓图、零告警。
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              int secondIndex, const QString &artifactDir,
-                             const QString &backendName);
+                             const QString &backendName,
+                             bool secondAppRejected);

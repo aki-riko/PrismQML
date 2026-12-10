@@ -81,12 +81,79 @@ pub mod qobject {
         fn prism_window_navigate_to(window: Pin<&mut Window>, index: i32);
         fn prism_window_show(window: Pin<&mut Window>);
 
+        fn prism_app_set_application_icon(
+            app: Pin<&mut App>,
+            icon: &QString,
+            colored: bool,
+        );
+
+        fn prism_window_set_translated_title(window: Pin<&mut Window>, key: &QString);
+        fn prism_window_set_icon(
+            window: Pin<&mut Window>,
+            url: &QString,
+            colored: bool,
+        );
+        fn prism_window_set_caption_action(
+            window: Pin<&mut Window>,
+            icon: &QString,
+            tooltip: &QString,
+            enabled: bool,
+            visible: bool,
+        );
+        fn prism_window_clear_caption_action(window: Pin<&mut Window>);
+        #[allow(clippy::too_many_arguments)]
+        fn prism_window_add_translated_page(
+            window: Pin<&mut Window>,
+            url: &QString,
+            icon: &QString,
+            translation_key: &QString,
+            position: i32,
+            selectable: bool,
+            visible: bool,
+            parent_text: &QString,
+        ) -> i32;
+        fn prism_window_add_group(
+            window: Pin<&mut Window>,
+            text: &QString,
+            icon: &QString,
+            position: i32,
+            visible: bool,
+        ) -> i32;
+        fn prism_window_add_translated_group(
+            window: Pin<&mut Window>,
+            translation_key: &QString,
+            icon: &QString,
+            visible: bool,
+        ) -> i32;
+        fn prism_window_set_translated_splash(
+            window: Pin<&mut Window>,
+            enabled: bool,
+            icon: &QString,
+            title_key: &QString,
+            subtitle_key: &QString,
+        );
+        fn prism_window_go_back(window: Pin<&mut Window>) -> bool;
+        fn prism_window_can_go_back(window: Pin<&mut Window>) -> bool;
+        fn prism_window_has_previous_page(window: Pin<&mut Window>) -> bool;
+        fn prism_window_is_valid(window: Pin<&mut Window>) -> bool;
+
+        fn prism_set_theme(theme: i32);
+        fn prism_get_theme() -> i32;
+        fn prism_set_skin(skin: i32);
+        fn prism_get_skin() -> i32;
+        fn prism_is_dark() -> bool;
+        fn prism_set_accent_color(color: &QString);
+        fn prism_get_accent_color() -> QString;
+        fn prism_set_reduce_motion(enabled: bool);
+        fn prism_is_reduce_motion() -> bool;
+
         fn prism_host_run_selfcheck(
             app: Pin<&mut App>,
             window: Pin<&mut Window>,
             second_index: i32,
             artifact_dir: &QString,
             backend_name: &QString,
+            second_app_rejected: bool,
         ) -> i32;
     }
 }
@@ -108,6 +175,54 @@ pub enum WindowType {
 pub enum NavPosition {
     Top = 0,
     Bottom = 1,
+}
+
+/// Light/dark theme, matching `prism::Theme` (0/1/2).
+/// 明暗主题，与 `prism::Theme`（0/1/2）对齐。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Theme {
+    Light = 0,
+    Dark = 1,
+    Auto = 2,
+}
+
+impl TryFrom<i32> for Theme {
+    type Error = i32;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Light),
+            1 => Ok(Self::Dark),
+            2 => Ok(Self::Auto),
+            other => Err(other),
+        }
+    }
+}
+
+/// Skin (design language), matching `prism::Skin` (0/1/2/3).
+/// 皮肤（设计语言），与 `prism::Skin`（0/1/2/3）对齐。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Skin {
+    Fluent = 0,
+    Neobrutalism = 1,
+    VintageTicket = 2,
+    Neumorphism = 3,
+}
+
+impl TryFrom<i32> for Skin {
+    type Error = i32;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Fluent),
+            1 => Ok(Self::Neobrutalism),
+            2 => Ok(Self::VintageTicket),
+            3 => Ok(Self::Neumorphism),
+            other => Err(other),
+        }
+    }
 }
 
 /// `prism::App` may only be constructed once per process; a second call would
@@ -214,6 +329,70 @@ impl App {
         )
     }
 
+    /// Set the shared application icon for Qt, windows, splash, and trays.
+    /// 设置 Qt、窗口、启动画面与托盘的共享应用图标。
+    pub fn set_application_icon(&mut self, icon: &str, colored: bool) {
+        qobject::prism_app_set_application_icon(
+            self.inner.pin_mut(),
+            &QString::from(icon),
+            colored,
+        );
+    }
+
+    // Theme functions live on App so safe code cannot call them before a Qt
+    // application exists. The C++ functions are process-global.
+    // 主题函数放在 App 上，使安全代码无法在 Qt 应用存在之前调用；C++ 侧是
+    // 进程级自由函数。
+    pub fn set_theme(&mut self, theme: Theme) {
+        qobject::prism_set_theme(theme as i32);
+    }
+
+    pub fn get_theme(&self) -> Theme {
+        match Theme::try_from(qobject::prism_get_theme()) {
+            Ok(theme) => theme,
+            Err(raw) => {
+                eprintln!("prism-host: prism::Theme returned unknown value {raw}");
+                debug_assert!(false, "prism::Theme returned unknown value {raw}");
+                Theme::Auto
+            }
+        }
+    }
+
+    pub fn set_skin(&mut self, skin: Skin) {
+        qobject::prism_set_skin(skin as i32);
+    }
+
+    pub fn get_skin(&self) -> Skin {
+        match Skin::try_from(qobject::prism_get_skin()) {
+            Ok(skin) => skin,
+            Err(raw) => {
+                eprintln!("prism-host: prism::Skin returned unknown value {raw}");
+                debug_assert!(false, "prism::Skin returned unknown value {raw}");
+                Skin::Fluent
+            }
+        }
+    }
+
+    pub fn is_dark(&self) -> bool {
+        qobject::prism_is_dark()
+    }
+
+    pub fn set_accent_color(&mut self, color: &str) {
+        qobject::prism_set_accent_color(&QString::from(color));
+    }
+
+    pub fn get_accent_color(&self) -> String {
+        qobject::prism_get_accent_color().to_string()
+    }
+
+    pub fn set_reduce_motion(&mut self, enabled: bool) {
+        qobject::prism_set_reduce_motion(enabled);
+    }
+
+    pub fn is_reduce_motion(&self) -> bool {
+        qobject::prism_is_reduce_motion()
+    }
+
     /// Enter the Qt event loop.
     /// 进入 Qt 事件循环。
     pub fn exec(&mut self) -> i32 {
@@ -231,6 +410,7 @@ impl App {
         second_index: i32,
         artifact_dir: &str,
         backend_name: &str,
+        second_app_rejected: bool,
     ) -> i32 {
         // Safety: the pointer comes from this App's create_window and the
         // Window handle keeps the App borrowed for the duration of the call.
@@ -243,6 +423,7 @@ impl App {
             second_index,
             &QString::from(artifact_dir),
             &QString::from(backend_name),
+            second_app_rejected,
         )
     }
 }
@@ -275,6 +456,37 @@ impl Window<'_> {
         qobject::prism_window_set_title(self.pin(), &QString::from(title));
     }
 
+    pub fn set_translated_window_title(&mut self, translation_key: &str) {
+        qobject::prism_window_set_translated_title(
+            self.pin(),
+            &QString::from(translation_key),
+        );
+    }
+
+    pub fn set_window_icon(&mut self, url: &str, colored: bool) {
+        qobject::prism_window_set_icon(self.pin(), &QString::from(url), colored);
+    }
+
+    pub fn set_caption_action(
+        &mut self,
+        icon: &str,
+        tooltip: &str,
+        enabled: bool,
+        visible: bool,
+    ) {
+        qobject::prism_window_set_caption_action(
+            self.pin(),
+            &QString::from(icon),
+            &QString::from(tooltip),
+            enabled,
+            visible,
+        );
+    }
+
+    pub fn clear_caption_action(&mut self) {
+        qobject::prism_window_clear_caption_action(self.pin());
+    }
+
     pub fn resize(&mut self, width: i32, height: i32) {
         qobject::prism_window_resize(self.pin(), width, height);
     }
@@ -286,6 +498,22 @@ impl Window<'_> {
             &QString::from(icon),
             &QString::from(title),
             &QString::from(subtitle),
+        );
+    }
+
+    pub fn set_translated_splash(
+        &mut self,
+        enabled: bool,
+        icon: &str,
+        title_key: &str,
+        subtitle_key: &str,
+    ) {
+        qobject::prism_window_set_translated_splash(
+            self.pin(),
+            enabled,
+            &QString::from(icon),
+            &QString::from(title_key),
+            &QString::from(subtitle_key),
         );
     }
 
@@ -322,12 +550,81 @@ impl Window<'_> {
         self.add_page(page_qml_url, icon, text, position, true, true, "")
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_translated_page(
+        &mut self,
+        page_qml_url: &str,
+        icon: &str,
+        translation_key: &str,
+        position: NavPosition,
+        selectable: bool,
+        visible: bool,
+        parent_text: &str,
+    ) -> i32 {
+        qobject::prism_window_add_translated_page(
+            self.pin(),
+            &QString::from(page_qml_url),
+            &QString::from(icon),
+            &QString::from(translation_key),
+            position as i32,
+            selectable,
+            visible,
+            &QString::from(parent_text),
+        )
+    }
+
+    pub fn add_group(
+        &mut self,
+        text: &str,
+        icon: &str,
+        position: NavPosition,
+        visible: bool,
+    ) -> i32 {
+        qobject::prism_window_add_group(
+            self.pin(),
+            &QString::from(text),
+            &QString::from(icon),
+            position as i32,
+            visible,
+        )
+    }
+
+    pub fn add_translated_group(
+        &mut self,
+        translation_key: &str,
+        icon: &str,
+        visible: bool,
+    ) -> i32 {
+        qobject::prism_window_add_translated_group(
+            self.pin(),
+            &QString::from(translation_key),
+            &QString::from(icon),
+            visible,
+        )
+    }
+
     pub fn navigate_to(&mut self, index: i32) {
         qobject::prism_window_navigate_to(self.pin(), index);
     }
 
     pub fn show(&mut self) {
         qobject::prism_window_show(self.pin());
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        qobject::prism_window_go_back(self.pin())
+    }
+
+    pub fn can_go_back(&mut self) -> bool {
+        qobject::prism_window_can_go_back(self.pin())
+    }
+
+    pub fn has_previous_page(&mut self) -> bool {
+        qobject::prism_window_has_previous_page(self.pin())
+    }
+
+    pub fn is_valid(&mut self) -> bool {
+        qobject::prism_window_is_valid(self.pin())
     }
 
     /// Enter the Qt event loop through the App borrowed by this window.
@@ -347,9 +644,15 @@ impl Window<'_> {
         second_index: i32,
         artifact_dir: &str,
         backend_name: &str,
+        second_app_rejected: bool,
     ) -> i32 {
         let ptr = self.ptr;
-        self.app
-            .run_selfcheck_inner(ptr, second_index, artifact_dir, backend_name)
+        self.app.run_selfcheck_inner(
+            ptr,
+            second_index,
+            artifact_dir,
+            backend_name,
+            second_app_rejected,
+        )
     }
 }

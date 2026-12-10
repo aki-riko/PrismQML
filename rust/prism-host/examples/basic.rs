@@ -102,6 +102,23 @@ fn main() {
     let mut app = App::new(None, Some(config_text.as_str()), Some(false))
         .expect("prism::App construction failed");
 
+    // R1 left this unverified: a second App::new must return Err instead of
+    // hitting prism's qFatal. The C++ self-check counts the result.
+    // R1 遗留未验证项：第二次 App::new 必须返回 Err，而不是触发 prism 的 qFatal。
+    // 结果交给 C++ 自检计数。
+    let second_app_rejected = match App::new(None, None, None) {
+        Ok(_) => {
+            eprintln!("HOST_SELFCHECK_FAIL second App::new succeeded");
+            std::process::exit(2);
+        }
+        Err(_) => true,
+    };
+
+    app.set_application_icon(
+        "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg",
+        true,
+    );
+
     // Safety: the factory returns a fresh heap-allocated QObject with no other
     // owner; register_object transfers ownership to the QML engine.
     // 安全性：工厂返回全新的堆分配 QObject，没有其他所有者；
@@ -121,6 +138,11 @@ fn main() {
     window.set_window_title("PrismQML Rust host");
     window.resize(960, 640);
     window.set_splash(false, "", "", "");
+    window.set_window_icon(
+        "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg",
+        true,
+    );
+    window.set_caption_action("Settings", "Probe action", true, true);
 
     let home_page = qml_dir.join("HomePage.qml");
     let second_page = qml_dir.join("SecondPage.qml");
@@ -148,10 +170,33 @@ fn main() {
         std::process::exit(2);
     }
 
-    window.show();
+    // Group header + translated child page for the navigation-row check.
+    // 分组头 + 翻译子页面，用于导航行数检查。
+    let third_page = qml_dir.join("ThirdPage.qml");
+    window.add_group("Probe group", "Folder", NavPosition::Top, true);
+    let child_index = window.add_translated_page(
+        third_page.to_string_lossy().as_ref(),
+        "Settings",
+        "page",
+        NavPosition::Top,
+        true,
+        true,
+        "Probe group",
+    );
+    if child_index < 0 {
+        eprintln!("HOST_SELFCHECK_FAIL add_translated_page failed");
+        std::process::exit(2);
+    }
 
+    // run_selfcheck shows the window after checking it is invalid before show.
+    // run_selfcheck 在检查“show 前 invalid”之后自行显示窗口。
     let artifact_text = artifact_dir.to_string_lossy().into_owned();
-    let exit_code = window.run_selfcheck(second_index, artifact_text.as_str(), "backend");
+    let exit_code = window.run_selfcheck(
+        second_index,
+        artifact_text.as_str(),
+        "backend",
+        second_app_rejected,
+    );
 
     // Destroy the prism::App (and with it the QML engine / QApplication) before
     // exiting, so Qt shuts down cleanly instead of leaking its vsync service.

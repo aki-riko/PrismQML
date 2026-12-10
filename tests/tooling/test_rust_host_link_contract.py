@@ -14,6 +14,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CMAKE_FILE = REPO_ROOT / "cpp" / "CMakeLists.txt"
 BUILD_RS = REPO_ROOT / "rust" / "prism-host" / "build.rs"
+THEME_H = REPO_ROOT / "cpp" / "include" / "prism" / "Theme.h"
+HOST_LIB_RS = REPO_ROOT / "rust" / "prism-host" / "src" / "lib.rs"
 
 _TARGET_LINK = re.compile(r"target_link_libraries\(\s*prism\b(.*?)\)", re.S)
 _QT_MODULE = re.compile(r"Qt6?::(\w+)")
@@ -74,3 +76,43 @@ def test_prism_system_libs_match_rust_host() -> None:
         f"missing={sorted(cmake_libs - rust_libs)} "
         f"extra={sorted(rust_libs - cmake_libs)}"
     )
+
+
+def _cpp_enum_names(text: str, name: str) -> list[str]:
+    """Read an `enum class NAME { ... }` variant list in declaration order.
+    按声明顺序读取 `enum class NAME { ... }` 的枚举项。"""
+    match = re.search(rf"enum class {name}\s*\{{([^}}]*)\}}", text)
+    assert match is not None, f"enum class {name} not found in {THEME_H}"
+    return [part.strip() for part in match.group(1).split(",") if part.strip()]
+
+
+def _rust_enum_values(text: str, name: str) -> dict[str, int]:
+    """Read a Rust `pub enum NAME { Variant = N, ... }` value map.
+    读取 Rust `pub enum NAME { Variant = N, ... }` 的取值映射。"""
+    match = re.search(rf"pub enum {name}\s*\{{([^}}]*)\}}", text)
+    assert match is not None, f"pub enum {name} not found in {HOST_LIB_RS}"
+    values: dict[str, int] = {}
+    for part in match.group(1).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        variant, _, raw = part.partition("=")
+        values[variant.strip()] = int(raw.strip()) if raw.strip() else len(values)
+    return values
+
+
+def test_theme_and_skin_values_match_prism() -> None:
+    """Rust Theme/Skin values must match prism's C++ enums exactly.
+    Rust Theme/Skin 的取值必须与 prism 的 C++ 枚举完全一致。"""
+    cpp_text = _read(THEME_H)
+    rust_text = _read(HOST_LIB_RS)
+    for name in ("Theme", "Skin"):
+        expected = {
+            variant: index
+            for index, variant in enumerate(_cpp_enum_names(cpp_text, name))
+        }
+        actual = _rust_enum_values(rust_text, name)
+        assert actual == expected, (
+            f"{name} values drifted from cpp/include/prism/Theme.h: "
+            f"expected={expected} actual={actual}"
+        )

@@ -67,12 +67,29 @@ unsafe {
 | `App::create_window(WindowType)` | `App::createWindow(WindowType)` |
 | `App::exec()` | `App::exec()` |
 | `App::register_object(name, &QObject)` | `rootContext()->setContextProperty` |
+| `App::set_application_icon` | `App::setApplicationIcon` |
+| `App::set_theme` / `get_theme` | `prism::setTheme` / `getTheme` |
+| `App::set_skin` / `get_skin` | `prism::setSkin` / `getSkin` |
+| `App::is_dark` | `prism::isDark` |
+| `App::set_accent_color` / `get_accent_color` | `prism::setAccentColor` / `getAccentColor` |
+| `App::set_reduce_motion` / `is_reduce_motion` | `prism::setReduceMotion` / `isReduceMotion` |
 | `Window::set_window_title` | `Window::setWindowTitle` |
 | `Window::resize` | `Window::resize` |
 | `Window::set_splash` | `Window::setSplash` |
 | `Window::add_page` | `Window::addPage` |
 | `Window::navigate_to` | `Window::navigateTo` |
 | `Window::show` | `Window::show` |
+| `Window::set_translated_window_title` | `Window::setTranslatedWindowTitle` |
+| `Window::set_window_icon` | `Window::setWindowIcon` |
+| `Window::set_caption_action` / `clear_caption_action` | `Window::setCaptionAction` / `clearCaptionAction` |
+| `Window::add_translated_page` | `Window::addTranslatedPage` |
+| `Window::add_group` / `add_translated_group` | `Window::addGroup` / `addTranslatedGroup` |
+| `Window::set_translated_splash` | `Window::setTranslatedSplash` |
+| `Window::go_back` / `can_go_back` / `has_previous_page` | `Window::goBack` / `canGoBack` / `hasPreviousPage` |
+| `Window::is_valid` | `Window::isValid` |
+
+主题函数在 C++ 侧是进程级自由函数；Rust 侧把它们做成 `App` 的方法，让安全代码
+无法在 Qt 应用存在之前调用，编译期保证“先有 App，再谈主题”。
 
 签名以 `cpp/include/prism/App.h` 与 `Window.h` 为准；`prism` 的 C++ 源码未改。
 
@@ -97,13 +114,21 @@ unsafe {
 `CHECK ... PASS/FAIL`：
 
 - 11 个 context 对象齐全
+- `isValid` 在 `show` 前为 false、`show` 后为 true
 - 静态库 qrc 资源存在
 - `PrismQmlAsynchronousPageLoaderEnabled` 与 C++/Python 一致
 - 图形后端为 `Direct3D11`
 - 根对象继承 `WindowsCore`
+- `set_application_icon` / `set_window_icon` / `set_caption_action` 到达 QML 根属性；
+  `clear_caption_action` 后再次断言
+- 导航分组 + 翻译子页面使 `navigationItems` 行数符合预期
+- 主题/皮肤/强调色/减少动效：改成不同值后读回一致，并确认到达 `ThemeManager`
+  与 `Enums.accentColor`，最后恢复原值
 - QML 读取下游 QObject 的 Rust 属性
 - QML 点击 → 下游 Rust invokable → 属性通知
-- 导航到第二页
+- 第二次 `App::new` 返回 `Err`，进程不 abort
+- 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true
+- `goBack()` 返回 true，`currentIndex` 回到 0，根页不能继续返回
 - D3D11 场景回读非空白
 - 屏幕抓图前确认窗口中心归探针所有，抓图非空白
 - Qt/QML 告警数为 0
