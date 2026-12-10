@@ -11,11 +11,12 @@
 
 ### 1.1 可以做什么
 
-- Rust 应用复用现有 C++ `prism` 静态库：`prism::App` 创建 `QGuiApplication` 与
+- Rust 应用复用现有 C++ `prism` 静态库：`prism::App` 创建 `QApplication`（QtWidgets）与
   `QQmlApplicationEngine`，`prism::registerTypes` 注入全部 context 对象与
   image provider，并加载现有 `PrismQML` 模块。
 - QML 层对宿主语言无感知：**零 `qmlRegisterType`**，只通过同名 context 属性访问后端
-  （见 `cpp/README.md` 的宿主说明）。Rust 只要提供同名 context 对象即可。
+  （见 `cpp/README.md` 的宿主说明）。context 对象由 `prism::registerTypes` 提供，
+  Rust 只注册应用自有对象。
 - Rust 侧通过类型化绑定调用 `prism::App` / `prism::Window`（R1 建立），并用 cxx-qt
   定义应用自己的 QObject，注册为 context property。窗口服务、Mica/DWM、providers
   直接复用 `prism`，不在 Rust 侧重写。
@@ -149,7 +150,7 @@ Debug 构建；Android/iOS/WASM 交叉编译；Rust 侧对 `prism::App`/`Window`
 ```text
 Rust 应用
  ├── 类型化 Rust API（cxx / cxx-qt）──▶ C++ prism 静态库
- │      ├── prism::App（QGuiApplication + QQmlApplicationEngine）
+ │      ├── prism::App（QApplication + QQmlApplicationEngine）
  │      ├── prism::Window（WindowsCore / WindowsBar / 导航 / 懒加载）
  │      └── prism::registerTypes（11 个 context + 3 个 image provider）
  └── Rust QObject（cxx-qt）── setContextProperty ── 应用自有后端
@@ -186,8 +187,8 @@ R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。可用宿
 
 ## 六、风险与未验证项
 
-1. **cxx-qt 0.10 的组合尚未覆盖全部阶段**：R0 已验证当前机器，
-   但 Qt 6.11 + MSVC 的完整宿主（特别是 `QAbstractListModel` shim）仍需逐阶段实测。
+1. **cxx-qt 0.10 的组合尚未覆盖全部阶段**：R0 已验证当前机器；复用路线下的风险
+   在 Rust 侧绑定 `prism::SqlListModel` 等 C++ 类型，而不是自写 shim，仍需逐阶段实测。
 2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）由 `prism` 直接提供；
    Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
 3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
@@ -222,6 +223,6 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Translator 本地 i18n 无 XHR 警告；
 - [x] 干净退出（退出码 0）；
 - [ ] 像素级视觉截图（R0 未取）；
-- [ ] 其余 context 对象与 `WindowsCore` 窗口壳；
+- [x] 其余 context 对象与 `WindowsCore` 窗口壳（R0.5，见第二·五节）；
 - [ ] `svg` / `acrylic` / `qrcode` provider；
 - [ ] 跨平台构建。
