@@ -55,7 +55,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
+    println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_state.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_tray.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
@@ -108,8 +110,10 @@ fn main() {
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
             cc.file("src/shim_services.cpp");
+            cc.file("src/shim_models.cpp");
             if selfcheck_enabled {
                 cc.file("src/selfcheck.cpp");
+                cc.file("src/selfcheck_models.cpp");
                 cc.file("src/selfcheck_state.cpp");
                 cc.file("src/selfcheck_tray.cpp");
                 cc.file("src/selfcheck_ui.cpp");

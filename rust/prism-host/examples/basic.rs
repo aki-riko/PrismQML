@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use cxx_qt_lib::QString;
-use prism_host::{App, NavPosition, Store, StoreValue, WindowType};
+use prism_host::{App, ModelRow, NavPosition, SqlListModel, Store, StoreValue, TableListModel, WindowType};
 
 /// R4-A acceptance for the Logger and Store bindings.
 /// R4-A 的 Logger 与 Store 绑定验收。
@@ -231,8 +231,30 @@ impl cxx_qt::Initialize for consumer::ConsumerBackend {
     fn initialize(self: Pin<&mut Self>) {}
 }
 
-fn main() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+/// Check one SQL row by name; exits on mismatch to keep probe output truthful.
+/// 按名称检查一行 SQL 数据；不匹配即退出，保证探针输出可信。
+fn check_sql_row(model: &mut SqlListModel, index: i32, expected: &str) {
+    let actual = model.get_row(index).and_then(|row| {
+        match row.get("name") {
+            Some(StoreValue::String(name)) => Some(name.clone()),
+            _ => None,
+        }
+    });
+    let ok = actual.as_deref() == Some(expected);
+    println!(
+        "CHECK model sql row {:<4} {}  index={} name={} expected={}",
+        index,
+        if ok { "PASS" } else { "FAIL" },
+        index,
+        actual.as_deref().unwrap_or("<missing>"),
+        expected
+    );
+    if !ok {
+        std::process::exit(2);
+    }
+}
+
+fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let qml_dir = manifest_dir.join("qml");
 
     // PRISM_ARTIFACT_ROOT overrides the repository artifact root (AGENTS.md 1.3).
@@ -309,6 +331,76 @@ fn main() {
     };
     if !registered {
         eprintln!("HOST_SELFCHECK_FAIL backend registration failed");
+        std::process::exit(2);
+    }
+
+    // R4-C: register the table model before creating the window; the handle
+    // borrows App mutably, so it must be moved in while no window exists.
+    // R4-C：在创建窗口前注册表格模型；句柄可变借用 App，必须在无窗口时移入。
+    let mut table_model =
+        TableListModel::new().expect("prism::TableListModel construction failed");
+    let mut table_rows = Vec::new();
+    for i in 0..10i32 {
+        let mut row = ModelRow::new();
+        row.set("name", StoreValue::String(format!("Row {i}")));
+        row.set("value", StoreValue::I32(i));
+        table_rows.push(row);
+    }
+    table_model.set_items(&table_rows);
+    let table_mid = table_model.get_row(5).and_then(|row| {
+        match row.get("value") {
+            Some(StoreValue::I32(value)) => Some(*value),
+            _ => None,
+        }
+    });
+    let table_ok = table_model.count() == 10 && table_mid == Some(5);
+    println!(
+        "CHECK model table rust          {}  count={} mid={}",
+        if table_ok { "PASS" } else { "FAIL" },
+        table_model.count(),
+        table_mid.unwrap_or(-1)
+    );
+    if !table_ok {
+        std::process::exit(2);
+    }
+    if !app.register_table_model("tableModel", table_model) {
+        eprintln!("HOST_SELFCHECK_FAIL table model registration failed");
+        std::process::exit(2);
+    }
+
+    // R4-C: SQLite probe database plus the OFFSET-path model bound to QML.
+    // R4-C：SQLite 探针数据库，以及绑定到 QML 的 OFFSET 路径模型。
+    let db_path = artifact_dir.join("model-probe.db");
+    let db_text = db_path.to_string_lossy().into_owned();
+    if !prism_host::selfcheck::create_model_probe_database(&db_text) {
+        eprintln!("HOST_SELFCHECK_FAIL model database creation failed");
+        std::process::exit(2);
+    }
+    let mut sql_model =
+        SqlListModel::new().expect("prism::SqlListModel construction failed");
+    if !sql_model.open_database(&db_text) {
+        eprintln!("HOST_SELFCHECK_FAIL sql model open_database failed");
+        std::process::exit(2);
+    }
+    sql_model.set_page_size(50);
+    sql_model.set_query(
+        "SELECT id, name, value FROM probe_rows ORDER BY id",
+        "SELECT COUNT(*) FROM probe_rows",
+        &[],
+    );
+    println!(
+        "CHECK model sql rust count      {}  count={}",
+        if sql_model.count() == 1000 { "PASS" } else { "FAIL" },
+        sql_model.count()
+    );
+    if sql_model.count() != 1000 {
+        std::process::exit(2);
+    }
+    check_sql_row(&mut sql_model, 0, "row_0000");
+    check_sql_row(&mut sql_model, 500, "row_0500");
+    check_sql_row(&mut sql_model, 999, "row_0999");
+    if !app.register_sql_model("sqlModel", sql_model) {
+        eprintln!("HOST_SELFCHECK_FAIL sql model registration failed");
         std::process::exit(2);
     }
 
@@ -397,11 +489,29 @@ fn main() {
         std::process::exit(2);
     }
 
+    // R4-C: model page with the two QML list views.
+    // R4-C：带两个 QML 列表视图的模型页。
+    let model_page = qml_dir.join("ModelPage.qml");
+    let model_index = window.add_page(
+        model_page.to_string_lossy().as_ref(),
+        "Table",
+        "Model",
+        NavPosition::Top,
+        true,
+        true,
+        "",
+    );
+    if model_index < 0 {
+        eprintln!("HOST_SELFCHECK_FAIL add model page failed");
+        std::process::exit(2);
+    }
+
     // run_selfcheck shows the window after checking it is invalid before show.
     // run_selfcheck 在检查“show 前 invalid”之后自行显示窗口。
     let artifact_text = artifact_dir.to_string_lossy().into_owned();
     let exit_code = window.run_selfcheck(
         second_index,
+        model_index,
         artifact_text.as_str(),
         "backend",
         second_app_rejected,
@@ -444,13 +554,24 @@ fn main() {
     // exiting, so Qt shuts down cleanly instead of leaking its vsync service.
     // 退出前销毁 prism::App（连同 QML 引擎与 QApplication），让 Qt 干净退出。
     drop(app);
+
+    // R4-C: the SqlListModel connections must be closed with the engine so the
+    // database file is deletable after shutdown.
+    // R4-C：SqlListModel 连接必须随引擎关闭，退出后数据库文件才可删除。
+    let db_removed = std::fs::remove_file(&db_path).is_ok();
+    println!(
+        "CHECK model db removed          {}  path={}",
+        if db_removed { "PASS" } else { "FAIL" },
+        db_path.display()
+    );
+
     // Observation only: shutdown-time warnings are after the last CHECK.
     // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。
     println!(
         "SHUTDOWN warnings={}",
         prism_host::selfcheck::warning_count()
     );
-    let final_code = if exit_code == 0 && tray_failures == 0 {
+    let final_code = if exit_code == 0 && tray_failures == 0 && db_removed {
         0
     } else {
         1

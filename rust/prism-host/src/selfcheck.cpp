@@ -61,7 +61,7 @@ constexpr int kSettleAfterCloseMs = 800;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
 constexpr int kMinDistinctColors = 32;
-constexpr int kExpectedNavRows = 4;
+constexpr int kExpectedNavRows = 5;
 
 const char *const kProbeWindowIcon =
     "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg";
@@ -503,7 +503,8 @@ void checkFinalFrame(ProbeState &state) {
 }  // namespace
 
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
-                             int secondIndex, const QString &artifactDir,
+                             int secondIndex, int modelIndex,
+                             const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected) {
     prism_host_install_message_handler();
@@ -557,20 +558,37 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                     checkWindowState(state, window, secondIndex);
                     state.failures +=
                         run_ui_checks(state.window, state.artifactDir);
-                    check(state, "no device lost", g_deviceLostCount == 0,
-                          QStringLiteral("deviceLost=%1").arg(g_deviceLostCount));
-                    // Check warnings before closing; window destruction after
-                    // the close is outside this self-check's scope.
-                    // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。
-                    check(state, "no Qt/QML warnings", g_warningCount == 0,
-                          QStringLiteral("warnings=%1").arg(g_warningCount));
-                    QPointer<QQuickWindow> guarded(state.window);
-                    checkClosing(state, window, guarded);
-                    QTimer::singleShot(kSettleAfterCloseMs, [&, guarded]() {
-                        checkClosingAfterAllow(state, guarded);
-                        finished = true;
-                        QCoreApplication::quit();
-                    });
+                    auto finishWindowChecks = [&]() {
+                        check(state, "no device lost", g_deviceLostCount == 0,
+                              QStringLiteral("deviceLost=%1").arg(g_deviceLostCount));
+                        // Check warnings before closing; window destruction
+                        // after the close is outside this self-check's scope.
+                        // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。
+                        check(state, "no Qt/QML warnings", g_warningCount == 0,
+                              QStringLiteral("warnings=%1").arg(g_warningCount));
+                        QPointer<QQuickWindow> guarded(state.window);
+                        checkClosing(state, window, guarded);
+                        QTimer::singleShot(kSettleAfterCloseMs, [&, guarded]() {
+                            checkClosingAfterAllow(state, guarded);
+                            finished = true;
+                            QCoreApplication::quit();
+                        });
+                    };
+                    if (modelIndex >= 0) {
+                        // Navigate to the model page and let QML create its
+                        // delegates before checking them.
+                        // 导航到模型页，等 QML 创建委托后再检查。
+                        window.navigateTo(modelIndex);
+                        QTimer::singleShot(kSettleAfterFirstFrameMs, state.window,
+                                           [&, finishWindowChecks]() {
+                                               state.failures +=
+                                                   prism_host_run_model_checks(
+                                                       state.window);
+                                               finishWindowChecks();
+                                           });
+                    } else {
+                        finishWindowChecks();
+                    }
                 });
             });
         });

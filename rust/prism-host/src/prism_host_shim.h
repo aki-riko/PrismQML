@@ -8,6 +8,9 @@
 #include "rust/cxx.h"
 
 #include <QString>
+#include <QList>
+#include <QMap>
+#include <QVariant>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,8 +24,11 @@ class BatchGuard;
 class SingleInstance;
 class SystemTrayIcon;
 class Updater;
+class TableListModel;
+class SqlListModel;
 }
 class QObject;
+class QQuickWindow;
 struct BottomClickedCallback;
 struct CaptionActionCallback;
 struct ClosingCallback;
@@ -153,6 +159,34 @@ bool prism_updater_set_download_finished_callback(
 bool prism_updater_set_download_failed_callback(
     const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback);
 
+std::unique_ptr<prism::TableListModel> prism_table_model_new();
+void prism_table_model_set_items(prism::TableListModel &model,
+                                 const QList<QVariant> &items);
+int prism_table_model_count(const prism::TableListModel &model);
+QMap<QString, QVariant> prism_table_model_get_row(
+    const prism::TableListModel &model, int index);
+
+std::unique_ptr<prism::SqlListModel> prism_sql_model_new();
+bool prism_sql_model_open_database(prism::SqlListModel &model,
+                                   const QString &path);
+void prism_sql_model_set_page_size(prism::SqlListModel &model, int pageSize);
+void prism_sql_model_set_cursor_columns(prism::SqlListModel &model,
+                                        const QStringList &columns);
+void prism_sql_model_set_query(prism::SqlListModel &model, const QString &sql,
+                               const QString &countSql,
+                               const QList<QVariant> &params);
+void prism_sql_model_refresh(prism::SqlListModel &model);
+int prism_sql_model_count(const prism::SqlListModel &model);
+QMap<QString, QVariant> prism_sql_model_get_row(prism::SqlListModel &model,
+                                                int index);
+
+bool prism_app_register_table_model(prism::App &app, const QString &name,
+                                    prism::TableListModel *model);
+bool prism_app_register_sql_model(prism::App &app, const QString &name,
+                                  prism::SqlListModel *model);
+bool prism_host_create_model_probe_database(const QString &path);
+int prism_host_run_model_checks(QQuickWindow *window);
+
 void prism_close_event_ignore(prism::WindowCloseEvent &event);
 void prism_close_event_request_hide(prism::WindowCloseEvent &event);
 bool prism_window_set_bottom_callback(
@@ -225,6 +259,7 @@ bool prism_is_reduce_motion();
 // R1 自检：context 对象、D3D11、QML -> Rust invokable、导航、场景回读、
 // 归属校验后的屏幕抓图、零告警。
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
-                             int secondIndex, const QString &artifactDir,
+                             int secondIndex, int modelIndex,
+                             const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected);

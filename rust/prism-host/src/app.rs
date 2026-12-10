@@ -16,6 +16,7 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
+use crate::models::{SqlListModel, TableListModel};
 use crate::system_tray::SystemTray;
 use crate::updater::Updater;
 use crate::window::{Window, WindowType};
@@ -155,6 +156,58 @@ impl App {
         }
     }
 
+    /// Register a table model as a QML context property, transferring ownership
+    /// to the QML engine. The handle is consumed, so it cannot be used or
+    /// registered twice after this call.
+    /// 把表格模型注册为 QML context property，所有权交给 QML 引擎；句柄被消费，
+    /// 因此调用后不能再次使用或重复注册。
+    ///
+    /// ```compile_fail,E0382
+    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let model = prism_host::TableListModel::new().unwrap();
+    /// app.register_table_model("tableModel", model);
+    /// let _ = model.count();
+    /// ```
+    pub fn register_table_model(&mut self, name: &str, model: TableListModel) -> bool {
+        let raw = model.into_raw();
+        // Safety: `into_raw` released the Rust owner, so the shim is the only
+        // owner; it parents the model to the engine (or deletes it on failure).
+        // 安全性：`into_raw` 已释放 Rust 所有权，shim 成为唯一所有者；它会把
+        // 模型挂到引擎下（失败时删除）。
+        unsafe {
+            ffi::prism_app_register_table_model(
+                self.inner.pin_mut(),
+                &QString::from(name),
+                raw,
+            )
+        }
+    }
+
+    /// Register a SQL list model as a QML context property, transferring
+    /// ownership to the QML engine. The handle is consumed, so it cannot be
+    /// used or registered twice after this call.
+    /// 把 SQL 列表模型注册为 QML context property，所有权交给 QML 引擎；句柄被
+    /// 消费，因此调用后不能再次使用或重复注册。
+    ///
+    /// ```compile_fail,E0382
+    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let model = prism_host::SqlListModel::new().unwrap();
+    /// app.register_sql_model("sqlModel", model);
+    /// let _ = model.count();
+    /// ```
+    pub fn register_sql_model(&mut self, name: &str, model: SqlListModel) -> bool {
+        let raw = model.into_raw();
+        // Safety: same ownership transfer as `register_table_model`.
+        // 安全性：与 `register_table_model` 相同的所有权转移。
+        unsafe {
+            ffi::prism_app_register_sql_model(
+                self.inner.pin_mut(),
+                &QString::from(name),
+                raw,
+            )
+        }
+    }
+
     /// Register a caller-defined cxx-qt QObject as a QML context property.
     /// The QML engine takes ownership of the object.
     /// 把调用方自定义的 cxx-qt QObject 注册为 QML context property。
@@ -238,6 +291,7 @@ impl App {
         &mut self,
         window_ptr: usize,
         second_index: i32,
+        model_index: i32,
         artifact_dir: &str,
         backend_name: &str,
         second_app_rejected: bool,
@@ -251,6 +305,7 @@ impl App {
             self.inner.pin_mut(),
             window,
             second_index,
+            model_index,
             &QString::from(artifact_dir),
             &QString::from(backend_name),
             second_app_rejected,

@@ -290,13 +290,16 @@ impl Window<'_> {
 
     /// Run the R1 self-check against this window; enabled by the `selfcheck`
     /// feature only. This starts the event loop and returns the process exit
-    /// code.
+    /// code. `model_index` is the navigation index of the model probe page, or
+    /// -1 to skip the model checks.
     /// 对本窗口运行 R1 自检；仅在 `selfcheck` feature 下编译。它会启动事件
-    /// 循环并返回进程退出码。
+    /// 循环并返回进程退出码。`model_index` 是模型探针页的导航索引，-1 表示
+    /// 跳过模型检查。
     #[cfg(feature = "selfcheck")]
     pub fn run_selfcheck(
         &mut self,
         second_index: i32,
+        model_index: i32,
         artifact_dir: &str,
         backend_name: &str,
         second_app_rejected: bool,
@@ -305,6 +308,7 @@ impl Window<'_> {
         self.app.run_selfcheck_inner(
             ptr,
             second_index,
+            model_index,
             artifact_dir,
             backend_name,
             second_app_rejected,

@@ -101,7 +101,11 @@ unsafe {
 | `App::enable_auto_update(repo, current, keyword)` | `App::enableAutoUpdate` |
 | `Updater` 的 `set_api_base_url` / `check_for_update` / `download_update` / `open_in_browser` / `run_installer_and_quit` / `exec` | `prism::Updater` 同名方法 |
 | `Updater::on_*`（updateAvailable / upToDate / checkFailed / downloadProgress / downloadFinished / downloadFailed） | 对应信号 |
-| `selfcheck::callback_hit` / `warning_count` | 自检计数器（仅 `selfcheck` feature） |
+| `TableListModel::new` / `set_items` / `get_row` / `count` | `prism::TableListModel` |
+| `SqlListModel::new` / `open_database` / `set_page_size` / `set_cursor_columns` / `set_query` / `refresh` / `count` / `get_row` | `prism::SqlListModel` |
+| `App::register_table_model` / `register_sql_model` | `rootContext()->setContextProperty`（所有权交给引擎） |
+| `ModelRow`（`set` / `get`，值为 `StoreValue`） | 行数据 ⇄ `QVariantMap` |
+| `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
 
 ### 托盘（R4-B）
 
@@ -124,6 +128,26 @@ unsafe {
   路径由 C++ 清理。
 - `open_in_browser` 与 `run_installer_and_quit` 只做了绑定，**未做运行时验证**
   （会打开浏览器/启动安装包），探针不调用。
+
+### 数据模型（R4-C）
+
+- `TableListModel` / `SqlListModel` 由 Rust 创建；`App::register_table_model` /
+  `register_sql_model` **按值消费句柄**，所有权交给 QML 引擎（`setParent` +
+  context property），因此不需要 `unsafe` 调用方，也无法注册后继续使用或重复
+  注册（`compile_fail,E0382` 锁定）。
+- 行数据用 `ModelRow`（列名 → `StoreValue`）表示，经 cxx-qt-lib 的
+  `QMap<QString, QVariant>` / `QList<QVariant>` 双向转换。
+- `SqlListModel` 只支持 `SingleDbRouter` 语义（`open_database` 单库路径）。
+  `DbRouter` / `SingleDbRouter` 是 C++ 虚类，**Rust 侧不继承、不支持多 shard
+  fan-out**；需要多库路由时应在 C++ 侧扩展。
+- `set_page_size` 须在 `set_query` 前调用；`set_cursor_columns` 为空时走
+  LIMIT/OFFSET，非空且单库时走 keyset。keyset 的顺序翻页（0→1→…）已验证；
+  随机跳页仍回退 OFFSET，这是 `prism::SqlListModel` 既有语义。
+- 验收：Rust 侧 1000 行、首/中/末行、页大小 50 的 OFFSET 与 keyset 跨页读取、
+  `refresh`；真实窗口用 PrismQML `ListView` 绑定两个模型，断言委托数量与文本，
+  并滚动到第 500 行验证 QML 侧分页加载。
+- 测试数据库建在 `.artifacts/rust/prism-host/`；探针在进程内删除或由集成测试
+  在进程退出后删除，用于验证 Windows 文件锁已释放。
 
 ### 原始 FFI 不公开
 
@@ -165,9 +189,10 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
 - `Window` 提供 `exec` / `run_selfcheck`，因为它们需要在借用期间同时驱动 App。
 - `App` 每进程只能构造一次；第二次 `App::new` 返回 `Err`，不会触发 prism 的 qFatal。
 - `Store` / `BatchGuard` / `WatchGuard` / `SystemTray` / `Updater` 都是 `!Send`；
-  `WatchGuard` 借用 `Store`，`SystemTray` / `Updater` 借用 `App`，都不能比宿主活得久。
+  `TableListModel` / `SqlListModel` 同样 `!Send`；`WatchGuard` 借用 `Store`，
+  `SystemTray` / `Updater` 借用 `App`，都不能比宿主活得久。
   `cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住“先 drop App 再用
-  Window/Tray/Updater”“把 Window 移进线程”等误用。
+  Window/Tray/Updater”“把 Window 移进线程”“注册模型后继续使用句柄”等误用。
 
 ## import path 警告
 

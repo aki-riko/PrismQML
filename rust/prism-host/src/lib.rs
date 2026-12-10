@@ -48,6 +48,24 @@ mod ffi {
         #[namespace = "prism"]
         type Updater;
 
+        include!("prism/DataModels.h");
+        #[namespace = "prism"]
+        type TableListModel;
+
+        include!("prism/SqlListModel.h");
+        #[namespace = "prism"]
+        type SqlListModel;
+
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
+
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+
+        include!("cxx-qt-lib/qmap.h");
+        type QMap_QString_QVariant =
+            cxx_qt_lib::QMap<cxx_qt_lib::QMapPair_QString_QVariant>;
+
         include!("prism/Store.h");
         #[namespace = "prism"]
         type Store;
@@ -251,6 +269,51 @@ mod ffi {
             callback: Box<DownloadFailedCallback>,
         ) -> bool;
 
+        fn prism_table_model_new() -> UniquePtr<TableListModel>;
+        fn prism_table_model_set_items(
+            model: Pin<&mut TableListModel>,
+            items: &QList_QVariant,
+        );
+        fn prism_table_model_count(model: &TableListModel) -> i32;
+        fn prism_table_model_get_row(
+            model: &TableListModel,
+            index: i32,
+        ) -> QMap_QString_QVariant;
+
+        fn prism_sql_model_new() -> UniquePtr<SqlListModel>;
+        fn prism_sql_model_open_database(
+            model: Pin<&mut SqlListModel>,
+            path: &QString,
+        ) -> bool;
+        fn prism_sql_model_set_page_size(model: Pin<&mut SqlListModel>, page_size: i32);
+        fn prism_sql_model_set_cursor_columns(
+            model: Pin<&mut SqlListModel>,
+            columns: &QStringList,
+        );
+        fn prism_sql_model_set_query(
+            model: Pin<&mut SqlListModel>,
+            sql: &QString,
+            count_sql: &QString,
+            params: &QList_QVariant,
+        );
+        fn prism_sql_model_refresh(model: Pin<&mut SqlListModel>);
+        fn prism_sql_model_count(model: &SqlListModel) -> i32;
+        fn prism_sql_model_get_row(
+            model: Pin<&mut SqlListModel>,
+            index: i32,
+        ) -> QMap_QString_QVariant;
+
+        unsafe fn prism_app_register_table_model(
+            app: Pin<&mut App>,
+            name: &QString,
+            model: *mut TableListModel,
+        ) -> bool;
+        unsafe fn prism_app_register_sql_model(
+            app: Pin<&mut App>,
+            name: &QString,
+            model: *mut SqlListModel,
+        ) -> bool;
+
         fn prism_set_theme(theme: i32);
         fn prism_get_theme() -> i32;
         fn prism_set_skin(skin: i32);
@@ -266,10 +329,14 @@ mod ffi {
             app: Pin<&mut App>,
             window: Pin<&mut Window>,
             second_index: i32,
+            model_index: i32,
             artifact_dir: &QString,
             backend_name: &QString,
             second_app_rejected: bool,
         ) -> i32;
+
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_create_model_probe_database(path: &QString) -> bool;
 
         fn prism_close_event_ignore(event: Pin<&mut WindowCloseEvent>);
         fn prism_close_event_request_hide(event: Pin<&mut WindowCloseEvent>);
@@ -436,6 +503,7 @@ mod ffi {
 mod callbacks;
 mod app;
 pub mod logger;
+mod models;
 mod single_instance;
 mod store;
 mod system_tray;
@@ -444,6 +512,7 @@ mod updater;
 mod window;
 
 pub use app::{quit, App};
+pub use models::{ModelRow, SqlListModel, TableListModel};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
@@ -479,5 +548,13 @@ pub mod selfcheck {
     /// C++ 自检观察到的 Qt/QML 告警数。
     pub fn warning_count() -> i32 {
         crate::ffi::prism_host_warning_count()
+    }
+
+    /// Create the 1000-row SQLite probe database used by R4-C checks.
+    /// 创建 R4-C 检查使用的 1000 行 SQLite 探针数据库。
+    pub fn create_model_probe_database(path: &str) -> bool {
+        crate::ffi::prism_host_create_model_probe_database(
+            &cxx_qt_lib::QString::from(path),
+        )
     }
 }
