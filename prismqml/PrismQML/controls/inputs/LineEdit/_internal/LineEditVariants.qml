@@ -127,6 +127,8 @@ Item {
                 showSearchButton: variants.lineEditControl.showSearchButton
                 tagIcon: variants.lineEditControl.tagIcon
                 singleLine: variants.lineEditControl.singleLine
+                // Opt-in blur-to-commit for the draft tag 失焦提交草稿标签（需显式开启）
+                commitOnFocusLoss: variants.lineEditControl.commitOnFocusLoss
                 enabled: variants.lineEditControl.enabled
                 transparentBackground: true
 

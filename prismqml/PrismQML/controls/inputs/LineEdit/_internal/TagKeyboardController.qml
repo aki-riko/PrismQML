@@ -125,6 +125,16 @@ QtObject {
         control._forceShowAll = true
     }
 
+    // Commit the draft text into a tag and clear the editor on success
+    // 把草稿文本提交为标签，成功后清空输入框
+    function commitPendingInput() {
+        var trimmed = editor.text.trim()
+        if (!trimmed) return false
+        if (!addTag(trimmed, true)) return false
+        editor.text = ""
+        return true
+    }
+
     function addTag(text, recordHistory) {
         var trimmed = (text || "").trim()
         if (!control._canAcceptTag(trimmed)) return false
@@ -402,8 +412,9 @@ QtObject {
     }
 
     function _commitInput() {
-        var trimmed = editor.text.trim()
-        if (trimmed && addTag(trimmed, true)) editor.text = ""
+        // Enter always consumes the key, even when the draft is rejected
+        // 无论草稿是否被接受，回车都消费按键
+        commitPendingInput()
         return true
     }
 }

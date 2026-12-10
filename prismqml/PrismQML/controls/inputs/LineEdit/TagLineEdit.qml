@@ -33,6 +33,10 @@ InputCore {
     // When false (default) tags wrap onto multiple rows and the control grows taller
     // false(默认)时标签换行、控件变高; true 时固定单行、超出部分横向滚动
     property bool singleLine: false
+    // Commit the draft text as a tag when the input loses focus 失去输入框焦点时把草稿提交为标签
+    // Off by default: existing callers keep discarding the draft on blur
+    // 默认关闭，既有调用方保持失焦丢弃草稿的现状
+    property bool commitOnFocusLoss: false
     // Horizontal scroll step per wheel notch in single-line mode 单行模式滚轮步进
     property real scrollStep: 60
 
@@ -373,7 +377,11 @@ InputCore {
         verticalAlignment: Text.AlignVCenter
 
         onActiveFocusChanged: {
-            if (!activeFocus) keyboardController.resetAfterFocusLoss()
+            if (activeFocus) return
+            // Commit the draft before resetting focus-derived state
+            // 先提交草稿，再重置焦点派生状态
+            if (control.commitOnFocusLoss) keyboardController.commitPendingInput()
+            keyboardController.resetAfterFocusLoss()
         }
 
         onTextEdited: {

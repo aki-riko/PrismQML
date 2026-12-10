@@ -47,6 +47,9 @@ InputCore {
     property string tagIcon: ""
     // Tag-mode only: one row + horizontal scroll instead of wrapping 仅标签模式: 单行横向滚动不换行
     property bool singleLine: false
+    // Tag-mode only: commit the draft as a tag on focus loss, off by default
+    // 仅标签模式: 失去输入焦点时把草稿提交为标签，默认关闭
+    property bool commitOnFocusLoss: false
     property var textInput: loader.item ? loader.item.textInput : null
 
     // ==================== Internal Props 内部属性 ====================

@@ -37,6 +37,14 @@ Window {
         width: 560
         inputType: Enums.input.type_tag
     }
+
+    TextInput {
+        objectName: "otherInput"
+        x: 0
+        y: 0
+        width: 200
+        height: 20
+    }
 }
 """
 
@@ -283,5 +291,49 @@ def test_tag_programmatic_edit_commands(qapp):
         assert _new_visible_windows(windows_before, window) == []
     finally:
         clipboard.setText(previous_clipboard)
+        _dispose_scene(engine, component, window)
+        assert _new_visible_windows(windows_before) == []
+
+
+def test_commit_on_focus_loss_is_opt_in(qapp):
+    """commitOnFocusLoss 默认关闭；开启后失焦把草稿提交为标签。"""
+    windows_before = tuple(QGuiApplication.topLevelWindows())
+    engine, component, window, control, warnings = _create_scene()
+    text_input = control.property("textInput")
+    other_input = window.findChild(QQuickItem, "otherInput")
+    assert other_input is not None
+    try:
+        assert control.property("commitOnFocusLoss") is False
+
+        # 默认关闭：失焦后草稿保留，不产生标签
+        text_input.forceActiveFocus()
+        assert _wait_for(lambda: bool(text_input.property("activeFocus")))
+        text_input.setProperty("text", "draft")
+        other_input.forceActiveFocus()
+        assert _wait_for(lambda: not text_input.property("activeFocus"))
+        assert _variant(control.property("tags")) == []
+        assert text_input.property("text") == "draft"
+
+        # 开启后：失焦提交草稿、清空输入框并生成标签
+        control.setProperty("commitOnFocusLoss", True)
+        text_input.forceActiveFocus()
+        assert _wait_for(lambda: bool(text_input.property("activeFocus")))
+        other_input.forceActiveFocus()
+        assert _wait_for(lambda: _variant(control.property("tags")) == ["draft"])
+        assert text_input.property("text") == ""
+        assert _wait_for(lambda: len(_tag_tokens(control)) == 1)
+
+        # 被拒绝的草稿（重复标签）应原样留在输入框
+        text_input.forceActiveFocus()
+        assert _wait_for(lambda: bool(text_input.property("activeFocus")))
+        text_input.setProperty("text", "draft")
+        other_input.forceActiveFocus()
+        assert _wait_for(lambda: not text_input.property("activeFocus"))
+        assert _variant(control.property("tags")) == ["draft"]
+        assert text_input.property("text") == "draft"
+
+        assert warnings == []
+        assert _new_visible_windows(windows_before, window) == []
+    finally:
         _dispose_scene(engine, component, window)
         assert _new_visible_windows(windows_before) == []
