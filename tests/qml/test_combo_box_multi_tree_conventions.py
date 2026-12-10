@@ -70,6 +70,16 @@ Window {
                         expectedPopupMaxHeight) + 2 * expectedContentPadding
     }
 
+    // 读取某节点的行字段：展开箭头（rotation）由模型行的 expanded 驱动。
+    // Read one row field: the chevron rotation is driven by the row's expanded.
+    function rowExpanded(nodeId) {
+        for (var i = 0; i < combo._flatListModel.count; i++) {
+            var row = combo._flatListModel.get(i)
+            if (row.nodeId === nodeId) return row.expanded
+        }
+        return null
+    }
+
     width: 560
     height: 280
     visible: true
@@ -387,6 +397,36 @@ def test_combo_box_multi_tree_expanding_parent_animates_rows(qapp):
         assert _new_visible_windows(windows_before) == []
 
 
+def test_combo_box_multi_tree_expand_syncs_parent_row_fields(qapp):
+    """展开/收起后父行的 `expanded` 字段必须跟着更新（箭头转向的唯一判据）。
+
+    回归：增量展开/收起只做行的插入/删除，保留下来的父行不会被重写，字段
+    停在旧状态 —— 子行已经出现、箭头却还指向折叠态。单树版一直有
+    `syncRowFields` 这一步，多选树此前漏了。
+    """
+    windows_before = tuple(QGuiApplication.topLevelWindows())
+    engine, component, window, combo, flat_model, warnings = _create_scene()
+    try:
+        # 初始全展开来自 `_initTree()` 的整体重建，字段是正确的。
+        assert window.rowExpanded("root_0") is True
+
+        combo._toggleExpand("root_0")
+        assert _wait_for(lambda: flat_model.property("count") == 2)
+        assert window.rowExpanded("root_0") is False, (
+            "收起后父行 expanded 仍为 True —— 箭头不会转向"
+        )
+
+        combo._toggleExpand("root_0")
+        assert _wait_for(lambda: flat_model.property("count") == 4)
+        assert window.rowExpanded("root_0") is True, (
+            "展开后父行 expanded 仍为 False —— 子行出现但箭头不动"
+        )
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window, combo)
+        assert _new_visible_windows(windows_before) == []
+
+
 def test_combo_box_multi_tree_source_conventions():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     content_source = CONTENT_SOURCE_PATH.read_text(encoding="utf-8")
@@ -417,6 +457,11 @@ def test_combo_box_multi_tree_source_conventions():
     # 行增量同步与高度算术都在共用件里（与单树同一套）
     assert 'import "_internal/ComboBoxTreeRows.js" as TreeRows' in source
     assert 'TreeRows.syncRows(_flatListModel, rows, "nodeId", animate)' in source
+    # 保留下来的行（刚展开/收起的父行）必须补同步展示字段，否则箭头不转向。
+    assert (
+        'TreeRows.syncRowFields(_flatListModel, rows, "nodeId", ["expanded", "text"])'
+        in source
+    )
     assert 'id: multiTreeSizer' in source
     assert "TreePopupSizer {" in source
     # 展开/收起过渡：先让位、新行再淡入（顺序不能反，否则文字重影）

@@ -110,8 +110,16 @@ ComboBoxCore {
             })
         var animate = _animateRowChange
         _animateRowChange = false
-        // 行增删只做最小结构变更（展开/折叠是单段插入/删除），过渡动画才有对象可动。
+        // Row insert/remove is the smallest structural edit so expand/collapse
+        // transitions have something to animate. 行增删只做最小结构变更（展开/折叠是单段插入/删除），过渡动画才有对象可动。
         TreeRows.syncRows(_flatListModel, rows, "nodeId", animate)
+        // Rows that keep their identity (notably the parent just expanded or
+        // collapsed) are never rewritten by insert/remove, so their fields stay
+        // stale: the children appear while the chevron still points at the old
+        // state. Sync the display fields like the single-tree combo does.
+        // 保留下来的行（尤其刚展开/收起的父行）不会随插入/删除更新字段：
+        // 子行已经出现、父行箭头却还停在旧状态。按单树同一口径补同步展示字段。
+        TreeRows.syncRowFields(_flatListModel, rows, "nodeId", ["expanded", "text"])
         _updatePopupContentHeight()
     }
 
