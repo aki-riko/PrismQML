@@ -29,6 +29,8 @@ pub mod qobject {
         include!("prism/Window.h");
         #[namespace = "prism"]
         type Window;
+        #[namespace = "prism"]
+        type WindowCloseEvent;
 
         include!(<QtCore/QObject>);
         type QObject = cxx_qt::QObject;
@@ -146,13 +148,59 @@ pub mod qobject {
             backend_name: &QString,
             second_app_rejected: bool,
         ) -> i32;
+
+        fn prism_close_event_ignore(event: Pin<&mut WindowCloseEvent>);
+        fn prism_close_event_request_hide(event: Pin<&mut WindowCloseEvent>);
+        fn prism_window_set_bottom_callback(
+            window: Pin<&mut Window>,
+            callback: Box<BottomClickedCallback>,
+        ) -> bool;
+        fn prism_window_set_caption_callback(
+            window: Pin<&mut Window>,
+            callback: Box<CaptionActionCallback>,
+        ) -> bool;
+        fn prism_window_set_closing_callback(
+            window: Pin<&mut Window>,
+            callback: Box<ClosingCallback>,
+        ) -> bool;
+        fn prism_app_set_pause_callback(
+            app: Pin<&mut App>,
+            callback: Box<PauseCallback>,
+        ) -> bool;
+        fn prism_app_set_resume_callback(
+            app: Pin<&mut App>,
+            callback: Box<ResumeCallback>,
+        ) -> bool;
+        fn prism_host_callback_hit(kind: i32, value: i32);
+    }
+
+    extern "Rust" {
+        type BottomClickedCallback;
+        fn call(self: &BottomClickedCallback, index: i32);
+
+        type CaptionActionCallback;
+        fn call(self: &CaptionActionCallback);
+
+        type ClosingCallback;
+        fn call(self: &ClosingCallback, event: Pin<&mut WindowCloseEvent>);
+
+        type PauseCallback;
+        fn call(self: &PauseCallback);
+
+        type ResumeCallback;
+        fn call(self: &ResumeCallback);
     }
 }
 
+mod callbacks;
 mod app;
 mod theme;
 mod window;
 
 pub use app::App;
+pub use callbacks::{
+    BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback, PauseCallback,
+    ResumeCallback,
+};
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};

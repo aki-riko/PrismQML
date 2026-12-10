@@ -134,6 +134,32 @@ impl App {
         self.exec_inner()
     }
 
+    /// Register the app pause callback. The closure is owned by prism::App and
+    /// dropped when the App is destroyed or replaced.
+    /// 注册应用暂停回调；闭包由 prism::App 持有，App 销毁或被替换时释放。
+    pub fn on_pause<F>(&mut self, callback: F) -> bool
+    where
+        F: Fn() + 'static,
+    {
+        qobject::prism_app_set_pause_callback(
+            self.inner.pin_mut(),
+            Box::new(crate::PauseCallback::new(callback)),
+        )
+    }
+
+    /// Register the app resume callback. The closure is owned by prism::App and
+    /// dropped when the App is destroyed or replaced.
+    /// 注册应用恢复回调；闭包由 prism::App 持有，App 销毁或被替换时释放。
+    pub fn on_resume<F>(&mut self, callback: F) -> bool
+    where
+        F: Fn() + 'static,
+    {
+        qobject::prism_app_set_resume_callback(
+            self.inner.pin_mut(),
+            Box::new(crate::ResumeCallback::new(callback)),
+        )
+    }
+
     pub(crate) fn exec_inner(&mut self) -> i32 {
         qobject::prism_app_exec(self.inner.pin_mut())
     }

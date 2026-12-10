@@ -243,6 +243,45 @@ impl Window<'_> {
         qobject::prism_window_is_valid(self.pin())
     }
 
+    /// Register the bottom navigation-item callback. The closure is owned by
+    /// the prism Window and dropped when the Window is destroyed or replaced.
+    /// 注册底部导航项回调；闭包由 prism Window 持有，Window 销毁或被替换时释放。
+    pub fn on_bottom_item_clicked<F>(&mut self, callback: F) -> bool
+    where
+        F: Fn(i32) + 'static,
+    {
+        qobject::prism_window_set_bottom_callback(
+            self.pin(),
+            Box::new(crate::BottomClickedCallback::new(callback)),
+        )
+    }
+
+    /// Register the caption-action callback. The closure is owned by the prism
+    /// Window and dropped when the Window is destroyed or replaced.
+    /// 注册标题栏动作回调；闭包由 prism Window 持有，Window 销毁或被替换时释放。
+    pub fn on_caption_action_triggered<F>(&mut self, callback: F) -> bool
+    where
+        F: Fn() + 'static,
+    {
+        qobject::prism_window_set_caption_callback(
+            self.pin(),
+            Box::new(crate::CaptionActionCallback::new(callback)),
+        )
+    }
+
+    /// Register the close-request callback. Returning normally without calling
+    /// `CloseEvent::ignore` accepts the close; `ignore` cancels it.
+    /// 注册关闭请求回调。未调用 `CloseEvent::ignore` 即接受关闭；调用则取消。
+    pub fn on_closing<F>(&mut self, callback: F) -> bool
+    where
+        F: Fn(&mut crate::CloseEvent) + 'static,
+    {
+        qobject::prism_window_set_closing_callback(
+            self.pin(),
+            Box::new(crate::ClosingCallback::new(callback)),
+        )
+    }
+
     /// Enter the Qt event loop through the App borrowed by this window.
     /// 通过本窗口借用的 App 进入 Qt 事件循环。
     pub fn exec(&mut self) -> i32 {

@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "rust/cxx.h"
+
 #include <QString>
 #include <cstddef>
 #include <memory>
@@ -12,8 +14,14 @@
 namespace prism {
 class App;
 class Window;
+class WindowCloseEvent;
 }
 class QObject;
+struct BottomClickedCallback;
+struct CaptionActionCallback;
+struct ClosingCallback;
+struct PauseCallback;
+struct ResumeCallback;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -68,6 +76,20 @@ bool prism_window_go_back(prism::Window &window);
 bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
+
+void prism_close_event_ignore(prism::WindowCloseEvent &event);
+void prism_close_event_request_hide(prism::WindowCloseEvent &event);
+bool prism_window_set_bottom_callback(
+    prism::Window &window, rust::Box<BottomClickedCallback> callback);
+bool prism_window_set_caption_callback(
+    prism::Window &window, rust::Box<CaptionActionCallback> callback);
+bool prism_window_set_closing_callback(
+    prism::Window &window, rust::Box<ClosingCallback> callback);
+bool prism_app_set_pause_callback(prism::App &app,
+                                 rust::Box<PauseCallback> callback);
+bool prism_app_set_resume_callback(prism::App &app,
+                                  rust::Box<ResumeCallback> callback);
+void prism_host_callback_hit(int kind, int value);
 
 void prism_set_theme(int theme);
 int prism_get_theme();

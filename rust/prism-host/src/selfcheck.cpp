@@ -9,13 +9,16 @@
 #include "prism/Window.h"
 #include "prism/Theme.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QJSValue>
 #include <QMetaObject>
+#include <QPointer>
 #include <QPixmap>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -52,6 +55,7 @@ const char *const kContextObjects[] = {
 
 constexpr int kSettleAfterFirstFrameMs = 1500;
 constexpr int kSettleAfterClickMs = 300;
+constexpr int kSettleAfterCloseMs = 800;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
 constexpr int kMinDistinctColors = 32;
@@ -64,6 +68,12 @@ const char *const kProbeAppIcon =
 
 int g_warningCount = 0;
 QtMessageHandler g_previousHandler = nullptr;
+int g_bottomHits = 0;
+int g_captionHits = 0;
+int g_closingIgnoreHits = 0;
+int g_closingAllowHits = 0;
+int g_pauseHits = 0;
+int g_resumeHits = 0;
 
 void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
@@ -267,6 +277,75 @@ void checkWindowState(ProbeState &state, prism::Window &window,
           QStringLiteral("canGoBack=%1").arg(window.canGoBack()));
 }
 
+// Trigger the registered callbacks and verify they were reached.
+// 触发已注册的回调并验证确实到达。
+void checkCallbacks(ProbeState &state, prism::App &app,
+                    prism::Window &window) {
+    QObject *root = window.rootObject();
+    check(state, "callback root object", root != nullptr,
+          root ? QString::fromLatin1(root->metaObject()->className())
+               : QStringLiteral("missing"));
+    if (!root)
+        return;
+
+    QMetaObject::invokeMethod(root, "bottomItemClicked", Q_ARG(int, 0));
+    settleEvents();
+    check(state, "bottom callback invoked", g_bottomHits == 1,
+          QStringLiteral("hits=%1").arg(g_bottomHits));
+
+    QMetaObject::invokeMethod(root, "captionActionTriggered");
+    settleEvents();
+    check(state, "caption callback invoked", g_captionHits == 1,
+          QStringLiteral("hits=%1").arg(g_captionHits));
+    check(state, "callback panic contained", g_captionHits == 1,
+          QStringLiteral("process alive after panic; hits=%1")
+              .arg(g_captionHits));
+
+    QMetaObject::invokeMethod(app.qapp(), "applicationStateChanged",
+                              Q_ARG(Qt::ApplicationState,
+                                    Qt::ApplicationSuspended));
+    settleEvents();
+    QMetaObject::invokeMethod(app.qapp(), "applicationStateChanged",
+                              Q_ARG(Qt::ApplicationState, Qt::ApplicationActive));
+    settleEvents();
+    check(state, "pause callback invoked", g_pauseHits > 0,
+          QStringLiteral("hits=%1").arg(g_pauseHits));
+    check(state, "resume callback invoked", g_resumeHits > 0,
+          QStringLiteral("hits=%1").arg(g_resumeHits));
+}
+
+// First close request must be ignored; the second one is allowed.
+// 第一次关闭请求必须被取消；第二次放行。
+void checkClosing(ProbeState &state, prism::Window &window,
+                  const QPointer<QQuickWindow> &guarded) {
+    QObject *root = window.rootObject();
+    check(state, "closing root object", root != nullptr,
+          root ? QString::fromLatin1(root->metaObject()->className())
+               : QStringLiteral("missing"));
+    if (!root)
+        return;
+
+    QMetaObject::invokeMethod(root, "requestClose");
+    settleEvents();
+    check(state, "closing ignore invoked", g_closingIgnoreHits == 1,
+          QStringLiteral("hits=%1").arg(g_closingIgnoreHits));
+    check(state, "window visible after ignore", guarded && guarded->isVisible(),
+          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
+                  : QStringLiteral("window deleted"));
+
+    QMetaObject::invokeMethod(root, "requestClose");
+    settleEvents();
+    check(state, "closing allow invoked", g_closingAllowHits == 1,
+          QStringLiteral("hits=%1").arg(g_closingAllowHits));
+}
+
+void checkClosingAfterAllow(ProbeState &state,
+                            const QPointer<QQuickWindow> &guarded) {
+    check(state, "window closed after allow", !guarded || !guarded->isVisible(),
+          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
+                  : QStringLiteral("window deleted"));
+}
+
 void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
     if (!ok)
         ++state.failures;
@@ -440,11 +519,49 @@ void checkFinalFrame(ProbeState &state) {
 
 }  // namespace
 
+// Called by the example's Rust callbacks; the counters are read by the checks.
+// 由示例的 Rust 回调调用；计数器由各项检查读取。
+void prism_host_callback_hit(int kind, int value) {
+    Q_UNUSED(value);
+    switch (kind) {
+    case 0:
+        ++g_bottomHits;
+        break;
+    case 1:
+        ++g_captionHits;
+        break;
+    case 2:
+        ++g_closingIgnoreHits;
+        break;
+    case 3:
+        ++g_closingAllowHits;
+        break;
+    case 4:
+        ++g_pauseHits;
+        break;
+    case 5:
+        ++g_resumeHits;
+        break;
+    default:
+        break;
+    }
+}
+
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              int secondIndex, const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected) {
     g_previousHandler = qInstallMessageHandler(countingMessageHandler);
+    // Closing the probe window must not end the event loop before the final
+    // visibility check runs.
+    // 关闭探针窗口不能让事件循环在最终可见性检查前结束。
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    g_bottomHits = 0;
+    g_captionHits = 0;
+    g_closingIgnoreHits = 0;
+    g_closingAllowHits = 0;
+    g_pauseHits = 0;
+    g_resumeHits = 0;
 
     ProbeState state;
     state.artifactDir = artifactDir;
@@ -480,6 +597,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
             checkWiring(state);
             checkWindowFeatures(state, app, window);
             checkTheme(state, app);
+            checkCallbacks(state, app, window);
             QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
                 checkInvokable(state);
                 window.navigateTo(secondIndex);
@@ -487,10 +605,18 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                 QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
                     checkFinalFrame(state);
                     checkWindowState(state, window, secondIndex);
+                    // Check warnings before closing; window destruction after
+                    // the close is outside this self-check's scope.
+                    // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。
                     check(state, "no Qt/QML warnings", g_warningCount == 0,
                           QStringLiteral("warnings=%1").arg(g_warningCount));
-                    finished = true;
-                    QCoreApplication::quit();
+                    QPointer<QQuickWindow> guarded(state.window);
+                    checkClosing(state, window, guarded);
+                    QTimer::singleShot(kSettleAfterCloseMs, [&, guarded]() {
+                        checkClosingAfterAllow(state, guarded);
+                        finished = true;
+                        QCoreApplication::quit();
+                    });
                 });
             });
         });

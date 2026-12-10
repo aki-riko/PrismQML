@@ -17,3 +17,5 @@ int prism_host_run_selfcheck(prism::App &, prism::Window &, int,
               "prism_host_run_selfcheck is unavailable");
     return 1;
 }
+
+void prism_host_callback_hit(int, int) {}

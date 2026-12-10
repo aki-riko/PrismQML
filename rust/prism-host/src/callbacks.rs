@@ -1,0 +1,132 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! Rust callback wrappers passed to prism's `std::function` members.
+//! 传给 prism `std::function` 成员的 Rust 回调包装。
+//!
+//! Each wrapper owns a boxed closure and is passed to C++ as `rust::Box<T>`.
+//! C++ stores it in a `std::shared_ptr` captured by the `std::function`, so
+//! the closure is dropped when the owning Window/App destroys that function,
+//! or when the callback is replaced.
+//! 每个包装持有 boxed 闭包，以 `rust::Box<T>` 传给 C++。C++ 把它放进
+//! `std::function` 捕获的 `std::shared_ptr`；Window/App 销毁该 function 或
+//! 替换回调时，闭包被释放。
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::pin::Pin;
+
+use crate::qobject;
+
+#[doc(hidden)]
+pub struct BottomClickedCallback(Box<dyn Fn(i32) + 'static>);
+
+impl BottomClickedCallback {
+    pub(crate) fn new<F: Fn(i32) + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self, index: i32) {
+        run_guarded("onBottomItemClicked", || (self.0)(index));
+    }
+}
+
+#[doc(hidden)]
+pub struct CaptionActionCallback(Box<dyn Fn() + 'static>);
+
+impl CaptionActionCallback {
+    pub(crate) fn new<F: Fn() + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self) {
+        run_guarded("onCaptionActionTriggered", || (self.0)());
+    }
+}
+
+/// Cancellable close event passed to `Window::on_closing`.
+/// 传给 `Window::on_closing` 的可取消关闭事件。
+pub struct CloseEvent {
+    ptr: *mut qobject::WindowCloseEvent,
+}
+
+impl CloseEvent {
+    /// Cancel this close and keep the window alive.
+    /// 取消本次关闭，让窗口继续存活。
+    pub fn ignore(&mut self) {
+        // Safety: the pointer is the live event supplied by prism for the
+        // duration of the callback.
+        // 安全性：指针是回调期间由 prism 提供的活动事件对象。
+        unsafe {
+            qobject::prism_close_event_ignore(Pin::new_unchecked(&mut *self.ptr));
+        }
+    }
+
+    /// Let this accepted close hide the window instead of destroying it.
+    /// 让本次已接受的关闭以隐藏窗口收尾，而不是销毁。
+    pub fn request_hide_on_close(&mut self) {
+        // Safety: same live event as `ignore`.
+        // 安全性：与 `ignore` 相同的活动事件对象。
+        unsafe {
+            qobject::prism_close_event_request_hide(Pin::new_unchecked(&mut *self.ptr));
+        }
+    }
+}
+
+#[doc(hidden)]
+pub struct ClosingCallback(Box<dyn Fn(&mut CloseEvent) + 'static>);
+
+impl ClosingCallback {
+    pub(crate) fn new<F: Fn(&mut CloseEvent) + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self, event: Pin<&mut qobject::WindowCloseEvent>) {
+        // Safety: the event pointer is valid for the callback body; `CloseEvent`
+        // never escapes the closure.
+        // 安全性：事件指针在回调体内有效；`CloseEvent` 不会逃出闭包。
+        let ptr = unsafe { event.get_unchecked_mut() as *mut qobject::WindowCloseEvent };
+        let mut event = CloseEvent { ptr };
+        run_guarded("onClosing", || (self.0)(&mut event));
+    }
+}
+
+#[doc(hidden)]
+pub struct PauseCallback(Box<dyn Fn() + 'static>);
+
+impl PauseCallback {
+    pub(crate) fn new<F: Fn() + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self) {
+        run_guarded("onPause", || (self.0)());
+    }
+}
+
+#[doc(hidden)]
+pub struct ResumeCallback(Box<dyn Fn() + 'static>);
+
+impl ResumeCallback {
+    pub(crate) fn new<F: Fn() + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self) {
+        run_guarded("onResume", || (self.0)());
+    }
+}
+
+// A panic must never unwind across the FFI boundary; log it and keep running.
+// panic 绝不能跨 FFI 边界展开；记录日志后继续运行。
+fn run_guarded<F: FnOnce()>(name: &str, callback: F) {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(callback)) {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string panic payload");
+        eprintln!("prism-host: callback `{name}` panicked: {message}");
+    }
+}

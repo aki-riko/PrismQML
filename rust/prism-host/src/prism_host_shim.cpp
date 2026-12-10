@@ -5,6 +5,8 @@
 
 #include "prism_host_shim.h"
 
+#include "prism-host/src/lib.cxxqt.h"
+
 #include "prism/App.h"
 #include "prism/Window.h"
 #include "prism/Theme.h"
@@ -175,6 +177,61 @@ bool prism_window_has_previous_page(prism::Window &window) {
 }
 
 bool prism_window_is_valid(prism::Window &window) { return window.isValid(); }
+
+void prism_close_event_ignore(prism::WindowCloseEvent &event) {
+    event.ignore();
+}
+
+void prism_close_event_request_hide(prism::WindowCloseEvent &event) {
+    event.requestHideOnClose();
+}
+
+bool prism_window_set_bottom_callback(
+    prism::Window &window, rust::Box<BottomClickedCallback> callback) {
+    // std::function requires a copyable callable; the shared_ptr keeps the
+    // move-only rust::Box alive and drops it with the last copy.
+    // std::function 要求可拷贝的 callable；shared_ptr 持有 move-only 的
+    // rust::Box，并在最后一个副本析构时释放它。
+    auto holder = std::make_shared<rust::Box<BottomClickedCallback>>(
+        std::move(callback));
+    window.onBottomItemClicked(
+        [holder](int index) { (*holder)->call(index); });
+    return true;
+}
+
+bool prism_window_set_caption_callback(
+    prism::Window &window, rust::Box<CaptionActionCallback> callback) {
+    auto holder = std::make_shared<rust::Box<CaptionActionCallback>>(
+        std::move(callback));
+    window.onCaptionActionTriggered([holder]() { (*holder)->call(); });
+    return true;
+}
+
+bool prism_window_set_closing_callback(
+    prism::Window &window, rust::Box<ClosingCallback> callback) {
+    auto holder = std::make_shared<rust::Box<ClosingCallback>>(
+        std::move(callback));
+    window.onClosing([holder](prism::WindowCloseEvent &event) {
+        (*holder)->call(event);
+    });
+    return true;
+}
+
+bool prism_app_set_pause_callback(prism::App &app,
+                                 rust::Box<PauseCallback> callback) {
+    auto holder =
+        std::make_shared<rust::Box<PauseCallback>>(std::move(callback));
+    app.onPause([holder]() { (*holder)->call(); });
+    return true;
+}
+
+bool prism_app_set_resume_callback(prism::App &app,
+                                  rust::Box<ResumeCallback> callback) {
+    auto holder =
+        std::make_shared<rust::Box<ResumeCallback>>(std::move(callback));
+    app.onResume([holder]() { (*holder)->call(); });
+    return true;
+}
 
 void prism_set_theme(int theme) {
     prism::setTheme(static_cast<prism::Theme>(theme));

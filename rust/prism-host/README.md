@@ -87,6 +87,21 @@ unsafe {
 | `Window::set_translated_splash` | `Window::setTranslatedSplash` |
 | `Window::go_back` / `can_go_back` / `has_previous_page` | `Window::goBack` / `canGoBack` / `hasPreviousPage` |
 | `Window::is_valid` | `Window::isValid` |
+| `Window::on_bottom_item_clicked` | `Window::onBottomItemClicked` |
+| `Window::on_caption_action_triggered` | `Window::onCaptionActionTriggered` |
+| `Window::on_closing` | `Window::onClosing` |
+| `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
+
+## 回调
+
+- 闭包要求 `'static`，不要求 `Send`；只在 GUI 线程调用。
+- 每个回调以 `rust::Box<T>` 交给 C++，由 `std::shared_ptr` 捕获进 `std::function`。
+  `prism::Window` / `prism::App` 销毁或替换回调时，`std::function` 析构释放
+  shared_ptr → `rust::Box` → Rust 闭包。依据是 `Window.h` / `App.h` 中的
+  `std::function` 成员与 `rust::Box` 的 drop 语义。
+- `on_closing` 收到 `CloseEvent`：调用 `ignore()` 取消关闭；
+  `request_hide_on_close()` 让已接受的关闭以隐藏收尾。
+- 回调 panic 由 `catch_unwind` 捕获并 `eprintln!`，不会跨 FFI 展开或 abort。
 
 主题函数在 C++ 侧是进程级自由函数；Rust 侧把它们做成 `App` 的方法，让安全代码
 无法在 Qt 应用存在之前调用，编译期保证“先有 App，再谈主题”。
@@ -127,6 +142,10 @@ unsafe {
 - QML 读取下游 QObject 的 Rust 属性
 - QML 点击 → 下游 Rust invokable → 属性通知
 - 第二次 `App::new` 返回 `Err`，进程不 abort
+- bottomItemClicked / captionActionTriggered 回调被调用；caption 回调 panic 后被捕获，
+  进程继续执行后续检查
+- pause / resume 回调被调用
+- 关闭请求第一次 `ignore()` 后窗口仍可见；第二次放行后窗口关闭
 - 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true
 - `goBack()` 返回 true，`currentIndex` 回到 0，根页不能继续返回
 - D3D11 场景回读非空白

@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cxx_qt_lib::QString;
 use prism_host::{App, NavPosition, WindowType};
@@ -119,6 +120,15 @@ fn main() {
         true,
     );
 
+    if !app.on_pause(|| prism_host::qobject::prism_host_callback_hit(4, 0)) {
+        eprintln!("HOST_SELFCHECK_FAIL pause callback registration failed");
+        std::process::exit(2);
+    }
+    if !app.on_resume(|| prism_host::qobject::prism_host_callback_hit(5, 0)) {
+        eprintln!("HOST_SELFCHECK_FAIL resume callback registration failed");
+        std::process::exit(2);
+    }
+
     // Safety: the factory returns a fresh heap-allocated QObject with no other
     // owner; register_object transfers ownership to the QML engine.
     // 安全性：工厂返回全新的堆分配 QObject，没有其他所有者；
@@ -143,6 +153,33 @@ fn main() {
         true,
     );
     window.set_caption_action("Settings", "Probe action", true, true);
+
+    if !window.on_bottom_item_clicked(|index| {
+        prism_host::qobject::prism_host_callback_hit(0, index);
+    }) {
+        eprintln!("HOST_SELFCHECK_FAIL bottom callback registration failed");
+        std::process::exit(2);
+    }
+    if !window.on_caption_action_triggered(|| {
+        prism_host::qobject::prism_host_callback_hit(1, 0);
+        panic!("probe callback panic");
+    }) {
+        eprintln!("HOST_SELFCHECK_FAIL caption callback registration failed");
+        std::process::exit(2);
+    }
+    let close_count = AtomicUsize::new(0);
+    if !window.on_closing(move |event| {
+        let count = close_count.fetch_add(1, Ordering::SeqCst);
+        if count == 0 {
+            event.ignore();
+            prism_host::qobject::prism_host_callback_hit(2, 0);
+        } else {
+            prism_host::qobject::prism_host_callback_hit(3, 0);
+        }
+    }) {
+        eprintln!("HOST_SELFCHECK_FAIL closing callback registration failed");
+        std::process::exit(2);
+    }
 
     let home_page = qml_dir.join("HomePage.qml");
     let second_page = qml_dir.join("SecondPage.qml");
@@ -169,6 +206,10 @@ fn main() {
         eprintln!("HOST_SELFCHECK_FAIL add_page after show or invalid");
         std::process::exit(2);
     }
+
+    // Pure functional bottom item so bottomItemClicked reaches the callback.
+    // 纯功能底部项，使 bottomItemClicked 能到达回调。
+    window.add_page("", "Person", "User", NavPosition::Bottom, false, true, "");
 
     // Group header + translated child page for the navigation-row check.
     // 分组头 + 翻译子页面，用于导航行数检查。
