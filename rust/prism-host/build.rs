@@ -44,6 +44,9 @@ fn main() {
     let repo_root = manifest_dir.join("..").join("..");
     let cpp_dir = repo_root.join("cpp");
     let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
+    // The heavy self-check is only compiled when the `selfcheck` feature is on.
+    // 仅在 `selfcheck` feature 开启时编译重型自检代码。
+    let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     for input in PRISM_INPUTS {
@@ -51,6 +54,8 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
+    println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
@@ -97,6 +102,11 @@ fn main() {
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
+            if selfcheck_enabled {
+                cc.file("src/selfcheck.cpp");
+            } else {
+                cc.file("src/selfcheck_stub.cpp");
+            }
             cc.file("examples/consumer_factory.cpp");
         })
     };

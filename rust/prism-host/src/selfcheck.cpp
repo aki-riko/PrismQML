@@ -1,0 +1,511 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+#include "prism_host_shim.h"
+
+#include "prism/App.h"
+#include "prism/Window.h"
+#include "prism/Theme.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QImage>
+#include <QJSValue>
+#include <QMetaObject>
+#include <QPixmap>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QScreen>
+#include <QSet>
+#include <QSysInfo>
+#include <QTimer>
+#include <QtGlobal>
+
+#include <cstdio>
+#include <iterator>
+
+#if defined(Q_OS_WIN)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
+// ==================== R1 self-check R1 自检 ====================
+
+namespace {
+
+// Context objects prism::registerTypes must inject (cpp/src/Registry.cpp).
+// prism::registerTypes 必须注入的 context 对象（见 cpp/src/Registry.cpp）。
+const char *const kContextObjects[] = {
+    "ThemeManager", "ConfigManager", "ShadowManager", "MicaManager",
+    "NativeWindow", "ClipboardHelper", "WindowHelper", "AcrylicHelper",
+    "QRCodeGenerator", "ScreenEyedropperManager", "PlatformInfo",
+};
+
+constexpr int kSettleAfterFirstFrameMs = 1500;
+constexpr int kSettleAfterClickMs = 300;
+constexpr int kProbeTimeoutMs = 20000;
+constexpr int kPixelSampleStep = 8;
+constexpr int kMinDistinctColors = 32;
+constexpr int kExpectedNavRows = 4;
+
+const char *const kProbeWindowIcon =
+    "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg";
+const char *const kProbeAppIcon =
+    "qrc:/qt/qml/PrismQML/controls/icons/fluent/Apps.svg";
+
+int g_warningCount = 0;
+QtMessageHandler g_previousHandler = nullptr;
+
+void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
+                            const QString &message) {
+    if (type != QtDebugMsg && type != QtInfoMsg)
+        ++g_warningCount;
+    if (g_previousHandler)
+        g_previousHandler(type, context, message);
+    else
+        std::fprintf(stderr, "%s\n", message.toLocal8Bit().constData());
+}
+
+struct ProbeState {
+    QQuickWindow *window = nullptr;
+    QObject *backend = nullptr;
+    QQmlContext *context = nullptr;
+    QString artifactDir;
+    int failures = 0;
+};
+
+void check(ProbeState &state, const char *name, bool ok, const QString &detail);
+QQuickItem *findItem(QQuickItem *root, const QString &name);
+
+void settleEvents() {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+}
+
+// Verify the example's Window feature calls reached the QML root.
+// 验证示例调用的 Window 特性确实到达 QML 根对象。
+void checkWindowFeatures(ProbeState &state, prism::App &app,
+                         prism::Window &window) {
+    QObject *root = window.rootObject();
+    check(state, "window root object", root != nullptr,
+          root ? QString::fromLatin1(root->metaObject()->className())
+               : QStringLiteral("missing"));
+    if (!root)
+        return;
+
+    check(state, "app icon set",
+          app.applicationIcon() == QString::fromLatin1(kProbeAppIcon),
+          QStringLiteral("icon=%1").arg(app.applicationIcon()));
+    check(state, "window icon set",
+          root->property("windowIcon").toString() ==
+              QString::fromLatin1(kProbeWindowIcon),
+          root->property("windowIcon").toString());
+    check(state, "window icon colored",
+          root->property("windowIconColored").toBool(),
+          QStringLiteral("colored=%1")
+              .arg(root->property("windowIconColored").toBool()));
+    check(state, "caption action visible",
+          root->property("captionActionVisible").toBool(),
+          QStringLiteral("visible=%1")
+              .arg(root->property("captionActionVisible").toBool()));
+    check(state, "caption action icon",
+          root->property("captionActionIcon").toString() ==
+              QStringLiteral("Settings"),
+          root->property("captionActionIcon").toString());
+
+    const QJSValue navItems = root->property("navigationItems").value<QJSValue>();
+    const int navCount = navItems.property("length").toInt();
+    check(state, "navigation rows include group and child",
+          navCount == kExpectedNavRows,
+          QStringLiteral("rows=%1 expected=%2")
+              .arg(navCount).arg(kExpectedNavRows));
+
+    window.clearCaptionAction();
+    settleEvents();
+    check(state, "caption action cleared visible",
+          !root->property("captionActionVisible").toBool(),
+          QStringLiteral("visible=%1")
+              .arg(root->property("captionActionVisible").toBool()));
+    check(state, "caption action cleared icon",
+          root->property("captionActionIcon").toString().isEmpty(),
+          root->property("captionActionIcon").toString());
+}
+
+// Verify theme/skin/accent/reduce-motion setters through prism and QML.
+// 通过 prism 与 QML 验证主题/皮肤/强调色/减少动效 setter。
+void checkTheme(ProbeState &state, prism::App &app) {
+    Q_UNUSED(app);
+    auto *themeManager = qvariant_cast<QObject *>(
+        state.context->contextProperty(QStringLiteral("ThemeManager")));
+    check(state, "theme manager object", themeManager != nullptr,
+          themeManager ? QString::fromLatin1(themeManager->metaObject()->className())
+                       : QStringLiteral("missing"));
+    if (!themeManager)
+        return;
+
+    const prism::Theme originalTheme = prism::getTheme();
+    const prism::Skin originalSkin = prism::getSkin();
+    const QString originalAccent = prism::getAccentColor();
+    const bool originalReduceMotion = prism::isReduceMotion();
+
+    const prism::Theme nextTheme = originalTheme == prism::Theme::Dark
+                                       ? prism::Theme::Light
+                                       : prism::Theme::Dark;
+    prism::setTheme(nextTheme);
+    settleEvents();
+    check(state, "theme set/get", prism::getTheme() == nextTheme,
+          QStringLiteral("value=%1").arg(int(prism::getTheme())));
+    check(state, "theme reaches QML",
+          themeManager->property("isDark").toBool() ==
+              (nextTheme == prism::Theme::Dark),
+          QStringLiteral("isDark=%1")
+              .arg(themeManager->property("isDark").toBool()));
+    prism::setTheme(originalTheme);
+    settleEvents();
+    check(state, "theme restored", prism::getTheme() == originalTheme,
+          QStringLiteral("value=%1").arg(int(prism::getTheme())));
+
+    const prism::Skin nextSkin = originalSkin == prism::Skin::Fluent
+                                     ? prism::Skin::Neobrutalism
+                                     : prism::Skin::Fluent;
+    prism::setSkin(nextSkin);
+    settleEvents();
+    check(state, "skin set/get", prism::getSkin() == nextSkin,
+          QStringLiteral("value=%1").arg(int(prism::getSkin())));
+    check(state, "skin reaches QML",
+          themeManager->property("skin").toString() ==
+              prism::skinToString(nextSkin),
+          themeManager->property("skin").toString());
+    prism::setSkin(originalSkin);
+    settleEvents();
+    check(state, "skin restored", prism::getSkin() == originalSkin,
+          QStringLiteral("value=%1").arg(int(prism::getSkin())));
+
+    // Run the accent check under the original skin so Enums.accentColor is
+    // the raw ThemeManager accent, not a skin-specific override.
+    // 在原始皮肤下检查 accent，确保 Enums.accentColor 是 ThemeManager 的
+    // 原始强调色，而不是皮肤覆盖值。
+    const QString nextAccent =
+        originalAccent.compare(QStringLiteral("#22cc88"), Qt::CaseInsensitive) == 0
+            ? QStringLiteral("#0e5a9c")
+            : QStringLiteral("#22cc88");
+    prism::setAccentColor(nextAccent);
+    settleEvents();
+    const QColor expectedAccent(nextAccent);
+    check(state, "accent set/get",
+          prism::getAccentColor().compare(nextAccent, Qt::CaseInsensitive) == 0,
+          prism::getAccentColor());
+    check(state, "accent reaches ThemeManager",
+          QColor(themeManager->property("accentColor").toString()) ==
+              expectedAccent,
+          themeManager->property("accentColor").toString());
+    QQuickItem *swatch =
+        findItem(state.window->contentItem(), QStringLiteral("probeAccentSwatch"));
+    check(state, "accent reaches Enums binding",
+          swatch && swatch->property("color").value<QColor>() == expectedAccent,
+          swatch ? swatch->property("color").value<QColor>().name()
+                 : QStringLiteral("swatch missing"));
+    prism::setAccentColor(originalAccent);
+    settleEvents();
+    check(state, "accent restored",
+          prism::getAccentColor().compare(originalAccent,
+                                          Qt::CaseInsensitive) == 0,
+          prism::getAccentColor());
+
+    const bool nextReduceMotion = !originalReduceMotion;
+    prism::setReduceMotion(nextReduceMotion);
+    settleEvents();
+    check(state, "reduce motion set/get",
+          prism::isReduceMotion() == nextReduceMotion,
+          QStringLiteral("value=%1").arg(prism::isReduceMotion()));
+    check(state, "reduce motion reaches QML",
+          themeManager->property("reduceMotion").toBool() == nextReduceMotion,
+          QStringLiteral("value=%1")
+              .arg(themeManager->property("reduceMotion").toBool()));
+    prism::setReduceMotion(originalReduceMotion);
+    settleEvents();
+    check(state, "reduce motion restored",
+          prism::isReduceMotion() == originalReduceMotion,
+          QStringLiteral("value=%1").arg(prism::isReduceMotion()));
+}
+
+// Verify navigation history and goBack after the second page is shown.
+// 第二页显示后验证导航历史与 goBack。
+void checkWindowState(ProbeState &state, prism::Window &window,
+                      int secondIndex) {
+    QObject *root = window.rootObject();
+    check(state, "current index after navigate",
+          root && root->property("currentIndex").toInt() == secondIndex,
+          root ? QStringLiteral("index=%1 expected=%2")
+                     .arg(root->property("currentIndex").toInt())
+                     .arg(secondIndex)
+               : QStringLiteral("root missing"));
+    check(state, "can go back after navigate", window.canGoBack(),
+          QStringLiteral("canGoBack=%1").arg(window.canGoBack()));
+    check(state, "has previous page after navigate",
+          window.hasPreviousPage(),
+          QStringLiteral("hasPreviousPage=%1").arg(window.hasPreviousPage()));
+
+    const bool wentBack = window.goBack();
+    settleEvents();
+    check(state, "go back returns true", wentBack,
+          QStringLiteral("returned=%1").arg(wentBack));
+    check(state, "current index after go back",
+          root && root->property("currentIndex").toInt() == 0,
+          root ? QStringLiteral("index=%1")
+                     .arg(root->property("currentIndex").toInt())
+               : QStringLiteral("root missing"));
+    check(state, "cannot go back at root", !window.canGoBack(),
+          QStringLiteral("canGoBack=%1").arg(window.canGoBack()));
+}
+
+void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
+    if (!ok)
+        ++state.failures;
+    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
+                detail.toLocal8Bit().constData());
+    std::fflush(stdout);
+}
+
+QQuickItem *findItem(QQuickItem *root, const QString &name) {
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    const auto children = root->childItems();
+    for (QQuickItem *child : children) {
+        if (QQuickItem *hit = findItem(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+int distinctColors(const QImage &image) {
+    QSet<QRgb> colors;
+    for (int y = 0; y < image.height(); y += kPixelSampleStep) {
+        for (int x = 0; x < image.width(); x += kPixelSampleStep)
+            colors.insert(image.pixel(x, y));
+    }
+    return colors.size();
+}
+
+// A background process cannot take foreground activation, so the probe pins
+// itself topmost (no activation needed) before grabbing the screen.
+// 后台进程拿不到前台激活权，探针在抓屏前把自己置顶（无需激活）。
+void pinProbeTopmost(QQuickWindow *window) {
+#if defined(Q_OS_WIN)
+    ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+// Hit-test the window center in physical pixels (Qt geometry is logical).
+// 按物理像素命中测试窗口中心（Qt 的 geometry 是逻辑坐标）。
+bool probeWindowOwnsCenter(QQuickWindow *window, QString *detail) {
+#if defined(Q_OS_WIN)
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    RECT rect{};
+    if (!::GetWindowRect(hwnd, &rect)) {
+        *detail = QStringLiteral("GetWindowRect failed");
+        return false;
+    }
+    const POINT center{(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
+    const HWND hit = ::WindowFromPoint(center);
+    const HWND root = hit ? ::GetAncestor(hit, GA_ROOT) : nullptr;
+    wchar_t title[128] = {};
+    if (root && root != hwnd)
+        ::GetWindowTextW(root, title, int(std::size(title)));
+    *detail = QStringLiteral("physical center=%1,%2 hitIsProbe=%3%4")
+                  .arg(center.x).arg(center.y).arg(root == hwnd)
+                  .arg(root == hwnd ? QString()
+                                    : QStringLiteral(" coveredBy=\"%1\"")
+                                          .arg(QString::fromWCharArray(title)));
+    return root == hwnd;
+#else
+    Q_UNUSED(window);
+    *detail = QStringLiteral("unsupported platform");
+    return false;
+#endif
+}
+
+bool inheritsQmlType(const QObject *object, const char *typeName) {
+    const QByteArray prefix = QByteArray(typeName) + "_QML";
+    for (const QMetaObject *meta = object ? object->metaObject() : nullptr; meta;
+         meta = meta->superClass()) {
+        const QByteArray name(meta->className());
+        if (name == typeName || name.startsWith(prefix))
+            return true;
+    }
+    return false;
+}
+
+// Phase 1: host wiring, backend, static resources, Windows shell. 阶段 1：宿主装配。
+void checkWiring(ProbeState &state) {
+    for (const char *name : kContextObjects) {
+        QObject *object = qvariant_cast<QObject *>(
+            state.context->contextProperty(QString::fromLatin1(name)));
+        check(state, name, object != nullptr,
+              object ? QString::fromLatin1(object->metaObject()->className())
+                     : QStringLiteral("missing"));
+    }
+
+    const bool resourceLinked = QFile::exists(QStringLiteral(":/qt/qml/PrismQML/qmldir"));
+    check(state, "embedded qrc resource", resourceLinked,
+          QStringLiteral(":/qt/qml/PrismQML/qmldir"));
+
+    const bool expectedAsync = !(QSysInfo::productType() == QLatin1String("windows") &&
+                                 QLatin1String(qVersion()) == QLatin1String("6.11.1"));
+    const QVariant asyncFlag =
+        state.context->contextProperty(QStringLiteral("PrismQmlAsynchronousPageLoaderEnabled"));
+    check(state, "async page loader flag", asyncFlag.toBool() == expectedAsync,
+          QStringLiteral("value=%1 expected=%2 qt=%3")
+              .arg(asyncFlag.toBool()).arg(expectedAsync).arg(QLatin1String(qVersion())));
+
+    QSGRendererInterface *renderer = state.window->rendererInterface();
+    const bool d3d11 = renderer &&
+        renderer->graphicsApi() == QSGRendererInterface::Direct3D11;
+    check(state, "graphics api Direct3D11", d3d11,
+          QStringLiteral("api=%1").arg(renderer ? int(renderer->graphicsApi()) : -1));
+
+    check(state, "root is WindowsCore", inheritsQmlType(state.window, "WindowsCore"),
+          QString::fromLatin1(state.window->metaObject()->className()));
+
+    QQuickItem *label = findItem(state.window->contentItem(), QStringLiteral("probeHostLabel"));
+    check(state, "QML reads Rust property",
+          label && label->property("text").toString().contains(QLatin1String("rust")),
+          label ? label->property("text").toString() : QStringLiteral("label missing"));
+
+    QQuickItem *button = findItem(state.window->contentItem(), QStringLiteral("probeButton"));
+    const bool emitted = button && QMetaObject::invokeMethod(button, "clicked");
+    check(state, "emit Fluent.Button clicked", emitted,
+          button ? QString::fromLatin1(button->metaObject()->className())
+                 : QStringLiteral("button missing"));
+}
+
+// Phase 2: QML -> Rust invokable result and navigation. 阶段 2：invokable 结果与导航。
+void checkInvokable(ProbeState &state) {
+    const int clicks = state.backend->property("clicks").toInt();
+    QQuickItem *label = findItem(state.window->contentItem(), QStringLiteral("probeClicksLabel"));
+    const QString text = label ? label->property("text").toString() : QString();
+    check(state, "Rust invokable + notify", clicks == 1 && text.endsWith(QLatin1String("1")),
+          QStringLiteral("clicks=%1 label=\"%2\"").arg(clicks).arg(text));
+}
+
+// Phase 3: second page, screen pixels, warning count. 阶段 3：第二页、屏幕像素、告警数。
+void checkFinalFrame(ProbeState &state) {
+    QQuickItem *second = findItem(state.window->contentItem(), QStringLiteral("probeSecondPage"));
+    check(state, "navigate to page 1", second && second->isVisible(),
+          second ? QStringLiteral("visible=%1").arg(second->isVisible())
+                 : QStringLiteral("page missing"));
+
+    // Scene readback proves the D3D11 frame itself is not blank.
+    // 场景回读证明 D3D11 帧本身不是空白。
+    const QImage scene = state.window->grabWindow();
+    const QString scenePath = QDir(state.artifactDir).filePath(QStringLiteral("scene.png"));
+    const bool sceneSaved = !scene.isNull() && scene.save(scenePath);
+    const int sceneColors = sceneSaved ? distinctColors(scene) : 0;
+    check(state, "scene grab non-blank", sceneSaved && sceneColors >= kMinDistinctColors,
+          QStringLiteral("colors=%1 file=%2").arg(sceneColors).arg(scenePath));
+
+    // A screen grab only counts when the probe window really owns those pixels.
+    // 只有探针窗口确实占据那片屏幕像素时，屏幕抓图才算数。
+    const QRect windowRect = state.window->geometry();
+    QString hitDetail;
+    const bool onTop = probeWindowOwnsCenter(state.window, &hitDetail);
+    check(state, "window on top at center", onTop, hitDetail);
+
+    QScreen *screen = state.window->screen();
+    const QRect screenRect = screen ? screen->geometry() : QRect();
+    const QPixmap shot = (screen && onTop)
+        ? screen->grabWindow(0, windowRect.x() - screenRect.x(), windowRect.y() - screenRect.y(),
+                             windowRect.width(), windowRect.height())
+        : QPixmap();
+    const QString shotPath = QDir(state.artifactDir).filePath(QStringLiteral("screen.png"));
+    const bool saved = !shot.isNull() && shot.save(shotPath);
+    const int colors = saved ? distinctColors(shot.toImage()) : 0;
+    check(state, "screen grab non-blank", saved && colors >= kMinDistinctColors,
+          onTop ? QStringLiteral("colors=%1 file=%2").arg(colors).arg(shotPath)
+                : QStringLiteral("skipped: another window covers the probe"));
+}
+
+}  // namespace
+
+int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
+                             int secondIndex, const QString &artifactDir,
+                             const QString &backendName,
+                             bool secondAppRejected) {
+    g_previousHandler = qInstallMessageHandler(countingMessageHandler);
+
+    ProbeState state;
+    state.artifactDir = artifactDir;
+
+    // Before show() the window has no QML root yet.
+    // show() 之前窗口还没有 QML 根对象。
+    check(state, "window invalid before show", !window.isValid(),
+          QStringLiteral("valid=%1").arg(window.isValid()));
+    window.show();
+
+    state.window = qobject_cast<QQuickWindow *>(window.rootObject());
+    state.context = app.engine()->rootContext();
+    state.backend = qvariant_cast<QObject *>(
+        state.context->contextProperty(backendName));
+
+    if (!state.window) {
+        std::printf("HOST_SELFCHECK_FAIL window root is not a QQuickWindow\n");
+        return 2;
+    }
+    if (!state.backend) {
+        std::printf("HOST_SELFCHECK_FAIL backend context property missing\n");
+        return 2;
+    }
+
+    check(state, "window valid after show", window.isValid(),
+          QStringLiteral("valid=%1").arg(window.isValid()));
+    check(state, "second App::new rejected", secondAppRejected,
+          QStringLiteral("rejected=%1").arg(secondAppRejected));
+
+    bool finished = false;
+    QObject::connect(state.window, &QQuickWindow::frameSwapped, state.window, [&]() {
+        QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
+            checkWiring(state);
+            checkWindowFeatures(state, app, window);
+            checkTheme(state, app);
+            QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
+                checkInvokable(state);
+                window.navigateTo(secondIndex);
+                pinProbeTopmost(state.window);
+                QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
+                    checkFinalFrame(state);
+                    checkWindowState(state, window, secondIndex);
+                    check(state, "no Qt/QML warnings", g_warningCount == 0,
+                          QStringLiteral("warnings=%1").arg(g_warningCount));
+                    finished = true;
+                    QCoreApplication::quit();
+                });
+            });
+        });
+    }, Qt::SingleShotConnection);
+
+    QTimer::singleShot(kProbeTimeoutMs, state.window, []() {
+        std::printf("HOST_SELFCHECK_FAIL timeout\n");
+        QCoreApplication::exit(4);
+    });
+
+    const int execCode = app.exec();
+    const bool ok = finished && execCode == 0 && state.failures == 0;
+    std::printf("%s failures=%d exec=%d\n",
+                ok ? "HOST_SELFCHECK_OK" : "HOST_SELFCHECK_FAIL",
+                state.failures, execCode);
+    std::fflush(stdout);
+    return ok ? 0 : 1;
+}

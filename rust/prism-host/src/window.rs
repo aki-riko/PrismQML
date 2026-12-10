@@ -1,0 +1,274 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! Window types and the `prism::Window` facade.
+//! 窗口类型与 `prism::Window` 门面。
+
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::rc::Rc;
+
+use cxx_qt_lib::QString;
+
+use crate::app::App;
+use crate::qobject;
+
+/// Window type, matching `prism::WindowType` (0/1/2).
+/// 窗口类型，与 `prism::WindowType`（0/1/2）对齐。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum WindowType {
+    Split = 0,
+    Bar = 1,
+    Filled = 2,
+}
+
+/// Navigation position, matching `prism::NavPosition`.
+/// 导航位置，与 `prism::NavPosition` 对齐。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum NavPosition {
+    Top = 0,
+    Bottom = 1,
+}
+
+/// Typed facade over `prism::Window`. The handle borrows the App and is neither
+/// `Send` nor `Sync`.
+/// `prism::Window` 的类型化门面；句柄借用 App，且既不是 `Send` 也不是 `Sync`。
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prism_host::Window<'static>>();
+/// ```
+pub struct Window<'a> {
+    app: &'a mut App,
+    ptr: usize,
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+impl<'a> Window<'a> {
+    pub(crate) fn new(app: &'a mut App, ptr: usize) -> Self {
+        Self {
+            app,
+            ptr,
+            _not_send_sync: PhantomData,
+        }
+    }
+}
+
+impl Window<'_> {
+    fn pin(&mut self) -> Pin<&mut qobject::Window> {
+        assert!(self.ptr != 0, "prism::Window pointer is null");
+        // Safety: the pointer comes from prism::App::createWindow and the App
+        // is borrowed by this handle for its whole lifetime.
+        // 安全性：指针来自 prism::App::createWindow，且本句柄在其整个生命周期内
+        // 借用着 App。
+        unsafe { Pin::new_unchecked(&mut *(self.ptr as *mut qobject::Window)) }
+    }
+
+    pub fn set_window_title(&mut self, title: &str) {
+        qobject::prism_window_set_title(self.pin(), &QString::from(title));
+    }
+
+    pub fn set_translated_window_title(&mut self, translation_key: &str) {
+        qobject::prism_window_set_translated_title(
+            self.pin(),
+            &QString::from(translation_key),
+        );
+    }
+
+    pub fn set_window_icon(&mut self, url: &str, colored: bool) {
+        qobject::prism_window_set_icon(self.pin(), &QString::from(url), colored);
+    }
+
+    pub fn set_caption_action(
+        &mut self,
+        icon: &str,
+        tooltip: &str,
+        enabled: bool,
+        visible: bool,
+    ) {
+        qobject::prism_window_set_caption_action(
+            self.pin(),
+            &QString::from(icon),
+            &QString::from(tooltip),
+            enabled,
+            visible,
+        );
+    }
+
+    pub fn clear_caption_action(&mut self) {
+        qobject::prism_window_clear_caption_action(self.pin());
+    }
+
+    pub fn resize(&mut self, width: i32, height: i32) {
+        qobject::prism_window_resize(self.pin(), width, height);
+    }
+
+    pub fn set_splash(&mut self, enabled: bool, icon: &str, title: &str, subtitle: &str) {
+        qobject::prism_window_set_splash(
+            self.pin(),
+            enabled,
+            &QString::from(icon),
+            &QString::from(title),
+            &QString::from(subtitle),
+        );
+    }
+
+    pub fn set_translated_splash(
+        &mut self,
+        enabled: bool,
+        icon: &str,
+        title_key: &str,
+        subtitle_key: &str,
+    ) {
+        qobject::prism_window_set_translated_splash(
+            self.pin(),
+            enabled,
+            &QString::from(icon),
+            &QString::from(title_key),
+            &QString::from(subtitle_key),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_page(
+        &mut self,
+        page_qml_url: &str,
+        icon: &str,
+        text: &str,
+        position: NavPosition,
+        selectable: bool,
+        visible: bool,
+        parent_text: &str,
+    ) -> i32 {
+        qobject::prism_window_add_page(
+            self.pin(),
+            &QString::from(page_qml_url),
+            &QString::from(icon),
+            &QString::from(text),
+            position as i32,
+            selectable,
+            visible,
+            &QString::from(parent_text),
+        )
+    }
+
+    pub fn add_page_simple(
+        &mut self,
+        page_qml_url: &str,
+        icon: &str,
+        text: &str,
+        position: NavPosition,
+    ) -> i32 {
+        self.add_page(page_qml_url, icon, text, position, true, true, "")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_translated_page(
+        &mut self,
+        page_qml_url: &str,
+        icon: &str,
+        translation_key: &str,
+        position: NavPosition,
+        selectable: bool,
+        visible: bool,
+        parent_text: &str,
+    ) -> i32 {
+        qobject::prism_window_add_translated_page(
+            self.pin(),
+            &QString::from(page_qml_url),
+            &QString::from(icon),
+            &QString::from(translation_key),
+            position as i32,
+            selectable,
+            visible,
+            &QString::from(parent_text),
+        )
+    }
+
+    pub fn add_group(
+        &mut self,
+        text: &str,
+        icon: &str,
+        position: NavPosition,
+        visible: bool,
+    ) -> i32 {
+        qobject::prism_window_add_group(
+            self.pin(),
+            &QString::from(text),
+            &QString::from(icon),
+            position as i32,
+            visible,
+        )
+    }
+
+    pub fn add_translated_group(
+        &mut self,
+        translation_key: &str,
+        icon: &str,
+        visible: bool,
+    ) -> i32 {
+        qobject::prism_window_add_translated_group(
+            self.pin(),
+            &QString::from(translation_key),
+            &QString::from(icon),
+            visible,
+        )
+    }
+
+    pub fn navigate_to(&mut self, index: i32) {
+        qobject::prism_window_navigate_to(self.pin(), index);
+    }
+
+    pub fn show(&mut self) {
+        qobject::prism_window_show(self.pin());
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        qobject::prism_window_go_back(self.pin())
+    }
+
+    pub fn can_go_back(&mut self) -> bool {
+        qobject::prism_window_can_go_back(self.pin())
+    }
+
+    pub fn has_previous_page(&mut self) -> bool {
+        qobject::prism_window_has_previous_page(self.pin())
+    }
+
+    pub fn is_valid(&mut self) -> bool {
+        qobject::prism_window_is_valid(self.pin())
+    }
+
+    /// Enter the Qt event loop through the App borrowed by this window.
+    /// 通过本窗口借用的 App 进入 Qt 事件循环。
+    pub fn exec(&mut self) -> i32 {
+        self.app.exec_inner()
+    }
+
+    /// Run the R1 self-check against this window; enabled by the `selfcheck`
+    /// feature only. This starts the event loop and returns the process exit
+    /// code.
+    /// 对本窗口运行 R1 自检；仅在 `selfcheck` feature 下编译。它会启动事件
+    /// 循环并返回进程退出码。
+    #[cfg(feature = "selfcheck")]
+    pub fn run_selfcheck(
+        &mut self,
+        second_index: i32,
+        artifact_dir: &str,
+        backend_name: &str,
+        second_app_rejected: bool,
+    ) -> i32 {
+        let ptr = self.ptr;
+        self.app.run_selfcheck_inner(
+            ptr,
+            second_index,
+            artifact_dir,
+            backend_name,
+            second_app_rejected,
+        )
+    }
+}

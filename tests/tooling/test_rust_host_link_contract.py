@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CMAKE_FILE = REPO_ROOT / "cpp" / "CMakeLists.txt"
 BUILD_RS = REPO_ROOT / "rust" / "prism-host" / "build.rs"
 THEME_H = REPO_ROOT / "cpp" / "include" / "prism" / "Theme.h"
-HOST_LIB_RS = REPO_ROOT / "rust" / "prism-host" / "src" / "lib.rs"
+HOST_THEME_RS = REPO_ROOT / "rust" / "prism-host" / "src" / "theme.rs"
 
 _TARGET_LINK = re.compile(r"target_link_libraries\(\s*prism\b(.*?)\)", re.S)
 _QT_MODULE = re.compile(r"Qt6?::(\w+)")
@@ -90,7 +90,7 @@ def _rust_enum_values(text: str, name: str) -> dict[str, int]:
     """Read a Rust `pub enum NAME { Variant = N, ... }` value map.
     读取 Rust `pub enum NAME { Variant = N, ... }` 的取值映射。"""
     match = re.search(rf"pub enum {name}\s*\{{([^}}]*)\}}", text)
-    assert match is not None, f"pub enum {name} not found in {HOST_LIB_RS}"
+    assert match is not None, f"pub enum {name} not found in {HOST_THEME_RS}"
     values: dict[str, int] = {}
     for part in match.group(1).split(","):
         part = part.strip()
@@ -105,7 +105,7 @@ def test_theme_and_skin_values_match_prism() -> None:
     """Rust Theme/Skin values must match prism's C++ enums exactly.
     Rust Theme/Skin 的取值必须与 prism 的 C++ 枚举完全一致。"""
     cpp_text = _read(THEME_H)
-    rust_text = _read(HOST_LIB_RS)
+    rust_text = _read(HOST_THEME_RS)
     for name in ("Theme", "Skin"):
         expected = {
             variant: index

@@ -1,0 +1,164 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! App facade over `prism::App`.
+//! `prism::App` 的类型化 App 门面。
+
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use cxx::UniquePtr;
+use cxx_qt::casting::Upcast;
+use cxx_qt_lib::QString;
+
+use crate::qobject;
+use crate::window::{Window, WindowType};
+
+/// `prism::App` may only be constructed once per process; a second call would
+/// hit prism's internal qFatal.
+/// `prism::App` 每进程只能构造一次；第二次会触发 prism 内部的 qFatal。
+static APP_CREATED: AtomicBool = AtomicBool::new(false);
+
+/// Typed facade over `prism::App`. It owns the Qt application, QML engine, and
+/// every window created from it.
+/// `prism::App` 的类型化门面；Qt 应用、QML 引擎和所有窗口都由它持有。
+///
+/// `App` is neither `Send` nor `Sync`: Qt GUI objects must stay on the thread
+/// that created them.
+/// `App` 既不是 `Send` 也不是 `Sync`：Qt GUI 对象必须留在创建它的线程上。
+///
+/// ```compile_fail,E0505
+/// use prism_host::{App, WindowType};
+///
+/// let mut app = App::new(None, None, None).unwrap();
+/// let mut window = app.create_window(WindowType::Bar);
+/// drop(app);
+/// window.show();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prism_host::App>();
+/// ```
+pub struct App {
+    inner: UniquePtr<qobject::App>,
+    // Rc is !Send + !Sync, so App can never cross a thread boundary.
+    // Rc 是 !Send + !Sync，保证 App 永远不能跨线程移动。
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+impl App {
+    /// Create the prism application. `import_path` empty lets prism resolve the
+    /// QML module directory from its compiled-in default (a source-tree
+    /// absolute path, so the binary only runs on the build machine).
+    /// 创建 prism 应用；`import_path` 为空时由 prism 使用编译期默认值解析 QML
+    /// 目录（源码树绝对路径，因此产物只能在构建机上运行）。
+    pub fn new(
+        import_path: Option<&str>,
+        config_path: Option<&str>,
+        persist_appearance: Option<bool>,
+    ) -> Result<Self, String> {
+        if APP_CREATED.swap(true, Ordering::SeqCst) {
+            return Err("prism::App can only be constructed once per process".to_owned());
+        }
+
+        let inner = qobject::prism_app_new(
+            &QString::from(import_path.unwrap_or("")),
+            &QString::from(config_path.unwrap_or("")),
+            persist_appearance.unwrap_or(false),
+            persist_appearance.is_some(),
+        );
+        if inner.is_null() {
+            APP_CREATED.store(false, Ordering::SeqCst);
+            return Err("prism::App construction failed".to_owned());
+        }
+
+        Ok(Self {
+            inner,
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    /// Create a window owned by this App. The returned handle borrows the App,
+    /// so it cannot outlive it or cross a thread boundary.
+    /// 创建由 App 持有的窗口；返回句柄借用 App，因此不会比 App 活得更久，
+    /// 也不能跨线程。
+    pub fn create_window<'a>(&'a mut self, kind: WindowType) -> Window<'a> {
+        let ptr = qobject::prism_app_create_window(self.inner.pin_mut(), kind as i32);
+        Window::new(self, ptr)
+    }
+
+    /// Register a caller-defined cxx-qt QObject as a QML context property.
+    /// The QML engine takes ownership of the object.
+    /// 把调用方自定义的 cxx-qt QObject 注册为 QML context property。
+    /// QML 引擎接管对象所有权。
+    ///
+    /// # Safety
+    ///
+    /// `object` must be heap-allocated (for example with `new`), must have no
+    /// other owner, and must not be freed by the caller after registration.
+    /// Ownership transfers to the QML engine, which deletes it when the engine
+    /// is destroyed.
+    ///
+    /// `object` 必须分配在堆上（例如 `new`），没有其他所有者，注册后调用方
+    /// 不得再释放它。所有权交给 QML 引擎，引擎析构时删除该对象。
+    pub unsafe fn register_object<Q>(&mut self, name: &str, object: Pin<&mut Q>) -> bool
+    where
+        Q: Upcast<cxx_qt::QObject>,
+    {
+        let qobject: Pin<&mut cxx_qt::QObject> = object.upcast_pin();
+        qobject::prism_app_register_object(
+            self.inner.pin_mut(),
+            &QString::from(name),
+            qobject,
+        )
+    }
+
+    /// Set the shared application icon for Qt, windows, splash, and trays.
+    /// 设置 Qt、窗口、启动画面与托盘的共享应用图标。
+    pub fn set_application_icon(&mut self, icon: &str, colored: bool) {
+        qobject::prism_app_set_application_icon(
+            self.inner.pin_mut(),
+            &QString::from(icon),
+            colored,
+        );
+    }
+
+    /// Enter the Qt event loop.
+    /// 进入 Qt 事件循环。
+    pub fn exec(&mut self) -> i32 {
+        self.exec_inner()
+    }
+
+    pub(crate) fn exec_inner(&mut self) -> i32 {
+        qobject::prism_app_exec(self.inner.pin_mut())
+    }
+
+    #[cfg(feature = "selfcheck")]
+    pub(crate) fn run_selfcheck_inner(
+        &mut self,
+        window_ptr: usize,
+        second_index: i32,
+        artifact_dir: &str,
+        backend_name: &str,
+        second_app_rejected: bool,
+    ) -> i32 {
+        // Safety: the pointer comes from this App's create_window and the
+        // Window handle keeps the App borrowed for the duration of the call.
+        // 安全性：指针来自本 App 的 create_window，且调用期间 Window 句柄
+        // 一直借用着 App。
+        let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut qobject::Window)) };
+        qobject::prism_host_run_selfcheck(
+            self.inner.pin_mut(),
+            window,
+            second_index,
+            &QString::from(artifact_dir),
+            &QString::from(backend_name),
+            second_app_rejected,
+        )
+    }
+}
