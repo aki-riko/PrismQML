@@ -172,6 +172,7 @@ pub mod qobject {
             callback: Box<ResumeCallback>,
         ) -> bool;
         fn prism_host_callback_hit(kind: i32, value: i32);
+        fn prism_host_warning_count() -> i32;
     }
 
     extern "Rust" {

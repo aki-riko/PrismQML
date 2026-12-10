@@ -19,3 +19,5 @@ int prism_host_run_selfcheck(prism::App &, prism::Window &, int,
 }
 
 void prism_host_callback_hit(int, int) {}
+
+int prism_host_warning_count() { return 0; }

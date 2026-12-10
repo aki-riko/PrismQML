@@ -244,5 +244,11 @@ fn main() {
     // 退出前销毁 prism::App（连同 QML 引擎与 QApplication），让 Qt 干净退出。
     drop(window);
     drop(app);
+    // Observation only: shutdown-time warnings are after the last CHECK.
+    // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。
+    println!(
+        "SHUTDOWN warnings={}",
+        prism_host::qobject::prism_host_warning_count()
+    );
     std::process::exit(exit_code);
 }

@@ -547,6 +547,8 @@ void prism_host_callback_hit(int kind, int value) {
     }
 }
 
+int prism_host_warning_count() { return g_warningCount; }
+
 int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              int secondIndex, const QString &artifactDir,
                              const QString &backendName,

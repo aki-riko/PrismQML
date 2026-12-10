@@ -90,6 +90,7 @@ bool prism_app_set_pause_callback(prism::App &app,
 bool prism_app_set_resume_callback(prism::App &app,
                                   rust::Box<ResumeCallback> callback);
 void prism_host_callback_hit(int kind, int value);
+int prism_host_warning_count();
 
 void prism_set_theme(int theme);
 int prism_get_theme();
