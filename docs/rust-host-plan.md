@@ -1,0 +1,185 @@
+# PrismQML Rust 宿主层方案
+
+> 目标：让 **Rust 成为与 Python（PySide6）、C++（`prism`）平行的第三个一等宿主**，
+> 用同一套 PrismQML QML 组件、主题 token、皮肤和 i18n，不修改现有两套宿主，
+> 也不修改 QML 组件。
+>
+> 本文严格区分「已验证」与「计划中」：没有实际编译/运行过的结论会显式标注，
+> 不把纸面推断写成既成事实。
+
+## 一、结论与边界
+
+### 1.1 可以做什么
+
+- Rust 应用自己创建 Qt QML 引擎（`QGuiApplication` + `QQmlApplicationEngine`），
+  加载现有 `PrismQML` 模块。
+- QML 层对宿主语言无感知：**零 `qmlRegisterType`**，只通过同名 context 属性访问后端
+  （见 `cpp/README.md` 的宿主说明）。Rust 只要提供同名 context 对象即可。
+- Rust 侧用 cxx-qt 定义 QObject、属性和 invokable，用一个小型 C++ shim 完成
+  `setContextProperty`、image provider 和 QML 环境配置。
+
+### 1.2 不能做什么
+
+- **不能把 Rust 宿主塞进 PySide6 进程。** 已核实：
+  - PySide6 wheel 的 `include/QtCore` 只有 `pyside6_qtcore_python.h` 等 PySide 专用头，
+    没有 `qobject.h`；
+  - 包内只有 `pyside6.abi3.lib` / `pyside6qml.abi3.lib`，没有 `Qt6Core.lib`，
+    也没有 `Qt6Config.cmake`；
+  - 本机 PySide6 是 Qt **6.11.2**，独立 Qt SDK 是 **6.11.1**，链接会加载两份 Qt。
+- Rust 宿主天然是独立原生进程/库，不走 `pip install prismqml` 的分发形态；
+  它不会替换 Python 或 C++ 宿主。
+
+## 二、已验证：R0 探针
+
+### 2.1 位置与内容
+
+探针位于 `rust/prism-host-spike/`：
+
+| 文件 | 作用 |
+|------|------|
+| `Cargo.toml` | cxx-qt 0.10、cxx-qt-lib（`qt_qml` / `qt_gui`） |
+| `build.rs` | 生成 cxx-qt 桥接代码，编译 C++ shim（cc，含 `/utf-8`） |
+| `src/lib.rs` | Rust 版最小 `ThemeManager`：10 个属性 + 3 个 invokable |
+| `src/prism_context_shim.cpp` | `setContextProperty` 注入与 `QML_XHR_ALLOW_FILE_READ` 配置 |
+| `src/main.rs` | 引擎装配、import path、加载 `Probe.qml` |
+| `qml/Probe.qml` | 真实窗口、`Fluent.Button`、主题色绑定与自关闭 |
+
+### 2.2 真实运行结果
+
+```text
+qml: [probe] loaded, accent = #0e5a9c
+qml: [probe] accent = #22cc88
+EXIT=0
+```
+
+已验证的完整链路：
+
+1. Rust 创建 `QGuiApplication` 与 `QQmlApplicationEngine`；
+2. `setContextProperty("ThemeManager", ...)` 注入成功；
+3. `import PrismQML as Fluent` 可解析，`Fluent.Button` 随 QML 树完成实例化；
+4. QML 读取 Rust 属性（`ThemeManager.accentColor = #0e5a9c`）；
+5. QML 调用 Rust invokable，属性通知把颜色改为 `#22cc88`；
+6. 窗口运行 3.5 秒后自关闭，退出码 0，无 QML 错误、无 Translator/XHR 警告。
+
+**未验证**：没有做像素级截图；窗口可见性由 QML 完整实例化、无加载错误、
+D3D11 运行路径和退出码推断。
+
+### 2.3 构建期踩到的坑（已固化）
+
+| 现象 | 根因 | 处理 |
+|------|------|------|
+| `prism::QString` 不存在（C2039） | `#[cxx_qt::bridge(namespace = "prism")]` 把桥内 Qt 类型也套进了命名空间 | 桥不加命名空间 |
+| `install_prism_context` 声明从预处理结果消失 | MSVC 默认按 ANSI 代码页读 UTF-8 中文注释，吞掉下一行 | cc 构建加 `/utf-8` |
+| `ThemeManager(&engine)` 无匹配构造 | `impl cxx_qt::Constructor<()>` 只生成 `T()`，没有 `T(QObject*)` 重载 | `new T()` + `setParent(&engine)` |
+| `ThemeManager: Initialize` 未满足 | `Constructor<()>` 依赖 `Initialize` | 补 `impl cxx_qt::Initialize` |
+
+## 三、QML 宿主契约
+
+以下清单来自 `cpp/src/Registry.cpp` 与
+`prismqml/python/runtime/context_composition.py` 的对照，引用数为 QML/JS 文件数。
+
+| 契约 | 引用数 | R0 | 说明 |
+|------|--------|----|------|
+| `ThemeManager` | 4 | ✅ | `Enums.qml` 强依赖 |
+| `ConfigManager` | 5 | — | QML 用 `typeof` 守卫，可后补 |
+| `NativeWindow` | 11 | — | 开 `WindowsCore` 窗口必需 |
+| `WindowHelper` | 11 | — | 同上 |
+| `ShadowManager` | 5 | — | 窗口阴影 |
+| `MicaManager` | 4 | — | Mica |
+| `PlatformInfo` | 4 | — | 防御式读取，建议一并给 |
+| `ClipboardHelper` | 2 | — | 可后补 |
+| `AcrylicHelper` | 2 | — | 可后补 |
+| `QRCodeGenerator` | 1 | — | 可后补 |
+| `ScreenEyedropperManager` | 1 | — | 可后补 |
+| `PrismQmlAsynchronousPageLoaderEnabled` | 2 | ✅ | 启动开关 |
+| `PrismQmlStartupProfileVerbose` | 4 | ✅ | QML 有 `typeof` 守卫 |
+| image provider `svg` | 1 | — | `WindowIcon` 使用 |
+| image provider `qrcode` / `acrylic` | 0 直接引用 | — | 按需 |
+
+`ThemeManager` 的最小 QML 契约：
+
+- 属性：`theme`、`isDark`、`skin`、`reduceMotion`、`highContrast`、
+  `fontFamily`、`fontMonospace`、`accentColor`、`accentColorLight`、`accentColorDark`；
+- 方法：`setThemeFromQml`、`setSkinFromQml`、`setAccentColor`。
+
+`accentScale` 当前无组件直接读取，R0 未实现。
+
+## 四、架构
+
+```text
+Rust 应用
+ └── cxx-qt 0.10：QObject / Q_PROPERTY / invokable
+      ├── QQmlApplicationEngine（Qt 6.11.1 MSVC SDK）
+      ├── C++ shim
+      │    ├── rootContext()->setContextProperty(...)
+      │    ├── addImageProvider("svg" | "acrylic" | "qrcode")
+      │    └── qputenv("QML_XHR_ALLOW_FILE_READ", "1")
+      └── addImportPath(<含 PrismQML 的目录>)
+```
+
+- **QML 组件零改动**。
+- **不链接 PySide6**；Qt SDK 是构建期依赖，产物是原生二进制/库。
+- 构建产物统一进入 `.artifacts/rust/target`（仓库根 `.cargo/config.toml`）。
+
+### 4.1 cxx-qt 0.10 能力边界（已查源码）
+
+- 可用：QObject 属性/信号/invokable、`#[qml_element]`、`addImportPath`、
+  `addImageProvider`、`QColor/QString/QVariant`。
+- 需自写 C++ shim：
+  - `QQmlContext` / `setContextProperty` 没有绑定；
+  - `QQuickImageProvider` 没有绑定；
+  - `QAbstractListModel` 没有绑定（SQL 模型阶段才需要）。
+
+## 五、阶段计划
+
+| 阶段 | 内容 | 周期 | 验收 |
+|------|------|------|------|
+| **R0 探针** | 引擎 + ThemeManager + import path + 真实窗口 | 2–4 天 | ✅ 已完成，见第二节 |
+| **R1 API 骨架** | `App` / `Window` / 导航 / 主题 / 皮肤 / 强调色 / 配置 / 日志 / Store | 1–2 周 | demo/gallery 可导航、切肤、配置持久化 |
+| **R2 窗口服务** | NativeWindow、DWM 阴影、Mica、Acrylic、弹层 owner、剪贴板、WindowHelper、启动动画 | 2–3 周 | 真实窗口 + Mica/阴影验收；非 Windows 按平台降级 |
+| **R3 providers** | `svg` / `acrylic` / `qrcode` image provider | 约 1 周 | 窗口图标、亚克力、二维码显示 |
+| **R4 可选能力** | SqlListModel / TableListModel（自写 `QAbstractListModel` shim）、Updater、托盘、单实例、QR、取色 | 3–4 周 | 与 C++ 公开 API 对齐 |
+
+可用宿主约 6 周；100% 对齐约 2–3 个月，以真实窗口验收为准。
+
+## 六、风险与未验证项
+
+1. **cxx-qt 0.10 的组合尚未覆盖全部阶段**：R0 已验证当前机器，
+   但 Qt 6.11 + MSVC 的完整宿主（特别是 `QAbstractListModel` shim）仍需逐阶段实测。
+2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）要用 `windows` crate
+   重写，必须真实窗口验收，不能只靠单元测试。
+3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
+4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
+   建议 R0 通过后冻结 `cpp/` 新特性，避免三线漂移。
+5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
+
+## 七、构建与运行
+
+```powershell
+$env:PRISM_VCVARS64 = "<VS 2022>\VC\Auxiliary\Build\vcvars64.bat"
+$env:QT_HOST_PATH = "<Qt MSVC SDK>"
+powershell -ExecutionPolicy Bypass -File rust\prism-host-spike\build.ps1
+```
+
+运行（需要 Qt bin 与插件路径）：
+
+```powershell
+$env:PATH = "$env:QT_HOST_PATH\bin;$env:PATH"
+$env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
+.\.artifacts\rust\target\debug\prism-host-spike.exe
+```
+
+脚本和代码只读取环境变量，不保存个人机器路径。
+
+## 八、验收清单
+
+- [x] Rust 能创建 Qt QML 引擎并加载现有 PrismQML 组件；
+- [x] `ThemeManager` context 注入生效；
+- [x] QML 属性绑定读取 Rust 状态；
+- [x] QML 调用 Rust invokable 并触发属性通知；
+- [x] Translator 本地 i18n 无 XHR 警告；
+- [x] 干净退出（退出码 0）；
+- [ ] 像素级视觉截图（R0 未取）；
+- [ ] 其余 context 对象与 `WindowsCore` 窗口壳；
+- [ ] `svg` / `acrylic` / `qrcode` provider；
+- [ ] 跨平台构建。
