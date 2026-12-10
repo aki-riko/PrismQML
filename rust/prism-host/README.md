@@ -210,6 +210,22 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 CI 只编译它，保证 selfcheck 代码不会腐化。prism-host 目前只支持 Windows，因此
 CI 没有 Linux/macOS 矩阵。
 
+## Debug 构建
+
+Dev profile（不带 `--release`）已完整验证：`cargo build` / `cargo test`
+（doctest、single_instance、updater mock）/ `--features selfcheck --test models` /
+debug 版真实窗口 `basic.exe` 全部通过（111 项 CHECK、三个 SELFCHECK_OK、
+warnings.log 只剩 3 条 prism 既有告警）。
+
+- `build.rs` 无论 Cargo profile 都按 Release 构建 `prism` 静态库（/MD）；debug
+  版 `basic.exe` 依赖 `Qt6Core.dll` / `VCRUNTIME140.dll`，不含 `d` 后缀的
+  Debug Qt/CRT，CRT 与 Qt 均为 release，和 Rust MSVC 默认的 `/MD` 一致。
+- Rust 侧带调试符号：`basic.pdb` 正常生成，panic backtrace 能看到
+  `prism_host::…` 的函数名与 `src/…rs:行号`。
+- C++ `prism` 静态库是 Release 构建，**没有 C++ 调试符号**；如需 C++ 符号
+  需要另行评审 `RelWithDebInfo` 方案，当前不提供。
+- Debug 构建只在本机验证，CI 仍只跑 release（避免构建时间翻倍）。
+
 ## import path 警告
 
 `App::new(import_path = None)` 使用 `prism` 编译期写入的**源码树绝对路径**
