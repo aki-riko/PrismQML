@@ -181,11 +181,11 @@ Rust 应用
 | **R2 窗口服务** | **由 `prism` 提供，不重写**；Rust 侧只做 API 暴露与真实验收 | 3–5 天 | ✅ 已完成：2aa74423（同步 API）、c2a7b0fa（回调）、4dfa7f47（弹层/device lost）、39fe5128（DWM 属性）、0c497244（探针目录） |
 | **R3 providers** | **由 `prism` 提供，不重写**；Rust 侧只做暴露与验收 | 1–2 天 | ✅ 已完成：`svg` / `qrcode` / `acrylic` 均 Ready、sourceSize 非零、场景像素非纯色 |
 | **R4-A Logger / Store / SingleInstance** | 类型化绑定与真实进程验收 | 2–4 天 | ✅ 已完成：4b6935ce（Logger/Store 自检 + 双进程单实例验收） |
-| **R4-B SystemTray / Updater** | Updater 用本地 mock HTTP 服务验收 | 2–4 天 | ⏳ 待开展 |
+| **R4-B SystemTray / Updater** | Updater 用本地 mock HTTP 服务验收 | 2–4 天 | ✅ 已完成：a69d8e25（真实托盘验收；127.0.0.1 mock 覆盖六类场景） |
 | **R4-C SqlListModel / TableListModel** | 绑定 `prism::SqlListModel` / `TableListModel` 并以 context 对象暴露 | 2–4 周 | ⏳ 待开展 |
 
-R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1/R2/R3/R4-A 已完成；
-后续阶段以真实窗口与真实进程验收为准。
+R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1–R4-B 已完成；
+R4-C 及后续阶段以真实窗口与真实进程验收为准。
 
 ## 六、风险与未验证项
 
@@ -242,6 +242,6 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [ ] Mica 像素对比（未验证：启动画面/背景/前台条件；见第六节第 8 条）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
-- [ ] SystemTray / Updater（R4-B）；
+- [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
 - [ ] SqlListModel / TableListModel（R4-C）；
 - [ ] 跨平台构建（Android/iOS/WASM）。
