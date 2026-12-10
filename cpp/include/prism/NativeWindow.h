@@ -68,6 +68,8 @@ private:
                               const char *operation);
     bool applyFramechangedHwnd(qulonglong hwnd);
     bool detachHwnd(qulonglong hwnd);
+    bool finishDetachHwnd(qulonglong hwnd);
+    bool discardDestroyedHwnd(qulonglong hwnd);
 
     std::unique_ptr<NativeWindowPlatform> m_platform;
     QSet<qulonglong> m_hwnds;

@@ -410,11 +410,52 @@ void testReattachAfterRestorePending() {
           "restore-pending 重挂不会命中旧 finalized 快捷路径");
 }
 
+void testDetachDestroyedHwndDuringStyleRestore() {
+    FakePlatform *platform = nullptr;
+    auto window = makeWindow(&platform);
+    platform->gets = {{true, kObservedStyle, 0}};
+    platform->sets = {
+        {true, kPreviousStyle, 0}, {false, 0, kInvalidWindow}};
+    platform->frames = {{true, 0, 0}};
+    CHECK(NativeWindowTestAccess::attach(*window, kHwnd),
+          "准备已被销毁的 attach 状态");
+    CHECK(NativeWindowTestAccess::detach(*window, kHwnd),
+          "HWND 已销毁时恢复 style 视为已清理");
+    CHECK(NativeWindowTestAccess::stateMatches(*window, {}, {}, {}),
+          "HWND 已销毁时清空跟踪状态");
+    CHECK((platform->calls == QStringList{
+              QStringLiteral("get:101"),
+              QStringLiteral("set:101:%1").arg(kNativeStyle),
+              QStringLiteral("frame:101"),
+              QStringLiteral("set:101:%1").arg(kPreviousStyle),
+          }), "HWND 已销毁后不再调用 SetWindowPos");
+}
+
+void testDetachDestroyedHwndDuringFrameRestore() {
+    FakePlatform *platform = nullptr;
+    auto window = makeWindow(&platform);
+    platform->gets = {{true, kObservedStyle, 0}};
+    platform->sets = {
+        {true, kPreviousStyle, 0}, {true, kObservedStyle, 0}};
+    platform->frames = {
+        {true, 0, 0}, {false, 0, kAccessDenied}, {false, 0, kInvalidWindow}};
+    CHECK(NativeWindowTestAccess::attach(*window, kHwnd),
+          "准备 restore-pending 后被销毁的状态");
+    CHECK(!NativeWindowTestAccess::detach(*window, kHwnd),
+          "非句柄失效的 framechanged 失败仍返回 false");
+    CHECK(NativeWindowTestAccess::detach(*window, kHwnd),
+          "restore-pending 重试遇到已销毁 HWND 视为已清理");
+    CHECK(NativeWindowTestAccess::stateMatches(*window, {}, {}, {}),
+          "restore-pending 的已销毁 HWND 清空跟踪状态");
+}
+
 void testDetachFailureBoundaries() {
     qInfo() << "=== detach failure boundaries ===";
     testDetachStyleRestoreFailure();
     testDetachFrameRestoreRetry();
     testReattachAfterRestorePending();
+    testDetachDestroyedHwndDuringStyleRestore();
+    testDetachDestroyedHwndDuringFrameRestore();
 }
 
 void testNativeOperationIdempotence() {

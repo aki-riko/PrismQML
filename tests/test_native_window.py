@@ -322,6 +322,32 @@ def test_detach_frame_failure_retries_before_clearing_state(
     ]
 
 
+def test_restore_pending_destroyed_hwnd_clears_state_without_error(
+    monkeypatch, hook_env
+):
+    hook, last_error, messages = hook_env
+    _install(
+        monkeypatch,
+        last_error,
+        gets=[_Outcome(OBSERVED_STYLE)],
+        sets=[_Outcome(ACTUAL_PREVIOUS_STYLE), _Outcome(OBSERVED_STYLE)],
+        positions=[
+            _Outcome(1),
+            _Outcome(0, ERROR_ACCESS_DENIED),
+            _Outcome(0, ERROR_INVALID_WINDOW_HANDLE),
+        ],
+    )
+    window = _FakeWindow()
+    assert hook.attach(window) is True
+    assert hook.detach(window) is False
+    messages.clear()
+
+    assert hook.detach(window) is True
+
+    _assert_state(hook)
+    assert messages == []
+
+
 def test_attach_repairs_detach_frame_failure_and_reused_hwnd(
     monkeypatch, hook_env
 ):

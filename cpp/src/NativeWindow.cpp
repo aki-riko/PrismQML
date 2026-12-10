@@ -27,6 +27,7 @@ constexpr qlonglong kWsMinimizebox = 0x00020000;
 constexpr qlonglong kWsMaximizebox = 0x00010000;
 constexpr quint32 kScMaximize = 0xF030;
 constexpr quint32 kScRestore = 0xF120;
+constexpr quint32 kErrorInvalidWindowHandle = 1400;  // ERROR_INVALID_WINDOW_HANDLE
 
 #ifdef Q_OS_WIN
 constexpr UINT kFrameChangedFlags =
@@ -453,24 +454,42 @@ bool NativeWindow::detachHwnd(qulonglong hwnd) {
         qCritical() << "NativeWindow missing tracked style for hwnd" << hwnd;
         return false;
     }
-    if (m_restorePendingHwnds.contains(hwnd)) {
-        if (!requestFramechangedHwnd(hwnd, "restore SetWindowPos"))
-            return false;
-        forgetHwnd(hwnd);
-        return true;
-    }
+    if (m_restorePendingHwnds.contains(hwnd))
+        return finishDetachHwnd(hwnd);
     quint32 errorCode = 0;
     qlonglong discardedStyle = 0;
     if (!m_platform->setStyle(hwnd, m_originalStyles.value(hwnd),
                               &discardedStyle, &errorCode)) {
+        if (errorCode == kErrorInvalidWindowHandle)
+            return discardDestroyedHwnd(hwnd);
         logNativeFailure("restore SetWindowLongPtrW", hwnd, errorCode);
         return false;
     }
     m_framechangedHwnds.remove(hwnd);
     m_restorePendingHwnds.insert(hwnd);
-    if (!requestFramechangedHwnd(hwnd, "restore SetWindowPos"))
+    return finishDetachHwnd(hwnd);
+}
+
+bool NativeWindow::finishDetachHwnd(qulonglong hwnd) {
+    quint32 errorCode = 0;
+    if (!m_platform->applyFrameChanged(hwnd, &errorCode)) {
+        if (errorCode == kErrorInvalidWindowHandle)
+            return discardDestroyedHwnd(hwnd);
+        logNativeFailure("restore SetWindowPos", hwnd, errorCode);
         return false;
+    }
     forgetHwnd(hwnd);
+    return true;
+}
+
+// An accepted close destroys the HWND before QML teardown detaches; the
+// native style dies with it, so only tracked state is left to clear
+// (mirrors Python NativeWindowHook._detach).
+// 已接受关闭在 QML 析构 detach 之前就销毁了 HWND, 样式随窗口一起消亡,
+// 只需清理跟踪状态 (镜像 Python NativeWindowHook._detach)。
+bool NativeWindow::discardDestroyedHwnd(qulonglong hwnd) {
+    forgetHwnd(hwnd);
+    qInfo() << "NativeWindow discarded destroyed hwnd" << hwnd;
     return true;
 }
 
