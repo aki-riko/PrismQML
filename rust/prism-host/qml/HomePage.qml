@@ -4,6 +4,7 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 import QtQuick
+import QtQuick.Window
 import PrismQML as Fluent
 
 // HomePage - first page bound to the Rust HostBackend 绑定 Rust HostBackend 的首页
@@ -56,6 +57,49 @@ Rectangle {
             feature: Fluent.Enums.button.feature_dropdown
             menuItems: ["First item", "Second item"]
             onMenuItemClicked: page.menuClickCount += 1
+        }
+
+        Row {
+            spacing: Fluent.Enums.spacing.m
+
+            Image {
+                objectName: "probeSvgImage"
+                width: height
+                height: Fluent.Enums.spacing.xxxl
+                source: "image://svg/qrc:/qt/qml/PrismQML/controls/icons/fluent/Home.svg"
+                fillMode: Image.PreserveAspectFit
+            }
+
+            Image {
+                objectName: "probeQrImage"
+                width: height
+                height: Fluent.Enums.spacing.xxxl
+                source: typeof QRCodeGenerator !== "undefined" && QRCodeGenerator
+                    ? QRCodeGenerator.getImageSource("https://example.com", 120,
+                          "#000000", "#ffffff", "M")
+                    : ""
+                fillMode: Image.PreserveAspectFit
+            }
+
+            Image {
+                id: acrylicImage
+                objectName: "probeAcrylicImage"
+                width: height
+                height: Fluent.Enums.spacing.xxxl
+                fillMode: Image.PreserveAspectFit
+
+                Timer {
+                    interval: 300
+                    running: true
+                    repeat: false
+                    onTriggered: {
+                        if (typeof AcrylicHelper !== "undefined" && AcrylicHelper) {
+                            acrylicImage.source = AcrylicHelper.grabAndBlur(
+                                page.Window.window, 0, 0, 256, 160)
+                        }
+                    }
+                }
+            }
         }
     }
 }

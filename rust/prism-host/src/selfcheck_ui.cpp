@@ -23,6 +23,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSet>
 #include <QThread>
 #include <QWindow>
 
@@ -63,8 +64,16 @@ QQuickItem *findItem(QQuickItem *root, const QString &name) {
     return nullptr;
 }
 
-QQuickItem *findFirstMenuDelegate(QQuickItem *root) {
-    if (!root)
+int distinctColors(const QImage &image) {
+    QSet<QRgb> colors;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x)
+            colors.insert(image.pixel(x, y));
+    }
+    return colors.size();
+}
+
+QQuickItem *findFirstMenuDelegate(QQuickItem *root) {    if (!root)
         return nullptr;
     if (QString::fromLatin1(root->metaObject()->className())
             .contains(QLatin1String("MenuDelegate"))) {
@@ -183,6 +192,84 @@ void checkPopup(QQuickWindow *window) {
             QStringLiteral("visible=%1").arg(popup->isVisible()));
 }
 
+// Verify the three prism image providers through QML Images on the home page.
+// 通过首页的 QML Image 验证 prism 的三个 image provider。
+void checkProviders(QQuickWindow *window) {
+    struct Provider {
+        const char *name;
+        const char *objectName;
+    };
+    const Provider providers[] = {
+        {"svg", "probeSvgImage"},
+        {"qrcode", "probeQrImage"},
+        {"acrylic", "probeAcrylicImage"},
+    };
+    QQuickItem *content = window->contentItem();
+
+    // Image.Ready == 1; give the providers a moment to finish loading.
+    // Image.Ready == 1；给 provider 一点加载时间。
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        bool allReady = true;
+        for (const Provider &provider : providers) {
+            QQuickItem *item =
+                findItem(content, QString::fromLatin1(provider.objectName));
+            if (!item || item->property("status").toInt() != 1)
+                allReady = false;
+        }
+        if (allReady)
+            break;
+        settle();
+        QThread::msleep(50);
+    }
+
+    const QImage scene = window->grabWindow();
+    for (const Provider &provider : providers) {
+        QQuickItem *item =
+            findItem(content, QString::fromLatin1(provider.objectName));
+        const QString name = QString::fromLatin1(provider.name);
+        const int status = item ? item->property("status").toInt() : -1;
+        const QSize sourceSize =
+            item ? item->property("sourceSize").toSize() : QSize();
+
+        const QByteArray readyName =
+            QStringLiteral("%1 provider ready").arg(name).toUtf8();
+        uiCheck(readyName.constData(), status == 1,
+                QStringLiteral("status=%1").arg(status));
+
+        const QByteArray sizeName =
+            QStringLiteral("%1 provider sourceSize").arg(name).toUtf8();
+        uiCheck(sizeName.constData(),
+                sourceSize.width() > 0 && sourceSize.height() > 0,
+                QStringLiteral("%1x%2")
+                    .arg(sourceSize.width())
+                    .arg(sourceSize.height()));
+
+        int colors = 0;
+        if (item && !scene.isNull()) {
+            const QRectF sceneRect = item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+            // grabWindow() may be in physical pixels; scale the logical scene
+            // rect to the captured image before cropping.
+            // grabWindow() 可能是物理像素；先把逻辑场景矩形缩放到截图尺寸。
+            const qreal scaleX =
+                window->width() > 0 ? qreal(scene.width()) / window->width() : 1.0;
+            const qreal scaleY =
+                window->height() > 0 ? qreal(scene.height()) / window->height() : 1.0;
+            const QRect rect =
+                QRectF(sceneRect.x() * scaleX, sceneRect.y() * scaleY,
+                       sceneRect.width() * scaleX, sceneRect.height() * scaleY)
+                    .toRect()
+                    .intersected(scene.rect());
+            if (!rect.isEmpty())
+                colors = distinctColors(scene.copy(rect));
+        }
+        const QByteArray pixelsName =
+            QStringLiteral("%1 provider pixels not solid").arg(name).toUtf8();
+        uiCheck(pixelsName.constData(), colors >= 4,
+                QStringLiteral("colors=%1").arg(colors));
+    }
+}
+
 // Move the window to a fixed position, keep it topmost, and save a screen grab
 // with a margin so the DWM shadow is included.
 // 把窗口移到固定位置并置顶，保存带外边距的屏幕抓图，包含 DWM 阴影。
@@ -254,6 +341,7 @@ int run_ui_checks(QQuickWindow *window, const QString &artifactDir) {
         return g_uiFailures;
     }
     checkPopup(window);
+    checkProviders(window);
     captureMicaMargin(window, artifactDir);
     return g_uiFailures;
 }
