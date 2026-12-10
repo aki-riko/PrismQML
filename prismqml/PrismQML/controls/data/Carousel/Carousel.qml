@@ -229,11 +229,11 @@ Item {
     // Shadow layer 阴影层（在内容后面，不影响布局）
     // Fluent: 模糊阴影; neo: 硬阴影(同样 opt-in, 仅 shadowLevel 设置时显示)
     RectangularShadow {
-        // Active shadow fallback lifecycle 主动阴影兜底生命周期
-        // Enums._metrics may be destroyed before this shadow during engine teardown.
-        // 引擎销毁期间，Enums._metrics 可能先于当前阴影对象销毁。
-        // Cache the public token after construction so teardown no longer reads the singleton.
-        // 构造完成后缓存公开 token，销毁期不再读取 singleton。
+        // Shadow lifecycle: primitives survive engine teardown, so destruction
+        // must not dereference the cached JS token or _activeLevel.
+        // 阴影生命周期: 原始值可在引擎拆解后存活, 销毁期不得解引用缓存 token 与 _activeLevel。
+        property bool _tearingDown: false
+        property color _teardownColor: Enums.transparent
         property var _staticFallbackShadow: null
         property var _activeLevel: control.shadowLevel || _staticFallbackShadow
 
@@ -244,22 +244,25 @@ Item {
                  Enums.usesSoftElevation
         radius: control._effectiveBorderRadius
 
-        Component.onCompleted: _staticFallbackShadow = ({
-            color: Enums.transparent,
-            blur: 0,
-            offset: 0
-        })
+        Component.onCompleted: {
+            _teardownColor = Enums.transparent
+            _staticFallbackShadow = ({ color: Enums.transparent, blur: 0, offset: 0 })
+        }
+        Component.onDestruction: _tearingDown = true
 
-        color: _activeLevel && _activeLevel.color !== undefined
-               ? _activeLevel.color
-               : (_staticFallbackShadow ? _staticFallbackShadow.color : Enums.transparent)
-        blur: _activeLevel && _activeLevel.blur !== undefined
-              ? _activeLevel.blur
-              : (_staticFallbackShadow ? _staticFallbackShadow.blur : 0)
+        color: _tearingDown ? _teardownColor
+               : (_activeLevel && _activeLevel.color !== undefined
+                  ? _activeLevel.color
+                  : (_staticFallbackShadow ? _staticFallbackShadow.color : Enums.transparent))
+        blur: _tearingDown ? 0
+              : (_activeLevel && _activeLevel.blur !== undefined
+                 ? _activeLevel.blur
+                 : (_staticFallbackShadow ? _staticFallbackShadow.blur : 0))
         offset.x: 0
-        offset.y: _activeLevel && _activeLevel.offset !== undefined
-                  ? _activeLevel.offset
-                  : (_staticFallbackShadow ? _staticFallbackShadow.offset : 0)
+        offset.y: _tearingDown ? 0
+                  : (_activeLevel && _activeLevel.offset !== undefined
+                     ? _activeLevel.offset
+                     : (_staticFallbackShadow ? _staticFallbackShadow.offset : 0))
     }
 
     NeumorphicShadow {

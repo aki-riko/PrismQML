@@ -21,9 +21,10 @@ from PySide6.QtCore import (
     qInstallMessageHandler,
 )
 from PySide6.QtGui import QColor
-from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent
+from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QJSValue
 
 from prismqml import register_types
+from prismqml.python.core.incubation import install_incubation_controller
 
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +75,42 @@ assert component.status() == QQmlComponent.Status.Ready, [
 root = component.create(app._engine.rootContext())
 assert root is not None, [error.toString() for error in component.errors()]
 """
+# Engine-first teardown scene: QML objects outlive their engine.
+# 引擎先销毁的拆解场景: QML 对象比引擎活得久。
+_TEARDOWN_SCENE = b"""
+import QtQuick
+import QtQuick.Window
+import PrismQML as Fluent
+
+Window {
+    width: 520
+    height: 520
+    visible: true
+    color: Fluent.Enums.backgroundColor
+
+    Column {
+        anchors.fill: parent
+
+        Fluent.ListView {
+            objectName: "dataList"
+            width: parent.width
+            height: 260
+            model: 3
+            delegate: Item { width: 520; height: 48 }
+        }
+
+        Fluent.Carousel {
+            objectName: "dataCarousel"
+            width: 360
+            height: 220
+            model: []
+            shadowLevel: Fluent.Enums.shadow.level8
+            showIndicator: false
+            showNavButtons: false
+        }
+    }
+}
+"""
 
 
 def _find_metrics(enums):
@@ -115,6 +152,13 @@ def _settle_startup_events():
     loop.exec()
 
 
+def _pump_teardown(milliseconds: int = 50) -> None:
+    """Pump the event loop during the engine-first teardown test. 在引擎先销毁的用例中泵事件循环。"""
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
+
+
 def test_data_widget_shadow_survives_metrics_teardown_without_qml_warnings(qapp):
     """Metrics may die first while the live shadow still needs a safe fallback. Metrics 可先销毁，存活阴影仍须安全兜底。"""
     messages = []
@@ -151,6 +195,11 @@ def test_data_widget_shadow_survives_metrics_teardown_without_qml_warnings(qapp)
 
         assert not shiboken6.isValid(metrics)
         assert enums.property("shadow") is None
+        fallback = shadow.property("_staticFallbackShadow")
+        assert isinstance(fallback, QJSValue) and not fallback.isNull()
+        assert not fallback.isUndefined()
+        fallback_color = QColor(fallback.property("color").toVariant())
+        assert fallback_color.alpha() == 0
         assert QColor(shadow.property("color")).alpha() == 0
     finally:
         _release(qapp, root, component, engine)
@@ -183,3 +232,57 @@ def test_data_widget_default_shadow_process_exit_has_no_teardown_warning():
         r"DataWidget(?:Core|Content)\.qml:\d+:\d+:\s+\[QtContext\]",
         output,
     ), output
+
+
+def test_shadow_teardown_survives_engine_before_window(qapp):
+    """The shadow must not warn when its engine dies before the window.
+    引擎先于窗口销毁时, 阴影不得发出告警。"""
+    engine = QQmlApplicationEngine()
+    engine.addImportPath(str(_ROOT / "prismqml"))
+    register_types(engine)
+    install_incubation_controller(engine)
+    engine_warnings: list[str] = []
+    engine.warnings.connect(
+        lambda errors: engine_warnings.extend(error.toString() for error in errors)
+    )
+    handled: list[str] = []
+    previous = qInstallMessageHandler(
+        lambda _mode, _context, message: handled.append(message)
+    )
+
+    component = QQmlComponent(engine)
+    component.setData(_TEARDOWN_SCENE, QUrl("data-widget-shadow-teardown.qml"))
+    assert component.status() == QQmlComponent.Status.Ready, [
+        error.toString() for error in component.errors()
+    ]
+    window = component.create(engine.rootContext())
+    assert window is not None, [error.toString() for error in component.errors()]
+    assert window.findChild(QObject, "dataList") is not None
+    assert window.findChild(QObject, "dataCarousel") is not None
+    _pump_teardown(300)
+
+    try:
+        # Engine first: QML objects outlive their engine and lose every cached
+        # JS value; teardown bindings must not dereference them.
+        # 先销毁引擎: QML 对象比引擎活得久, 缓存 JS 值全部失效; 拆解绑定不得
+        # 再解引用它们。
+        engine.collectGarbage()
+        engine.clearComponentCache()
+        engine.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        QCoreApplication.processEvents()
+
+        window.setVisible(False)
+        window.deleteLater()
+        component.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        QCoreApplication.processEvents()
+    finally:
+        qInstallMessageHandler(previous)
+
+    offending = [
+        message
+        for message in (*engine_warnings, *handled)
+        if "DataWidgetContent.qml:" in message or "Carousel.qml:" in message
+    ]
+    assert offending == [], offending

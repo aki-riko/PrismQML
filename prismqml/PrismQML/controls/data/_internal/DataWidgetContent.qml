@@ -76,11 +76,16 @@ Item {
     RectangularShadow {
         id: shadowEffect
 
-        // Active shadow fallback lifecycle 主动阴影兜底生命周期
-        // Enums._metrics may be destroyed before this shadow during engine teardown.
-        // 引擎销毁期间，Enums._metrics 可能先于当前阴影对象销毁。
-        // Cache the public token after construction so teardown no longer reads the singleton.
-        // 构造完成后缓存公开 token，销毁期不再读取 singleton。
+        // Shadow lifecycle 阴影生命周期
+        // A cached JS object (QJSValue) dies with its engine, so teardown must
+        // not dereference _activeLevel or the cached token. _teardownColor is a
+        // primitive assigned in onCompleted (the assignment breaks its binding),
+        // and _tearingDown short-circuits every object read during destruction.
+        // 缓存的 JS 对象(QJSValue)会随引擎销毁而失效, 因此拆解期不能解引用
+        // _activeLevel 或缓存 token。_teardownColor 是在 onCompleted 赋值的原始
+        // 值(赋值会断开绑定), _tearingDown 在销毁期短路所有对象读取。
+        property bool _tearingDown: false
+        property color _teardownColor: Enums.transparent
         property var _staticFallbackShadow: null
         property var _resolvedLevel: control.hoverElevation && contentLayer._touchActive
                                    ? (Enums.shadow ? Enums.shadow.level4 : null)
@@ -93,22 +98,32 @@ Item {
         radius: card.radius
         visible: control.showShadow && Enums.usesSoftElevation && !Enums.isNeumorphism
 
-        Component.onCompleted: _staticFallbackShadow = ({
-            color: Enums.transparent,
-            blur: 0,
-            offset: 0
-        })
+        Component.onCompleted: {
+            _teardownColor = Enums.transparent
+            _staticFallbackShadow = ({
+                color: Enums.transparent,
+                blur: 0,
+                offset: 0
+            })
+        }
+        Component.onDestruction: _tearingDown = true
 
-        color: _activeLevel && _activeLevel.color !== undefined
-               ? _activeLevel.color
-               : (_staticFallbackShadow ? _staticFallbackShadow.color : Enums.transparent)
-        blur: _activeLevel && _activeLevel.blur !== undefined
-              ? _activeLevel.blur
-              : (_staticFallbackShadow ? _staticFallbackShadow.blur : 0)
+        color: _tearingDown
+               ? _teardownColor
+               : (_activeLevel && _activeLevel.color !== undefined
+                  ? _activeLevel.color
+                  : (_staticFallbackShadow ? _staticFallbackShadow.color : Enums.transparent))
+        blur: _tearingDown
+              ? 0
+              : (_activeLevel && _activeLevel.blur !== undefined
+                 ? _activeLevel.blur
+                 : (_staticFallbackShadow ? _staticFallbackShadow.blur : 0))
         offset.x: 0
-        offset.y: _activeLevel && _activeLevel.offset !== undefined
-                  ? _activeLevel.offset
-                  : (_staticFallbackShadow ? _staticFallbackShadow.offset : 0)
+        offset.y: _tearingDown
+                  ? 0
+                  : (_activeLevel && _activeLevel.offset !== undefined
+                     ? _activeLevel.offset
+                     : (_staticFallbackShadow ? _staticFallbackShadow.offset : 0))
 
         HoverBehavior on blur {
             active: contentLayer._touchActive
