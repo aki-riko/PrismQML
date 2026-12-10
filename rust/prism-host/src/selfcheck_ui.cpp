@@ -194,7 +194,7 @@ void checkPopup(QQuickWindow *window) {
 
 // Verify the three prism image providers through QML Images on the home page.
 // 通过首页的 QML Image 验证 prism 的三个 image provider。
-void checkProviders(QQuickWindow *window) {
+void checkProviders(QQuickWindow *window, const QString &artifactDir) {
     struct Provider {
         const char *name;
         const char *objectName;
@@ -267,6 +267,29 @@ void checkProviders(QQuickWindow *window) {
             QStringLiteral("%1 provider pixels not solid").arg(name).toUtf8();
         uiCheck(pixelsName.constData(), colors >= 4,
                 QStringLiteral("colors=%1").arg(colors));
+
+        if (item && !scene.isNull()) {
+            const QRectF sceneRect = item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+            const qreal scaleX =
+                window->width() > 0 ? qreal(scene.width()) / window->width() : 1.0;
+            const qreal scaleY =
+                window->height() > 0 ? qreal(scene.height()) / window->height() : 1.0;
+            const QRect rect =
+                QRectF(sceneRect.x() * scaleX, sceneRect.y() * scaleY,
+                       sceneRect.width() * scaleX, sceneRect.height() * scaleY)
+                    .toRect()
+                    .intersected(scene.rect());
+            if (!rect.isEmpty()) {
+                const QImage crop = scene.copy(rect);
+                const QString path = QDir(artifactDir).filePath(
+                    QStringLiteral("provider-%1.png").arg(name));
+                if (crop.save(path)) {
+                    std::printf("PROVIDER_CAPTURE %s\n",
+                                path.toLocal8Bit().constData());
+                }
+            }
+        }
     }
 }
 
@@ -341,7 +364,7 @@ int run_ui_checks(QQuickWindow *window, const QString &artifactDir) {
         return g_uiFailures;
     }
     checkPopup(window);
-    checkProviders(window);
+    checkProviders(window, artifactDir);
     captureMicaMargin(window, artifactDir);
     return g_uiFailures;
 }
