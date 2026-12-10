@@ -63,6 +63,12 @@ MANUAL_VISIBLE_ENTRYPOINTS = {
     # 通过 GetPixel 读真实屏幕像素, 需要上屏的桌面与在运行的 DWM 合成;
     # offscreen 下只会返回 CLR_INVALID。
     Path("scripts/manual/close_periphery_pixel_probe.py"),
+    # Mica/DWM probe: reads live DWM backdrop attributes and grabs the window's
+    # screen margin, so it needs a real composited desktop and a presenting
+    # window; offscreen has no DWM composition and captures nothing usable.
+    # Mica/DWM 探针: 读取实时 DWM 背景属性并抓取窗口屏幕边缘, 需要真实合成桌面
+    # 与上屏窗口; offscreen 下没有 DWM 合成, 也抓不到可用像素。
+    Path("scripts/mica_probe.py"),
     # Instruments real window corners and grabs screen pixels, so it needs a
     # presenting desktop with live DWM composition; offscreen paints nothing to
     # observe. 观测真实窗口四角并抓取屏幕像素, 需要上屏桌面与在运行的 DWM 合成;
