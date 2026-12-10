@@ -73,6 +73,42 @@ D3D11 运行路径和退出码推断。
 | `ThemeManager(&engine)` 无匹配构造 | `impl cxx_qt::Constructor<()>` 只生成 `T()`，没有 `T(QObject*)` 重载 | `new T()` + `setParent(&engine)` |
 | `ThemeManager: Initialize` 未满足 | `Constructor<()>` 依赖 `Initialize` | 补 `impl cxx_qt::Initialize` |
 
+## 二·五、已验证：R0.5 链接探针（复用 C++ `prism`）
+
+探针位于 `rust/prism-host-link-spike/`，验证另一条路线：Rust 不重写框架服务，
+而是由 `build.rs` 经 `cmake` crate 构建现有 `prism` 静态库（只构建 `prism` 目标），
+再链接进 CXX-Qt 程序；Rust 只定义应用自己的 QObject（`ProbeBackend`）。
+
+宿主入口是 `prism::App` + `prism::Window`（`WindowType::Bar`，根为 `WindowsCore`
+派生的 `WindowsBar`）。2026-12-10 在 Windows + Qt 6.11.1 MSVC + Rust 1.96 上
+真实可见窗口连续运行 3 次，21 项检查全部通过，退出码 0：
+
+| 检查 | 结果 |
+|------|------|
+| 11 个 context 对象（`Registry.cpp` 全集） | 均为 `prism::*` 实例 |
+| 静态库内嵌 qrc（`:/qt/qml/PrismQML/qmldir`） | 存在，未被链接器丢弃 |
+| `PrismQmlAsynchronousPageLoaderEnabled` | `false`，与 C++/Python 在 Win + 6.11.1 下一致 |
+| 实际图形后端（`rendererInterface()`） | `Direct3D11` |
+| QML 读 Rust 属性 / `Fluent.Button` → Rust invokable → 通知 | 通过 |
+| `prism::Window::navigateTo` 懒加载第二页 | 通过 |
+| D3D11 场景回读、屏幕抓图（确认窗口中心归探针所有） | 非空白，可见 Mica 底色 |
+| Qt/QML 告警数 | 0 |
+
+构建要点（均已固化在代码里）：
+
+- 必须用 Release：`prism` 与 Qt 发布版库都是 `/MD`，Debug 下 CMake 切到 `/MDd`；
+- Qt 模块清单要和 `prism` 的公开链接接口一致（12 个模块），外加 `dwmapi`/`user32`/`shell32`；
+- `prism` 首次构建约 2 分钟，之后增量构建约 10 秒；
+- `.ps1` 含中文注释时必须带 UTF-8 BOM：Windows PowerShell 5.1 按 ANSI 读无 BOM 文件，
+  会把中文注释后面的一行吞掉（首版构建脚本因此静默跳过了 `cargo build` 且退出码为 0）。
+
+**结论**：复用路线在本机可行。R2（窗口服务）、R3（providers）在该路线下不需要
+重写，Rust 宿主自动与 C++ 宿主保持一致。
+
+**未验证**：Mica/DWM 阴影的像素级对比、首次弹层交互、`device lost` 日志；
+Debug 构建；Android/iOS/WASM 交叉编译；Rust 侧对 `prism::App`/`Window` 的类型化绑定
+（R0.5 用一个 C++ 函数包住了全部调用）。
+
 ## 三、QML 宿主契约
 
 以下清单来自 `cpp/src/Registry.cpp` 与
@@ -135,6 +171,7 @@ Rust 应用
 | 阶段 | 内容 | 周期 | 验收 |
 |------|------|------|------|
 | **R0 探针** | 引擎 + ThemeManager + import path + 真实窗口 | 2–4 天 | ✅ 已完成，见第二节 |
+| **R0.5 链接探针** | 链接 C++ `prism` 静态库，`WindowsCore` 窗口壳 + Rust 后端对象 | 1–2 天 | ✅ 已完成，见第二·五节；R1–R4 的路线选择待定 |
 | **R1 API 骨架** | `App` / `Window` / 导航 / 主题 / 皮肤 / 强调色 / 配置 / 日志 / Store | 1–2 周 | demo/gallery 可导航、切肤、配置持久化 |
 | **R2 窗口服务** | NativeWindow、DWM 阴影、Mica、Acrylic、弹层 owner、剪贴板、WindowHelper、启动动画 | 2–3 周 | 真实窗口 + Mica/阴影验收；非 Windows 按平台降级 |
 | **R3 providers** | `svg` / `acrylic` / `qrcode` image provider | 约 1 周 | 窗口图标、亚克力、二维码显示 |
