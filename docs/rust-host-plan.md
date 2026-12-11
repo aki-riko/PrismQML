@@ -197,20 +197,31 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
    是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**。
 5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
-6. **关闭路径时序（prism 既有问题）**：`SetWindowLongPtrW ... error 1400` 与
-   `NativeWindow.detach failed` 出现在关闭后销毁阶段；Rust example 5/5、
-   C++ `prism_demo.exe` 5/5 均复现，属 prism 既有问题，另有修复任务。
-7. **弹层 `External WM_DESTROY`（prism 既有问题）**：`QQuickPopupWindow` 在宿主
-   关闭时被外部销毁；C++ demo 3/3 复现，另有修复任务。
+6. **关闭路径 1400 / detach（已修复，2452a2eb）**：放行关闭时，
+   `QWindow::event(Close)` 被接受后会调用 `destroy()`，HWND 随即被销毁；
+   `WindowsCore` 要到退出阶段才析构，这时它的 `onDestruction` 再去 detach 一个
+   已经不存在的 HWND，就报了 1400。修复：NativeWindow 析构期执行 detach 时，
+   如果 HWND 已经被销毁，视为已清理。数字：prism_demo 放行关闭 5 次，
+   `error 1400` 与 `detach failed` 都从 5/5 降到 0/5。
+7. **弹层 `External WM_DESTROY`（已修复，b2f3bfc3）**：C++ 的 `WindowHelper` 缺少
+   `clearPopupWindowOwner`；`PopupWindowCore._clearQtPopupOwner` 检测到没有该函数
+   就静默 return，弹层原生 owner 一直指向主窗口。主窗口 HWND 被销毁时，Windows
+   连带销毁它拥有的弹层，Qt 就报了外部销毁。Python 宿主有这个 slot，所以不复现。
+   修复：C++ 侧补上该 slot，逻辑逐条对应 Python 的 `_clear_popup_owner_with_api`，
+   QML 不改。数字：demo 从 3/3 降到 0/5。
+   覆盖边界：demo 复现脚本里菜单并没有真正弹出（`PROBE_MENU_OPENED false`），只能
+   证明预热时创建的弹层窗口不再报错；“关闭时弹层正可见”的情况由
+   `prism_test_window_close` 的新增用例覆盖。另：hide-on-close 也会清除 owner
+   （`PopupWindowCore` 第 215–222 行），再次打开时由 ensure 重新设置，与 Python
+   宿主一致。
 8. **Mica 像素对比未验证**：此前截图受启动画面与背景不一致影响。R3-0 已让
    `scripts/mica_probe.py` 关闭 splash 并在截图前断言 splash 已结束；像素对比
    仍需前台条件。DWM 属性已一致（`backdrop=2` / `dark=0` / `corner=2` /
    `border=-1`），作为 Mica 一致性的主证据。
-9. **SHUTDOWN 告警数上升（观察项，未定性）**：R2 时 `SHUTDOWN warnings` 为
-   2–3 条，R4-C 为 7 条。`countingMessageHandler` 把告警转交给 prism 原来的
-   handler，stdout 里看不到告警文本，因此暂时无法确认新增告警是 prism 既有的
-   `1400` / `WM_DESTROY`，还是托盘或模型析构新引入的。收尾阶段可让自检把告警
-   文本同时落盘后再定性。
+9. **SHUTDOWN 告警数（已关闭）**：fc5a2785 让自检把告警原文写入 warnings.log。
+   2452a2eb 之后从 3 条降到 1 条，剩下的那条就是第 7 条的弹层告警；b2f3bfc3
+   之后为 0，`SHUTDOWN warnings=0`，warnings.log 也不再生成。R4-C 时那 7 条的
+   原文未保留，无法回溯其构成。
 10. **`model sql scrolled row` 的可见性边界**：该检查用
     `contentItem.childItems()` 是否包含 `row_0500` 判断滚动结果；`first=row_0000`
     说明 childItems 不按位置排序。它足以证明第 10 页委托已创建、分页加载在
@@ -249,6 +260,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] DWM 属性一致：`backdrop=2` / `dark=0` / `corner=2` / `border=-1`（R2）；
 - [x] device lost 为 0（R2）；
 - [x] C++ demo 同时复现关闭 1400/detach 与弹层 `External WM_DESTROY`（R2 定性）；
+- [x] 关闭期告警清零：1400/detach（2452a2eb）、弹层 External WM_DESTROY（b2f3bfc3）；
 - [ ] Mica 像素对比（未验证：启动画面/背景/前台条件；见第六节第 8 条）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
