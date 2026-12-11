@@ -10,7 +10,7 @@
 
 #include "prism_host_shim.h"
 
-#include "prism-host/src/lib.cxxqt.h"
+#include "prism-host/src/bridge.cxxqt.h"
 
 #include "prism/Window.h"
 

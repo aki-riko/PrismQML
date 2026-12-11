@@ -182,7 +182,7 @@ fn main() {
     }
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .file("src/lib.rs")
+        .file("src/bridge.rs")
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
