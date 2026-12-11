@@ -73,6 +73,9 @@ struct ProbeState {
     QObject *backend = nullptr;
     QQmlContext *context = nullptr;
     QString artifactDir;
+    // Model page adds one navigation row; skipped model checks expect 4.
+    // 模型页贡献一行导航；跳过模型检查时预期 4 行。
+    int expectedNavRows = 4;
     int failures = 0;
 };
 
@@ -117,9 +120,9 @@ void checkWindowFeatures(ProbeState &state, prism::App &app,
     const QJSValue navItems = root->property("navigationItems").value<QJSValue>();
     const int navCount = navItems.property("length").toInt();
     check(state, "navigation rows include group and child",
-          navCount == kExpectedNavRows,
+          navCount == state.expectedNavRows,
           QStringLiteral("rows=%1 expected=%2")
-              .arg(navCount).arg(kExpectedNavRows));
+              .arg(navCount).arg(state.expectedNavRows));
 
     window.clearCaptionAction();
     settleEvents();
@@ -479,6 +482,17 @@ void checkFinalFrame(ProbeState &state) {
     check(state, "scene grab non-blank", sceneSaved && sceneColors >= kMinDistinctColors,
           QStringLiteral("colors=%1 file=%2").arg(sceneColors).arg(scenePath));
 
+    // CI runners may have no reliable foreground desktop; these two checks are
+    // screen-pixel based and can be opted out without weakening the rest.
+    // CI runner 可能没有可靠的前台桌面；这两项基于屏幕像素，可单独跳过而不削弱其余检查。
+    if (qEnvironmentVariableIsSet("PRISM_HOST_SELFCHECK_SKIP_PIXELS")) {
+        std::printf("CHECK window on top at center      SKIP  "
+                    "PRISM_HOST_SELFCHECK_SKIP_PIXELS\n");
+        std::printf("CHECK screen grab non-blank        SKIP  "
+                    "PRISM_HOST_SELFCHECK_SKIP_PIXELS\n");
+        return;
+    }
+
     // A screen grab only counts when the probe window really owns those pixels.
     // 只有探针窗口确实占据那片屏幕像素时，屏幕抓图才算数。
     const QRect windowRect = state.window->geometry();
@@ -517,6 +531,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
 
     ProbeState state;
     state.artifactDir = artifactDir;
+    state.expectedNavRows = modelIndex >= 0 ? 5 : 4;
 
     // Before show() the window has no QML root yet.
     // show() 之前窗口还没有 QML 根对象。

@@ -1,0 +1,75 @@
+name: Rust host real-window selfcheck (experimental)
+
+# 手动触发的真实窗口自检实验。先连续跑 3 次，稳定后再决定是否作为门禁。
+# Manual real-window selfcheck experiment: run three times before gating.
+on:
+  workflow_dispatch:
+
+jobs:
+  selfcheck:
+    name: Real-window selfcheck (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-selfcheck-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-selfcheck-
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Setup MSVC (Windows)
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Export Rust host toolchain variables
+        shell: pwsh
+        run: |
+          "QT_HOST_PATH=$env:QT_ROOT_DIR" >> $env:GITHUB_ENV
+          "QMAKE=$env:QT_ROOT_DIR/bin/qmake.exe" >> $env:GITHUB_ENV
+          "CMAKE_BUILD_PARALLEL_LEVEL=$env:NUMBER_OF_PROCESSORS" >> $env:GITHUB_ENV
+      - name: Build prism-host and selfcheck example
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example basic --features selfcheck
+      # Tray and model checks need host services that may be absent on a runner;
+      # screen-pixel checks need a reliable foreground desktop. Everything else
+      # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
+      # 托盘/模型依赖 runner 可能缺失的服务，屏幕像素依赖可靠前台；其余检查照常运行。
+      - name: Run real-window selfcheck three times
+        shell: pwsh
+        run: |
+          $env:PRISM_HOST_SELFCHECK_SKIP = "tray,models"
+          $env:PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"
+          $exe = ".artifacts/rust/target/release/examples/basic.exe"
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $log = ".artifacts/rust/prism-host/ci-selfcheck-$attempt.out"
+            & $exe *>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) {
+              throw "selfcheck attempt $attempt failed with exit code $LASTEXITCODE"
+            }
+            if (-not (Select-String -Path $log -Pattern "HOST_SELFCHECK_OK" -SimpleMatch)) {
+              throw "selfcheck attempt $attempt missing HOST_SELFCHECK_OK"
+            }
+            if (-not (Select-String -Path $log -Pattern "SHUTDOWN warnings=0" -SimpleMatch)) {
+              throw "selfcheck attempt $attempt did not end with zero warnings"
+            }
+            Write-Host "SELFCHECK_ATTEMPT_OK $attempt"
+          }
+      - name: Upload selfcheck logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-selfcheck-logs
+          path: .artifacts/rust/prism-host/ci-selfcheck-*.out
+          if-no-files-found: warn

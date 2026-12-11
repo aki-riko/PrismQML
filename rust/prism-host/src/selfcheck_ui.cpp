@@ -297,6 +297,13 @@ void checkProviders(QQuickWindow *window, const QString &artifactDir) {
 // with a margin so the DWM shadow is included.
 // 把窗口移到固定位置并置顶，保存带外边距的屏幕抓图，包含 DWM 阴影。
 void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
+    // CI has no guaranteed foreground desktop; skip pixel capture explicitly.
+    // CI 没有可靠的前台桌面；显式跳过像素抓取。
+    if (qEnvironmentVariableIsSet("PRISM_HOST_SELFCHECK_SKIP_PIXELS")) {
+        std::printf("MICA_PIXEL_SKIPPED pixels_env\n");
+        std::fflush(stdout);
+        return;
+    }
     window->setPosition(120, 120);
     for (int i = 0; i < 10; ++i) {
         settle();
