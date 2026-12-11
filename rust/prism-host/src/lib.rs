@@ -269,6 +269,19 @@ mod ffi {
             callback: Box<DownloadFailedCallback>,
         ) -> bool;
 
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_install_browser_handler() -> bool;
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_uninstall_browser_handler();
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_captured_browser_url() -> QString;
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_browser_handler_invocations() -> i32;
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_browser_handler_installed() -> bool;
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_selfcheck_post_updater_check(updater: Pin<&mut Updater>) -> bool;
+
         fn prism_table_model_new() -> UniquePtr<TableListModel>;
         fn prism_table_model_set_items(
             model: Pin<&mut TableListModel>,
@@ -643,5 +656,84 @@ pub mod selfcheck {
     /// 运行图标门面验收：真实图标路径、明暗图标色、资源根往返。返回失败数。
     pub fn run_icon_checks(app: &mut crate::app::App) -> i32 {
         crate::selfcheck_icons::run_icon_checks(app)
+    }
+
+    /// Install the test-only `https` URL handler used to intercept
+    /// `Updater::open_in_browser` without opening a real browser.
+    /// 安装仅测试使用的 `https` URL 处理器，用于在不打开真实浏览器的前提下
+    /// 拦截 `Updater::open_in_browser`。
+    pub fn install_browser_handler() -> bool {
+        crate::ffi::prism_host_selfcheck_install_browser_handler()
+    }
+
+    /// Unregister and destroy the test-only URL handler. Must be called before
+    /// the probe exits; Qt requires unsetting a handler before destroying it.
+    /// 注销并销毁仅测试使用的 URL 处理器；必须在探针退出前调用，Qt 要求销毁
+    /// 处理器前先注销。
+    pub fn uninstall_browser_handler() {
+        crate::ffi::prism_host_selfcheck_uninstall_browser_handler();
+    }
+
+    /// URL captured by the test-only handler; empty when none was received.
+    /// 仅测试处理器捕获到的 URL；未收到时为空。
+    pub fn captured_browser_url() -> String {
+        crate::ffi::prism_host_selfcheck_captured_browser_url().to_string()
+    }
+
+    /// Number of `openUrl` calls the test-only handler received.
+    /// 仅测试处理器收到的 `openUrl` 调用次数。
+    pub fn browser_handler_invocations() -> i32 {
+        crate::ffi::prism_host_selfcheck_browser_handler_invocations()
+    }
+
+    /// Whether the test-only URL handler is currently installed.
+    /// 仅测试 URL 处理器当前是否已安装。
+    pub fn browser_handler_installed() -> bool {
+        crate::ffi::prism_host_selfcheck_browser_handler_installed()
+    }
+
+    /// Queue `Updater::check_for_update` on the updater so it runs from inside
+    /// the event loop instead of synchronously.
+    /// 把 `Updater::check_for_update` 排到更新器的事件队列，使其在事件循环内
+    /// 执行而非同步执行。
+    pub fn schedule_updater_check(updater: &mut crate::Updater<'_>) -> bool {
+        updater.selfcheck_schedule_check()
+    }
+
+    /// Invoke `Updater::run_installer_and_quit` on a raw updater handle captured
+    /// by a `'static` signal callback.
+    /// 在 `'static` 信号回调里，用原始更新器句柄调用
+    /// `Updater::run_installer_and_quit`。
+    ///
+    /// The handle comes from [`Updater::selfcheck_handle`] and stays valid while
+    /// the `Updater` borrows the `App`. `Updater::exec` holds the Rust facade
+    /// borrow for the whole loop, so a `'static` callback cannot borrow it; the
+    /// raw handle is the only way to exercise the binding from inside the loop.
+    /// 句柄来自 [`Updater::selfcheck_handle`]，在 `Updater` 借用 `App` 期间有效。
+    /// `Updater::exec` 在整个循环期间持有 Rust 门面的借用，`'static` 回调无法
+    /// 再借用它；原始句柄是在循环内验证该绑定的唯一途径。
+    pub fn run_installer_and_quit_from_callback(
+        updater_handle: usize,
+        installer_path: &str,
+        silent_args: &str,
+    ) -> bool {
+        assert!(
+            updater_handle != 0,
+            "prism::Updater pointer is null"
+        );
+        // Safety: the handle was read from a live Updater that borrows the App
+        // for the whole probe. The callback runs on the GUI thread from inside
+        // `Updater::exec`; the facade's own fields are not touched here.
+        // 安全性：句柄取自借用 App 的活动 Updater，且在整个探针期间有效。回调在
+        // GUI 线程、`Updater::exec` 内部运行；此处不触碰门面自身字段。
+        unsafe {
+            crate::ffi::prism_updater_run_installer_and_quit(
+                std::pin::Pin::new_unchecked(
+                    &mut *(updater_handle as *mut crate::ffi::Updater),
+                ),
+                &cxx_qt_lib::QString::from(installer_path),
+                &cxx_qt_lib::QString::from(silent_args),
+            )
+        }
     }
 }

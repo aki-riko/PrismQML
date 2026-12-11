@@ -182,6 +182,17 @@ bool prism_updater_set_download_finished_callback(
 bool prism_updater_set_download_failed_callback(
     const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback);
 
+// Updater runtime verification helpers. Implemented in shim_updater_runtime.cpp
+// and compiled only with the `selfcheck` feature.
+// 更新器运行时验证助手；实现位于 shim_updater_runtime.cpp，仅在 `selfcheck`
+// feature 下编译。
+bool prism_host_selfcheck_install_browser_handler();
+void prism_host_selfcheck_uninstall_browser_handler();
+QString prism_host_selfcheck_captured_browser_url();
+int prism_host_selfcheck_browser_handler_invocations();
+bool prism_host_selfcheck_browser_handler_installed();
+bool prism_host_selfcheck_post_updater_check(prism::Updater &updater);
+
 std::unique_ptr<prism::TableListModel> prism_table_model_new();
 void prism_table_model_set_items(prism::TableListModel &model,
                                  const QList<QVariant> &items);

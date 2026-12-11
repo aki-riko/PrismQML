@@ -48,10 +48,28 @@ required-features = ["selfcheck"]
 name = "config_probe"
 required-features = ["selfcheck"]
 
+# R4-B runtime probe for the browser/installer updater bindings. It relies on
+# selfcheck-only bridge helpers, so it never ships in the default build.
+# R4-B 更新器浏览器/安装包绑定的运行时探针；依赖仅 selfcheck 提供的桥接助手，
+# 默认构建不编译。
+[[bin]]
+name = "updater_runtime_probe"
+required-features = ["selfcheck"]
+
+# Fake installer used by the runtime probe; it only writes a marker file.
+# 运行时探针使用的假安装包，只写一个标记文件。
+[[bin]]
+name = "fake_installer"
+required-features = ["selfcheck"]
+
 [[test]]
 name = "models"
 required-features = ["selfcheck"]
 
 [[test]]
 name = "router"
+required-features = ["selfcheck"]
+
+[[test]]
+name = "updater_runtime"
 required-features = ["selfcheck"]

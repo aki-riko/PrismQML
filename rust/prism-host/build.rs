@@ -75,6 +75,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.h");
     println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_url_handler.h");
+    println!("cargo:rerun-if-changed=src/shim_updater_runtime.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
@@ -160,6 +162,14 @@ fn main() {
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
+    if selfcheck_enabled {
+        // QDesktopServices::setUrlHandler needs a moc-registered slot. The
+        // header is passed as an absolute path so moc embeds a resolvable
+        // include in the generated source.
+        // QDesktopServices::setUrlHandler 需要 moc 注册的 slot；以绝对路径传入，
+        // 保证 moc 在生成源码里写入可解析的 include。
+        builder = builder.cpp_file(manifest_dir.join("src/selfcheck_url_handler.h"));
+    }
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
@@ -187,6 +197,10 @@ fn main() {
                 cc.file("src/selfcheck_state.cpp");
                 cc.file("src/selfcheck_tray.cpp");
                 cc.file("src/selfcheck_ui.cpp");
+                // Updater runtime verification; default builds must not link
+                // this test-only code.
+                // 更新器运行时验证；默认构建不得链接这些测试专用代码。
+                cc.file("src/shim_updater_runtime.cpp");
             } else {
                 cc.file("src/selfcheck_stub.cpp");
             }

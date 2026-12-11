@@ -111,20 +111,40 @@ impl<'a> Updater<'a> {
         ffi::prism_updater_download_update(self.pin(), &QString::from(url));
     }
 
-    /// Open a URL in the system browser. Bound but not exercised by the probe.
-    /// 用系统浏览器打开 URL。已绑定，但探针不调用。
+    /// Open a URL in the system browser. The selfcheck runtime probe
+    /// intercepts the `https` scheme, so verification never opens a browser.
+    /// 用系统浏览器打开 URL。selfcheck 运行时探针会拦截 `https` scheme，因此
+    /// 验证过程不会打开浏览器。
     pub fn open_in_browser(&mut self, url: &str) -> bool {
         ffi::prism_updater_open_in_browser(self.pin(), &QString::from(url))
     }
 
-    /// Launch an installer and quit. Bound but not exercised by the probe.
-    /// 启动安装包并退出。已绑定，但探针不调用。
+    /// Launch an installer and quit. The selfcheck runtime probe exercises it
+    /// with a fake installer that writes a marker file.
+    /// 启动安装包并退出。selfcheck 运行时探针用写入标记文件的假安装包验证它。
     pub fn run_installer_and_quit(&mut self, installer_path: &str, silent_args: &str) -> bool {
         ffi::prism_updater_run_installer_and_quit(
             self.pin(),
             &QString::from(installer_path),
             &QString::from(silent_args),
         )
+    }
+
+    /// Raw handle for the selfcheck runtime probe. It stays valid while this
+    /// `Updater` borrows the `App`; the probe uses it from a `'static` signal
+    /// callback, where the facade itself cannot be borrowed.
+    /// 供 selfcheck 运行时探针使用的原始句柄。本 `Updater` 借用 `App` 期间句柄
+    /// 有效；探针在 `'static` 信号回调里使用它，因为那时无法借用门面本身。
+    #[cfg(feature = "selfcheck")]
+    pub fn selfcheck_handle(&self) -> usize {
+        self.ptr
+    }
+
+    /// Queue `check_for_update` so it runs inside the event loop. Probe only.
+    /// 把 `check_for_update` 排入事件循环。仅探针使用。
+    #[cfg(feature = "selfcheck")]
+    pub(crate) fn selfcheck_schedule_check(&mut self) -> bool {
+        ffi::prism_host_selfcheck_post_updater_check(self.pin())
     }
 
     pub fn on_update_available<F>(&self, callback: F) -> bool
