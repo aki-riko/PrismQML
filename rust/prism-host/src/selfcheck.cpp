@@ -589,9 +589,25 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
             checkCallbacks(state, app, window, secondIndex);
             QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
                 checkInvokable(state);
+                // Programmatic navigation must reach the host callback exactly
+                // once, like Python's setCurrentIndex() -> currentIndexChanged,
+                // and must not double-dispatch through the QML signal path.
+                // 编程式导航必须与 Python setCurrentIndex() -> currentIndexChanged
+                // 一致地送达宿主回调, 且恰好一次, 不得经 QML 信号路径重复分发。
+                const int programmaticHitsBefore = g_currentPageHits;
                 window.navigateTo(secondIndex);
                 pinProbeTopmost(state.window);
-                QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
+                QTimer::singleShot(kSettleAfterFirstFrameMs, state.window,
+                                   [&, programmaticHitsBefore]() {
+                    check(state, "programmatic navigateTo current page callback",
+                          g_currentPageHits == programmaticHitsBefore + 1,
+                          QStringLiteral("hits=%1 before=%2")
+                              .arg(g_currentPageHits)
+                              .arg(programmaticHitsBefore));
+                    check(state, "programmatic navigateTo current page index",
+                          g_currentPageIndex == secondIndex,
+                          QStringLiteral("index=%1 expected=%2")
+                              .arg(g_currentPageIndex).arg(secondIndex));
                     checkFinalFrame(state);
                     checkWindowState(state, window, secondIndex);
                     state.failures +=

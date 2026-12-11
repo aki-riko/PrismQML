@@ -159,6 +159,18 @@ void Window::onCurrentPageChanged(std::function<void(int)> cb) {
     m_onCurrentPageChanged = std::move(cb);
 }
 
+void Window::dispatchCurrentPageChanged(int index) {
+    if (!m_onCurrentPageChanged)
+        return;
+    try {
+        m_onCurrentPageChanged(index);
+    } catch (const std::exception &exc) {
+        qWarning() << "prism::Window current-page handler threw:" << exc.what();
+    } catch (...) {
+        qWarning() << "prism::Window current-page handler threw an unknown exception";
+    }
+}
+
 void Window::handleCaptionActionTriggered() {
     if (m_onCaptionActionTriggered)
         m_onCaptionActionTriggered();

@@ -184,7 +184,16 @@ void Window::navigateTo(int index) {
     // 不依赖信号 (信号路径仍由 NavBridge 处理 UI 点击场景)。
     ensurePageCreated(index);
     recordVisit(index);
+    // Python setCurrentIndex() emits currentIndexChanged even for programmatic
+    // navigation; mirror that here. The pending marker suppresses a duplicate
+    // dispatch if QML echoes currentPageChanged synchronously.
+    // Python setCurrentIndex() 对编程式切页也会发 currentIndexChanged；这里对齐。
+    // pending 标记用于抑制 QML 同步回发 currentPageChanged 造成的重复分发。
+    m_pendingProgrammaticPage = index;
     QMetaObject::invokeMethod(m_root, "navigateTo", Q_ARG(QVariant, QVariant(index)));
+    if (m_pendingProgrammaticPage == index)
+        m_pendingProgrammaticPage = -1;
+    dispatchCurrentPageChanged(index);
 }
 
 void Window::handleCurrentPageChanged(int index) {
@@ -221,15 +230,13 @@ void Window::handleCurrentPageChanged(int index) {
     // for every page change, including one to an already-created page.
     // 宿主回调最后分发: Python 在 _request_page_navigation 完成切页/加载工作后
     // 才发出 currentIndexChanged, 且每次页面切换都会发出(包括切到已创建页面)。
-    if (m_onCurrentPageChanged) {
-        try {
-            m_onCurrentPageChanged(index);
-        } catch (const std::exception &exc) {
-            qWarning() << "prism::Window current-page handler threw:" << exc.what();
-        } catch (...) {
-            qWarning() << "prism::Window current-page handler threw an unknown exception";
-        }
+    if (m_pendingProgrammaticPage == index) {
+        // Programmatic navigateTo dispatches once after its QML invoke.
+        // 编程式 navigateTo 在 QML 调用后自行分发一次。
+        m_pendingProgrammaticPage = -1;
+        return;
     }
+    dispatchCurrentPageChanged(index);
 }
 
 // goBack - 返回上一页 (移动端返回键): 弹掉当前页, 导航到历史前一页。
@@ -250,9 +257,12 @@ bool Window::goBack() {
     m_navHistory.removeLast();          // 弹掉当前页
     const int prev = m_navHistory.last();
     if (m_root) {
-        ensurePageCreated(prev);
         m_inGoBack = true;  // 抑制本次切换的历史压栈(防自压)
-        QMetaObject::invokeMethod(m_root, "navigateTo", Q_ARG(QVariant, QVariant(prev)));
+        // Programmatic navigation goes through navigateTo() so a history pop
+        // also reaches the host callback, like the shell's own pageHistory.
+        // 编程式切页统一走 navigateTo(), 使历史弹栈同样送达宿主回调, 与外壳自带
+        // pageHistory 的行为一致。
+        navigateTo(prev);
         m_inGoBack = false;
     }
     return true;

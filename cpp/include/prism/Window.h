@@ -150,12 +150,14 @@ public:
     // onCaptionActionTriggered - 通用标题栏动作点击回调。
     void onCaptionActionTriggered(std::function<void()> cb);
     // onCurrentPageChanged - 当前页变化回调 (镜像 Python currentIndexChanged = Signal(int))。
-    // 导航点击、返回弹栈等使 QML currentPageChanged 信号发出时触发, 参数为新页面索引;
-    // 编程式 navigateTo() 只改 currentIndex 不发该信号, 与 Python 行为一致。
-    // Mirrors Python's `currentIndexChanged = Signal(int)`: fires when the QML
-    // currentPageChanged signal is emitted (navigation click, history pop), with
-    // the new page index. Programmatic navigateTo() changes currentIndex without
-    // emitting that signal, matching Python.
+    // 导航点击、返回弹栈、编程式 navigateTo() 均会触发, 参数为新页面索引;
+    // 对齐 Python 的 setCurrentIndex() -> _request_page_navigation -> currentIndexChanged。
+    // 编程式切换与 QML currentPageChanged 路径不会重复触发。
+    // Mirrors Python's `currentIndexChanged = Signal(int)`: navigation clicks,
+    // history pops and programmatic navigateTo() all fire with the new index,
+    // matching Python's setCurrentIndex() -> _request_page_navigation ->
+    // currentIndexChanged. Programmatic navigation and the QML
+    // currentPageChanged path never dispatch twice.
     void onCurrentPageChanged(std::function<void(int)> cb);
     // onClosing - 关闭请求回调 (镜像 Python WindowCore.closeEvent)。
     // 用户点关闭按钮、系统关闭或 QML requestClose() 送达时触发, 此时窗口尚未开始
@@ -228,6 +230,11 @@ private:
     std::function<void(int)> m_onBottomItemClicked;  // 底部项点击回调
     std::function<void()> m_onCaptionActionTriggered;  // 标题栏动作回调
     std::function<void(int)> m_onCurrentPageChanged;  // 当前页变化回调
+    // 编程式 navigateTo 正在切换的索引; QML 若同步回发 currentPageChanged,
+    // 该路径只做加载/历史, 不再重复分发宿主回调。
+    // Index being changed by programmatic navigateTo; a synchronous QML
+    // currentPageChanged echo must not dispatch the host callback twice.
+    int m_pendingProgrammaticPage = -1;
     std::function<void(WindowCloseEvent &)> m_onClosing;  // 关闭请求回调
 
     void build();
@@ -249,6 +256,9 @@ private:
     // Internal page-change handling: history, lazy page creation, host callback.
     // 内部页面切换处理: 历史、懒加载页面与宿主回调。
     void handleCurrentPageChanged(int index);
+    // dispatchCurrentPageChanged - 向宿主回调分发一次当前页索引 (含异常兜底)。
+    // dispatchCurrentPageChanged - dispatch one current-page index to the host callback.
+    void dispatchCurrentPageChanged(int index);
 
     static QString escapeQml(const QString &text);
     static QString qmlTextExpression(const QString &text, bool translated);
