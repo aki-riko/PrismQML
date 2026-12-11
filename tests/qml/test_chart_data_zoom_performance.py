@@ -153,7 +153,12 @@ def test_data_zoom_drag_end_timer_preserves_interactive_lifecycle(chart_scene):
     assert drag_end_timer.property("running") is True
     assert interactive.count() == 1
 
-    _pump(int(drag_end_timer.property("interval")) + 20)
+    # QML Timer runs on the animation clock, not as a plain QTimer. If the main
+    # thread stalls across both deadlines, a pump of interval + 20 ms quits
+    # before triggered is delivered, so wait for the observed signal instead.
+    # QML Timer 跑在动画时钟上而非普通 QTimer; 主线程卡顿跨过两个截止点时,
+    # interval + 20ms 的 pump 会先于 triggered 送达退出, 因此改为等待被观测的信号。
+    assert interactive.wait(5_000)
     assert data_zoom.property("_dragging") is False
     assert chart.property("_viewportInteractive") is False
     assert drag_end_timer.property("running") is False
