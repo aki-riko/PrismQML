@@ -195,7 +195,8 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
    Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
 3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
 4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
-   是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**。
+   是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**；
+   决策材料见 `docs/host-drift-freeze-decision.md`（含真实漂移证据与 B+C 建议）。
 5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
 6. **关闭路径 1400 / detach（已修复，2452a2eb）**：放行关闭时，
    `QWindow::event(Close)` 被接受后会调用 `destroy()`，HWND 随即被销毁；
@@ -214,10 +215,12 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
    `prism_test_window_close` 的新增用例覆盖。另：hide-on-close 也会清除 owner
    （`PopupWindowCore` 第 215–222 行），再次打开时由 ensure 重新设置，与 Python
    宿主一致。
-8. **Mica 像素对比未验证**：此前截图受启动画面与背景不一致影响。R3-0 已让
-   `scripts/mica_probe.py` 关闭 splash 并在截图前断言 splash 已结束；像素对比
-   仍需前台条件。DWM 属性已一致（`backdrop=2` / `dark=0` / `corner=2` /
-   `border=-1`），作为 Mica 一致性的主证据。
+8. **Mica 像素对比（已完成边界对比）**：Rust `basic.exe` 与 Python `scripts/mica_probe.py`
+   都在 (120,120)、1200×800、DPR 1.5 下捕获（1944×1344），DWM 属性一致
+   （`backdrop=2` / `dark=0` / `corner=2` / `border=-1`）。只比较窗外 48px 边距带
+   （避开两宿主不同页面）：最大通道差 11/255、平均 2.8，左边距亮度剖面相关
+   0.99990；整图差异来自页面内容不同，不做逐像素相等结论。若要求严格 0 差异，
+   需让两宿主显示同一页面并固定桌面背景。
 9. **SHUTDOWN 告警数（已关闭）**：fc5a2785 让自检把告警原文写入 warnings.log。
    2452a2eb 之后从 3 条降到 1 条，剩下的那条就是第 7 条的弹层告警；b2f3bfc3
    之后为 0，`SHUTDOWN warnings=0`，warnings.log 也不再生成。R4-C 时那 7 条的
@@ -261,7 +264,8 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] device lost 为 0（R2）；
 - [x] C++ demo 同时复现关闭 1400/detach 与弹层 `External WM_DESTROY`（R2 定性）；
 - [x] 关闭期告警清零：1400/detach（2452a2eb）、弹层 External WM_DESTROY（b2f3bfc3）；
-- [ ] Mica 像素对比（未验证：启动画面/背景/前台条件；见第六节第 8 条）；
+- [ ] cpp/ 冻结决策（材料已备：`docs/host-drift-freeze-decision.md`，待维护者决定）；
+- [x] Mica 边界像素对比：窗外 48px 带最大差 11/255、相关 0.99990（不同页面整图不做比较）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；

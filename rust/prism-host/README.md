@@ -206,9 +206,10 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 `--features selfcheck --test models`、编译 `--example basic --features selfcheck`，
 以及经 `scripts/test_process.py` 运行的链接合同门禁。
 
-真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）**只在本机执行，不进 CI**；
-CI 只编译它，保证 selfcheck 代码不会腐化。prism-host 目前只支持 Windows，因此
-CI 没有 Linux/macOS 矩阵。
+真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）**只在本机执行，不进 CI**
+的默认门禁；`.github/workflows/rust-host-selfcheck.yml` 提供手动触发的
+windows-latest 实验（跳过托盘/模型与屏幕像素，连续跑 3 次），稳定性确认前不进入
+PR 门禁。prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
 
 ## Debug 构建
 
