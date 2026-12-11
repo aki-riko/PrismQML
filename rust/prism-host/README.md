@@ -88,6 +88,7 @@ unsafe {
 | `Window::go_back` / `can_go_back` / `has_previous_page` | `Window::goBack` / `canGoBack` / `hasPreviousPage` |
 | `Window::is_valid` | `Window::isValid` |
 | `Window::on_bottom_item_clicked` | `Window::onBottomItemClicked` |
+| `Window::on_current_page_changed` | `Window::onCurrentPageChanged`（导航点击、历史弹栈、编程式 `navigateTo` 均分发，且仅一次） |
 | `Window::on_caption_action_triggered` | `Window::onCaptionActionTriggered` |
 | `Window::on_closing` | `Window::onClosing` |
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |

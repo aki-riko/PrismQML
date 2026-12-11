@@ -269,7 +269,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] 关闭期告警清零：1400/detach（2452a2eb）、弹层 External WM_DESTROY（b2f3bfc3）；
 - [ ] cpp/ 冻结决策（材料已备：`docs/host-drift-freeze-decision.md`，待维护者决定）；
 - [x] 多分库路由：Rust `DbRouter` trait + C++ 桥接，2 shard fan-out、单 shard、panic 隔离与退库验证；
-- [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；
+- [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；编程式 `navigateTo` 与 Python `setCurrentIndex` 一致地分发一次，历史弹栈同样分发，Rust 自检逐项校验；
 - [x] Updater `open_in_browser` / `run_installer_and_quit` 运行时验证（https 拦截器 + 假安装包，未打开真实浏览器）；
 - [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
 - [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证）；
