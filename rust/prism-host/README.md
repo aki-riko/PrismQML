@@ -105,6 +105,10 @@ unsafe {
 | `SqlListModel::new` / `open_database` / `set_page_size` / `set_cursor_columns` / `set_query` / `refresh` / `count` / `get_row` | `prism::SqlListModel` |
 | `App::register_table_model` / `register_sql_model` | `rootContext()->setContextProperty`（所有权交给引擎） |
 | `ModelRow`（`set` / `get`，值为 `StoreValue`） | 行数据 ⇄ `QVariantMap` |
+| `SqlListModel::set_router` / `clear_router` + `DbRouter` trait | `prism::DbRouter` / `SingleDbRouter` |
+| `ConfigManager::initialize` / `config_path` / `theme` / `set_theme` / `lazy_loading` / `set_lazy_loading` | `prism::ConfigManager` |
+| `Icon::path` / `get_path` / `is_valid` / `resolve_color` / `set_resource_root` | `prism::Icon` |
+| `Window::on_current_page_changed` | 新增 C++ 公共回调 API（对标 Python `currentIndexChanged`） |
 | `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
 
 ### 托盘（R4-B）
@@ -126,8 +130,10 @@ unsafe {
   错误摘要 `downloadFailed`。
 - 下载文件由 `prism::Updater` 写入系统临时目录，探针在完成后删除；错误摘要
   路径由 C++ 清理。
-- `open_in_browser` 与 `run_installer_and_quit` 只做了绑定，**未做运行时验证**
-  （会打开浏览器/启动安装包），探针不调用。
+- `open_in_browser` 与 `run_installer_and_quit` 已有运行时验证：前者通过
+  `QDesktopServices::setUrlHandler("https", ...)` 拦截并断言捕获 URL（不打开真实
+  浏览器），后者用测试假安装包验证参数、标记文件与事件循环退出；验证后注销处理器
+  并清理标记。
 
 ### 数据模型（R4-C）
 
@@ -210,6 +216,8 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 的默认门禁；`.github/workflows/rust-host-selfcheck.yml` 提供手动触发的
 windows-latest 实验（跳过托盘/模型与屏幕像素，连续跑 3 次），稳定性确认前不进入
 PR 门禁。prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
+`build-all.yml` 的 android job 还会交叉编译 `aarch64-linux-android` 的宿主库
+（rlib 与 staticlib）。
 
 ## Debug 构建
 

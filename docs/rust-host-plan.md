@@ -189,8 +189,9 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 
 ## 六、风险与未验证项
 
-1. **cxx-qt 0.10 的组合尚未覆盖全部阶段**：R0 已验证当前机器；复用路线下的风险
-   在 Rust 侧绑定 `prism::SqlListModel` 等 C++ 类型，而不是自写 shim，仍需逐阶段实测。
+1. **cxx-qt 0.10 的组合已在 Windows 覆盖 R1–R4-C**：复用路线下的绑定风险已在
+   `prism::SqlListModel` 等类型上逐阶段实测；Android 已能交叉编译宿主库（仅库，
+   bin/测试链接受 cxx-qt 无 ABI 后缀的 `-lQt6*` 限制），iOS 与 WASM 尚未覆盖。
 2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）由 `prism` 直接提供；
    Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
 3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
@@ -265,6 +266,13 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] C++ demo 同时复现关闭 1400/detach 与弹层 `External WM_DESTROY`（R2 定性）；
 - [x] 关闭期告警清零：1400/detach（2452a2eb）、弹层 External WM_DESTROY（b2f3bfc3）；
 - [ ] cpp/ 冻结决策（材料已备：`docs/host-drift-freeze-decision.md`，待维护者决定）；
+- [x] 多分库路由：Rust `DbRouter` trait + C++ 桥接，2 shard fan-out、单 shard、panic 隔离与退库验证；
+- [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；
+- [x] Updater `open_in_browser` / `run_installer_and_quit` 运行时验证（https 拦截器 + 假安装包，未打开真实浏览器）；
+- [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
+- [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证）；
+- [ ] WASM（评估完成：`docs/rust-host-wasm-assessment.md`；未实施）；
+- [ ] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 手动实验，3 次稳定性待推送后验证）；
 - [x] Mica 边界像素对比：窗外 48px 带最大差 11/255、相关 0.99990（不同页面整图不做比较）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
