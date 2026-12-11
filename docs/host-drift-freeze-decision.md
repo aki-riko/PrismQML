@@ -27,10 +27,10 @@
 | `ensurePopupWindowOwner` / `releasePopupWindowCapture` | 有 | 有 |
 | `clearPopupWindowOwner` | 有 | 有（b2f3bfc3 补齐） |
 | `registerWindowFollower` / `updateWindowFollowerGeometry` / `unregisterWindowFollower` | 有 | 有 |
-| `registerWindowAttachment` / `unregisterWindowAttachment` | 有 | **无** |
-| `windowAttachmentGeometry` | 有 | **无** |
-| `devicePixelRatioAt` | 有 | **无** |
-| `windowFollowerReservationsChanged` 信号 | 有 | **无** |
+| `registerWindowAttachment` / `unregisterWindowAttachment` | 有 | 有（228e5503 补齐） |
+| `windowAttachmentGeometry` | 有 | 有（228e5503 补齐） |
+| `devicePixelRatioAt` | 有 | 有（228e5503 补齐） |
+| `windowFollowerReservationsChanged` 信号 | 有 | **无**（QML 未使用，暂不构成缺陷） |
 
 证据：
 - Python 方法表：`prismqml/python/core/window_helper.py:140-565`；
@@ -114,10 +114,10 @@
 > **维护者委托决定（2026-12-11）：采用 B + C，不冻结 `cpp/`。**
 >
 > - **B**：新增 C++/Python/QML 三宿主接口合同门禁，首批只覆盖 `WindowHelper`
->   （QML 中出现的每个 `WindowHelper.<method>(` 调用，必须在 Python
->   `window_helper.py` 与 C++ `WindowHelper.h` 公开 slot 中都存在）；平台差异必须
->   以显式 allowlist 登记并逐条写明原因。本轮补齐 attachment 三项与
->   `devicePixelRatioAt` 后，allowlist 为空。
+>   （`tests/tooling/test_window_helper_contract.py`：QML 中出现的每个
+>   `WindowHelper.<method>(` 调用，必须在 Python `window_helper.py` 与 C++
+>   `WindowHelper.h` 公开 slot 中都存在）；平台差异必须以显式 allowlist 登记并逐条
+>   写明原因。本轮补齐 attachment 三项与 `devicePixelRatioAt` 后，allowlist 为空。
 > - **C**：任何新增 QML 调用的 helper slot/信号，必须同一变更内同时落到 C++ 与
 >   Python；由上述门禁强制执行。
 > - `ThemeManager`、`ConfigManager` 等其余 QML 上下文对象后续分批纳入门禁，属后续
