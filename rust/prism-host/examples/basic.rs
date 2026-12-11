@@ -453,6 +453,11 @@ fn main() {
     if !window.on_closing(move |event| {
         let count = close_count.fetch_add(1, Ordering::SeqCst);
         if count == 0 {
+            // A panicking close handler must fail closed (window stays open).
+            // panic 的关闭回调必须 fail-closed（窗口保持打开）。
+            prism_host::selfcheck::callback_hit(2, 0);
+            panic!("probe closing panic");
+        } else if count == 1 {
             event.ignore();
             prism_host::selfcheck::callback_hit(2, 0);
         } else {

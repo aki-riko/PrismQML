@@ -323,8 +323,9 @@ void checkCallbacks(ProbeState &state, prism::App &app,
           QStringLiteral("hits=%1").arg(g_resumeHits));
 }
 
-// First close request must be ignored; the second one is allowed.
-// 第一次关闭请求必须被取消；第二次放行。
+// First close request panics and must fail closed; the second is ignored;
+// the third is allowed.
+// 第一次关闭请求 panic 必须 fail-closed；第二次被取消；第三次放行。
 void checkClosing(ProbeState &state, prism::Window &window,
                   const QPointer<QQuickWindow> &guarded) {
     QObject *root = window.rootObject();
@@ -336,7 +337,15 @@ void checkClosing(ProbeState &state, prism::Window &window,
 
     QMetaObject::invokeMethod(root, "requestClose");
     settleEvents();
-    check(state, "closing ignore invoked", g_closingIgnoreHits == 1,
+    check(state, "closing panic fails closed",
+          g_closingIgnoreHits == 1 && guarded && guarded->isVisible(),
+          guarded ? QStringLiteral("hits=%1 visible=%2")
+                        .arg(g_closingIgnoreHits).arg(guarded->isVisible())
+                  : QStringLiteral("window deleted"));
+
+    QMetaObject::invokeMethod(root, "requestClose");
+    settleEvents();
+    check(state, "closing ignore invoked", g_closingIgnoreHits == 2,
           QStringLiteral("hits=%1").arg(g_closingIgnoreHits));
     check(state, "window visible after ignore", guarded && guarded->isVisible(),
           guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
