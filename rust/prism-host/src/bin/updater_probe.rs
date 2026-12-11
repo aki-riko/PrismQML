@@ -41,7 +41,8 @@ fn check_properties(updater: &Updater, api_base_url: &str) {
         && updater.require_artifact_digest()
         && updater.api_base_url() == api_base_url;
     println!(
-        "CHECK updater properties PASS repo={} current={} digest={} api={}",
+        "CHECK updater properties {} repo={} current={} digest={} api={}",
+        if ok { "PASS" } else { "FAIL" },
         updater.repository(),
         updater.current_version(),
         updater.require_artifact_digest(),

@@ -100,18 +100,21 @@ fn run_browser_mode(mut updater: Updater<'_>, expected: &str) -> i32 {
         status(reject_ok)
     );
 
-    // Unregister and destroy the receiver; no handler may linger afterwards.
-    // 注销并销毁接收者；之后不得残留任何处理器。
+    // Unregister and destroy the receiver. Qt has no API to query whether a
+    // scheme is still registered, so this check only proves the handler object
+    // was released; the unregister call itself is not externally observable.
+    // 注销并销毁接收者。Qt 没有查询 scheme 是否仍注册的 API，因此这里只能证明
+    // handler 对象已释放；注销调用本身无法从外部观测。
     selfcheck::uninstall_browser_handler();
-    let unregistered = !selfcheck::browser_handler_installed()
+    let handler_released = !selfcheck::browser_handler_installed()
         && selfcheck::captured_browser_url().is_empty()
         && selfcheck::browser_handler_invocations() == 0;
     println!(
-        "CHECK updater openInBrowserUnregistered {} unregistered={unregistered}",
-        status(unregistered)
+        "CHECK updater openInBrowserHandlerReleased {} released={handler_released}",
+        status(handler_released)
     );
 
-    if accepted_ok && reject_ok && unregistered {
+    if accepted_ok && reject_ok && handler_released {
         println!("UPDATER_RUNTIME_PROBE_OK mode=browser");
         0
     } else {

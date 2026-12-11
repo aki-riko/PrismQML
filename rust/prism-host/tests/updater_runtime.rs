@@ -103,7 +103,7 @@ fn open_in_browser_is_intercepted_without_a_browser() {
     assert_line(&lines, "CHECK updater openInBrowserRejectsInsecure PASS");
     assert_line(
         &lines,
-        "CHECK updater openInBrowserUnregistered PASS unregistered=true",
+        "CHECK updater openInBrowserHandlerReleased PASS released=true",
     );
     assert_line(&lines, &format!("{PROBE_OK} mode=browser"));
     assert!(
