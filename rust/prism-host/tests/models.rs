@@ -73,6 +73,7 @@ fn sql_model_probe_rows_pages_and_database_unlock() {
         "CHECK model db created PASS",
         "CHECK model offset count        PASS",
         "CHECK model offset cross-page PASS",
+        "CHECK model integer column       PASS",
         "CHECK model keyset count        PASS",
         "CHECK model keyset cross-page  PASS",
         "CHECK model sql row 0    PASS",

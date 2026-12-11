@@ -71,12 +71,14 @@ impl SqlRouterCallback {
 /// 一行模型数据：有序的 `(列名, 值)` 单元格。
 ///
 /// Values are limited to [`StoreValue`]'s `Bool` / `I32` / `F64` / `String` /
-/// `Null`. Other Qt types are read as [`StoreValue::Null`]; in particular a
-/// SQLite `INTEGER` outside the `i32` range comes back from Qt as `qlonglong`
-/// and therefore reads as `Null`, not as a number.
-/// 取值限于 [`StoreValue`] 的 `Bool` / `I32` / `F64` / `String` / `Null`。其它
-/// Qt 类型会被读成 [`StoreValue::Null`]；特别是超出 `i32` 范围的 SQLite
-/// `INTEGER`，Qt 以 `qlonglong` 返回，因此读出来是 `Null` 而不是数字。
+/// `Null`. Qt's SQLite driver can return `INTEGER` columns as `qlonglong`
+/// (observed on Qt 6.11.1, including small values); values that fit `i32` are
+/// exposed as `I32`, while larger ones read as `Null` because `StoreValue` has
+/// no `I64` variant. Other unsupported Qt types also read as `Null`.
+/// 取值限于 [`StoreValue`] 的 `Bool` / `I32` / `F64` / `String` / `Null`。Qt 的
+/// SQLite 驱动可能把 `INTEGER` 列作为 `qlonglong` 返回（Qt 6.11.1 实测，小值也
+/// 如此）：能放进 `i32` 的值暴露为 `I32`，更大的值因 `StoreValue` 没有 `I64`
+/// 变体而读成 `Null`。其它不支持的 Qt 类型同样读成 `Null`。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelRow {
     values: Vec<(String, StoreValue)>,
@@ -129,6 +131,18 @@ fn value_from_variant(variant: &QVariant) -> StoreValue {
     match variant.type_id() {
         QMetaTypeType::Bool => StoreValue::Bool(variant.value::<bool>().unwrap_or_default()),
         QMetaTypeType::Int => StoreValue::I32(variant.value::<i32>().unwrap_or_default()),
+        // Qt's SQLite driver can return INTEGER columns as qlonglong (observed
+        // on Qt 6.11.1); map the values that fit i32 back to I32 and keep
+        // larger ones Null until StoreValue grows an I64 variant.
+        // Qt 的 SQLite 驱动可能把 INTEGER 列作为 qlonglong 返回（Qt 6.11.1
+        // 实测）；能放进 i32 的值映射回 I32，更大的值在 StoreValue 增加 I64
+        // 变体之前保持 Null。
+        QMetaTypeType::LongLong => {
+            match i32::try_from(variant.value::<i64>().unwrap_or_default()) {
+                Ok(value) => StoreValue::I32(value),
+                Err(_) => StoreValue::Null,
+            }
+        }
         QMetaTypeType::Double => StoreValue::F64(variant.value::<f64>().unwrap_or_default()),
         QMetaTypeType::QString => StoreValue::String(
             variant

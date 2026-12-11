@@ -58,6 +58,13 @@ fn check_row(model: &mut SqlListModel, index: i32, expected: &str) {
     }
 }
 
+fn row_int(model: &mut SqlListModel, index: i32, column: &str) -> Option<i32> {
+    model.get_row(index).and_then(|row| match row.get(column) {
+        Some(StoreValue::I32(value)) => Some(*value),
+        _ => None,
+    })
+}
+
 fn main() {
     let db_path = match std::env::args().nth(1) {
         Some(path) => path,
@@ -105,6 +112,24 @@ fn main() {
     check_row(&mut model, 500, "row_0500");
     check_row(&mut model, 999, "row_0999");
     println!("CHECK model offset cross-page PASS");
+
+    // Qt's SQLite driver returns every INTEGER column as qlonglong; the facade
+    // must map in-range values back to I32 (they used to read as Null).
+    // Qt 的 SQLite 驱动把每个 INTEGER 列都作为 qlonglong 返回；门面必须把范围内
+    // 的值映射回 I32（以前会读成 Null）。
+    let integer_value = row_int(&mut model, 7, "value");
+    let integer_id = row_int(&mut model, 7, "id");
+    let integer_ok = integer_value == Some(7) && integer_id == Some(7);
+    println!(
+        "CHECK model integer column       {}  value={:?} id={:?}",
+        if integer_ok { "PASS" } else { "FAIL" },
+        integer_value,
+        integer_id
+    );
+    if !integer_ok {
+        println!("MODEL_PROBE_FAIL integer column");
+        std::process::exit(1);
+    }
 
     // Keyset path: page 0 is loaded first, then each next page uses the
     // previous page's end cursor.
