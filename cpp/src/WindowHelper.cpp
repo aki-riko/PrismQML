@@ -369,8 +369,17 @@ bool WindowHelper::registerWindowFollower(
     m_followers.insert(
         followerHwnd,
         {hostHwnd, followerHwnd, edge, physicalExtent});
+    // Emit only when the reservation actually changes, like Python.
+    // 与 Python 一致, 仅在占位真实变化时发出信号。
+    const auto previous = m_followerReservations.constFind(followerHwnd);
+    const bool reservationChanged =
+        previous == m_followerReservations.cend()
+        || previous->hostHwnd != hostHwnd || previous->edge != edge
+        || previous->logicalExtent != logicalExtent;
     m_followerReservations.insert(
         followerHwnd, {hostHwnd, edge, logicalExtent});
+    if (reservationChanged)
+        emit windowFollowerReservationsChanged();
     return true;
 #else
     Q_UNUSED(hostWindow); Q_UNUSED(followerWindow); Q_UNUSED(edge);
@@ -436,6 +445,8 @@ bool WindowHelper::unregisterWindowFollower(const QVariant &followerWindow) {
         return false;
     const bool followerRemoved = m_followers.remove(followerHwnd);
     const bool reservationRemoved = m_followerReservations.remove(followerHwnd);
+    if (reservationRemoved)
+        emit windowFollowerReservationsChanged();
     return followerRemoved || reservationRemoved;
 #else
     Q_UNUSED(followerWindow);

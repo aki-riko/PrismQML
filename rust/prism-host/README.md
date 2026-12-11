@@ -278,6 +278,8 @@ router / config / updater_runtime）/ debug 版真实窗口 `basic.exe` 全部�
   `MICA_PIXEL_SKIPPED foreground_unavailable`，不抢前台
 - Mica 一致性手动探针：`scripts/mica_probe.py`（最小 Python 宿主）与
   `scripts/compare_mica_attrs.py`（两边属性逐项比对）
+- 窗口外通知贴在宿主右侧；注册右侧附属窗口占位后，经
+  `windowFollowerReservationsChanged` 外移让开占位，注销后复位
 - 运行日志无 `device lost`
 - `drop(app)` 后打印 `SHUTDOWN warnings=N`，仅观测退出阶段告警
 - 导航到第二页；`canGoBack` / `hasPreviousPage` 为 true

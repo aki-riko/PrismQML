@@ -26,6 +26,11 @@ class WindowHelper : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
 public:
     static WindowHelper *instance();
+signals:
+    // Emitted when a follower reservation is added, changed or removed so
+    // outside notifications re-attach; mirrors Python.
+    // 附属窗口占位新增/变化/移除时发出, 外侧通知据此重新贴边; 镜像 Python。
+    void windowFollowerReservationsChanged();
 public slots:
     void setAppIcon(const QString &icon);
     QString resolveDroppedFolderPath(const QUrl &folderUrl) const;

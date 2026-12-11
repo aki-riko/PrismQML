@@ -55,6 +55,54 @@ QQuickWindow *findOutsideOverlay() {
     return nullptr;
 }
 
+#ifdef Q_OS_WIN
+// A right-edge follower reservation changes nothing on the host window, so
+// only windowFollowerReservationsChanged can make the overlay re-attach: it
+// must move outward past the reservation, then back once it is removed.
+// 右侧附属窗口占位不改变宿主窗口本身, 因此只有 windowFollowerReservationsChanged
+// 能让覆盖窗重新贴边: 注册后必须外移让开占位, 注销后必须回到原位。
+int check_reservation_reattach(QQuickWindow *host, QQuickWindow *overlay,
+                               int baseLeft, int baseTop) {
+    constexpr int kRightEdge = 1;
+    constexpr qreal kReservedExtent = 90.0;
+    prism::WindowHelper *helper = prism::WindowHelper::instance();
+    QQuickWindow drawer;
+    drawer.setFlags(Qt::FramelessWindowHint | Qt::Tool);
+    drawer.resize(90, 200);
+    int emitted = 0;
+    const QMetaObject::Connection connection = QObject::connect(
+        helper, &prism::WindowHelper::windowFollowerReservationsChanged,
+        [&emitted]() { ++emitted; });
+    const QVariant hostVariant = QVariant::fromValue(host);
+    const QVariant drawerVariant = QVariant::fromValue(&drawer);
+    const bool registered = helper->registerWindowFollower(
+        hostVariant, drawerVariant, kRightEdge, kReservedExtent);
+    pump(500);
+    RECT moved{};
+    GetWindowRect(reinterpret_cast<HWND>(overlay->winId()), &moved);
+    const qreal scale = host->devicePixelRatio() > 0 ? host->devicePixelRatio() : 1.0;
+    const int expectedLeft = baseLeft + qMax(1, qRound(kReservedExtent * scale));
+    int failures = report(
+        registered && emitted == 1 && moved.left == expectedLeft && moved.top == baseTop,
+        "window outside reservation reattach",
+        QStringLiteral("registered=%1 emitted=%2 left=%3 expected=%4 top=%5 base=%6")
+            .arg(registered).arg(emitted).arg(moved.left).arg(expectedLeft)
+            .arg(moved.top).arg(baseTop));
+
+    const bool removed = helper->unregisterWindowFollower(drawerVariant);
+    pump(500);
+    RECT restored{};
+    GetWindowRect(reinterpret_cast<HWND>(overlay->winId()), &restored);
+    failures += report(
+        removed && emitted == 2 && restored.left == baseLeft && restored.top == baseTop,
+        "window outside reservation release",
+        QStringLiteral("removed=%1 emitted=%2 left=%3 expected=%4")
+            .arg(removed).arg(emitted).arg(restored.left).arg(baseLeft));
+    QObject::disconnect(connection);
+    return failures;
+}
+#endif
+
 }  // namespace
 
 int run_window_outside_notification_checks(QQuickWindow *host,
@@ -149,6 +197,7 @@ QtObject {
             .arg(hostRect.bottom - hostRect.top)
             .arg(stack)
             .arg(expectedLeft).arg(expectedTop));
+    failures += check_reservation_reattach(host, overlay, expectedLeft, expectedTop);
 #else
     Q_UNUSED(host);
 #endif

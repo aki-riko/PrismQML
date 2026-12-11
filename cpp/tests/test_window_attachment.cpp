@@ -148,14 +148,36 @@ int main(int argc, char *argv[]) {
     drawer.setTransientParent(nullptr);
     drawer.resize(90, 200);
     const QVariant drawerVariant = QVariant::fromValue(&drawer);
+    // Reservation changes must notify QML, mirroring Python's signal.
+    // 占位变化必须通知 QML, 镜像 Python 信号。
+    int reservationSignals = 0;
+    const QMetaObject::Connection reservationConnection = QObject::connect(
+        helper, &WindowHelper::windowFollowerReservationsChanged,
+        [&reservationSignals]() { ++reservationSignals; });
     CHECK(helper->registerWindowFollower(hostVariant, drawerVariant, 1, 90),
           "注册右侧附属窗口占位");
     const QRect reservedExpected = expectedAttachmentRect(
         frame, 5, 200, 100, 8, 0, 90);
     CHECK(sameRect(geometryAt(helper, &host, 5, 200, 100, 8, 0), reservedExpected),
           "右侧附着让开 90 逻辑占位");
+    CHECK(reservationSignals == 1,
+          "注册占位发出 windowFollowerReservationsChanged");
+    CHECK(helper->registerWindowFollower(hostVariant, drawerVariant, 1, 90),
+          "重复注册同一占位仍成功");
+    CHECK(reservationSignals == 1, "占位未变化不重复发出信号");
+    CHECK(helper->registerWindowFollower(hostVariant, drawerVariant, 1, 120),
+          "放宽附属窗口占位");
+    CHECK(reservationSignals == 2, "占位宽度变化发出信号");
+    CHECK(sameRect(geometryAt(helper, &host, 5, 200, 100, 8, 0),
+                   expectedAttachmentRect(frame, 5, 200, 100, 8, 0, 120)),
+          "右侧附着让开 120 逻辑占位");
     CHECK(helper->unregisterWindowFollower(drawerVariant),
           "注销附属窗口占位");
+    CHECK(reservationSignals == 3, "注销占位发出信号");
+    CHECK(!helper->unregisterWindowFollower(drawerVariant),
+          "重复注销占位返回 false");
+    CHECK(reservationSignals == 3, "重复注销不发出信号");
+    QObject::disconnect(reservationConnection);
 
     QQuickWindow follower;
     follower.setFlags(Qt::Tool | Qt::FramelessWindowHint);
