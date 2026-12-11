@@ -368,6 +368,18 @@ jobs:
         run: >-
           cargo test --manifest-path rust/prism-host/Cargo.toml --release
           --features selfcheck --test models
+      - name: Test selfcheck router probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test router
+      - name: Test ConfigManager persistence probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test config
+      - name: Test updater runtime probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test updater_runtime
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
