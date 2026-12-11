@@ -27,6 +27,16 @@ use prism_host::{selfcheck, App, Updater};
 const MARKER_TIMEOUT: Duration = Duration::from_secs(15);
 const MARKER_POLL: Duration = Duration::from_millis(100);
 
+/// CHECK line verdict; every check prints its own real result.
+/// CHECK 行判定；每条检查都打印自己的真实结果。
+fn status(ok: bool) -> &'static str {
+    if ok {
+        "PASS"
+    } else {
+        "FAIL"
+    }
+}
+
 fn artifact_dir() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let artifact_root = std::env::var_os("PRISM_ARTIFACT_ROOT")
@@ -76,7 +86,8 @@ fn run_browser_mode(mut updater: Updater<'_>, expected: &str) -> i32 {
     let captured_ok = captured == expected;
     let accepted_ok = accepted && captured_ok && invocations == 1;
     println!(
-        "CHECK updater openInBrowser PASS accepted={accepted} captured_ok={captured_ok} invocations={invocations} url={captured}"
+        "CHECK updater openInBrowser {} accepted={accepted} captured_ok={captured_ok} invocations={invocations} url={captured}",
+        status(accepted_ok)
     );
 
     // An insecure URL must be rejected before it can reach the handler.
@@ -85,7 +96,8 @@ fn run_browser_mode(mut updater: Updater<'_>, expected: &str) -> i32 {
     let invocations_after = selfcheck::browser_handler_invocations();
     let reject_ok = !rejected && invocations_after == invocations;
     println!(
-        "CHECK updater openInBrowserRejectsInsecure PASS rejected_ok={reject_ok} invocations={invocations_after}"
+        "CHECK updater openInBrowserRejectsInsecure {} rejected_ok={reject_ok} invocations={invocations_after}",
+        status(reject_ok)
     );
 
     // Unregister and destroy the receiver; no handler may linger afterwards.
@@ -94,7 +106,10 @@ fn run_browser_mode(mut updater: Updater<'_>, expected: &str) -> i32 {
     let unregistered = !selfcheck::browser_handler_installed()
         && selfcheck::captured_browser_url().is_empty()
         && selfcheck::browser_handler_invocations() == 0;
-    println!("CHECK updater openInBrowserUnregistered PASS unregistered={unregistered}");
+    println!(
+        "CHECK updater openInBrowserUnregistered {} unregistered={unregistered}",
+        status(unregistered)
+    );
 
     if accepted_ok && reject_ok && unregistered {
         println!("UPDATER_RUNTIME_PROBE_OK mode=browser");
@@ -160,7 +175,10 @@ fn run_installer_mode(
         println!("UPDATER_RUNTIME_PROBE_FAIL mode=installer callback_not_run");
         return 1;
     }
-    println!("CHECK updater eventLoopExited PASS code={code}");
+    println!(
+        "CHECK updater eventLoopExited {} code={code}",
+        status(code == 0)
+    );
 
     // The installer runs detached, so its marker may appear slightly later.
     // 安装包以独立进程运行，标记文件可能稍后才出现。
@@ -181,9 +199,15 @@ fn run_installer_mode(
     };
     let actual = content.trim().to_owned();
     let marker_ok = actual == expected_marker_args;
-    println!("CHECK updater installerMarker PASS marker_ok={marker_ok} args={actual}");
+    println!(
+        "CHECK updater installerMarker {} marker_ok={marker_ok} args={actual}",
+        status(marker_ok)
+    );
     let removed = std::fs::remove_file(marker).is_ok();
-    println!("CHECK updater installerMarkerCleanup PASS removed={removed}");
+    println!(
+        "CHECK updater installerMarkerCleanup {} removed={removed}",
+        status(removed)
+    );
 
     if launched.get() && marker_ok && removed && code == 0 {
         println!("UPDATER_RUNTIME_PROBE_OK mode=installer");
