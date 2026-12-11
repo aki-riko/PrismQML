@@ -6,11 +6,19 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "build-all.yml"
+FIXTURES = PROJECT_ROOT / "tests" / "fixtures"
+YIELD_PATCH_BEGIN = "# BEGIN qyieldcpu-patch"
+YIELD_PATCH_END = "# END qyieldcpu-patch"
 
 
 def _job_block(name: str) -> str:
@@ -72,15 +80,88 @@ def test_ios_job_carries_qtbug_145239_fix_for_the_rust_build():
     Qt 6.11.1 之前需要在 cc-rs 编译 Qt 头前应用 qyieldcpu.h 上游修复; CI 的 Qt
     升到 6.11.1 后即可移除该补丁。"""
     block = _job_block("ios")
-    versions = {
+    if not _ios_needs_yield_patch(block):
+        return
+    assert "QTBUG-145239" in block
+    # The guard must test the first branch: the pristine header already has
+    # the later "#elif __has_builtin(__builtin_arm_yield)" line, so matching
+    # that text would skip the patch on an unpatched file.
+    # 守卫必须只判断第一个分支: 原始头文件本来就含后面的
+    # "#elif __has_builtin(__builtin_arm_yield)", 匹配它会让未打补丁的文件跳过.
+    assert "grep -q '^#if __has_builtin(__builtin_arm_yield)'" in block
+    for pattern in (
+        "^#if __has_builtin(__builtin_arm_yield)",
+        "^#elif __has_builtin(__builtin_arm_yield)",
+        "^#if __has_builtin(__yield)",
+    ):
+        assert f"grep -c '{pattern}'" in block, pattern
+    patch_at = block.index(YIELD_PATCH_BEGIN)
+    build_at = block.index(
+        "cargo build --manifest-path rust/prism-host/Cargo.toml --release"
+    )
+    assert patch_at < build_at, "the qyieldcpu patch must run before the build"
+
+
+def _ios_qt_versions(block: str) -> set[tuple[int, ...]]:
+    return {
         tuple(int(part) for part in match.split("."))
         for match in re.findall(r'version: "([0-9]+(?:\.[0-9]+)+)"', block)
     }
+
+
+def _ios_needs_yield_patch(block: str) -> bool:
+    versions = _ios_qt_versions(block)
     assert versions, "iOS job must install Qt"
-    if min(versions) < (6, 11, 1):
-        assert "QTBUG-145239" in block
-        patch_at = block.index("__builtin_arm_yield")
-        build_at = block.index(
-            "cargo build --manifest-path rust/prism-host/Cargo.toml --release"
+    return min(versions) < (6, 11, 1)
+
+
+def _qyield_patch_shell(block: str) -> str:
+    """Return the CI patch shell, exactly as the workflow runs it.
+    返回 workflow 实际执行的打补丁 shell。"""
+    start = block.index(YIELD_PATCH_BEGIN) + len(YIELD_PATCH_BEGIN)
+    end = block.index(YIELD_PATCH_END)
+    lines = (line.strip() for line in block[start:end].splitlines())
+    return "\n".join(line for line in lines if line) + "\n"
+
+
+def _normalized_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def test_ios_qyieldcpu_patch_output_matches_qt_6_11_1(tmp_path):
+    """Run the real CI patch shell on a pristine 6.10.3 excerpt and require the
+    output to equal Qt 6.11.1; a second run must stay unchanged (idempotent).
+    用原始 6.10.3 片段实际执行 CI 补丁脚本, 结果必须等于 Qt 6.11.1;
+    再执行一次必须保持不变(幂等)。"""
+    block = _job_block("ios")
+    if not _ios_needs_yield_patch(block):
+        pytest.skip("CI Qt already ships the QTBUG-145239 fix")
+    bash = shutil.which("bash")
+    assert bash is not None, "bash is required to execute the CI patch shell"
+
+    target = tmp_path / "qyieldcpu.h"
+    source = FIXTURES / "qyieldcpu-qt-6.10.3-excerpt.h"
+    expected = _normalized_text(FIXTURES / "qyieldcpu-qt-6.11.1-excerpt.h")
+    target.write_bytes(source.read_bytes())
+    script = tmp_path / "patch.sh"
+    script.write_text(_qyield_patch_shell(block), encoding="utf-8", newline="\n")
+    env = {**os.environ, "QYIELD": target.as_posix()}
+
+    def run_patch() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [bash, "-e", script.as_posix()],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
-        assert patch_at < build_at, "the qyieldcpu patch must run before the build"
+
+    first = run_patch()
+    assert first.returncode == 0, first.stderr
+    assert _normalized_text(target) == expected
+
+    second = run_patch()
+    assert second.returncode == 0, second.stderr
+    assert _normalized_text(target) == expected

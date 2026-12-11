@@ -596,18 +596,25 @@ jobs:
           # library function '__yield'". Apply Qt's own upstream fix (commit
           # a76004f, first released in 6.11.1) by checking the real intrinsic
           # first, and fail loudly if the installed header no longer matches.
+          # The guard tests the FIRST branch only: the original header already
+          # contains the later "#elif __has_builtin(__builtin_arm_yield)" line.
           # Qt 6.10.3 的 qyieldcpu.h 仍是 QTBUG-145239 修复前的分支顺序: macOS
           # 26.4+ SDK 的 clang 会报告 __has_builtin(__yield) 为真, 但 __yield()
           # 需要 <arm_acle.h> 的声明, cc-rs 为 cxx-qt 编译 Qt 头因此失败。这里
           # 应用 Qt 官方修复(提交 a76004f, 6.11.1 起发布)优先使用真实内建, 并在
-          # 已安装头文件不再匹配时显式失败。
-          QYIELD="$QT_IOS/lib/QtCore.framework/Headers/qyieldcpu.h"
+          # 已安装头文件不再匹配时显式失败。守卫只判断第一个分支: 原始头文件里
+          # 本来就含有后面那条 "#elif __has_builtin(__builtin_arm_yield)"。
+          # BEGIN qyieldcpu-patch
+          QYIELD="${QYIELD:-$QT_IOS/lib/QtCore.framework/Headers/qyieldcpu.h}"
           test -f "$QYIELD"
-          if ! grep -q "__has_builtin(__builtin_arm_yield)" "$QYIELD"; then
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
             perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
             perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
           fi
-          test "$(grep -c '__has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
+          test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
+          # END qyieldcpu-patch
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
             --target aarch64-apple-ios-sim --lib
       - name: Upload Rust host iOS simulator library
