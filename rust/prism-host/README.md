@@ -95,6 +95,7 @@ unsafe {
 | `prism_host::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
 | `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
+| `StoreValue`（`Null` / `Bool` / `I32` / `I64` / `F64` / `String`） | 无效 `QVariant` / `bool` / `int` / `qlonglong` / `double` / `QString` |
 | `SingleInstance::new(&App, app_id, cb)` / `is_running` | `prism::SingleInstance` |
 | `App::create_system_tray_icon(icon, tooltip, menu_on_left_click)` | `App::createSystemTrayIcon` |
 | `SystemTray` 的 `set_icon` / `set_tool_tip` / `add_action` / `set_action_checked` / `set_action_enabled` / `add_separator` / `show_message` / `show` / `hide` / `is_available` / `uses_prism_menu` | `prism::SystemTrayIcon` 同名方法 |
@@ -144,6 +145,9 @@ unsafe {
   注册（`compile_fail,E0382` 锁定）。
 - 行数据用 `ModelRow`（列名 → `StoreValue`）表示，经 cxx-qt-lib 的
   `QMap<QString, QVariant>` / `QList<QVariant>` 双向转换。
+- Qt 6.11.1 的 SQLite 驱动把 INTEGER 列统一作为 `qlonglong` 返回：i32 范围内的值
+  读回 `StoreValue::I32`，超出范围的读回 `StoreValue::I64`；`I64` 写入时转为
+  `QVariant(qlonglong)`。`Store` 读回的变体跟随所存 `QVariant` 的类型，不做这种收窄。
 - `SqlListModel` 只支持 `SingleDbRouter` 语义（`open_database` 单库路径）。
   `DbRouter` / `SingleDbRouter` 是 C++ 虚类，**Rust 侧不继承、不支持多 shard
   fan-out**；需要多库路由时应在 C++ 侧扩展。

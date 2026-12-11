@@ -57,10 +57,15 @@ void prism_log_set_level(int level) {
 
 namespace {
 
+// Kind codes shared with Rust `StoreValue::from_parts`:
+// 0 Null, 1 bool, 2 int, 3 double, 4 QString, 5 qlonglong.
+// 与 Rust `StoreValue::from_parts` 共用的 kind 编码：
+// 0 Null、1 bool、2 int、3 double、4 QString、5 qlonglong。
 struct ValueParts {
     int kind = 0;
     bool boolValue = false;
     int intValue = 0;
+    std::int64_t int64Value = 0;
     double realValue = 0.0;
     QString stringValue;
 };
@@ -83,6 +88,10 @@ ValueParts partsOf(const QVariant &value) {
     case QMetaType::QString:
         parts.kind = 4;
         parts.stringValue = value.toString();
+        break;
+    case QMetaType::LongLong:
+        parts.kind = 5;
+        parts.int64Value = value.toLongLong();
         break;
     default:
         break;
@@ -113,6 +122,11 @@ void prism_store_define_i32(prism::Store *store, const QString &key, int value) 
     store->define(key, QVariant(value));
 }
 
+void prism_store_define_i64(prism::Store *store, const QString &key,
+                            std::int64_t value) {
+    store->define(key, QVariant(static_cast<qlonglong>(value)));
+}
+
 void prism_store_define_f64(prism::Store *store, const QString &key,
                             double value) {
     store->define(key, QVariant(value));
@@ -131,6 +145,11 @@ void prism_store_set_bool(prism::Store *store, const QString &key, bool value,
 void prism_store_set_i32(prism::Store *store, const QString &key, int value,
                          bool force) {
     store->set(key, QVariant(value), force);
+}
+
+void prism_store_set_i64(prism::Store *store, const QString &key,
+                         std::int64_t value, bool force) {
+    store->set(key, QVariant(static_cast<qlonglong>(value)), force);
 }
 
 void prism_store_set_f64(prism::Store *store, const QString &key, double value,
@@ -159,6 +178,11 @@ int prism_store_get_i32(const prism::Store *store, const QString &key) {
     return store->get(key).toInt();
 }
 
+std::int64_t prism_store_get_i64(const prism::Store *store,
+                                 const QString &key) {
+    return store->get(key).toLongLong();
+}
+
 double prism_store_get_f64(const prism::Store *store, const QString &key) {
     return store->get(key).toDouble();
 }
@@ -183,9 +207,10 @@ std::uint64_t prism_store_watch(prism::Store *store, const QString &key,
         key, [holder](const QVariant &newValue, const QVariant &oldValue) {
             const ValueParts n = partsOf(newValue);
             const ValueParts o = partsOf(oldValue);
-            (*holder)->call(n.kind, n.boolValue, n.intValue, n.realValue,
-                            n.stringValue, o.kind, o.boolValue, o.intValue,
-                            o.realValue, o.stringValue);
+            (*holder)->call(n.kind, n.boolValue, n.intValue, n.int64Value,
+                            n.realValue, n.stringValue, o.kind, o.boolValue,
+                            o.intValue, o.int64Value, o.realValue,
+                            o.stringValue);
         });
     std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
     const std::uint64_t token = g_storeNextToken++;
@@ -202,9 +227,10 @@ std::uint64_t prism_store_watch_all(
                  const QVariant &oldValue) {
             const ValueParts n = partsOf(newValue);
             const ValueParts o = partsOf(oldValue);
-            (*holder)->call(key, n.kind, n.boolValue, n.intValue, n.realValue,
-                            n.stringValue, o.kind, o.boolValue, o.intValue,
-                            o.realValue, o.stringValue);
+            (*holder)->call(key, n.kind, n.boolValue, n.intValue,
+                            n.int64Value, n.realValue, n.stringValue, o.kind,
+                            o.boolValue, o.intValue, o.int64Value, o.realValue,
+                            o.stringValue);
         });
     std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
     const std::uint64_t token = g_storeNextToken++;

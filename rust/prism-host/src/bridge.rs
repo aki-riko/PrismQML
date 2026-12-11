@@ -415,10 +415,12 @@ pub(crate) mod ffi {
         unsafe fn prism_store_define(store: *mut Store, key: &QString);
         unsafe fn prism_store_define_bool(store: *mut Store, key: &QString, value: bool);
         unsafe fn prism_store_define_i32(store: *mut Store, key: &QString, value: i32);
+        unsafe fn prism_store_define_i64(store: *mut Store, key: &QString, value: i64);
         unsafe fn prism_store_define_f64(store: *mut Store, key: &QString, value: f64);
         unsafe fn prism_store_define_string(store: *mut Store, key: &QString, value: &QString);
         unsafe fn prism_store_set_bool(store: *mut Store, key: &QString, value: bool, force: bool);
         unsafe fn prism_store_set_i32(store: *mut Store, key: &QString, value: i32, force: bool);
+        unsafe fn prism_store_set_i64(store: *mut Store, key: &QString, value: i64, force: bool);
         unsafe fn prism_store_set_f64(store: *mut Store, key: &QString, value: f64, force: bool);
         unsafe fn prism_store_set_string(
             store: *mut Store,
@@ -430,6 +432,7 @@ pub(crate) mod ffi {
         unsafe fn prism_store_get_kind(store: *const Store, key: &QString) -> i32;
         unsafe fn prism_store_get_bool(store: *const Store, key: &QString) -> bool;
         unsafe fn prism_store_get_i32(store: *const Store, key: &QString) -> i32;
+        unsafe fn prism_store_get_i64(store: *const Store, key: &QString) -> i64;
         unsafe fn prism_store_get_f64(store: *const Store, key: &QString) -> f64;
         unsafe fn prism_store_get_string(store: *const Store, key: &QString) -> QString;
         unsafe fn prism_store_reset(store: *mut Store, key: &QString);
@@ -485,11 +488,13 @@ pub(crate) mod ffi {
             new_kind: i32,
             new_bool: bool,
             new_int: i32,
+            new_int64: i64,
             new_real: f64,
             new_string: &QString,
             old_kind: i32,
             old_bool: bool,
             old_int: i32,
+            old_int64: i64,
             old_real: f64,
             old_string: &QString,
         );
@@ -501,11 +506,13 @@ pub(crate) mod ffi {
             new_kind: i32,
             new_bool: bool,
             new_int: i32,
+            new_int64: i64,
             new_real: f64,
             new_string: &QString,
             old_kind: i32,
             old_bool: bool,
             old_int: i32,
+            old_int64: i64,
             old_real: f64,
             old_string: &QString,
         );

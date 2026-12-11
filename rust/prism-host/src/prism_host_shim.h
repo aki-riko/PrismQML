@@ -263,6 +263,8 @@ std::unique_ptr<prism::Store> prism_store_new(const QString &name);
 void prism_store_define(prism::Store *store, const QString &key);
 void prism_store_define_bool(prism::Store *store, const QString &key, bool value);
 void prism_store_define_i32(prism::Store *store, const QString &key, int value);
+void prism_store_define_i64(prism::Store *store, const QString &key,
+                            std::int64_t value);
 void prism_store_define_f64(prism::Store *store, const QString &key, double value);
 void prism_store_define_string(prism::Store *store, const QString &key,
                                const QString &value);
@@ -270,6 +272,8 @@ void prism_store_set_bool(prism::Store *store, const QString &key, bool value,
                           bool force);
 void prism_store_set_i32(prism::Store *store, const QString &key, int value,
                          bool force);
+void prism_store_set_i64(prism::Store *store, const QString &key,
+                         std::int64_t value, bool force);
 void prism_store_set_f64(prism::Store *store, const QString &key, double value,
                          bool force);
 void prism_store_set_string(prism::Store *store, const QString &key,
@@ -278,6 +282,8 @@ void prism_store_set_null(prism::Store *store, const QString &key, bool force);
 int prism_store_get_kind(const prism::Store *store, const QString &key);
 bool prism_store_get_bool(const prism::Store *store, const QString &key);
 int prism_store_get_i32(const prism::Store *store, const QString &key);
+std::int64_t prism_store_get_i64(const prism::Store *store,
+                                 const QString &key);
 double prism_store_get_f64(const prism::Store *store, const QString &key);
 QString prism_store_get_string(const prism::Store *store, const QString &key);
 void prism_store_reset(prism::Store *store, const QString &key);

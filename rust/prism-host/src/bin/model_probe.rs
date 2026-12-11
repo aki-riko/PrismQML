@@ -93,7 +93,7 @@ fn main() {
     // OFFSET 路径：任意行可直接读取。
     model.set_page_size(50);
     model.set_query(
-        "SELECT id, name, value FROM probe_rows ORDER BY id",
+        "SELECT id, name, value, big FROM probe_rows ORDER BY id",
         "SELECT COUNT(*) FROM probe_rows",
         &[],
     );
@@ -131,12 +131,26 @@ fn main() {
         std::process::exit(1);
     }
 
+    // Values outside i32 must read back as I64 instead of Null.
+    // 超出 i32 的值必须读回为 I64，而不是 Null。
+    let big = model.get_row(0).and_then(|row| row.get("big").cloned());
+    let big_ok = big == Some(StoreValue::I64(4_294_967_296));
+    println!(
+        "CHECK model i64 column           {}  big={:?}",
+        if big_ok { "PASS" } else { "FAIL" },
+        big
+    );
+    if !big_ok {
+        println!("MODEL_PROBE_FAIL i64 column");
+        std::process::exit(1);
+    }
+
     // Keyset path: page 0 is loaded first, then each next page uses the
     // previous page's end cursor.
     // keyset 路径：先加载第 0 页，后续每页使用上一页的末行游标。
     model.set_cursor_columns(&["id"]);
     model.set_query(
-        "SELECT id, name, value FROM probe_rows ORDER BY id",
+        "SELECT id, name, value, big FROM probe_rows ORDER BY id",
         "SELECT COUNT(*) FROM probe_rows",
         &[],
     );

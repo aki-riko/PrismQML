@@ -122,6 +122,7 @@ fn variant_from_value(value: &StoreValue) -> QVariant {
         StoreValue::Null => QVariant::default(),
         StoreValue::Bool(value) => QVariant::from(value),
         StoreValue::I32(value) => QVariant::from(value),
+        StoreValue::I64(value) => QVariant::from(value),
         StoreValue::F64(value) => QVariant::from(value),
         StoreValue::String(value) => QVariant::from(&QString::from(value.as_str())),
     }
@@ -131,16 +132,17 @@ fn value_from_variant(variant: &QVariant) -> StoreValue {
     match variant.type_id() {
         QMetaTypeType::Bool => StoreValue::Bool(variant.value::<bool>().unwrap_or_default()),
         QMetaTypeType::Int => StoreValue::I32(variant.value::<i32>().unwrap_or_default()),
-        // Qt's SQLite driver can return INTEGER columns as qlonglong (observed
-        // on Qt 6.11.1); map the values that fit i32 back to I32 and keep
-        // larger ones Null until StoreValue grows an I64 variant.
-        // Qt 的 SQLite 驱动可能把 INTEGER 列作为 qlonglong 返回（Qt 6.11.1
-        // 实测）；能放进 i32 的值映射回 I32，更大的值在 StoreValue 增加 I64
-        // 变体之前保持 Null。
+        // Qt's SQLite driver returns INTEGER columns as qlonglong (observed
+        // on Qt 6.11.1); map the values that fit i32 back to I32 so existing
+        // integer cells keep their type, and larger ones to I64.
+        // Qt 的 SQLite 驱动把 INTEGER 列作为 qlonglong 返回（Qt 6.11.1 实测）；
+        // 能放进 i32 的值映射回 I32，保持既有整数单元格的类型，更大的值映射为
+        // I64。
         QMetaTypeType::LongLong => {
-            match i32::try_from(variant.value::<i64>().unwrap_or_default()) {
+            let value = variant.value::<i64>().unwrap_or_default();
+            match i32::try_from(value) {
                 Ok(value) => StoreValue::I32(value),
-                Err(_) => StoreValue::Null,
+                Err(_) => StoreValue::I64(value),
             }
         }
         QMetaTypeType::Double => StoreValue::F64(variant.value::<f64>().unwrap_or_default()),

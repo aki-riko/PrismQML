@@ -96,7 +96,8 @@ bool prism_host_create_model_probe_database(const QString &path) {
                 "CREATE TABLE probe_rows("
                 "id INTEGER PRIMARY KEY, "
                 "name TEXT NOT NULL, "
-                "value INTEGER NOT NULL)"));
+                "value INTEGER NOT NULL, "
+                "big INTEGER NOT NULL)"));
             if (!ok) {
                 std::printf("MODEL_DB_FAIL create: %s\n",
                             create.lastError().text().toLocal8Bit().constData());
@@ -106,13 +107,17 @@ bool prism_host_create_model_probe_database(const QString &path) {
             QSqlQuery insert(db);
             if (ok)
                 ok = insert.prepare(QStringLiteral(
-                    "INSERT INTO probe_rows(id, name, value) VALUES (?, ?, ?)"));
+                    "INSERT INTO probe_rows(id, name, value, big) "
+                    "VALUES (?, ?, ?, ?)"));
             for (int i = 0; ok && i < 1000; ++i) {
                 insert.bindValue(0, i);
                 insert.bindValue(
                     1,
                     QStringLiteral("row_%1").arg(i, 4, 10, QLatin1Char('0')));
                 insert.bindValue(2, i);
+                // big = 2^32 + id: outside i32, exercises StoreValue::I64.
+                // big = 2^32 + id：超出 i32，用于覆盖 StoreValue::I64。
+                insert.bindValue(3, (qlonglong(1) << 32) + i);
                 ok = insert.exec();
                 if (!ok) {
                     std::printf("MODEL_DB_FAIL insert %d: %s\n", i,
