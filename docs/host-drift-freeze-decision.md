@@ -36,15 +36,26 @@
 - C++ slot 表：`cpp/include/prism/WindowHelper.h:24-44`；
 - QML 侧调用点可通过 `grep -rn "WindowHelper\." prismqml/PrismQML` 枚举。
 
-这类缺失不会让 QML 报错，因为共享 QML 普遍使用
-`typeof WindowHelper.xxx === "function"` 做能力探测；缺失时静默降级，缺陷只在
-特定宿主上以行为差异（层级、跟随、像素比）或关闭期告警的形式暴露。
+这些缺失在 QML 侧的表现分三类，不能一概称为“静默降级”：
+
+- **未守卫，运行期 TypeError**（attachment 三项）：
+  - `WindowOutsideGeometry.qml:24-27` 只检查 `typeof WindowHelper` 是否存在，随后
+    直接调用 `windowAttachmentGeometry`；
+  - `WindowOutsideOverlay.qml:74-93` 同样直接调用 `registerWindowAttachment` /
+    `unregisterWindowAttachment`；
+  - 真实复现（C++ demo 触发窗口外通知，`QT_FORCE_STDERR_LOGGING=1`）：
+    `WindowOutsideOverlay.qml:76: TypeError: Property 'registerWindowAttachment' of
+    object prism::WindowHelper(...) is not a function`，通知未能正常显示。Rust 宿主
+    链接同一 C++ 库，同样受影响。
+- **有 typeof 守卫，静默降级**：`devicePixelRatioAt`
+  （`SmoothScrollHelper.qml:159`、`NavigationSmoothScroll.qml:58`）。
+- **QML 未使用**：`windowFollowerReservationsChanged` 信号，当前没有调用点。
 
 ## 二、漂移的成因
 
 1. 三套宿主各自实现同一组 QML 上下文对象/helper，没有共享接口源。
-2. QML 的能力探测（`typeof ... === "function"`）把“缺失”变成静默降级，CI 的
-   QML 合同测试通常只验证 Python 宿主。
+2. QML 的能力探测只覆盖部分调用点（`typeof ... === "function"`），未守卫的调用
+   会在运行期抛 TypeError；CI 的 QML 合同测试通常只验证 Python 宿主。
 3. Rust 宿主直接链接 C++ `prism`，所以 C++ 的缺失会同时影响 Rust，但 Rust 侧
    的门禁只覆盖自己新增的绑定，发现不了 C++/Python 之间的缺口。
 4. 没有强制“同一 QML 调用的 helper 方法必须在每个宿主存在”的合同门禁。
@@ -90,10 +101,12 @@
    - 先加 C++/Python helper 接口合同门禁（从 `WindowHelper` 开始，逐步覆盖
      `ThemeManager`、`ConfigManager` 等 QML 直接调用的上下文对象）；
    - 新规则：QML 调用的 helper 表面必须三宿主同步，门禁强制。
-3. 存量缺口（`registerWindowAttachment` / `windowAttachmentGeometry` /
-   `devicePixelRatioAt` / 跟随预留变更信号）按实际使用面评估：若 QML 只在
-   Python 宿主用到，应在 C++/Rust 侧明确降级并在文档登记；若跨宿主共用，则补齐
-   C++ 实现。
+3. 存量缺口按复现结果分级处理：
+   - attachment 三项是用户可见的运行期错误（窗口外通知在 C++/Rust 宿主上抛
+     TypeError），应优先补齐 C++ 实现，或让 QML 对缺失能力显式降级；
+   - `devicePixelRatioAt` 已有守卫，属可接受的静默降级，可登记为平台差异；
+   - `windowFollowerReservationsChanged` 当前 QML 未使用，暂不构成缺陷。
+   修复由维护者决定；本材料不实施。
 
 ## 五、需要维护者决定的事项
 
