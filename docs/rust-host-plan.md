@@ -216,12 +216,14 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
    `prism_test_window_close` 的新增用例覆盖。另：hide-on-close 也会清除 owner
    （`PopupWindowCore` 第 215–222 行），再次打开时由 ensure 重新设置，与 Python
    宿主一致。
-8. **Mica 像素对比（已完成边界对比）**：Rust `basic.exe` 与 Python `scripts/mica_probe.py`
-   都在 (120,120)、1200×800、DPR 1.5 下捕获（1944×1344），DWM 属性一致
-   （`backdrop=2` / `dark=0` / `corner=2` / `border=-1`）。只比较窗外 48px 边距带
-   （避开两宿主不同页面）：最大通道差 11/255、平均 2.8，左边距亮度剖面相关
-   0.99990；整图差异来自页面内容不同，不做逐像素相等结论。若要求严格 0 差异，
-   需让两宿主显示同一页面并固定桌面背景。
+8. **Mica 像素对比（已按窗内区域验证）**：Rust `basic.exe` 与 Python
+   `scripts/mica_probe.py` 在 (120,120)、1200×800、DPR 1.5 下捕获（1944×1344），
+   DWM 属性一致（`backdrop=2` / `dark=0` / `corner=2` / `border=-1`）。
+   **主证据：窗内 Mica 区域逐像素 0 差异**——标题栏中段（x 700–1600、y 80–138）与
+   导航栏空白区（x 85–165、y 540–1150），差异像素 0、最大通道差 0，中心色均为
+   `#f3f3f3`。次要信息：窗外 48px 边距带差异像素 23.4%、最大通道差 20、
+   平均 0.88；两次截图相隔约 3.5 分钟，期间背景窗口内容变化，该带差异不能归因于
+   Mica。整图因两宿主页面内容不同，不做逐像素比较。
 9. **SHUTDOWN 告警数（已关闭）**：fc5a2785 让自检把告警原文写入 warnings.log。
    2452a2eb 之后从 3 条降到 1 条，剩下的那条就是第 7 条的弹层告警；b2f3bfc3
    之后为 0，`SHUTDOWN warnings=0`，warnings.log 也不再生成。R4-C 时那 7 条的
@@ -273,7 +275,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证）；
 - [ ] WASM（评估完成：`docs/rust-host-wasm-assessment.md`；未实施）；
 - [ ] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 手动实验，3 次稳定性待推送后验证）；
-- [x] Mica 边界像素对比：窗外 48px 带最大差 11/255、相关 0.99990（不同页面整图不做比较）；
+- [x] Mica 窗内区域逐像素 0 差异：标题栏 x700–1600/y80–138、导航栏 x85–165/y540–1150，中心色 #f3f3f3（窗外边距带受背景变化影响，仅作次要信息）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
