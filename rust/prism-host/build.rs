@@ -44,11 +44,19 @@ fn main() {
     let repo_root = manifest_dir.join("..").join("..");
     let cpp_dir = repo_root.join("cpp");
     let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
+    // Build scripts see the compile target through CARGO_CFG_TARGET_*, not cfg!.
+    // 构建脚本通过 CARGO_CFG_TARGET_* 读取目标平台，不能用 cfg!。
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     // The heavy self-check is only compiled when the `selfcheck` feature is on.
     // 仅在 `selfcheck` feature 开启时编译重型自检代码。
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
+    println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID");
+    println!("cargo:rerun-if-env-changed=QT_ANDROID");
+    println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
+    println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
     for input in PRISM_INPUTS {
         println!("cargo:rerun-if-changed={}", repo_root.join(input).display());
     }
@@ -67,26 +75,80 @@ fn main() {
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
 
-    // Release keeps prism on /MD, matching Rust's MSVC CRT and the release Qt libs.
-    // Release 让 prism 使用 /MD，与 Rust 的 MSVC CRT 及 Qt 发布版库一致。
-    let prism_dst = cmake::Config::new(&cpp_dir)
+    // Release keeps prism on /MD on Windows, matching Rust's MSVC CRT and the
+    // release Qt libs.  Android uses the NDK toolchain from the CI environment.
+    // Release 让 Windows 上的 prism 使用 /MD，与 Rust MSVC CRT 及 Qt 发布版库
+    // 一致；Android 使用 CI 环境提供的 NDK 工具链。
+    let mut cmake_config = cmake::Config::new(&cpp_dir);
+    cmake_config
         .generator("Ninja")
         .profile("Release")
-        .define("CMAKE_PREFIX_PATH", &qt_host_path)
         .define("PRISM_BUILD_DEMO", "OFF")
         .define("PRISM_BUILD_GALLERY", "OFF")
         .define("PRISM_BUILD_TESTS", "OFF")
-        .define("PRISM_VERIFY_MOBILE", "OFF")
-        .build_target("prism")
-        .build();
+        .define("PRISM_VERIFY_MOBILE", "OFF");
+
+    if target_os == "android" {
+        let qt_android = env::var("PRISM_QT_ANDROID")
+            .or_else(|_| env::var("QT_ANDROID"))
+            .expect("PRISM_QT_ANDROID or QT_ANDROID is required for Android builds");
+        let ndk_root = env::var("ANDROID_NDK_ROOT")
+            .expect("ANDROID_NDK_ROOT is required for Android builds");
+        let toolchain = PathBuf::from(&ndk_root)
+            .join("build")
+            .join("cmake")
+            .join("android.toolchain.cmake");
+        assert!(
+            toolchain.is_file(),
+            "Android NDK toolchain not found: {}",
+            toolchain.display()
+        );
+        let android_abi = match target_arch.as_str() {
+            "aarch64" => "arm64-v8a",
+            "armv7" => "armeabi-v7a",
+            "x86_64" => "x86_64",
+            "x86" => "x86",
+            other => panic!("unsupported Android architecture: {other}"),
+        };
+        cmake_config
+            .define("CMAKE_TOOLCHAIN_FILE", &toolchain)
+            .define("ANDROID_ABI", android_abi)
+            .define("ANDROID_PLATFORM", "android-28")
+            .define("ANDROID_STL", "c++_shared")
+            .define("ANDROID_NDK_ROOT", &ndk_root)
+            .define(
+                "ANDROID_SDK_ROOT",
+                env::var("ANDROID_SDK_ROOT").unwrap_or_default(),
+            )
+            .define("CMAKE_PREFIX_PATH", &qt_android)
+            .define(
+                "Qt6_DIR",
+                PathBuf::from(&qt_android)
+                    .join("lib")
+                    .join("cmake")
+                    .join("Qt6"),
+            )
+            .define("CMAKE_FIND_ROOT_PATH_MODE_PACKAGE", "BOTH")
+            .define("QT_HOST_PATH", &qt_host_path);
+    } else {
+        cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
+    }
+
+    let prism_dst = cmake_config.build_target("prism").build();
 
     println!(
         "cargo:rustc-link-search=native={}",
         prism_dst.join("build").display()
     );
     println!("cargo:rustc-link-lib=static=prism");
-    for lib in PRISM_SYSTEM_LIBS {
-        println!("cargo:rustc-link-lib={lib}");
+    // Win32 system libraries only apply to Windows targets; keeping the const
+    // referenced preserves the link-contract gate and avoids dead-code warnings.
+    // Win32 系统库只对 Windows 目标生效；保留常量引用以满足链接合同门禁并避免
+    // dead_code 警告。
+    if target_os == "windows" {
+        for lib in PRISM_SYSTEM_LIBS {
+            println!("cargo:rustc-link-lib={lib}");
+        }
     }
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()

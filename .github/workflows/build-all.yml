@@ -420,6 +420,80 @@ jobs:
             -DPRISM_BUILD_TESTS=OFF -DPRISM_VERIFY_MOBILE=OFF
           cmake --build .artifacts/cpp/ci-android-arm64 --target prism_demo_make_apk
           find .artifacts/cpp/ci-android-arm64 -name "*.apk"
+      - name: Install Rust (Android arm64-v8a target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Cache Rust host build (Android)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-android-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-android-
+      - name: Build prism-host library for Android arm64-v8a
+        shell: bash
+        run: |
+          QT_BASE="$RUNNER_WORKSPACE/Qt/6.10.3"
+          QT_ANDROID="$QT_BASE/android_arm64_v8a"
+          QT_HOST="$QT_BASE/gcc_64"
+          export QT_HOST_PATH="$QT_HOST"
+          export PRISM_QT_ANDROID="$QT_ANDROID"
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:?}"
+          test -x "$QT_HOST/bin/qmake6"
+          # The Android kit's bin/qmake is a build-machine wrapper. Give cxx-qt a
+          # host qmake plus a target qt.conf (absolute paths, host moc/rcc).
+          # Android kit 自带的 qmake 是构建机脚本；用宿主 qmake + 绝对路径 qt.conf。
+          mkdir -p "$RUNNER_TEMP/qt-android"
+          cat > "$RUNNER_TEMP/qt-android/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_ANDROID
+          [Paths]
+          Prefix=$QT_ANDROID
+          Documentation=$QT_ANDROID/doc
+          Headers=$QT_ANDROID/include
+          Libraries=$QT_ANDROID/lib
+          LibraryExecutables=$QT_ANDROID/libexec
+          Binaries=$QT_ANDROID/bin
+          Plugins=$QT_ANDROID/plugins
+          QmlImports=$QT_ANDROID/qml
+          ArchData=$QT_ANDROID
+          Data=$QT_ANDROID
+          Translations=$QT_ANDROID/translations
+          Settings=$QT_ANDROID/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-android/qt.conf" > "$RUNNER_TEMP/qt-android/qmake"
+          chmod +x "$RUNNER_TEMP/qt-android/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-android/qmake"
+          NDK_BIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          env \
+            "CC_aarch64-linux-android=$NDK_BIN/aarch64-linux-android28-clang" \
+            "CXX_aarch64-linux-android=$NDK_BIN/aarch64-linux-android28-clang++" \
+            "AR_aarch64-linux-android=$NDK_BIN/llvm-ar" \
+            cargo build --manifest-path rust/prism-host/Cargo.toml --release \
+              --target aarch64-linux-android --lib
+          env \
+            "CC_aarch64-linux-android=$NDK_BIN/aarch64-linux-android28-clang" \
+            "CXX_aarch64-linux-android=$NDK_BIN/aarch64-linux-android28-clang++" \
+            "AR_aarch64-linux-android=$NDK_BIN/llvm-ar" \
+            cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
+              --target aarch64-linux-android --lib --crate-type staticlib
+          "$QMAKE" -query QT_HOST_BINS
+      - name: Upload Rust host Android library
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-android-arm64
+          path: |
+            .artifacts/rust/target/aarch64-linux-android/release/libprism_host.rlib
+            .artifacts/rust/target/aarch64-linux-android/release/libprism_host.a
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: android-arm64-apk
