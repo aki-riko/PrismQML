@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -44,13 +45,28 @@ class _CapturingProvider(QQuickImageProvider):
     def __init__(self, records: list[str]):
         super().__init__(QQuickImageProvider.ImageType.Image)
         self._records = records
+        self._request_count = 0
+        self._in_flight = 0
+        self._in_flight_lock = threading.Lock()
 
     def requestImage(self, provider_id, size, requested_size):
         """Record one asynchronous provider request. 记录异步请求。"""
-        self._records.append(provider_id)
-        image = QImage(2, 2, QImage.Format.Format_ARGB32)
-        image.fill(0xFFFFFFFF)
-        return image
+        with self._in_flight_lock:
+            self._request_count += 1
+            self._in_flight += 1
+        try:
+            self._records.append(provider_id)
+            image = QImage(2, 2, QImage.Format.Format_ARGB32)
+            image.fill(0xFFFFFFFF)
+            return image
+        finally:
+            with self._in_flight_lock:
+                self._in_flight -= 1
+
+    def settled(self) -> bool:
+        """Whether at least one request ran and none is executing now. 请求已执行且当前无执行。"""
+        with self._in_flight_lock:
+            return self._request_count > 0 and self._in_flight == 0
 
 
 def _wait_component(component: QQmlComponent) -> None:
@@ -94,7 +110,15 @@ def _dispose_scene(qapp, engine, component, root, provider) -> None:
     每一步都用 ``shiboken6.isValid`` 守卫: WindowIcon 内的延迟计时器可能在两次
     ``processEvents`` 之间触发并释放某个包装对象, 而触碰失效的 PySide 包装对象正是
     serial-runtime-11 中 0xC0000005 崩溃与 900 秒静默卡死的成因。守卫把它们变成普通跳过。
+
+    Clearing ``source`` cancels an in-flight provider request synchronously inside Qt's
+    pixmap cache, so wait for the provider to go idle first; serial-runtime-11 hung on
+    that cancellation while the loader thread was still inside Python requestImage.
+    清空 source 会在 Qt pixmap 缓存里同步取消仍在执行的 provider 请求, 因此先等 provider
+    空闲; serial-runtime-11 正是在加载线程仍处于 Python requestImage 时取消了它而卡死。
     """
+    if shiboken6.isValid(provider):
+        _wait_for(provider.settled, 2000)
     if shiboken6.isValid(root):
         root.setProperty("source", "")
     _flush(qapp)
