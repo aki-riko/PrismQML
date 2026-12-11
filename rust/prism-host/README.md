@@ -107,7 +107,7 @@ unsafe {
 | `App::register_table_model` / `register_sql_model` | `rootContext()->setContextProperty`（所有权交给引擎） |
 | `ModelRow`（`set` / `get`，值为 `StoreValue`） | 行数据 ⇄ `QVariantMap` |
 | `SqlListModel::set_router` / `clear_router` + `DbRouter` trait | `prism::DbRouter` / `SingleDbRouter` |
-| `ConfigManager::initialize` / `config_path` / `theme` / `set_theme` / `lazy_loading` / `set_lazy_loading` | `prism::ConfigManager` |
+| `ConfigManager::initialize` / `config_path` / `theme` / `set_theme` / `lazy_loading` / `set_lazy_loading` / `accent_color` / `set_accent_color` / `appearance_persistence_enabled` / `persistence_pending` / `wait_for_persistence` | `prism::ConfigManager` |
 | `Icon::path` / `get_path` / `is_valid` / `resolve_color` / `set_resource_root` | `prism::Icon` |
 | `Window::on_current_page_changed` | 新增 C++ 公共回调 API（对标 Python `currentIndexChanged`） |
 | `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
@@ -210,8 +210,9 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 
 步骤：默认 feature 的 `cargo build --release`（`[lints.rust] warnings = "deny"`）、
 `cargo test --release`（doctest / single_instance / updater mock）、
-`--features selfcheck --test models`、编译 `--example basic --features selfcheck`，
-以及经 `scripts/test_process.py` 运行的链接合同门禁。
+`--features selfcheck --test models|router|config|updater_runtime`、编译
+`--example basic --features selfcheck`，以及经 `scripts/test_process.py` 运行的
+链接合同门禁。
 
 真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）由独立 workflow
 `.github/workflows/rust-host-selfcheck.yml` 在 `windows-latest` 上执行：推送命中
@@ -225,9 +226,9 @@ prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
 ## Debug 构建
 
 Dev profile（不带 `--release`）已完整验证：`cargo build` / `cargo test`
-（doctest、single_instance、updater mock）/ `--features selfcheck --test models` /
-debug 版真实窗口 `basic.exe` 全部通过（111 项 CHECK、三个 SELFCHECK_OK、
-warnings.log 只剩 3 条 prism 既有告警）。
+（doctest、single_instance、updater mock）/ `--features selfcheck`（models /
+router / config / updater_runtime）/ debug 版真实窗口 `basic.exe` 全部通过
+（111 项 CHECK、三个 SELFCHECK_OK、warnings.log 只剩 3 条 prism 既有告警）。
 
 - `build.rs` 无论 Cargo profile 都按 Release 构建 `prism` 静态库（/MD）；debug
   版 `basic.exe` 依赖 `Qt6Core.dll` / `VCRUNTIME140.dll`，不含 `d` 后缀的

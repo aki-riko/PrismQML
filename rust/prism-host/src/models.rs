@@ -69,6 +69,14 @@ impl SqlRouterCallback {
 
 /// One model row: ordered `(column, value)` cells.
 /// 一行模型数据：有序的 `(列名, 值)` 单元格。
+///
+/// Values are limited to [`StoreValue`]'s `Bool` / `I32` / `F64` / `String` /
+/// `Null`. Other Qt types are read as [`StoreValue::Null`]; in particular a
+/// SQLite `INTEGER` outside the `i32` range comes back from Qt as `qlonglong`
+/// and therefore reads as `Null`, not as a number.
+/// 取值限于 [`StoreValue`] 的 `Bool` / `I32` / `F64` / `String` / `Null`。其它
+/// Qt 类型会被读成 [`StoreValue::Null`]；特别是超出 `i32` 范围的 SQLite
+/// `INTEGER`，Qt 以 `qlonglong` 返回，因此读出来是 `Null` 而不是数字。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelRow {
     values: Vec<(String, StoreValue)>,

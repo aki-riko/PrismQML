@@ -30,11 +30,11 @@
 | `registerWindowAttachment` / `unregisterWindowAttachment` | 有 | 有（228e5503 补齐） |
 | `windowAttachmentGeometry` | 有 | 有（228e5503 补齐） |
 | `devicePixelRatioAt` | 有 | 有（228e5503 补齐） |
-| `windowFollowerReservationsChanged` 信号 | 有 | **无**（QML 未使用，暂不构成缺陷） |
+| `windowFollowerReservationsChanged` 信号 | 有 | **无**（QML 有 `ignoreUnknownSignals` 守卫的连接，C++/Rust 宿主不会在该信号上重定位外侧通知） |
 
 证据：
 - Python 方法表：`prismqml/python/core/window_helper.py:140-565`；
-- C++ slot 表：`cpp/include/prism/WindowHelper.h:24-44`；
+- C++ slot 表：`cpp/include/prism/WindowHelper.h:29-62`；
 - QML 侧调用点可通过 `grep -rn "WindowHelper\." prismqml/PrismQML` 枚举。
 
 这些缺失在 QML 侧的表现分三类，不能一概称为“静默降级”：
@@ -50,7 +50,11 @@
     链接同一 C++ 库，同样受影响。
 - **有 typeof 守卫，静默降级**：`devicePixelRatioAt`
   （`SmoothScrollHelper.qml:159`、`NavigationSmoothScroll.qml:58`）。
-- **QML 未使用**：`windowFollowerReservationsChanged` 信号，当前没有调用点。
+- **QML 有守卫的消费者**：`windowFollowerReservationsChanged` 在
+  `WindowOutsideOverlay.qml` 的 `Connections` 中连接（`ignoreUnknownSignals: true`）。
+  C++/Rust 宿主没有该信号时不会产生告警，但也不会在附属窗口占位变化时重定位
+  外侧通知；其余触发点（宿主尺寸/位置变化、stackOffset 变化）仍会重定位。补齐
+  该信号属公开 API 增补，需另行评审。
 
 ## 二、漂移的成因
 

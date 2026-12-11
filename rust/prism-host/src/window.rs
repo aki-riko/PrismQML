@@ -257,13 +257,13 @@ impl Window<'_> {
     }
 
     /// Register the current-page callback, the Rust mirror of Python's
-    /// `currentIndexChanged = Signal(int)`. It fires when navigation changes the
-    /// page (a nav click or a history pop), with the new page index.
-    /// Programming `navigate_to` changes `currentIndex` without emitting that
-    /// signal, matching Python. The closure is owned by the prism Window.
+    /// `currentIndexChanged = Signal(int)`. Navigation clicks, history pops and
+    /// programmatic `navigate_to` all fire exactly once with the new page index,
+    /// matching Python's `setCurrentIndex() -> currentIndexChanged`. The closure
+    /// is owned by the prism Window.
     /// 注册当前页变化回调，对应 Python 的 `currentIndexChanged = Signal(int)`。
-    /// 导航点击或历史弹栈导致换页时触发，参数为新页面索引；编程式
-    /// `navigate_to` 只改 `currentIndex` 不发该信号，与 Python 一致。闭包由
+    /// 导航点击、历史弹栈与编程式 `navigate_to` 都会以新页面索引触发且仅一次，
+    /// 与 Python 的 `setCurrentIndex() -> currentIndexChanged` 一致。闭包由
     /// prism Window 持有。
     pub fn on_current_page_changed<F>(&mut self, callback: F) -> bool
     where
