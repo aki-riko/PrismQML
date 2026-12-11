@@ -6,6 +6,7 @@
 #include "prism_host_shim.h"
 #include "selfcheck_state.h"
 #include "selfcheck_ui.h"
+#include "selfcheck_attachment.h"
 
 #include "prism/App.h"
 #include "prism/Window.h"
@@ -589,6 +590,12 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
             checkCallbacks(state, app, window, secondIndex);
             QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
                 checkInvokable(state);
+#ifdef Q_OS_WIN
+                // Window-outside notifications depend on native attachment.
+                // 窗口外通知依赖原生附着, 仅 Windows 宿主覆盖。
+                state.failures += run_window_outside_notification_checks(
+                    state.window, state.artifactDir);
+#endif
                 // Programmatic navigation must reach the host callback exactly
                 // once, like Python's setCurrentIndex() -> currentIndexChanged,
                 // and must not double-dispatch through the QML signal path.

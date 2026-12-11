@@ -72,6 +72,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_attachment.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_state.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_tray.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
@@ -218,6 +219,7 @@ fn main() {
             if selfcheck_enabled {
                 cc.file("src/selfcheck.cpp");
                 cc.file("src/selfcheck_models.cpp");
+                cc.file("src/selfcheck_attachment.cpp");
                 cc.file("src/selfcheck_state.cpp");
                 cc.file("src/selfcheck_tray.cpp");
                 cc.file("src/selfcheck_ui.cpp");

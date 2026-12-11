@@ -9,12 +9,17 @@
 #include <QByteArray>
 #include <QHash>
 #include <QObject>
+#include <QRect>
 #include <QString>
 #include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
 
 namespace prism {
+
+namespace detail {
+struct WindowFollowerRect;
+}
 
 // WindowHelper - 任务栏/Alt-Tab 应用图标 (QML: WindowHelper.setAppIcon)
 class WindowHelper : public QObject, public QAbstractNativeEventFilter {
@@ -41,6 +46,20 @@ public slots:
         const QVariant &hostWindow, const QVariant &followerWindow,
         int edge, qreal logicalExtent);
     bool unregisterWindowFollower(const QVariant &followerWindow);
+    // windowAttachmentGeometry - 计算外侧通知的逻辑附着矩形; 非法参数返回空映射。
+    // Mirrors Python windowAttachmentGeometry: returns x/y/width/height or {}.
+    QVariantMap windowAttachmentGeometry(
+        const QVariant &hostWindow, int position, qreal width, qreal height,
+        qreal gap, qreal stackOffset);
+    // registerWindowAttachment - 注册外侧通知窗口的原生附着 (失败时回退 Qt setGeometry)。
+    // Mirrors Python registerWindowAttachment, including the Qt fallback.
+    bool registerWindowAttachment(
+        const QVariant &hostWindow, const QVariant &attachedWindow,
+        int position, qreal width, qreal height, qreal gap,
+        qreal stackOffset);
+    bool unregisterWindowAttachment(const QVariant &attachedWindow);
+    // devicePixelRatioAt - 全局坐标所在屏幕的设备缩放, 无屏幕时回退 1.0。
+    qreal devicePixelRatioAt(int x, int y) const;
 
 public:
     bool nativeEventFilter(
@@ -60,8 +79,46 @@ private:
         int outwardExtent;
     };
 
+    // Logical reservation per follower, mirroring Python _follower_reservations.
+    // 每个附属窗口的逻辑占位, 镜像 Python _follower_reservations。
+    struct WindowFollowerReservation {
+        qulonglong hostHwnd;
+        int edge;
+        qreal logicalExtent;
+    };
+
+    // One exact-size outside attachment in native (physical) pixels.
+    // 一条精确外侧附着关系, 使用原生(物理)像素。
+    struct WindowAttachmentBinding {
+        qulonglong hostHwnd;
+        qulonglong followerHwnd;
+        int position;
+        int width;
+        int height;
+        int gap;
+        int stackOffset;
+    };
+
     QHash<qulonglong, WindowFollowerBinding> m_followers;
+    QHash<qulonglong, WindowFollowerReservation> m_followerReservations;
+    QHash<qulonglong, WindowAttachmentBinding> m_attachments;
     bool m_followerFilterInstalled = false;
+
+    qreal logicalReservedExtent(qulonglong hostHwnd, int edge) const;
+    int nativeReservedExtent(qulonglong hostHwnd, int edge) const;
+    // Logical attachment rect; shared by the public slot and the Qt fallback.
+    // 逻辑附着矩形; 公开 slot 与 Qt 回退共用。
+    bool logicalAttachmentRect(const QVariant &hostWindow, int position,
+                               qreal width, qreal height, qreal gap,
+                               qreal stackOffset, QRect &rect) const;
+    bool registerNativeAttachment(const QVariant &hostWindow,
+                                  const QVariant &attachedWindow, int position,
+                                  qreal width, qreal height, qreal gap,
+                                  qreal stackOffset);
+    // Sync every attachment of one host against a proposed native host RECT.
+    // 按宿主候选原生 RECT 同步该宿主的全部附着窗口。
+    void syncAttachments(qulonglong hostHwnd,
+                         const detail::WindowFollowerRect &hostRect);
 };
 
 }  // namespace prism

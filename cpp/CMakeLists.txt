@@ -25,6 +25,7 @@ add_library(prism STATIC
     src/NativeWindow.cpp
     src/PopupOwner.cpp
     src/Providers.cpp
+    src/WindowHelper.cpp
     src/SvgImageProvider.cpp
     src/Store.cpp
     src/Logger.cpp
@@ -349,6 +350,16 @@ if(PRISM_BUILD_TESTS)
         prism_add_cpp_test(prism_test_mica prism_test_mica windows)
         set_tests_properties(prism_test_mica PROPERTIES
             LABELS "native;windows;mica"
+            SKIP_RETURN_CODE 77
+        )
+
+        qt_add_executable(prism_test_window_attachment
+            tests/test_window_attachment.cpp)
+        target_link_libraries(prism_test_window_attachment PRIVATE prism)
+        prism_add_cpp_test(prism_test_window_attachment
+            prism_test_window_attachment windows)
+        set_tests_properties(prism_test_window_attachment PROPERTIES
+            LABELS "native;windows;attachment"
             SKIP_RETURN_CODE 77
         )
 
