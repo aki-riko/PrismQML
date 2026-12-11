@@ -73,7 +73,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_attachment.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_attachment.h");
     println!("cargo:rerun-if-changed=src/selfcheck_state.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_state.h");
     println!("cargo:rerun-if-changed=src/selfcheck_tray.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_ui.h");

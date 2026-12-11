@@ -11,7 +11,7 @@
 // `selfcheck` feature; this stub keeps the cxx bridge linkable by default.
 // 真正的自检在 selfcheck.cpp，只在 `selfcheck` feature 下编译；本 stub 保证
 // 默认构建仍能链接 cxx bridge。
-int prism_host_run_selfcheck(prism::App &, prism::Window &, int,
+int prism_host_run_selfcheck(prism::App &, prism::Window &, int, int,
                              const QString &, const QString &, bool) {
     qCritical("prism-host: selfcheck feature is not enabled; "
               "prism_host_run_selfcheck is unavailable");

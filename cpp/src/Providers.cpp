@@ -2,13 +2,11 @@
 // Copyright 2026 aki-riko
 // SPDX-License-Identifier: MIT
 // This file is part of PrismQML, licensed under MIT.
-// PrismQML C++ 宿主 - 工具类实现: Clipboard / WindowHelper / Acrylic
-// 镜像 Python providers/clipboard.py + core/window_helper.py + mica_window.py(Acrylic)
+// PrismQML C++ 宿主 - 工具类实现: Clipboard / Acrylic
+// 镜像 Python providers/clipboard.py + mica_window.py(Acrylic)
 #include "prism/ClipboardHelper.h"
-#include "prism/WindowHelper.h"
 #include "prism/AcrylicHelper.h"
 #include "IconPath_p.h"
-#include "WindowFollower_p.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
