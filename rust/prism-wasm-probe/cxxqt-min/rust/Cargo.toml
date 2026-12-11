@@ -3,17 +3,18 @@
 # This file is part of PrismQML, licensed under MIT.
 # 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 [package]
-name = "prism-wasm-cxxqt"
+# Package name and lib target name must both be underscore form: Corrosion's
+# CRATES parameter matches the package name, while the imported CMake target is
+# named after the lib target.
+# 包名与 lib target 名都必须是下划线形式: Corrosion 的 CRATES 参数按包名匹配,
+# 导入出的 CMake 目标按 lib target 命名。
+name = "prism_wasm_cxxqt"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [lib]
-# Explicit underscore name: Corrosion/CxxQt build CMake targets from the lib
-# target name, and a hyphenated package name is not usable as a CMake target.
-# 显式下划线名称: Corrosion/CxxQt 按 lib target 名创建 CMake 目标,
-# 连字符包名不能作为 CMake 目标名。
 name = "prism_wasm_cxxqt"
 crate-type = ["staticlib"]
 
