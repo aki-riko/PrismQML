@@ -73,7 +73,8 @@ int distinctColors(const QImage &image) {
     return colors.size();
 }
 
-QQuickItem *findFirstMenuDelegate(QQuickItem *root) {    if (!root)
+QQuickItem *findFirstMenuDelegate(QQuickItem *root) {
+    if (!root)
         return nullptr;
     if (QString::fromLatin1(root->metaObject()->className())
             .contains(QLatin1String("MenuDelegate"))) {

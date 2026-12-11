@@ -254,7 +254,8 @@ fn check_sql_row(model: &mut SqlListModel, index: i32, expected: &str) {
     }
 }
 
-fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+fn main() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let qml_dir = manifest_dir.join("qml");
 
     // PRISM_ARTIFACT_ROOT overrides the repository artifact root (AGENTS.md 1.3).
@@ -352,71 +353,71 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         // R4-C：在创建窗口前注册表格模型；句柄可变借用 App，必须在无窗口时移入。
         let mut table_model =
             TableListModel::new().expect("prism::TableListModel construction failed");
-    let mut table_rows = Vec::new();
-    for i in 0..10i32 {
-        let mut row = ModelRow::new();
-        row.set("name", StoreValue::String(format!("Row {i}")));
-        row.set("value", StoreValue::I32(i));
-        table_rows.push(row);
-    }
-    table_model.set_items(&table_rows);
-    let table_mid = table_model.get_row(5).and_then(|row| {
-        match row.get("value") {
-            Some(StoreValue::I32(value)) => Some(*value),
-            _ => None,
+        let mut table_rows = Vec::new();
+        for i in 0..10i32 {
+            let mut row = ModelRow::new();
+            row.set("name", StoreValue::String(format!("Row {i}")));
+            row.set("value", StoreValue::I32(i));
+            table_rows.push(row);
         }
-    });
-    let table_ok = table_model.count() == 10 && table_mid == Some(5);
-    println!(
-        "CHECK model table rust          {}  count={} mid={}",
-        if table_ok { "PASS" } else { "FAIL" },
-        table_model.count(),
-        table_mid.unwrap_or(-1)
-    );
-    if !table_ok {
-        std::process::exit(2);
-    }
-    if !app.register_table_model("tableModel", table_model) {
-        eprintln!("HOST_SELFCHECK_FAIL table model registration failed");
-        std::process::exit(2);
-    }
+        table_model.set_items(&table_rows);
+        let table_mid = table_model.get_row(5).and_then(|row| {
+            match row.get("value") {
+                Some(StoreValue::I32(value)) => Some(*value),
+                _ => None,
+            }
+        });
+        let table_ok = table_model.count() == 10 && table_mid == Some(5);
+        println!(
+            "CHECK model table rust          {}  count={} mid={}",
+            if table_ok { "PASS" } else { "FAIL" },
+            table_model.count(),
+            table_mid.unwrap_or(-1)
+        );
+        if !table_ok {
+            std::process::exit(2);
+        }
+        if !app.register_table_model("tableModel", table_model) {
+            eprintln!("HOST_SELFCHECK_FAIL table model registration failed");
+            std::process::exit(2);
+        }
 
-    // R4-C: SQLite probe database plus the OFFSET-path model bound to QML.
-    // R4-C：SQLite 探针数据库，以及绑定到 QML 的 OFFSET 路径模型。
-    let db_path = artifact_dir.join("model-probe.db");
-    let db_text = db_path.to_string_lossy().into_owned();
-    if !prism_host::selfcheck::create_model_probe_database(&db_text) {
-        eprintln!("HOST_SELFCHECK_FAIL model database creation failed");
-        std::process::exit(2);
-    }
-    db_path_for_cleanup = Some(db_path.clone());
-    let mut sql_model =
-        SqlListModel::new().expect("prism::SqlListModel construction failed");
-    if !sql_model.open_database(&db_text) {
-        eprintln!("HOST_SELFCHECK_FAIL sql model open_database failed");
-        std::process::exit(2);
-    }
-    sql_model.set_page_size(50);
-    sql_model.set_query(
-        "SELECT id, name, value FROM probe_rows ORDER BY id",
-        "SELECT COUNT(*) FROM probe_rows",
-        &[],
-    );
-    println!(
-        "CHECK model sql rust count      {}  count={}",
-        if sql_model.count() == 1000 { "PASS" } else { "FAIL" },
-        sql_model.count()
-    );
-    if sql_model.count() != 1000 {
-        std::process::exit(2);
-    }
-    check_sql_row(&mut sql_model, 0, "row_0000");
-    check_sql_row(&mut sql_model, 500, "row_0500");
-    check_sql_row(&mut sql_model, 999, "row_0999");
-    if !app.register_sql_model("sqlModel", sql_model) {
-        eprintln!("HOST_SELFCHECK_FAIL sql model registration failed");
-        std::process::exit(2);
-    }
+        // R4-C: SQLite probe database plus the OFFSET-path model bound to QML.
+        // R4-C：SQLite 探针数据库，以及绑定到 QML 的 OFFSET 路径模型。
+        let db_path = artifact_dir.join("model-probe.db");
+        let db_text = db_path.to_string_lossy().into_owned();
+        if !prism_host::selfcheck::create_model_probe_database(&db_text) {
+            eprintln!("HOST_SELFCHECK_FAIL model database creation failed");
+            std::process::exit(2);
+        }
+        db_path_for_cleanup = Some(db_path.clone());
+        let mut sql_model =
+            SqlListModel::new().expect("prism::SqlListModel construction failed");
+        if !sql_model.open_database(&db_text) {
+            eprintln!("HOST_SELFCHECK_FAIL sql model open_database failed");
+            std::process::exit(2);
+        }
+        sql_model.set_page_size(50);
+        sql_model.set_query(
+            "SELECT id, name, value FROM probe_rows ORDER BY id",
+            "SELECT COUNT(*) FROM probe_rows",
+            &[],
+        );
+        println!(
+            "CHECK model sql rust count      {}  count={}",
+            if sql_model.count() == 1000 { "PASS" } else { "FAIL" },
+            sql_model.count()
+        );
+        if sql_model.count() != 1000 {
+            std::process::exit(2);
+        }
+        check_sql_row(&mut sql_model, 0, "row_0000");
+        check_sql_row(&mut sql_model, 500, "row_0500");
+        check_sql_row(&mut sql_model, 999, "row_0999");
+        if !app.register_sql_model("sqlModel", sql_model) {
+            eprintln!("HOST_SELFCHECK_FAIL sql model registration failed");
+            std::process::exit(2);
+        }
     }
 
     let mut window = app.create_window(WindowType::Bar);
