@@ -1,0 +1,189 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# WASM toolchain probe. Not part of Build All: failures here must not gate the
+# existing platforms. Trigger manually or by pushing probe sources.
+# WASM 工具链探针。不挂进 Build All: 这里的失败不得影响现有门禁平台。
+# 手动触发, 或推送探针源码/本文件时运行。
+name: Rust host WASM toolchain probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/prism-wasm-probe/**"
+      - ".github/workflows/rust-host-wasm-probe.yml"
+
+jobs:
+  wasm-probe:
+    name: WASM toolchain probe (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.10.3"
+      # Qt 6.10.3 requires this exact Emscripten version:
+      # Qt 6.10.3 要求该 Emscripten 版本:
+      # https://doc.qt.io/qt-6.10/wasm.html ("Emscripten for 6.10.3 is Emscripten 4.0.7")
+      EMSDK_VERSION: "4.0.7"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (wasm32-unknown-emscripten)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Install Qt (Linux desktop host)
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Install Qt for WebAssembly
+        id: qt_wasm
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          # Qt 6.7+ publishes wasm archives under all_os, not linux_x64.
+          # Qt 6.7+ 的 wasm 归档位于 all_os 下, 不在 linux_x64。
+          host: all_os
+          target: wasm
+          arch: wasm_singlethread
+          setup-python: false
+
+      - name: Install Emscripten ${{ env.EMSDK_VERSION }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Export Qt and Emscripten environment
+        run: |
+          set -euo pipefail
+          {
+            echo "QT_HOST=${{ steps.qt_host.outputs.qt-root-dir }}"
+            echo "QT_WASM=${{ steps.qt_wasm.outputs.qt-root-dir }}"
+            echo "QT_HOST_PATH=${{ steps.qt_host.outputs.qt-root-dir }}"
+          } >> "$GITHUB_ENV"
+          mkdir -p .artifacts/wasm
+
+      - name: WASM module inventory
+        run: |
+          set -uo pipefail
+          OUT=.artifacts/wasm/module-inventory.txt
+          : > "$OUT"
+          for module in Quick QuickControls2 QuickLayouts QuickEffects Svg Network Sql Concurrent; do
+            if [ -d "$QT_WASM/lib/cmake/Qt6$module" ]; then
+              echo "$module PRESENT (lib/cmake/Qt6$module)" >> "$OUT"
+            else
+              echo "$module MISSING (lib/cmake/Qt6$module)" >> "$OUT"
+            fi
+          done
+          if ls "$QT_WASM"/plugins/sqldrivers/*sqlite* >/dev/null 2>&1; then
+            echo "Sql sqlite plugin PRESENT ($(ls "$QT_WASM"/plugins/sqldrivers/*sqlite* | head -1))" >> "$OUT"
+          else
+            echo "Sql sqlite plugin MISSING (plugins/sqldrivers/*sqlite*)" >> "$OUT"
+          fi
+          cat "$OUT"
+          {
+            echo "### WASM module inventory"
+            echo '```'
+            cat "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage 1 - Qt Quick minimal window
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          BUILD=.artifacts/wasm/qt-min
+          if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/qt-min -B "$BUILD" \
+               -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+               > .artifacts/wasm/stage1-configure.log 2>&1; then
+            echo "WASM_PROBE stage=1 result=FAIL reason=configure"
+            tail -60 .artifacts/wasm/stage1-configure.log
+            exit 1
+          fi
+          if ! cmake --build "$BUILD" --parallel 4 \
+               > .artifacts/wasm/stage1-build.log 2>&1; then
+            echo "WASM_PROBE stage=1 result=FAIL reason=build"
+            tail -80 .artifacts/wasm/stage1-build.log
+            exit 1
+          fi
+          find "$BUILD" \( -name '*.html' -o -name '*.js' -o -name '*.wasm' \) -print | sort
+          echo "WASM_PROBE stage=1 result=OK"
+
+      - name: Stage 2 - cxx-qt minimal
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          # qt-build-utils resolves Qt tools through `qmake -query`; in a cross
+          # build QMAKE must point at the target Qt package's host-built qmake.
+          # qt-build-utils 通过 qmake -query 解析 Qt 工具; 交叉编译时 QMAKE
+          # 必须指向目标 Qt 包内宿主构建的 qmake。
+          export QMAKE="$QT_WASM/bin/qmake"
+          BUILD=.artifacts/wasm/cxxqt-min
+          if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/cxxqt-min -B "$BUILD" \
+               -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+               > .artifacts/wasm/stage2-configure.log 2>&1; then
+            echo "WASM_PROBE stage=2 result=FAIL reason=configure"
+            tail -80 .artifacts/wasm/stage2-configure.log
+            exit 1
+          fi
+          if ! cmake --build "$BUILD" --parallel 4 \
+               > .artifacts/wasm/stage2-build.log 2>&1; then
+            echo "WASM_PROBE stage=2 result=FAIL reason=build"
+            tail -100 .artifacts/wasm/stage2-build.log
+            exit 1
+          fi
+          find "$BUILD" \( -name '*.html' -o -name '*.js' -o -name '*.wasm' \) -print | sort
+          echo "WASM_PROBE stage=2 result=OK"
+
+      - name: Stage 3 - configure cpp/ with wasm toolchain (report only)
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          LOG=.artifacts/wasm/stage3-cpp-configure.log
+          set +e
+          "$QT_WASM/bin/qt-cmake" -S cpp -B .artifacts/wasm/cpp-configure \
+            -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_BUILD_TESTS=OFF -DPRISM_VERIFY_MOBILE=OFF > "$LOG" 2>&1
+          rc=$?
+          set -e
+          grep -n -i "error" "$LOG" | head -20 > .artifacts/wasm/stage3-first-errors.txt || true
+          {
+            echo "### Stage 3 first 20 errors (configure only, not a gate)"
+            echo '```'
+            cat .artifacts/wasm/stage3-first-errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "WASM_PROBE stage=3 result=REPORTED configure_exit=$rc"
+
+      - name: Upload WASM probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-probe-artifacts
+          path: |
+            .artifacts/wasm/qt-min/**/*.html
+            .artifacts/wasm/qt-min/**/*.js
+            .artifacts/wasm/qt-min/**/*.wasm
+            .artifacts/wasm/cxxqt-min/**/*.html
+            .artifacts/wasm/cxxqt-min/**/*.js
+            .artifacts/wasm/cxxqt-min/**/*.wasm
+            .artifacts/wasm/module-inventory.txt
+            .artifacts/wasm/stage1-configure.log
+            .artifacts/wasm/stage1-build.log
+            .artifacts/wasm/stage2-configure.log
+            .artifacts/wasm/stage2-build.log
+            .artifacts/wasm/stage3-first-errors.txt
+            .artifacts/wasm/stage3-cpp-configure.log
+          if-no-files-found: warn
