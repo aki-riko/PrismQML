@@ -94,7 +94,7 @@ QtObject {
         return 1;
     }
 
-    const int warningsBefore = g_warningCount;
+    const int warningsBefore = g_warningCount.load();
     QVariant returned;
     const bool invoked = QMetaObject::invokeMethod(
         driver, "probe", Q_RETURN_ARG(QVariant, returned),
@@ -111,10 +111,10 @@ QtObject {
     }
     failures += report(overlay->isVisible(), "window outside notification visible",
                        QStringLiteral("visible=%1").arg(overlay->isVisible()));
-    failures += report(g_warningCount == warningsBefore,
+    failures += report(g_warningCount.load() == warningsBefore,
                        "window outside notification no warnings",
                        QStringLiteral("warnings=%1 before=%2")
-                           .arg(g_warningCount).arg(warningsBefore));
+                           .arg(g_warningCount.load()).arg(warningsBefore));
 
 #ifdef Q_OS_WIN
     // The overlay is registered for the top-right anchor; its native rect must

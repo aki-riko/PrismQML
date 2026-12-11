@@ -20,8 +20,8 @@
 
 #include <cstdio>
 
-int g_warningCount = 0;
-int g_deviceLostCount = 0;
+std::atomic<int> g_warningCount = 0;
+std::atomic<int> g_deviceLostCount = 0;
 int g_bottomHits = 0;
 int g_captionHits = 0;
 int g_currentPageHits = 0;
@@ -138,7 +138,7 @@ void prism_host_reset_callback_counters() {
     g_deviceLostCount = 0;
 }
 
-int prism_host_device_lost_count() { return g_deviceLostCount; }
+int prism_host_device_lost_count() { return g_deviceLostCount.load(); }
 
 // Called by the example's Rust callbacks; the counters are read by the checks.
 // 由示例的 Rust 回调调用；计数器由各项检查读取。
@@ -207,4 +207,4 @@ int prism_host_callback_count(int kind) {
     }
 }
 
-int prism_host_warning_count() { return g_warningCount; }
+int prism_host_warning_count() { return g_warningCount.load(); }

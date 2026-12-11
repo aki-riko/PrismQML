@@ -11,8 +11,14 @@
 
 #include <QString>
 
-extern int g_warningCount;
-extern int g_deviceLostCount;
+#include <atomic>
+
+// Qt message handlers may run on any thread, so the two counters they touch
+// are atomic; the callback counters below stay on the GUI thread.
+// Qt 消息处理器可能在任何线程运行，因此它触碰的两个计数器使用原子类型；
+// 下面的回调计数器仍只在 GUI 线程使用。
+extern std::atomic<int> g_warningCount;
+extern std::atomic<int> g_deviceLostCount;
 extern int g_bottomHits;
 extern int g_captionHits;
 extern int g_currentPageHits;

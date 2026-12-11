@@ -556,6 +556,13 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
     state.artifactDir = artifactDir;
     state.expectedNavRows = modelIndex >= 0 ? 5 : 4;
 
+    // Every timer and connection below uses this object as its context. It is
+    // destroyed when this function returns, so a probe that exits through the
+    // timeout path can never fire a callback that captures the stack state.
+    // 下面所有定时器与连接都以本对象为上下文；函数返回时它被销毁，因此经超时
+    // 路径退出的探针不会再触发捕获栈上 state 的回调。
+    QObject probeContext;
+
     // Before show() the window has no QML root yet.
     // show() 之前窗口还没有 QML 根对象。
     check(state, "window invalid before show", !window.isValid(),
@@ -582,13 +589,13 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
           QStringLiteral("rejected=%1").arg(secondAppRejected));
 
     bool finished = false;
-    QObject::connect(state.window, &QQuickWindow::frameSwapped, state.window, [&]() {
-        QTimer::singleShot(kSettleAfterFirstFrameMs, state.window, [&]() {
+    QObject::connect(state.window, &QQuickWindow::frameSwapped, &probeContext, [&]() {
+        QTimer::singleShot(kSettleAfterFirstFrameMs, &probeContext, [&]() {
             checkWiring(state);
             checkWindowFeatures(state, app, window);
             checkTheme(state, app);
             checkCallbacks(state, app, window, secondIndex);
-            QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
+            QTimer::singleShot(kSettleAfterClickMs, &probeContext, [&]() {
                 checkInvokable(state);
 #ifdef Q_OS_WIN
                 // Window-outside notifications depend on native attachment.
@@ -604,7 +611,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                 const int programmaticHitsBefore = g_currentPageHits;
                 window.navigateTo(secondIndex);
                 pinProbeTopmost(state.window);
-                QTimer::singleShot(kSettleAfterFirstFrameMs, state.window,
+                QTimer::singleShot(kSettleAfterFirstFrameMs, &probeContext,
                                    [&, programmaticHitsBefore]() {
                     check(state, "programmatic navigateTo current page callback",
                           g_currentPageHits == programmaticHitsBefore + 1,
@@ -620,16 +627,17 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                     state.failures +=
                         run_ui_checks(state.window, state.artifactDir);
                     auto finishWindowChecks = [&]() {
-                        check(state, "no device lost", g_deviceLostCount == 0,
-                              QStringLiteral("deviceLost=%1").arg(g_deviceLostCount));
+                        check(state, "no device lost", g_deviceLostCount.load() == 0,
+                              QStringLiteral("deviceLost=%1").arg(g_deviceLostCount.load()));
                         // Check warnings before closing; window destruction
                         // after the close is outside this self-check's scope.
                         // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。
-                        check(state, "no Qt/QML warnings", g_warningCount == 0,
-                              QStringLiteral("warnings=%1").arg(g_warningCount));
+                        check(state, "no Qt/QML warnings", g_warningCount.load() == 0,
+                              QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
                         checkClosing(state, window, guarded);
-                        QTimer::singleShot(kSettleAfterCloseMs, [&, guarded]() {
+                        QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
+                                           [&, guarded]() {
                             checkClosingAfterAllow(state, guarded);
                             finished = true;
                             QCoreApplication::quit();
@@ -640,7 +648,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         // delegates before checking them.
                         // 导航到模型页，等 QML 创建委托后再检查。
                         window.navigateTo(modelIndex);
-                        QTimer::singleShot(kSettleAfterFirstFrameMs, state.window,
+                        QTimer::singleShot(kSettleAfterFirstFrameMs, &probeContext,
                                            [&, finishWindowChecks]() {
                                                state.failures +=
                                                    prism_host_run_model_checks(
@@ -655,7 +663,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
         });
     }, Qt::SingleShotConnection);
 
-    QTimer::singleShot(kProbeTimeoutMs, state.window, []() {
+    QTimer::singleShot(kProbeTimeoutMs, &probeContext, []() {
         std::printf("HOST_SELFCHECK_FAIL timeout\n");
         QCoreApplication::exit(4);
     });
