@@ -273,7 +273,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] device lost 为 0（R2）；
 - [x] C++ demo 同时复现关闭 1400/detach 与弹层 `External WM_DESTROY`（R2 定性）；
 - [x] 关闭期告警清零：1400/detach（2452a2eb）、弹层 External WM_DESTROY（b2f3bfc3）；
-- [ ] cpp/ 冻结决策（材料已备：`docs/host-drift-freeze-decision.md`，待维护者决定）；
+- [x] cpp/ 冻结决策：不冻结，采用 B+C（接口合同门禁 + 三宿主同步规则），2026-12-11 维护者委托决定；门禁 tests/tooling/test_window_helper_contract.py（22908e90）；
 - [x] 多分库路由：Rust `DbRouter` trait + C++ 桥接，2 shard fan-out、单 shard、panic 隔离与退库验证；
 - [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；编程式 `navigateTo` 与 Python `setCurrentIndex` 一致地分发一次，历史弹栈同样分发，Rust 自检逐项校验；
 - [x] Updater `open_in_browser` / `run_installer_and_quit` 运行时验证（https 拦截器 + 假安装包，未打开真实浏览器）；
