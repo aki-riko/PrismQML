@@ -310,6 +310,10 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // R4-A：在自检安装消息处理器之前跑 Logger 与 Store 绑定。
     check_logger_and_store();
 
+    // Icon facade acceptance: real path, theme color, resource-root round-trip.
+    // 图标门面验收：真实路径、主题颜色、资源根往返。
+    let icon_failures = prism_host::selfcheck::run_icon_checks(&mut app);
+
     if !app.on_pause(|| prism_host::selfcheck::callback_hit(4, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL pause callback registration failed");
         std::process::exit(2);
@@ -429,6 +433,12 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         prism_host::selfcheck::callback_hit(0, index);
     }) {
         eprintln!("HOST_SELFCHECK_FAIL bottom callback registration failed");
+        std::process::exit(2);
+    }
+    if !window.on_current_page_changed(|index| {
+        prism_host::selfcheck::callback_hit(9, index);
+    }) {
+        eprintln!("HOST_SELFCHECK_FAIL current page callback registration failed");
         std::process::exit(2);
     }
     if !window.on_caption_action_triggered(|| {
@@ -598,7 +608,7 @@ fn main() {    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         "SHUTDOWN warnings={}",
         prism_host::selfcheck::warning_count()
     );
-    let final_code = if exit_code == 0 && tray_failures == 0 && db_removed {
+    let final_code = if exit_code == 0 && tray_failures == 0 && db_removed && icon_failures == 0 {
         0
     } else {
         1

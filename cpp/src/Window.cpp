@@ -21,7 +21,7 @@ namespace prism {
 
 void NavBridge::onChanged(int index) {
     if (m_owner)
-        m_owner->onCurrentPageChanged(index);
+        m_owner->handleCurrentPageChanged(index);
 }
 
 void NavBridge::onBottomItemClicked(int index) {
@@ -153,6 +153,10 @@ void Window::onBottomItemClicked(std::function<void(int)> cb) {
 
 void Window::onCaptionActionTriggered(std::function<void()> cb) {
     m_onCaptionActionTriggered = std::move(cb);
+}
+
+void Window::onCurrentPageChanged(std::function<void(int)> cb) {
+    m_onCurrentPageChanged = std::move(cb);
 }
 
 void Window::handleCaptionActionTriggered() {

@@ -149,6 +149,14 @@ public:
     void onBottomItemClicked(std::function<void(int)> cb);
     // onCaptionActionTriggered - 通用标题栏动作点击回调。
     void onCaptionActionTriggered(std::function<void()> cb);
+    // onCurrentPageChanged - 当前页变化回调 (镜像 Python currentIndexChanged = Signal(int))。
+    // 导航点击、返回弹栈等使 QML currentPageChanged 信号发出时触发, 参数为新页面索引;
+    // 编程式 navigateTo() 只改 currentIndex 不发该信号, 与 Python 行为一致。
+    // Mirrors Python's `currentIndexChanged = Signal(int)`: fires when the QML
+    // currentPageChanged signal is emitted (navigation click, history pop), with
+    // the new page index. Programmatic navigateTo() changes currentIndex without
+    // emitting that signal, matching Python.
+    void onCurrentPageChanged(std::function<void(int)> cb);
     // onClosing - 关闭请求回调 (镜像 Python WindowCore.closeEvent)。
     // 用户点关闭按钮、系统关闭或 QML requestClose() 送达时触发, 此时窗口尚未开始
     // 收尾: 调用 event.ignore() 可取消关闭并让窗口继续存活; 调用
@@ -219,6 +227,7 @@ private:
     bool m_splashSubtitleTranslated = false;
     std::function<void(int)> m_onBottomItemClicked;  // 底部项点击回调
     std::function<void()> m_onCaptionActionTriggered;  // 标题栏动作回调
+    std::function<void(int)> m_onCurrentPageChanged;  // 当前页变化回调
     std::function<void(WindowCloseEvent &)> m_onClosing;  // 关闭请求回调
 
     void build();
@@ -237,7 +246,9 @@ private:
     // page_N 容器: 外壳内容 Loader 迁入后在可视树中, 之前仍暂存在外壳的 pages 列表里。
     QQuickItem *pageContainer(int index) const;
     QQuickItem *findChildByName(const QString &name) const;
-    void onCurrentPageChanged(int index);
+    // Internal page-change handling: history, lazy page creation, host callback.
+    // 内部页面切换处理: 历史、懒加载页面与宿主回调。
+    void handleCurrentPageChanged(int index);
 
     static QString escapeQml(const QString &text);
     static QString qmlTextExpression(const QString &text, bool translated);

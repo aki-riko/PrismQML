@@ -33,6 +33,19 @@ impl BottomClickedCallback {
 }
 
 #[doc(hidden)]
+pub struct CurrentPageChangedCallback(Box<dyn Fn(i32) + 'static>);
+
+impl CurrentPageChangedCallback {
+    pub(crate) fn new<F: Fn(i32) + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self, index: i32) {
+        run_guarded("onCurrentPageChanged", || (self.0)(index));
+    }
+}
+
+#[doc(hidden)]
 pub struct CaptionActionCallback(Box<dyn Fn() + 'static>);
 
 impl CaptionActionCallback {

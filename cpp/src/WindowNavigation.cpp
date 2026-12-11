@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
+#include <exception>
 #include <functional>
 
 namespace prism {
@@ -186,37 +187,54 @@ void Window::navigateTo(int index) {
     QMetaObject::invokeMethod(m_root, "navigateTo", Q_ARG(QVariant, QVariant(index)));
 }
 
-void Window::onCurrentPageChanged(int index) {
+void Window::handleCurrentPageChanged(int index) {
     // 压入导航历史(供返回键 goBack); goBack 期间不压, 连续重复同页不重复压;
     // 外壳自带历史时由外壳记录, 这里不再重复压栈。
     recordVisit(index);
 
     // 异步懒加载(镜像 Python _async_load_page): 页面未建时先显示 loading 遮罩, 延迟
     // 16ms 让遮罩动画渲染一帧, 再建页, 完成后隐藏遮罩。避免同步建页阻塞 UI 造成卡顿。
-    // 已建过的页直接返回(切换由 QML StackedWidget 处理, 无需重建)。
-    if (index < 0 || m_pages.contains(index) || !m_root)
-        return;
-    // The context is m_navBridge, a child of m_root. ~Window only schedules
-    // m_root for deferred deletion, so the bridge and this timer can outlive the
-    // Window; the lambda therefore reaches the Window through the bridge, which
-    // ~Window detaches, and never through a captured `this`.
-    // 上下文是 m_root 的子对象 m_navBridge。~Window 只把 m_root 排入延迟删除, 桥接与本定时器
-    // 可能比 Window 活得久; 因此 lambda 经由桥接取得 Window(~Window 会将其解绑), 不捕获 this。
-    QMetaObject::invokeMethod(m_root, "_startPythonLoading", Q_ARG(QVariant, QVariant(index)));
-    NavBridge *bridge = m_navBridge;
-    QTimer::singleShot(16, bridge, [bridge, index]() {
-        Window *owner = bridge->owner();
-        if (!owner)
-            return;
-        owner->ensurePageCreated(index);
-        if (owner->m_root)
-            QMetaObject::invokeMethod(owner->m_root, "_finishPythonLoading");
-    });
+    // 已建过的页不再重建(切换由 QML StackedWidget 处理)。
+    if (index >= 0 && !m_pages.contains(index) && m_root) {
+        // The context is m_navBridge, a child of m_root. ~Window only schedules
+        // m_root for deferred deletion, so the bridge and this timer can outlive
+        // the Window; the lambda therefore reaches the Window through the bridge,
+        // which ~Window detaches, and never through a captured `this`.
+        // 上下文是 m_root 的子对象 m_navBridge。~Window 只把 m_root 排入延迟删除,
+        // 桥接与本定时器可能比 Window 活得久; 因此 lambda 经由桥接取得 Window
+        // (~Window 会将其解绑), 不捕获 this。
+        QMetaObject::invokeMethod(m_root, "_startPythonLoading",
+                                  Q_ARG(QVariant, QVariant(index)));
+        NavBridge *bridge = m_navBridge;
+        QTimer::singleShot(16, bridge, [bridge, index]() {
+            Window *owner = bridge->owner();
+            if (!owner)
+                return;
+            owner->ensurePageCreated(index);
+            if (owner->m_root)
+                QMetaObject::invokeMethod(owner->m_root, "_finishPythonLoading");
+        });
+    }
+
+    // Host callback last: Python emits currentIndexChanged after
+    // _request_page_navigation finishes its switch/loading work, and it fires
+    // for every page change, including one to an already-created page.
+    // 宿主回调最后分发: Python 在 _request_page_navigation 完成切页/加载工作后
+    // 才发出 currentIndexChanged, 且每次页面切换都会发出(包括切到已创建页面)。
+    if (m_onCurrentPageChanged) {
+        try {
+            m_onCurrentPageChanged(index);
+        } catch (const std::exception &exc) {
+            qWarning() << "prism::Window current-page handler threw:" << exc.what();
+        } catch (...) {
+            qWarning() << "prism::Window current-page handler threw an unknown exception";
+        }
+    }
 }
 
 // goBack - 返回上一页 (移动端返回键): 弹掉当前页, 导航到历史前一页。
 // 返回 false 表示历史栈已空(只剩当前/为空), 调用方应退出 App。
-// 外壳自带历史时交给它弹栈; 它发出 currentPageChanged, 懒加载照常走 onCurrentPageChanged。
+// 外壳自带历史时交给它弹栈; 它发出 currentPageChanged, 懒加载照常走 handleCurrentPageChanged。
 bool Window::goBack() {
     if (QObject *history = shellPageHistory()) {
         QVariant moved;

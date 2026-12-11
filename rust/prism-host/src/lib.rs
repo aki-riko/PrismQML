@@ -329,6 +329,24 @@ mod ffi {
         fn prism_set_reduce_motion(enabled: bool);
         fn prism_is_reduce_motion() -> bool;
 
+        fn prism_config_initialize(config_path: &QString, persist_appearance: bool);
+        fn prism_config_path() -> QString;
+        fn prism_config_appearance_persistence_enabled() -> bool;
+        fn prism_config_persistence_pending() -> bool;
+        fn prism_config_wait_for_persistence(timeout_ms: i32) -> bool;
+        fn prism_config_theme() -> QString;
+        fn prism_config_set_theme(value: &QString);
+        fn prism_config_lazy_loading() -> bool;
+        fn prism_config_set_lazy_loading(value: bool);
+        fn prism_config_accent_color() -> QString;
+        fn prism_config_set_accent_color(value: &QString);
+
+        fn prism_icon_path(name: &QString, theme: i32) -> QString;
+        fn prism_icon_provider_path(name: &QString) -> QString;
+        fn prism_icon_is_valid(name: &QString) -> bool;
+        fn prism_icon_resolve_color(theme: i32, reverse: bool) -> QString;
+        fn prism_icon_set_resource_root(root: &QString);
+
         #[cfg(feature = "selfcheck")]
         fn prism_host_run_selfcheck(
             app: Pin<&mut App>,
@@ -359,6 +377,10 @@ mod ffi {
         fn prism_window_set_bottom_callback(
             window: Pin<&mut Window>,
             callback: Box<BottomClickedCallback>,
+        ) -> bool;
+        fn prism_window_set_current_page_callback(
+            window: Pin<&mut Window>,
+            callback: Box<CurrentPageChangedCallback>,
         ) -> bool;
         fn prism_window_set_caption_callback(
             window: Pin<&mut Window>,
@@ -441,6 +463,9 @@ mod ffi {
 
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);
+
+        type CurrentPageChangedCallback;
+        fn call(self: &CurrentPageChangedCallback, index: i32);
 
         type CaptionActionCallback;
         fn call(self: &CaptionActionCallback);
@@ -525,6 +550,8 @@ mod ffi {
 
 mod callbacks;
 mod app;
+mod config;
+mod icon;
 pub mod logger;
 mod models;
 mod single_instance;
@@ -534,7 +561,12 @@ mod theme;
 mod updater;
 mod window;
 
+#[cfg(feature = "selfcheck")]
+mod selfcheck_icons;
+
 pub use app::{quit, App};
+pub use config::ConfigManager;
+pub use icon::Icon;
 pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
@@ -549,8 +581,8 @@ pub use updater::{
     DownloadProgressCallback, UpToDateCallback, UpdateAvailableCallback, Updater,
 };
 pub use callbacks::{
-    BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback, PauseCallback,
-    ResumeCallback,
+    BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback,
+    CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};
@@ -604,5 +636,12 @@ pub mod selfcheck {
     /// 标记告警日志阶段：0 自检返回前，1 自检返回后，2 App 销毁期间。
     pub fn set_warning_phase(phase: i32) {
         crate::ffi::prism_host_set_warning_phase(phase);
+    }
+
+    /// Run the icon facade acceptance checks (real icon path, light/dark icon
+    /// color, resource-root round-trip). Returns the failure count.
+    /// 运行图标门面验收：真实图标路径、明暗图标色、资源根往返。返回失败数。
+    pub fn run_icon_checks(app: &mut crate::app::App) -> i32 {
+        crate::selfcheck_icons::run_icon_checks(app)
     }
 }

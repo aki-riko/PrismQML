@@ -31,6 +31,7 @@ class QObject;
 class QQuickWindow;
 struct BottomClickedCallback;
 struct SqlRouterCallback;
+struct CurrentPageChangedCallback;
 struct CaptionActionCallback;
 struct ClosingCallback;
 struct PauseCallback;
@@ -101,6 +102,27 @@ bool prism_window_go_back(prism::Window &window);
 bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
+
+// ConfigManager singleton facade. / ConfigManager 单例门面。
+void prism_config_initialize(const QString &configPath, bool persistAppearance);
+QString prism_config_path();
+bool prism_config_appearance_persistence_enabled();
+bool prism_config_persistence_pending();
+bool prism_config_wait_for_persistence(int timeoutMs);
+QString prism_config_theme();
+void prism_config_set_theme(const QString &value);
+bool prism_config_lazy_loading();
+void prism_config_set_lazy_loading(bool value);
+QString prism_config_accent_color();
+void prism_config_set_accent_color(const QString &value);
+
+// Icon helpers from prism::Icon / prism::IconProvider.
+// prism::Icon / prism::IconProvider 的图标助手。
+QString prism_icon_path(const QString &name, int theme);
+QString prism_icon_provider_path(const QString &name);
+bool prism_icon_is_valid(const QString &name);
+QString prism_icon_resolve_color(int theme, bool reverse);
+void prism_icon_set_resource_root(const QString &root);
 
 std::size_t prism_app_create_system_tray(prism::App &app, const QString &icon,
                                          const QString &tooltip,
@@ -207,6 +229,8 @@ void prism_close_event_ignore(prism::WindowCloseEvent &event);
 void prism_close_event_request_hide(prism::WindowCloseEvent &event);
 bool prism_window_set_bottom_callback(
     prism::Window &window, rust::Box<BottomClickedCallback> callback);
+bool prism_window_set_current_page_callback(
+    prism::Window &window, rust::Box<CurrentPageChangedCallback> callback);
 bool prism_window_set_caption_callback(
     prism::Window &window, rust::Box<CaptionActionCallback> callback);
 bool prism_window_set_closing_callback(

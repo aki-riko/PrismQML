@@ -266,7 +266,7 @@ void checkWindowState(ProbeState &state, prism::Window &window,
 // Trigger the registered callbacks and verify they were reached.
 // 触发已注册的回调并验证确实到达。
 void checkCallbacks(ProbeState &state, prism::App &app,
-                    prism::Window &window) {
+                    prism::Window &window, int secondIndex) {
     QObject *root = window.rootObject();
     check(state, "callback root object", root != nullptr,
           root ? QString::fromLatin1(root->metaObject()->className())
@@ -286,6 +286,28 @@ void checkCallbacks(ProbeState &state, prism::App &app,
     check(state, "callback panic contained", g_captionHits == 1,
           QStringLiteral("process alive after panic; hits=%1")
               .arg(g_captionHits));
+
+    // Navigate through the real NavigationBar signal so the QML
+    // currentPageChanged signal, and with it the host callback, fires.
+    // 通过真实的 NavigationBar 信号切页，使 QML currentPageChanged 与宿主回调触发。
+    QQuickItem *navigationBar =
+        findItem(state.window->contentItem(), QStringLiteral("navigationBar"));
+    check(state, "navigation bar present", navigationBar != nullptr,
+          navigationBar ? navigationBar->objectName()
+                        : QStringLiteral("missing"));
+    const int pageHitsBefore = g_currentPageHits;
+    const bool navEmitted = navigationBar &&
+        QMetaObject::invokeMethod(navigationBar, "itemClicked",
+                                  Q_ARG(int, secondIndex));
+    settleEvents();
+    check(state, "current page callback invoked",
+          navEmitted && g_currentPageHits == pageHitsBefore + 1,
+          QStringLiteral("emitted=%1 hits=%2 before=%3")
+              .arg(navEmitted).arg(g_currentPageHits).arg(pageHitsBefore));
+    check(state, "current page callback index",
+          g_currentPageIndex == secondIndex,
+          QStringLiteral("index=%1 expected=%2")
+              .arg(g_currentPageIndex).arg(secondIndex));
 
     QMetaObject::invokeMethod(app.qapp(), "applicationStateChanged",
                               Q_ARG(Qt::ApplicationState,
@@ -564,7 +586,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
             checkWiring(state);
             checkWindowFeatures(state, app, window);
             checkTheme(state, app);
-            checkCallbacks(state, app, window);
+            checkCallbacks(state, app, window, secondIndex);
             QTimer::singleShot(kSettleAfterClickMs, state.window, [&]() {
                 checkInvokable(state);
                 window.navigateTo(secondIndex);

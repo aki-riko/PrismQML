@@ -65,6 +65,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
     println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/shim_router.cpp");
+    println!("cargo:rerun-if-changed=src/shim_config.cpp");
+    println!("cargo:rerun-if-changed=src/shim_icons.cpp");
+    println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_state.cpp");
@@ -175,6 +178,9 @@ fn main() {
             cc.file("src/shim_services.cpp");
             cc.file("src/shim_models.cpp");
             cc.file("src/shim_router.cpp");
+            cc.file("src/shim_config.cpp");
+            cc.file("src/shim_icons.cpp");
+            cc.file("src/shim_window_events.cpp");
             if selfcheck_enabled {
                 cc.file("src/selfcheck.cpp");
                 cc.file("src/selfcheck_models.cpp");

@@ -42,6 +42,12 @@ required-features = ["selfcheck"]
 name = "router_probe"
 required-features = ["selfcheck"]
 
+# Two-phase ConfigManager persistence probe (write process, then read process).
+# 两阶段 ConfigManager 持久化探针（先写进程，再读进程）。
+[[bin]]
+name = "config_probe"
+required-features = ["selfcheck"]
+
 [[test]]
 name = "models"
 required-features = ["selfcheck"]

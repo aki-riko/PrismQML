@@ -24,6 +24,8 @@ int g_warningCount = 0;
 int g_deviceLostCount = 0;
 int g_bottomHits = 0;
 int g_captionHits = 0;
+int g_currentPageHits = 0;
+int g_currentPageIndex = -1;
 int g_closingIgnoreHits = 0;
 int g_closingAllowHits = 0;
 int g_pauseHits = 0;
@@ -124,6 +126,8 @@ void prism_host_install_message_handler() {
 void prism_host_reset_callback_counters() {
     g_bottomHits = 0;
     g_captionHits = 0;
+    g_currentPageHits = 0;
+    g_currentPageIndex = -1;
     g_closingIgnoreHits = 0;
     g_closingAllowHits = 0;
     g_pauseHits = 0;
@@ -139,7 +143,6 @@ int prism_host_device_lost_count() { return g_deviceLostCount; }
 // Called by the example's Rust callbacks; the counters are read by the checks.
 // 由示例的 Rust 回调调用；计数器由各项检查读取。
 void prism_host_callback_hit(int kind, int value) {
-    Q_UNUSED(value);
     switch (kind) {
     case 0:
         ++g_bottomHits;
@@ -168,6 +171,10 @@ void prism_host_callback_hit(int kind, int value) {
     case 8:
         ++g_trayActionHits;
         break;
+    case 9:
+        ++g_currentPageHits;
+        g_currentPageIndex = value;
+        break;
     default:
         break;
     }
@@ -193,6 +200,8 @@ int prism_host_callback_count(int kind) {
         return g_trayMessageClickedHits;
     case 8:
         return g_trayActionHits;
+    case 9:
+        return g_currentPageHits;
     default:
         return 0;
     }

@@ -15,6 +15,8 @@ extern int g_warningCount;
 extern int g_deviceLostCount;
 extern int g_bottomHits;
 extern int g_captionHits;
+extern int g_currentPageHits;
+extern int g_currentPageIndex;
 extern int g_closingIgnoreHits;
 extern int g_closingAllowHits;
 extern int g_pauseHits;
