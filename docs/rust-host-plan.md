@@ -272,7 +272,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；编程式 `navigateTo` 与 Python `setCurrentIndex` 一致地分发一次，历史弹栈同样分发，Rust 自检逐项校验；
 - [x] Updater `open_in_browser` / `run_installer_and_quit` 运行时验证（https 拦截器 + 假安装包，未打开真实浏览器）；
 - [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
-- [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证）；
+- [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证；CI Qt 6.10.3 的 `qyieldcpu.h` 在 macOS 26.4+ SDK 上触发 QTBUG-145239，iOS job 已就地应用 Qt 上游修复 a76004f，CI Qt 升到 6.11.1 后移除）；
 - [ ] WASM（评估完成：`docs/rust-host-wasm-assessment.md`；未实施）；
 - [ ] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 手动实验，3 次稳定性待推送后验证）；
 - [x] Mica 窗内区域逐像素 0 差异：标题栏 x700–1600/y80–138、导航栏 x85–165/y540–1150，中心色 #f3f3f3（窗外边距带受背景变化影响，仅作次要信息）；

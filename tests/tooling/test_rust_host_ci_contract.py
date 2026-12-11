@@ -64,3 +64,23 @@ def test_rust_host_job_does_not_run_the_real_window_probe():
     真实窗口探针需要可见桌面, 只在本地运行。"""
     block = _job_block("rust_host")
     assert not re.search(r"basic\.exe", block)
+
+
+def test_ios_job_carries_qtbug_145239_fix_for_the_rust_build():
+    """Qt before 6.11.1 needs the upstream qyieldcpu.h fix before cc-rs compiles
+    Qt headers on macOS 26.4+ SDKs; drop the patch once CI Qt reaches 6.11.1.
+    Qt 6.11.1 之前需要在 cc-rs 编译 Qt 头前应用 qyieldcpu.h 上游修复; CI 的 Qt
+    升到 6.11.1 后即可移除该补丁。"""
+    block = _job_block("ios")
+    versions = {
+        tuple(int(part) for part in match.split("."))
+        for match in re.findall(r'version: "([0-9]+(?:\.[0-9]+)+)"', block)
+    }
+    assert versions, "iOS job must install Qt"
+    if min(versions) < (6, 11, 1):
+        assert "QTBUG-145239" in block
+        patch_at = block.index("__builtin_arm_yield")
+        build_at = block.index(
+            "cargo build --manifest-path rust/prism-host/Cargo.toml --release"
+        )
+        assert patch_at < build_at, "the qyieldcpu patch must run before the build"
