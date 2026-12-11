@@ -101,7 +101,14 @@ impl ClosingCallback {
         // 安全性：事件指针在回调体内有效；`CloseEvent` 不会逃出闭包。
         let ptr = unsafe { event.get_unchecked_mut() as *mut ffi::WindowCloseEvent };
         let mut event = CloseEvent { ptr };
-        run_guarded("onClosing", || (self.0)(&mut event));
+        // A panicking host callback must fail closed like prism's own C++
+        // exception path (Window::dispatchClose calls ignore()); otherwise the
+        // contained panic would let the close through.
+        // panic 的宿主回调必须与 prism C++ 异常路径一样 fail-closed
+        // （Window::dispatchClose 会调用 ignore()），否则被捕获的 panic 会放行关闭。
+        if run_guarded_with("onClosing", || (self.0)(&mut event)).is_none() {
+            event.ignore();
+        }
     }
 }
 
@@ -154,5 +161,21 @@ pub(crate) fn run_guarded_with<T, F: FnOnce() -> T>(name: &str, callback: F) -> 
             eprintln!("prism-host: callback `{name}` panicked: {message}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_guarded_with;
+
+    // The closing callback relies on `None` meaning "panicked" to fail closed.
+    // 关闭回调依赖 `None` 表示“发生 panic”，以便 fail-closed。
+    #[test]
+    fn panic_is_contained_and_reported() {
+        assert_eq!(run_guarded_with("test.ok", || 7), Some(7));
+        assert_eq!(
+            run_guarded_with("test.panic", || -> i32 { panic!("boom") }),
+            None
+        );
     }
 }
