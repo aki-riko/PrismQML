@@ -335,12 +335,20 @@ void checkClosing(ProbeState &state, prism::Window &window,
     if (!root)
         return;
 
+    // requestClose() only starts an accepted close when closeRequestAccepted
+    // stays true, so the property is the decision itself; visibility alone
+    // would still read true while the close animation runs.
+    // requestClose() 仅在 closeRequestAccepted 保持 true 时开始已接受的关闭，
+    // 该属性就是关闭决定本身；只看可见性在收尾动画期间仍会读到 true。
     QMetaObject::invokeMethod(root, "requestClose");
     settleEvents();
+    const bool panicRefused = !root->property("closeRequestAccepted").toBool();
     check(state, "closing panic fails closed",
-          g_closingIgnoreHits == 1 && guarded && guarded->isVisible(),
-          guarded ? QStringLiteral("hits=%1 visible=%2")
-                        .arg(g_closingIgnoreHits).arg(guarded->isVisible())
+          g_closingIgnoreHits == 1 && panicRefused && guarded && guarded->isVisible(),
+          guarded ? QStringLiteral("hits=%1 accepted=%2 visible=%3")
+                        .arg(g_closingIgnoreHits)
+                        .arg(!panicRefused)
+                        .arg(guarded->isVisible())
                   : QStringLiteral("window deleted"));
 
     QMetaObject::invokeMethod(root, "requestClose");
