@@ -1,6 +1,7 @@
 # 三宿主漂移与 cpp/ 冻结决策材料
 
-> 状态：待维护者决策。本文只整理事实、方案与代价，不替维护者拍板。
+> 状态：已决定（2026-12-11，维护者委托采用 B+C，见第五节）。本文其余部分保留为
+> 事实与方案材料。
 > 范围：Python（`prismqml/python`）、C++（`cpp/`）与 Rust（`rust/prism-host`）三套宿主
 > 共享同一份 QML 时的接口漂移。
 
@@ -108,8 +109,20 @@
    - `windowFollowerReservationsChanged` 当前 QML 未使用，暂不构成缺陷。
    修复由维护者决定；本材料不实施。
 
-## 五、需要维护者决定的事项
+## 五、维护者决定
 
-1. 是否冻结 `cpp/` 新特性（A）、只加门禁（B）、或采用同步政策（C/B+C）。
-2. 若选择 B/C：首批纳入合同门禁的上下文对象范围。
-3. 存量 WindowHelper 缺口是补齐 C++ 还是登记为平台差异。
+> **维护者委托决定（2026-12-11）：采用 B + C，不冻结 `cpp/`。**
+>
+> - **B**：新增 C++/Python/QML 三宿主接口合同门禁，首批只覆盖 `WindowHelper`
+>   （QML 中出现的每个 `WindowHelper.<method>(` 调用，必须在 Python
+>   `window_helper.py` 与 C++ `WindowHelper.h` 公开 slot 中都存在）；平台差异必须
+>   以显式 allowlist 登记并逐条写明原因。本轮补齐 attachment 三项与
+>   `devicePixelRatioAt` 后，allowlist 为空。
+> - **C**：任何新增 QML 调用的 helper slot/信号，必须同一变更内同时落到 C++ 与
+>   Python；由上述门禁强制执行。
+> - `ThemeManager`、`ConfigManager` 等其余 QML 上下文对象后续分批纳入门禁，属后续
+>   工作，不在本轮范围。
+> - 同步规则只记录在本文件，不写入 `AGENTS.md`（后者由维护者维护）；执行由门禁保证。
+> - **版本号**：本轮不升版本。C++ 宿主与 Rust 宿主都不进入 pip 包，pip 版本号不
+>   代表这些 API；下次发版时按 `RELEASING.md` 在变更说明中列出“C++ 新增
+>   `Window::onCurrentPageChanged`、WindowHelper 新增 attachment 系列方法”。

@@ -191,14 +191,20 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 
 1. **cxx-qt 0.10 的组合已在 Windows 覆盖 R1–R4-C**：复用路线下的绑定风险已在
    `prism::SqlListModel` 等类型上逐阶段实测；Android 已能交叉编译宿主库（仅库，
-   bin/测试链接受 cxx-qt 无 ABI 后缀的 `-lQt6*` 限制），iOS 与 WASM 尚未覆盖。
+   bin/测试链接受 cxx-qt 无 ABI 后缀的 `-lQt6*` 限制），iOS 模拟器库已由 CI 验证
+   （run 48799203909）。WASM 暂不实施，重启条件见第八节。
 2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）由 `prism` 直接提供；
    Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
-3. **Android / iOS / WASM** 交叉编译未验证；`cpp/` 已有 APK 构建链，Rust 需单独评估。
-4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；
-   是否冻结 `cpp/` 新特性以避免三线漂移，**待维护者决定**；
-   决策材料见 `docs/host-drift-freeze-decision.md`（含真实漂移证据与 B+C 建议）。
-5. **分发形态**：Rust 宿主是原生二进制/库，不进入 pip 包；Python 用户不受影响。
+3. **Android / iOS / WASM**：Android（arm64-v8a 库与 APK）与 iOS 模拟器库均已由 CI
+   验证；WASM 暂不实施——评估见 `docs/rust-host-wasm-assessment.md`，只有出现下游
+   应用要上 WASM，或需要在真机/浏览器运行宿主时才重新启动评估。
+4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；维护者已委托决定
+   采用 **B+C**（不冻结 `cpp/`，以 C++/Python/QML 合同门禁强制执行三宿主同步），
+   见 `docs/host-drift-freeze-decision.md` 第五节。
+5. **分发形态**：Rust 宿主是原生二进制/库，C++ 宿主与 Rust 宿主都不进入 pip 包，
+   Python 用户不受影响；因此本轮不升 pip 版本号。下次发版时按 `RELEASING.md` 在变更
+   说明中列出“C++ 新增 `Window::onCurrentPageChanged`、WindowHelper 新增 attachment
+   系列方法”。
 6. **关闭路径 1400 / detach（已修复，2452a2eb）**：放行关闭时，
    `QWindow::event(Close)` 被接受后会调用 `destroy()`，HWND 随即被销毁；
    `WindowsCore` 要到退出阶段才析构，这时它的 `onDestruction` 再去 detach 一个
@@ -272,12 +278,14 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] ConfigManager / 当前页回调 / Icon 绑定（含 **C++ 新增** `prism::Window::onCurrentPageChanged` 公共 API，未升版本，待维护者决定）；编程式 `navigateTo` 与 Python `setCurrentIndex` 一致地分发一次，历史弹栈同样分发，Rust 自检逐项校验；
 - [x] Updater `open_in_browser` / `run_installer_and_quit` 运行时验证（https 拦截器 + 假安装包，未打开真实浏览器）；
 - [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
-- [ ] iOS 模拟器交叉编译（只能在 CI macOS 验证；CI Qt 6.10.3 的 `qyieldcpu.h` 在 macOS 26.4+ SDK 上触发 QTBUG-145239，iOS job 已就地应用 Qt 上游修复 a76004f，CI Qt 升到 6.11.1 后移除）；
-- [ ] WASM（评估完成：`docs/rust-host-wasm-assessment.md`；未实施）；
-- [ ] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 手动实验，3 次稳定性待推送后验证）；
+- [x] iOS 模拟器交叉编译：CI run 48799203909 通过，产出 `libprism_host.rlib`（CI Qt 6.10.3 的 `qyieldcpu.h` 在 macOS 26.4+ SDK 上触发 QTBUG-145239，iOS job 就地应用 Qt 上游修复 a76004f；CI Qt 升到 6.11.1 后移除）；
+- [ ] WASM 暂不实施（评估完成：`docs/rust-host-wasm-assessment.md`；重启条件：下游应用要上 WASM 或需在真机/浏览器运行宿主）；
+- [x] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 推送命中 `rust/**`、`cpp/**`、`prismqml/PrismQML/**` 时自动运行，每次连续 3 次；3 轮 9 次全部通过后启用）；
 - [x] Mica 窗内区域逐像素 0 差异：标题栏 x700–1600/y80–138、导航栏 x85–165/y540–1150，中心色 #f3f3f3（窗外边距带受背景变化影响，仅作次要信息）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
 - [x] SqlListModel / TableListModel（R4-C）：模型由 Rust 创建并按值注册给 QML；1000 行、OFFSET/keyset 跨页、真实窗口委托与滚动；退出后数据库可删除；
-- [ ] 跨平台构建（Android/iOS/WASM）。
+- [x] 跨平台构建（Android）：arm64-v8a 宿主库与 APK 由 CI 验证；
+- [x] 跨平台构建（iOS）：模拟器宿主静态库由 CI 验证；
+- [ ] 跨平台构建（WASM）：暂不实施，重启条件见上。
