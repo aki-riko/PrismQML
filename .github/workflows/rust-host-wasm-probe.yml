@@ -75,6 +75,21 @@ jobs:
           } >> "$GITHUB_ENV"
           mkdir -p .artifacts/wasm
 
+      - name: Normalize wasm Qt tool permissions
+        run: |
+          set -uo pipefail
+          # The all_os wasm archive can lose exec bits when extracted; the first
+          # probe run failed with "qt-cmake: Permission denied". Restore them for
+          # host-built tools and print the directory for future diagnosis.
+          # all_os 的 wasm 归档解压后可能丢失执行位; 首次探针运行因
+          # "qt-cmake: Permission denied" 失败。这里恢复宿主工具执行位并打印目录.
+          for dir in "$QT_WASM/bin" "$QT_WASM/libexec"; do
+            if [ -d "$dir" ]; then
+              chmod +x "$dir"/* 2>/dev/null || true
+            fi
+          done
+          ls -l "$QT_WASM/bin" | head -20
+
       - name: WASM module inventory
         run: |
           set -uo pipefail
@@ -107,7 +122,7 @@ jobs:
           BUILD=.artifacts/wasm/qt-min
           if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/qt-min -B "$BUILD" \
                -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
-               > .artifacts/wasm/stage1-configure.log 2>&1; then
+               2>&1 | tee .artifacts/wasm/stage1-configure.log; then
             echo "WASM_PROBE stage=1 result=FAIL reason=configure"
             tail -60 .artifacts/wasm/stage1-configure.log
             exit 1
@@ -133,7 +148,7 @@ jobs:
           BUILD=.artifacts/wasm/cxxqt-min
           if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/cxxqt-min -B "$BUILD" \
                -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
-               > .artifacts/wasm/stage2-configure.log 2>&1; then
+               2>&1 | tee .artifacts/wasm/stage2-configure.log; then
             echo "WASM_PROBE stage=2 result=FAIL reason=configure"
             tail -80 .artifacts/wasm/stage2-configure.log
             exit 1
@@ -155,8 +170,9 @@ jobs:
           set +e
           "$QT_WASM/bin/qt-cmake" -S cpp -B .artifacts/wasm/cpp-configure \
             -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
-            -DPRISM_BUILD_TESTS=OFF -DPRISM_VERIFY_MOBILE=OFF > "$LOG" 2>&1
-          rc=$?
+            -DPRISM_BUILD_TESTS=OFF -DPRISM_VERIFY_MOBILE=OFF \
+            2>&1 | tee "$LOG"
+          rc=${PIPESTATUS[0]}
           set -e
           grep -n -i "error" "$LOG" | head -20 > .artifacts/wasm/stage3-first-errors.txt || true
           {
