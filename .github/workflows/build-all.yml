@@ -540,6 +540,63 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           echo "=== 产物 .app ==="
           find . -name "*.app" -type d
+      - name: Install Rust (iOS simulator target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Cache Rust host build (iOS simulator)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-ios-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-ios-
+      - name: Build prism-host library for iOS simulator
+        shell: bash
+        run: |
+          QT_BASE="$RUNNER_WORKSPACE/Qt/6.10.3"
+          QT_IOS="$QT_BASE/ios"
+          QT_HOST="$QT_BASE/macos"
+          export QT_HOST_PATH="$QT_HOST"
+          export PRISM_QT_IOS="$QT_IOS"
+          export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          test -x "$QT_HOST/bin/qmake6"
+          mkdir -p "$RUNNER_TEMP/qt-ios"
+          cat > "$RUNNER_TEMP/qt-ios/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_IOS
+          [Paths]
+          Prefix=$QT_IOS
+          Documentation=$QT_IOS/doc
+          Headers=$QT_IOS/include
+          Libraries=$QT_IOS/lib
+          LibraryExecutables=$QT_IOS/libexec
+          Binaries=$QT_IOS/bin
+          Plugins=$QT_IOS/plugins
+          QmlImports=$QT_IOS/qml
+          ArchData=$QT_IOS
+          Data=$QT_IOS
+          Translations=$QT_IOS/translations
+          Settings=$QT_IOS/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-ios/qt.conf" > "$RUNNER_TEMP/qt-ios/qmake"
+          chmod +x "$RUNNER_TEMP/qt-ios/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-ios/qmake"
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release \
+            --target aarch64-apple-ios-sim --lib
+      - name: Upload Rust host iOS simulator library
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-ios-simulator
+          path: .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.rlib
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-app

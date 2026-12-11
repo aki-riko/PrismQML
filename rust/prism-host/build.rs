@@ -55,6 +55,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID");
     println!("cargo:rerun-if-env-changed=QT_ANDROID");
+    println!("cargo:rerun-if-env-changed=PRISM_QT_IOS");
+    println!("cargo:rerun-if-env-changed=QT_IOS");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
     println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
     for input in PRISM_INPUTS {
@@ -135,6 +137,28 @@ fn main() {
                     .join("Qt6"),
             )
             .define("CMAKE_FIND_ROOT_PATH_MODE_PACKAGE", "BOTH")
+            .define("QT_HOST_PATH", &qt_host_path);
+    } else if target_os == "ios" {
+        // iOS simulator builds are validated only on the macOS CI runner.
+        // iOS 模拟器构建只在 CI 的 macOS runner 上验证。
+        let qt_ios = env::var("PRISM_QT_IOS")
+            .or_else(|_| env::var("QT_IOS"))
+            .expect("PRISM_QT_IOS or QT_IOS is required for iOS builds");
+        let toolchain = PathBuf::from(&qt_ios)
+            .join("lib")
+            .join("cmake")
+            .join("Qt6")
+            .join("qt.toolchain.cmake");
+        assert!(
+            toolchain.is_file(),
+            "iOS Qt toolchain not found: {}",
+            toolchain.display()
+        );
+        cmake_config
+            .define("CMAKE_TOOLCHAIN_FILE", &toolchain)
+            .define("CMAKE_PREFIX_PATH", &qt_ios)
+            .define("CMAKE_OSX_SYSROOT", "iphonesimulator")
+            .define("CMAKE_OSX_ARCHITECTURES", "arm64")
             .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
