@@ -1,8 +1,15 @@
-name: Rust host real-window selfcheck (experimental)
+name: Rust host real-window selfcheck
 
-# 手动触发的真实窗口自检实验。先连续跑 3 次，稳定后再决定是否作为门禁。
-# Manual real-window selfcheck experiment: run three times before gating.
+# 真实窗口自检门禁：推送命中宿主相关路径时自动运行，也可手动触发；每次连续跑 3 次。
+# Real-window selfcheck gate: runs on pushes touching host-related paths, and
+# can be dispatched manually; every run executes three times in a row.
 on:
+  push:
+    paths:
+      - "rust/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-selfcheck.yml"
   workflow_dispatch:
 
 jobs:

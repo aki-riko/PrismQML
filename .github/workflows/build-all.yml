@@ -310,10 +310,12 @@ jobs:
 
   # ==================== Rust 宿主 (仅 Windows) ====================
   # prism-host 链接 dwmapi/user32/shell32, 目前只支持 Windows, 因此不加 Linux/macOS
-  # 矩阵。真实窗口自检 basic.exe 不进 CI: 它需要可见窗口、前台、截屏与托盘, 在
-  # 无人值守桌面上不可靠; CI 只编译它, 防止 selfcheck 代码腐化。
+  # 矩阵。真实窗口自检 basic.exe 由独立的 rust-host-selfcheck.yml 在推送命中
+  # rust/**、cpp/**、prismqml/PrismQML/** 时运行; 本 job 只编译它, 防止 selfcheck
+  # 代码腐化。
   # The Rust host links Win32 system libraries, so it is Windows only. The
-  # real-window probe stays local; CI only compiles it.
+  # real-window probe runs in rust-host-selfcheck.yml on matching pushes; this
+  # job only compiles it.
   rust_host:
     name: Rust host (Windows)
     runs-on: windows-latest

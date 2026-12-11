@@ -213,10 +213,12 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 `--features selfcheck --test models`、编译 `--example basic --features selfcheck`，
 以及经 `scripts/test_process.py` 运行的链接合同门禁。
 
-真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）**只在本机执行，不进 CI**
-的默认门禁；`.github/workflows/rust-host-selfcheck.yml` 提供手动触发的
-windows-latest 实验（跳过托盘/模型与屏幕像素，连续跑 3 次），稳定性确认前不进入
-PR 门禁。prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
+真实窗口自检 `basic.exe`（可见窗口、前台、截屏、托盘）由独立 workflow
+`.github/workflows/rust-host-selfcheck.yml` 在 `windows-latest` 上执行：推送命中
+`rust/**`、`cpp/**`、`prismqml/PrismQML/**` 或该 workflow 本身时自动运行，也可手动
+触发；每次跳过托盘/模型与屏幕像素，连续跑 3 次，全部 `HOST_SELFCHECK_OK` 且
+`SHUTDOWN warnings=0` 才通过。`build-all.yml` 只编译它，防止自检代码腐化。
+prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
 `build-all.yml` 的 android job 还会交叉编译 `aarch64-linux-android` 的宿主库
 （rlib 与 staticlib）。
 
