@@ -10,6 +10,11 @@ license = "MIT"
 publish = false
 
 [lib]
+# Explicit underscore name: Corrosion/CxxQt build CMake targets from the lib
+# target name, and a hyphenated package name is not usable as a CMake target.
+# 显式下划线名称: Corrosion/CxxQt 按 lib target 名创建 CMake 目标,
+# 连字符包名不能作为 CMake 目标名。
+name = "prism_wasm_cxxqt"
 crate-type = ["staticlib"]
 
 [dependencies]

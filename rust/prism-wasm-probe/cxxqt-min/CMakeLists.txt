@@ -35,14 +35,14 @@ FetchContent_MakeAvailable(CxxQt)
 
 cxx_qt_import_crate(
     MANIFEST_PATH rust/Cargo.toml
-    CRATES prism-wasm-cxxqt
+    CRATES prism_wasm_cxxqt
     LOCKED
     QT_MODULES Qt::Core Qt::Gui Qt::Qml Qt::Quick
 )
 
 cxx_qt_import_qml_module(prism_wasm_probe_qml_module
     URI "com.prismqml.wasm_probe"
-    SOURCE_CRATE prism-wasm-cxxqt
+    SOURCE_CRATE prism_wasm_cxxqt
 )
 
 qt_add_executable(prism_wasm_cxxqt_min cpp/main.cpp)
@@ -57,4 +57,4 @@ qt_import_qml_plugins(prism_wasm_cxxqt_min)
 # WASM 不支持异常; 上游对 Rust 生成的 C++ 关闭异常。
 set(EMSCRIPTEN_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 list(APPEND EMSCRIPTEN_CXX_FLAGS "-DRUST_CXX_NO_EXCEPTIONS")
-corrosion_set_env_vars(prism-wasm-cxxqt "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
+corrosion_set_env_vars(prism_wasm_cxxqt "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
