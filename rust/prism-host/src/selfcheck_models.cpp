@@ -134,6 +134,60 @@ bool prism_host_create_model_probe_database(const QString &path) {
     return ok && QFile::exists(path);
 }
 
+bool prism_host_create_router_shard_database(const QString &path, int firstId,
+                                             int step, int rows) {
+    if (path.isEmpty() || step <= 0 || rows <= 0)
+        return false;
+    QFile::remove(path);
+    const QString connectionName = QStringLiteral("prism_router_probe_setup");
+    bool ok = false;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                    connectionName);
+        db.setDatabaseName(path);
+        if (db.open()) {
+            QSqlQuery create(db);
+            ok = create.exec(QStringLiteral(
+                "CREATE TABLE router_rows("
+                "id INTEGER PRIMARY KEY, "
+                "name TEXT NOT NULL)"));
+            if (!ok) {
+                std::printf("ROUTER_DB_FAIL create: %s\n",
+                            create.lastError().text().toLocal8Bit().constData());
+            }
+            if (ok)
+                ok = db.transaction();
+            QSqlQuery insert(db);
+            if (ok)
+                ok = insert.prepare(QStringLiteral(
+                    "INSERT INTO router_rows(id, name) VALUES (?, ?)"));
+            for (int i = 0; ok && i < rows; ++i) {
+                const int id = firstId + i * step;
+                insert.bindValue(0, id);
+                insert.bindValue(
+                    1,
+                    QStringLiteral("row_%1").arg(id));
+                ok = insert.exec();
+                if (!ok) {
+                    std::printf("ROUTER_DB_FAIL insert %d: %s\n", id,
+                                insert.lastError()
+                                    .text()
+                                    .toLocal8Bit()
+                                    .constData());
+                }
+            }
+            if (ok)
+                ok = db.commit();
+            db.close();
+        } else {
+            std::printf("ROUTER_DB_FAIL open: %s\n",
+                        db.lastError().text().toLocal8Bit().constData());
+        }
+    }
+    QSqlDatabase::removeDatabase(connectionName);
+    return ok && QFile::exists(path);
+}
+
 int prism_host_run_model_checks(QQuickWindow *window) {
     g_modelFailures = 0;
     QQuickItem *root = window ? window->contentItem() : nullptr;

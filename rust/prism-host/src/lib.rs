@@ -296,6 +296,11 @@ mod ffi {
             count_sql: &QString,
             params: &QList_QVariant,
         );
+        fn prism_sql_model_set_router(
+            model: Pin<&mut SqlListModel>,
+            callback: Box<SqlRouterCallback>,
+        ) -> bool;
+        fn prism_sql_model_clear_router(model: Pin<&mut SqlListModel>);
         fn prism_sql_model_refresh(model: Pin<&mut SqlListModel>);
         fn prism_sql_model_count(model: &SqlListModel) -> i32;
         fn prism_sql_model_get_row(
@@ -337,6 +342,14 @@ mod ffi {
 
         #[cfg(feature = "selfcheck")]
         fn prism_host_create_model_probe_database(path: &QString) -> bool;
+
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_create_router_shard_database(
+            path: &QString,
+            first_id: i32,
+            step: i32,
+            rows: i32,
+        ) -> bool;
 
         #[cfg(feature = "selfcheck")]
         fn prism_host_set_warning_phase(phase: i32);
@@ -419,6 +432,13 @@ mod ffi {
     }
 
     extern "Rust" {
+        // Multi-shard route callback. C++ calls this from
+        // prism::DbRouter::route; panics are caught inside `call`.
+        // 多 shard 路由回调。C++ 从 prism::DbRouter::route 调用；panic 在
+        // `call` 内部捕获。
+        type SqlRouterCallback;
+        fn call(self: &SqlRouterCallback, params: &QList_QVariant) -> Vec<String>;
+
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);
 
@@ -515,7 +535,7 @@ mod updater;
 mod window;
 
 pub use app::{quit, App};
-pub use models::{ModelRow, SqlListModel, TableListModel};
+pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
@@ -558,6 +578,24 @@ pub mod selfcheck {
     pub fn create_model_probe_database(path: &str) -> bool {
         crate::ffi::prism_host_create_model_probe_database(
             &cxx_qt_lib::QString::from(path),
+        )
+    }
+
+    /// Create one multi-shard router probe database. Ids are
+    /// `first_id + i * step`, names are `row_<id>`.
+    /// 创建一个多 shard 路由探针数据库。id 为 `first_id + i * step`，名字为
+    /// `row_<id>`。
+    pub fn create_router_shard_database(
+        path: &str,
+        first_id: i32,
+        step: i32,
+        rows: i32,
+    ) -> bool {
+        crate::ffi::prism_host_create_router_shard_database(
+            &cxx_qt_lib::QString::from(path),
+            first_id,
+            step,
+            rows,
         )
     }
 

@@ -30,6 +30,7 @@ class SqlListModel;
 class QObject;
 class QQuickWindow;
 struct BottomClickedCallback;
+struct SqlRouterCallback;
 struct CaptionActionCallback;
 struct ClosingCallback;
 struct PauseCallback;
@@ -179,12 +180,26 @@ void prism_sql_model_refresh(prism::SqlListModel &model);
 int prism_sql_model_count(const prism::SqlListModel &model);
 QMap<QString, QVariant> prism_sql_model_get_row(prism::SqlListModel &model,
                                                 int index);
+// Attach a Rust route callback. The bridge owns it as a QObject child of the
+// model, so it outlives the model's own destructor body and is released after
+// the model. `setRouter` on the C++ side does not take ownership.
+// 挂接 Rust 路由回调。桥接以模型的 QObject 子对象持有它，因此它比模型自身
+// 析构体存活更久，并在模型之后释放。C++ 侧 setRouter 不接管所有权。
+bool prism_sql_model_set_router(prism::SqlListModel &model,
+                                rust::Box<SqlRouterCallback> callback);
+// Detach the router and drop its callback.
+// 解绑路由并释放其回调。
+void prism_sql_model_clear_router(prism::SqlListModel &model);
 
 bool prism_app_register_table_model(prism::App &app, const QString &name,
                                     prism::TableListModel *model);
 bool prism_app_register_sql_model(prism::App &app, const QString &name,
                                   prism::SqlListModel *model);
 bool prism_host_create_model_probe_database(const QString &path);
+// Create one router shard: ids first_id + i*step, names row_<id>.
+// 创建一个路由 shard：id 为 first_id + i*step，名字为 row_<id>。
+bool prism_host_create_router_shard_database(const QString &path, int firstId,
+                                             int step, int rows);
 int prism_host_run_model_checks(QQuickWindow *window);
 void prism_host_set_warning_phase(int phase);
 

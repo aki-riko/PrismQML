@@ -36,6 +36,16 @@ required-features = ["selfcheck"]
 name = "model_probe"
 required-features = ["selfcheck"]
 
+# The router probe creates two shard databases with the same QtSql helper.
+# 路由探针用同一个 QtSql 助手创建两个 shard 数据库。
+[[bin]]
+name = "router_probe"
+required-features = ["selfcheck"]
+
 [[test]]
 name = "models"
+required-features = ["selfcheck"]
+
+[[test]]
+name = "router"
 required-features = ["selfcheck"]

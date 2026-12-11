@@ -25,8 +25,47 @@ use cxx_qt_lib::{
     QMetaTypeType,
 };
 
+use crate::callbacks::run_guarded_with;
 use crate::ffi;
 use crate::store::StoreValue;
+
+/// Multi-shard routing policy for [`SqlListModel`].
+/// [`SqlListModel`] 的多 shard 路由策略。
+///
+/// Mirrors C++ `prism::DbRouter::route`: given the query bind parameters,
+/// return the shard database file paths that must be queried. One path keeps
+/// the single-shard code path; N paths trigger the C++ fan-out merge with a
+/// global `ORDER BY` across shards.
+/// 镜像 C++ `prism::DbRouter::route`：根据查询绑定参数返回本次需要命中的
+/// shard 数据库文件路径。返回 1 个路径走单 shard 路径；返回 N 个路径触发
+/// C++ 的 fan-out 归并，并在 shard 之间做全局 `ORDER BY` 排序。
+///
+/// Callbacks run on the model's GUI thread and must not unwind.
+/// 回调在模型所属的 GUI 线程执行，且不得向外展开 panic。
+pub trait DbRouter {
+    /// Return the shard database paths to query for `params`.
+    /// 返回 `params` 对应的 shard 数据库路径列表。
+    fn route(&self, params: &[StoreValue]) -> Vec<String>;
+}
+
+/// FFI wrapper around a [`DbRouter`] implementation. Owned by the C++ bridge
+/// that `prism_sql_model_set_router` parents to the model; panics are caught
+/// here so no unwind ever crosses the C++ frame.
+/// [`DbRouter`] 实现的 FFI 包装。由 `prism_sql_model_set_router` 挂到模型上的
+/// C++ 桥接对象持有；panic 在此捕获，绝不会展开到 C++ 栈帧。
+#[doc(hidden)]
+pub struct SqlRouterCallback(Box<dyn Fn(&[StoreValue]) -> Vec<String> + 'static>);
+
+impl SqlRouterCallback {
+    pub(crate) fn new<F: Fn(&[StoreValue]) -> Vec<String> + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self, params: &QList<QVariant>) -> Vec<String> {
+        let values: Vec<StoreValue> = params.iter().map(value_from_variant).collect();
+        run_guarded_with("sqlModel.route", || (self.0)(&values)).unwrap_or_default()
+    }
+}
 
 /// One model row: ordered `(column, value)` cells.
 /// 一行模型数据：有序的 `(列名, 值)` 单元格。
@@ -236,6 +275,30 @@ impl SqlListModel {
         }
         let columns = QStringList::from(&list);
         ffi::prism_sql_model_set_cursor_columns(self.inner.pin_mut(), &columns);
+    }
+
+    /// Attach a multi-shard router. The C++ bridge owns the callback by taking
+    /// a parented child of the model, so it is destroyed with the model even
+    /// after `into_raw` hands the model to the QML engine. Replacing or
+    /// clearing the router drops the previous callback on this thread.
+    /// 挂接多 shard 路由。C++ 桥接以模型的子对象形式拥有回调，因此即使
+    /// `into_raw` 把模型交给 QML 引擎，回调仍随模型销毁；替换或清除路由时
+    /// 会在当前线程释放上一个回调。
+    pub fn set_router<R>(&mut self, router: R)
+    where
+        R: DbRouter + 'static,
+    {
+        let callback = SqlRouterCallback::new(move |params| router.route(params));
+        ffi::prism_sql_model_set_router(self.inner.pin_mut(), Box::new(callback));
+    }
+
+    /// Detach the router and drop its callback. The model keeps the shard
+    /// connections opened by the last routed query until the next
+    /// `open_database` or `set_query`.
+    /// 解绑路由并释放其回调。模型会保留上一次路由查询打开的 shard 连接，直到
+    /// 下一次 `open_database` 或 `set_query`。
+    pub fn clear_router(&mut self) {
+        ffi::prism_sql_model_clear_router(self.inner.pin_mut());
     }
 
     /// Set the query without LIMIT/OFFSET plus its COUNT query and parameters.

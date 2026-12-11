@@ -121,12 +121,25 @@ impl ResumeCallback {
 // A panic must never unwind across the FFI boundary; log it and keep running.
 // panic 绝不能跨 FFI 边界展开；记录日志后继续运行。
 pub(crate) fn run_guarded<F: FnOnce()>(name: &str, callback: F) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(callback)) {
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("non-string panic payload");
-        eprintln!("prism-host: callback `{name}` panicked: {message}");
+    let _ = run_guarded_with(name, callback);
+}
+
+// Value-returning variant for callbacks that must produce a result at the FFI
+// boundary. `None` means the callback panicked; callers must fall back to a
+// neutral value instead of propagating the panic.
+// 需要返回值的版本，用于必须在 FFI 边界产出结果的回调。`None` 表示回调发生
+// panic；调用方必须回退到中性值，而不是传播 panic。
+pub(crate) fn run_guarded_with<T, F: FnOnce() -> T>(name: &str, callback: F) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(callback)) {
+        Ok(value) => Some(value),
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("non-string panic payload");
+            eprintln!("prism-host: callback `{name}` panicked: {message}");
+            None
+        }
     }
 }
