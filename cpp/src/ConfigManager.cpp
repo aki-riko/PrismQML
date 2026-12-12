@@ -18,6 +18,9 @@
 #include <QSaveFile>
 #include <QTimer>
 #include <QtConcurrentRun>
+#if defined(Q_OS_WASM)
+#  include <QFuture>
+#endif
 
 namespace prism {
 
@@ -377,6 +380,24 @@ void ConfigManager::startNextPersistence() {
         const bool preserveAppearance = !m_persistAppearance;
         m_activeWrite = ActiveWrite{
             update.field, candidate, update.runtimeRequestId};
+#if defined(Q_OS_WASM)
+        // Single-threaded wasm: QThreadPool has max=1 and QtConcurrent tasks do
+        // not progress (see docs/rust-host-wasm-assessment.md section 6), so run
+        // the write inline on the main thread and hand an already-finished future
+        // to the same watcher. QFutureWatcher delivers its callouts via
+        // QCoreApplication::postEvent (Qt 6.10.3 qfuturewatcher.cpp:450-500), so
+        // finished() still arrives queued after the setter returns and
+        // finishPersistence() keeps the desktop ordering.
+        // 单线程 wasm 下 QThreadPool max=1 且 QtConcurrent 任务不会推进(见评估
+        // 文档第六节), 因此在主线程直接执行写入, 把已完成的 future 交给同一个
+        // watcher。QFutureWatcher 通过 postEvent 投递回调(Qt 6.10.3
+        // qfuturewatcher.cpp:450-500), finished() 仍在 setter 返回后排队送达,
+        // finishPersistence() 保持与桌面一致的结算时序。
+        bool result = false;
+        if (!preserveAppearance || mergeLatestAppearance(path, payload))
+            result = writer(path, payload);
+        m_persistenceWatcher.setFuture(QtFuture::makeReadyValueFuture(result));
+#else
         m_persistenceWatcher.setFuture(QtConcurrent::run(
             [writer, path, payload, preserveAppearance]() mutable {
                 if (preserveAppearance &&
@@ -384,6 +405,7 @@ void ConfigManager::startNextPersistence() {
                     return false;
                 return writer(path, payload);
             }));
+#endif
         return;
     }
     emit persistencePendingChanged();

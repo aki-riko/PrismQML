@@ -150,6 +150,15 @@ void runConfigManagerCheck(QObject *root) {
                     .arg(info.exists() ? 1 : 0)
                     .arg(info.exists() ? info.size() : -1)
                     .arg(kPollingBudgetMs));
+            // Diagnostic only: confirm the committed appearance value after
+            // settlement. 仅诊断: 结算后确认已提交的强调色。
+            if (!pending && config) {
+                emitRuntimeCheck(
+                    root,
+                    QStringLiteral("WASM_RUNTIME check=config_manager_accent "
+                                   "detail=accent=%1")
+                        .arg(config->accentColor()));
+            }
             emitRuntimeCheck(
                 root,
                 QStringLiteral("WASM_RUNTIME check=thread_pool_end "
