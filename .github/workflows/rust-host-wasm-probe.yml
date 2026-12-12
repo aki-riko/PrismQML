@@ -219,6 +219,57 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "WASM_PROBE stage=3 result=REPORTED configure_exit=$rc build_exit=$brc"
 
+      - name: Stage 4 - prism link probe (report only)
+        # Link-only probe: never run the wasm output (no browser, no node).
+        # 仅链接探针: 绝不运行 wasm 产物 (不用浏览器, 也不用 node)。
+        if: always()
+        timeout-minutes: 40
+        run: |
+          set -uo pipefail
+          if [ -z "${QT_WASM:-}" ] || [ ! -x "$QT_WASM/bin/qt-cmake" ]; then
+            echo "WASM_PROBE stage=4 result=SKIPPED reason=no_qt_wasm"
+            exit 0
+          fi
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          export QMAKE="$QT_WASM/bin/qmake"
+          BUILD=.artifacts/wasm/prism-link
+          set +e
+          "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/prism-link -B "$BUILD" \
+            -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" \
+            2>&1 | tee .artifacts/wasm/stage4-configure.log
+          crc=${PIPESTATUS[0]}
+          brc=skip
+          if [ "$crc" -eq 0 ]; then
+            timeout 1800 cmake --build "$BUILD" --parallel 2 \
+              2>&1 | tee .artifacts/wasm/stage4-build.log
+            brc=${PIPESTATUS[0]}
+          else
+            : > .artifacts/wasm/stage4-build.log
+          fi
+          set -e
+          { grep -hE "undefined symbol|wasm-ld: error|error:" \
+              .artifacts/wasm/stage4-configure.log \
+              .artifacts/wasm/stage4-build.log 2>/dev/null || true; } \
+            | sort -u | head -60 > .artifacts/wasm/stage4-errors.txt || true
+          {
+            echo "### Stage 4 first 60 unique link errors (report only, not a gate)"
+            echo '```'
+            cat .artifacts/wasm/stage4-errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$crc" -ne 0 ]; then
+            echo "WASM_PROBE stage=4 result=FAIL reason=configure configure_exit=$crc"
+          elif [ "$brc" -ne 0 ]; then
+            echo "WASM_PROBE stage=4 result=FAIL reason=build configure_exit=$crc build_exit=$brc"
+          else
+            find "$BUILD" \( -name '*.html' -o -name '*.js' -o -name '*.wasm' \) -print | sort
+            for artifact in $(find "$BUILD" -name '*.wasm'); do
+              echo "WASM_SIZE $artifact $(stat -c%s "$artifact")"
+            done
+            echo "WASM_PROBE stage=4 result=OK configure_exit=$crc build_exit=$brc"
+          fi
+
       - name: Upload WASM probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -239,4 +290,10 @@ jobs:
             .artifacts/wasm/stage3-errors.txt
             .artifacts/wasm/stage3-cpp-configure.log
             .artifacts/wasm/stage3-cpp-build.log
+            .artifacts/wasm/prism-link/**/*.html
+            .artifacts/wasm/prism-link/**/*.js
+            .artifacts/wasm/prism-link/**/*.wasm
+            .artifacts/wasm/stage4-configure.log
+            .artifacts/wasm/stage4-build.log
+            .artifacts/wasm/stage4-errors.txt
           if-no-files-found: warn
