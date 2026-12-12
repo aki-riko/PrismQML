@@ -14,11 +14,25 @@ Window {
 
     // ==================== Internal Props 内部属性 ====================
     property var _popupProbe: null
+    property var _popupTarget: null
     property bool _popupOpened: false
+    property bool _popupClosed: false
+    property bool _popupFinished: false
 
     // ==================== Internal Methods 内部方法 ====================
     function wasmLog(text) {
         console.log(String(text))
+    }
+
+    function finishPopupCheck(ok) {
+        if (root._popupFinished)
+            return
+        root._popupFinished = true
+        popupCheckTimer.stop()
+        console.log("WASM_RUNTIME check=popup result=" +
+            (ok && root._popupOpened && root._popupClosed ? "OK" : "FAIL") +
+            " detail=opened=" + (root._popupOpened ? 1 : 0) +
+            " closed=" + (root._popupClosed ? 1 : 0))
     }
 
     width: 360
@@ -75,36 +89,49 @@ Window {
             console.log("WASM_RUNTIME check=prismqml_component result=FAIL detail=" +
                 error)
         }
-        // Runtime check: open and close a real PrismQML popup (PopupWindowCore
-        // exercises PopupInlineSurface, which imports QtQuick.Controls).
-        // 运行时检查: 打开并关闭真实 PrismQML 弹层(PopupWindowCore 会走
-        // PopupInlineSurface, 即 QtQuick.Controls 的引入点)。
+        // Runtime check: open and close a real PrismQML popup. useQtPopupWindow
+        // forces PopupInlineSurface (QtQuick.Controls), which is also the path
+        // AGENTS.md 4.8 requires for Button menus.
+        // 运行时检查: 打开并关闭真实 PrismQML 弹层。useQtPopupWindow 强制走
+        // PopupInlineSurface(QtQuick.Controls), 也是 AGENTS.md 4.8 对按钮菜单要求
+        // 的路径。
         try {
             root._popupProbe = Qt.createQmlObject(
                 'import PrismQML as Fluent\n' +
-                'Fluent.PopupWindowCore { implicitContentWidth: 120; ' +
-                'implicitContentHeight: 80 }',
+                'Fluent.PopupWindowCore { useQtPopupWindow: true; ' +
+                'implicitContentWidth: 120; implicitContentHeight: 80 }',
                 root)
-            root._popupProbe.open(60, 60)
-            root._popupOpened = root._popupProbe.isOpen === true
-            if (root._popupOpened)
-                root._popupProbe.close()
+            root._popupTarget = component
             popupCheckTimer.start()
+            root._popupProbe.openAtControl(root._popupTarget)
         } catch (error) {
             console.log("WASM_RUNTIME check=popup result=FAIL detail=" + error)
         }
     }
 
+    Connections {
+        target: root._popupProbe
+        ignoreUnknownSignals: true
+        function onIsOpenChanged() {
+            if (!root._popupProbe)
+                return
+            if (root._popupProbe.isOpen) {
+                if (!root._popupOpened) {
+                    root._popupOpened = true
+                    root._popupProbe.close()
+                }
+            } else if (root._popupOpened && !root._popupClosed) {
+                root._popupClosed = true
+                root.finishPopupCheck(true)
+            }
+        }
+    }
+
     Timer {
         id: popupCheckTimer
-        interval: 800
+        interval: 3000
         repeat: false
-        onTriggered: {
-            var closed = !root._popupProbe || root._popupProbe.isOpen !== true
-            console.log("WASM_RUNTIME check=popup result=" +
-                (root._popupOpened && closed ? "OK" : "FAIL") +
-                " detail=open_close")
-        }
+        onTriggered: root.finishPopupCheck(false)
     }
 
     Timer {
