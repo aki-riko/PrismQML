@@ -45,34 +45,52 @@
     Module['preRun'] = Module['preRun'] || [];
     Module['preRun'].push(function () {
         var home = homeDirectory();
+        var dependencyAdded = false;
+        // Persistence is best-effort: any failure degrades to plain MEMFS
+        // instead of blocking application startup. The normal path still blocks
+        // main() until the previous session's files are restored.
+        // 持久化是尽力而为: 任何失败都退化为纯 MEMFS, 不阻塞应用启动;
+        // 正常路径仍会先阻塞 main() 直到上一会话文件回填完成。
         try {
             FS.mkdirTree(home);
             FS.mount(IDBFS, {}, home);
+            // addRunDependency/removeRunDependency are top-level runtime
+            // functions in emscripten 4.0.7, not Module members (verified in
+            // generated JS: "function addRunDependency(id)").
+            // 在 emscripten 4.0.7 中两者是顶层运行时函数, 不是 Module 成员。
+            addRunDependency('prism-idbfs');
+            dependencyAdded = true;
+            FS.syncfs(true, function (error) {
+                dependencyAdded = false;
+                if (error) {
+                    console.error('PRISM_IDBFS populate failed', error);
+                    console.log('WASM_RUNTIME check=idbfs_populate result=FAIL detail=' + error);
+                } else {
+                    console.log('WASM_RUNTIME check=idbfs_populate result=OK detail=populated');
+                }
+                removeRunDependency('prism-idbfs');
+            });
+            // SQLite writes do not pass through ConfigManager, so flush on page
+            // lifecycle events as a fallback. 文档: SQLite 依赖这层兜底。
+            // SQLite 写入不经过 ConfigManager, 因此在页面生命周期事件上兜底回写。
+            window.addEventListener('pagehide', function () {
+                flush('pagehide');
+            });
+            document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'hidden')
+                    flush('visibilitychange');
+            });
         } catch (error) {
             console.error('PRISM_IDBFS mount failed home=' + home, error);
-            return;
-        }
-        // Block main() until the previous session's files are restored.
-        // 在上一会话文件回填完成前阻塞 main()。
-        Module.addRunDependency('prism-idbfs');
-        FS.syncfs(true, function (error) {
-            if (error) {
-                console.error('PRISM_IDBFS populate failed', error);
-                console.log('WASM_RUNTIME check=idbfs_populate result=FAIL detail=' + error);
-            } else {
-                console.log('WASM_RUNTIME check=idbfs_populate result=OK detail=populated');
+            console.log('WASM_RUNTIME check=idbfs_populate result=FAIL detail=' + error);
+            if (dependencyAdded) {
+                dependencyAdded = false;
+                try {
+                    removeRunDependency('prism-idbfs');
+                } catch (releaseError) {
+                    console.error('PRISM_IDBFS dependency release failed', releaseError);
+                }
             }
-            Module.removeRunDependency('prism-idbfs');
-        });
-        // SQLite writes do not pass through ConfigManager, so flush on page
-        // lifecycle events as a fallback. 文档: SQLite 依赖这层兜底。
-        // SQLite 写入不经过 ConfigManager, 因此在页面生命周期事件上兜底回写。
-        window.addEventListener('pagehide', function () {
-            flush('pagehide');
-        });
-        document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'hidden')
-                flush('visibilitychange');
-        });
+        }
     });
 })();
