@@ -290,11 +290,13 @@ jobs:
         timeout-minutes: 15
         run: |
           set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
           BUILD=.artifacts/wasm/prism-link
-          WASM=$(find "$BUILD" -name '*.wasm' 2>/dev/null | head -1)
-          JS=$(find "$BUILD" -name '*.js' ! -name 'qtloader.js' 2>/dev/null | head -1)
-          if [ -z "$WASM" ]; then
-            echo "WASM_SIZE_SKIPPED reason=no_wasm"
+          WASM="$BUILD/prism_wasm_link_probe.wasm"
+          JS="$BUILD/prism_wasm_link_probe.js"
+          SYMBOLS="$BUILD/prism_wasm_link_probe.js.symbols"
+          if [ ! -f "$WASM" ]; then
+            echo "WASM_SIZE_FAIL reason=missing_wasm path=$WASM"
             exit 0
           fi
           if ! command -v brotli >/dev/null 2>&1; then
@@ -309,27 +311,35 @@ jobs:
             BR=unavailable
           fi
           echo "WASM_SIZE wasm raw=$RAW gzip9=$GZ brotli11=$BR"
-          if [ -n "$JS" ]; then
+          if [ -f "$JS" ]; then
             JRAW=$(stat -c%s "$JS")
             JGZ=$(gzip -9 -c "$JS" | wc -c)
             echo "WASM_SIZE js raw=$JRAW gzip9=$JGZ file=$JS"
+          else
+            echo "WASM_SIZE js missing path=$JS"
           fi
           python rust/prism-wasm-probe/scripts/wasm_sections.py "$WASM" \
             | tee .artifacts/wasm/stage4-sections.txt || true
-          SYMBOLS=$(find "$BUILD" -name '*.symbols' 2>/dev/null | head -1)
-          if [ -n "$SYMBOLS" ]; then
+          if [ -f "$SYMBOLS" ]; then
             echo "WASM_SYMBOL_MAP file=$SYMBOLS size=$(stat -c%s "$SYMBOLS")"
-            python rust/prism-wasm-probe/scripts/wasm_symbol_top.py "$SYMBOLS" \
+            CXXFILT=$(command -v llvm-cxxfilt || true)
+            if [ -n "$CXXFILT" ]; then
+              echo "WASM_CXXFILT $CXXFILT"
+            else
+              echo "WASM_CXXFILT unavailable (symbol names are already demangled by binaryen)"
+            fi
+            python rust/prism-wasm-probe/scripts/wasm_size_report.py \
+              "$WASM" "$SYMBOLS" --cxxfilt "$CXXFILT" \
               | tee .artifacts/wasm/stage4-symbols.txt || true
           else
-            echo "WASM_SYMBOL_MAP missing"
+            echo "WASM_SYMBOL_MAP missing path=$SYMBOLS"
           fi
           {
             echo "### Stage 4 size report (not a gate)"
             echo '```'
             echo "wasm raw=$RAW gzip9=$GZ brotli11=$BR"
-            head -25 .artifacts/wasm/stage4-sections.txt 2>/dev/null || true
-            head -40 .artifacts/wasm/stage4-symbols.txt 2>/dev/null || true
+            head -30 .artifacts/wasm/stage4-sections.txt 2>/dev/null || true
+            head -60 .artifacts/wasm/stage4-symbols.txt 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
