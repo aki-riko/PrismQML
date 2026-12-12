@@ -140,19 +140,31 @@ jobs:
         run: |
           set -uo pipefail
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
-          # qt-build-utils resolves Qt tools through `qmake -query`; in a cross
-          # build QMAKE must point at the target Qt package's host-built qmake.
-          # qt-build-utils 通过 qmake -query 解析 Qt 工具; 交叉编译时 QMAKE
-          # 必须指向目标 Qt 包内宿主构建的 qmake。
+          # Evidence for the qmake used by qt-build-utils: cxx-qt-cmake 0.10
+          # defaults QMAKE to Qt::qmake, which is the host Qt in a cross build.
+          # qt-build-utils 所用 qmake 的取证: cxx-qt-cmake 0.10 默认把 QMAKE
+          # 设为 Qt::qmake, 交叉编译时即宿主 Qt。
+          echo "== wasm qmake file =="
+          file "$QT_WASM/bin/qmake" || true
+          wc -c "$QT_WASM/bin/qmake" || true
+          head -c 400 "$QT_WASM/bin/qmake" | cat -v || true
+          echo
+          echo "== wasm qmake -query =="
+          "$QT_WASM/bin/qmake" -query 2>&1 | grep -E \
+            'QT_INSTALL_(HEADERS|LIBS|PREFIX|LIBEXECS|BINS)|QT_HOST|XSPEC|QMAKE_XSPEC' | sort || true
           export QMAKE="$QT_WASM/bin/qmake"
           BUILD=.artifacts/wasm/cxxqt-min
           if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/cxxqt-min -B "$BUILD" \
                -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+               -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" \
                2>&1 | tee .artifacts/wasm/stage2-configure.log; then
             echo "WASM_PROBE stage=2 result=FAIL reason=configure"
             tail -80 .artifacts/wasm/stage2-configure.log
             exit 1
           fi
+          echo "== QMAKE recorded in configure output =="
+          grep -rn "QMAKE" "$BUILD/CMakeCache.txt" 2>/dev/null | head -10 || true
+          grep -rn "QMAKE" "$BUILD" --include=*.cmake 2>/dev/null | head -10 || true
           if ! cmake --build "$BUILD" --parallel 4 \
                > .artifacts/wasm/stage2-build.log 2>&1; then
             echo "WASM_PROBE stage=2 result=FAIL reason=build"
@@ -163,8 +175,15 @@ jobs:
           echo "WASM_PROBE stage=2 result=OK"
 
       - name: Stage 3 - configure cpp/ with wasm toolchain (report only)
+        # Run even when stage 2 fails, so one CI round still yields the prism
+        # trimming list. 阶段 2 失败时也运行, 一轮 CI 也能拿到 prism 裁剪清单。
+        if: always()
         run: |
           set -uo pipefail
+          if [ -z "${QT_WASM:-}" ] || [ ! -x "$QT_WASM/bin/qt-cmake" ]; then
+            echo "WASM_PROBE stage=3 result=SKIPPED reason=no_qt_wasm"
+            exit 0
+          fi
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
           LOG=.artifacts/wasm/stage3-cpp-configure.log
           set +e

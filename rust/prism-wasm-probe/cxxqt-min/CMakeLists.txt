@@ -25,6 +25,17 @@ find_package(Threads REQUIRED)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick)
 
+# cxx-qt-cmake defaults QMAKE to Qt::qmake. In a cross build that target points
+# at the host Qt (gcc_64), so qt-build-utils would read x86 headers while emcc
+# compiles wasm. The caller must pass the target package's qmake.
+# cxx-qt-cmake 默认把 QMAKE 设为 Qt::qmake; 交叉编译时它指向宿主 Qt (gcc_64),
+# 导致 qt-build-utils 读到 x86 头而 emcc 在编译 wasm。调用方必须传入目标包的 qmake。
+if(NOT PRISM_WASM_QMAKE)
+    message(FATAL_ERROR
+        "PRISM_WASM_QMAKE is required for the wasm probe (pass -DPRISM_WASM_QMAKE=<qt-wasm>/bin/qmake)")
+endif()
+message(STATUS "WASM probe QMAKE: ${PRISM_WASM_QMAKE}")
+
 include(FetchContent)
 FetchContent_Declare(
     CxxQt
@@ -36,6 +47,7 @@ FetchContent_MakeAvailable(CxxQt)
 cxx_qt_import_crate(
     MANIFEST_PATH rust/Cargo.toml
     CRATES prism_wasm_cxxqt
+    QMAKE "${PRISM_WASM_QMAKE}"
     LOCKED
     QT_MODULES Qt::Core Qt::Gui Qt::Qml Qt::Quick
 )
