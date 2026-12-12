@@ -3,12 +3,12 @@
 > 结论先行：工具链、链接与浏览器运行已由真实 CI + 本机浏览器复验走通——Qt
 > 6.10.3 wasm 能编出纯 Qt Quick 窗口与 cxx-qt 0.10 程序，`cpp/` 在 wasm 下完整
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
-> 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化
-> 已修复并在 wasm 下验证。剩余项：托盘不可用需降级语义、持久化存储未接
-> IDBFS（刷新即丢）、体积约 39 MB 待优化。本阶段只做探针与评估，不实施裁剪。
+> 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
+> IDBFS 跨刷新持久化均已在 wasm 下验证。剩余项：托盘不可用需降级语义、体积约
+> 39 MB 待优化。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
-> 48983791785、48986562581、48988155875、48991355971）。
+> 48983791785、48986562581、48988155875、48991355971、48998646944）。
 
 ## 一、现状与已知阻塞
 
@@ -83,8 +83,12 @@
      文件写入、强调色提交；桌面/移动路径未变。
   2. **托盘不可用**：`SystemTrayIcon::isAvailable()==0`，调用不崩但没有托盘
      语义；修复方向是在 wasm 下定义降级语义（no-op / 走页面内通知）。
-  3. **持久化存储**：SQLite 与配置写在 MEMFS，刷新即丢；修复方向是接入
-     Emscripten IDBFS 或 IndexedDB 同步，并做跨会话验证。
+  3. ~~**持久化存储**~~：已实现并验证（96557a31 + 6fd2efbb）——pre-js 在
+     main 前把 IDBFS 挂到 `$HOME`（`/home/web_user`）并阻塞回填；浏览器两次
+     加载验证 `config_exists=0→1`、`accent=#0e5a9c→#12AB34`、
+     `sqlite_rows=0→1`。产品内只有 ConfigManager 写入会主动 `FS.syncfs`，
+     SQLite 依赖 `pagehide`/`visibilitychange` 兜底；新增公开
+     `syncPersistentStorage()` 列为候选项，本轮不加。
   4. **体积**：Release 未压缩 `.wasm` 约 39 MB，其中 QtQuick.Controls 的
      6 套样式全部被扫描器导入；修复方向是扫描器排除不用的样式，再做
      wasm-opt/gzip/brotli 统计（需另行验证）。
@@ -116,12 +120,18 @@
   改为主线程同步写 + `QtFuture::makeReadyValueFuture` 复用同一 watcher，
   浏览器复验 `SETTLED`、`file_size=328`、`accent=#12AB34`、结束
   `thread_pool_end active=0`；
-- **托盘调用不崩溃**：但 `SystemTrayIcon::isAvailable()==0`。
+- **托盘调用不崩溃**：但 `SystemTrayIcon::isAvailable()==0`；
+- **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
+  `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
+  `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
+  `idbfs_restore`，证明 main 被阻塞到回填完成；`idbfs_sync` /
+  `idbfs_sync_sqlite` / `idbfs_flush(visibilitychange)` 均 OK。
 
 未验证：
 
-- SQLite 与配置只证明**同一会话内 MEMFS** 能写能读，刷新后是否保留未验证
-  （未接 IDBFS/IndexedDB）；
+- **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
+  `syncPersistentStorage()`；验证时探针显式 `FS.syncfs`，产品路径只观察到
+  `visibilitychange` 兜底成功，浏览器异常退出（崩溃/断电）时是否丢失未验证；
 - 托盘在 wasm 下的降级语义未验证（当前仅“调用不崩 + 不可用”）；
 - prism 自己的 stderr 日志在浏览器控制台不可见，未观测到 App 内部告警；
 - 网络/CORS、QSaveFile 下载路径、压缩（gzip/brotli）后的体积与加载时间；
@@ -217,6 +227,36 @@
     ```
     `SETTLED`、配置文件 328 字节（MEMFS）、强调色已提交、结束无活动线程，
     与期望一致；其余三项检查无回归。`.wasm` 39,264,365 字节。
+  - **IDBFS 跨刷新复验（第 13 轮，run 48998646944 / 提交 6fd2efbb）**：
+    实现为 `cpp/wasm/prism_idbfs_pre.js`（pre-js：preRun 挂载 IDBFS 到
+    `$HOME`、`addRunDependency` 阻塞并 `FS.syncfs(true)` 回填、失败退化为
+    MEMFS）+ `cpp/CMakeLists.txt` 仅 wasm 的 `--pre-js`/`-lidbfs.js` INTERFACE
+    链接选项 + ConfigManager 仅 wasm 写入后 `FS.syncfs(false)`。
+    清空 IndexedDB 前后均为 `[]`（冷启动成立），两次加载原文：
+    ```
+    第 1 次（冷启动）:
+    WASM_RUNTIME check=idbfs_populate result=OK detail=populated
+    qml: WASM_RUNTIME check=idbfs_restore detail=config_exists=0 accent=#0e5a9c sqlite_rows=0
+    qml: WASM_RUNTIME check=sqlite result=OK detail=write_read_back path=/home/web_user/wasm_probe.db rows=1
+    qml: WASM_RUNTIME check=config_manager_persist result=SETTLED detail=call_ms=8 settled_ms=521 file_exists=1 file_size=328 polling_ms=10000
+    qml: WASM_RUNTIME check=config_manager_accent detail=accent=#12AB34
+    WASM_RUNTIME check=idbfs_sync_sqlite result=OK
+    WASM_RUNTIME check=idbfs_sync result=OK
+    （另有一条 emscripten error 级提示：warning: 2 FS.syncfs operations in flight at once）
+
+    第 2 次（刷新后）:
+    WASM_RUNTIME check=idbfs_populate result=OK detail=populated
+    qml: WASM_RUNTIME check=idbfs_restore detail=config_exists=1 accent=#12AB34 sqlite_rows=1
+    qml: WASM_RUNTIME check=sqlite result=OK detail=write_read_back path=/home/web_user/wasm_probe.db rows=1
+    qml: WASM_RUNTIME check=config_manager_persist result=SETTLED detail=call_ms=0 settled_ms=508 file_exists=1 file_size=328 polling_ms=10000
+    qml: WASM_RUNTIME check=config_manager_accent detail=accent=#12AB34
+    WASM_RUNTIME check=idbfs_sync_sqlite result=OK
+    （刷新时还观察到 idbfs_flush result=OK reason=visibilitychange）
+    ```
+    `idbfs_populate` 两次都在 `idbfs_restore` 之前，证明 main 被阻塞到回填
+    完成；冷热两次的 `config_exists`/`accent`/`sqlite_rows` 与期望一致。
+    第 2 次没有新的 `idbfs_sync`，是因为强调色与已加载值相同、ConfigManager
+    没有产生写操作（`call_ms=0`）。
   - prism 自身的 stderr 日志（ThemeManager/ConfigManager/Store 等 qInfo/
     qWarning）在浏览器控制台**不可见**，因此“App 内部无告警”未验证。
 - **包内模块清单**：Quick、QuickControls2、QuickLayouts、QuickEffects、Svg、
@@ -230,8 +270,9 @@
      的 `QMAKE` 参数显式传目标包的 qmake，否则 qt-build-utils 读到 x86 头；
   4. cxx-qt invokable 的 `self: Pin<&mut Self>` 在连续 setter 前需
      `mut self` + `self.as_mut()`。
-- **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化已修复并在
-  wasm 下通过浏览器验证（5ab1e24f）。剩余项：托盘不可用（需要降级语义）、
-  持久化存储仍是 MEMFS（未接 IDBFS，刷新即丢）、体积约 39 MB 未优化。
-  在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
-  （Claude Browser + 本地 server）也不进入 CI。
+- **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
+  与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）均已完成并通过浏览器验证。
+  剩余项：托盘不可用（需要降级语义）、体积约 39 MB 未优化；SQLite 的产品内
+  持久化仅靠 pagehide/visibilitychange 兜底，公开 `syncPersistentStorage()`
+  列为候选。在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证
+  方式（Claude Browser + 本地 server）也不进入 CI。
