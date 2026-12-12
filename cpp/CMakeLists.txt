@@ -99,6 +99,17 @@ target_link_libraries(prism PUBLIC
 )
 target_link_libraries(prism PRIVATE Qt6::Concurrent)
 
+# WASM: mount Emscripten IDBFS and restore it before main() so Qt can read the
+# persisted config synchronously. Propagated to every wasm consumer of prism;
+# desktop, Android and iOS builds are unaffected.
+# WASM: 挂载 Emscripten IDBFS 并在 main() 前回填, 使 Qt 能同步读取持久化配置。
+# 该选项传给所有链接 prism 的 wasm 程序; 桌面/Android/iOS 构建不受影响。
+if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    target_link_options(prism INTERFACE
+        "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/wasm/prism_idbfs_pre.js"
+        "-lidbfs.js")
+endif()
+
 # ==================== Embedded QML runtime ====================
 # Keep the complete source module in the exported prism target.  A generated
 # qrc source avoids leaking Qt's private resource object targets into the

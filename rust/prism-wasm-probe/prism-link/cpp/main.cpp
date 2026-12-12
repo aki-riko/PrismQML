@@ -15,8 +15,8 @@
 #include "prism/SystemTray.h"
 #include "prism/Theme.h"
 
+#include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
@@ -33,11 +33,41 @@
 #include <functional>
 #include <memory>
 
+#if defined(Q_OS_WASM)
+#  include <emscripten.h>
+#endif
+
 namespace {
 
-// Shared by App construction and the persistence diagnostics.
-// App 构造与持久化诊断共用的配置路径。
-constexpr char kProbeConfigPath[] = "/tmp/wasm_probe_config.json";
+// The IDBFS mount from cpp/wasm/prism_idbfs_pre.js is QDir::homePath().
+// IDBFS 挂载点来自 cpp/wasm/prism_idbfs_pre.js, 即 QDir::homePath()。
+QString probeConfigPath() {
+    return QDir::homePath() + QStringLiteral("/wasm_probe_config.json");
+}
+
+QString probeSqlitePath() {
+    return QDir::homePath() + QStringLiteral("/wasm_probe.db");
+}
+
+int probeSqliteRows() {
+    const QString connection = QStringLiteral("wasm_restore_conn");
+    int rows = 0;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                    connection);
+        db.setDatabaseName(probeSqlitePath());
+        if (db.open()) {
+            QSqlQuery query(db);
+            if (query.exec(QStringLiteral("SELECT COUNT(*) FROM probe"))
+                && query.next()) {
+                rows = query.value(0).toInt();
+            }
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase(connection);
+    return rows;
+}
 
 void emitRuntimeCheck(QObject *root, const QString &line) {
     if (!root)
@@ -45,12 +75,25 @@ void emitRuntimeCheck(QObject *root, const QString &line) {
     QMetaObject::invokeMethod(root, "wasmLog", Q_ARG(QVariant, QVariant(line)));
 }
 
+void runRestoreCheck(QObject *root) {
+    const QFileInfo config(probeConfigPath());
+    prism::ConfigManager *manager = prism::ConfigManager::instance();
+    const QString accent = manager ? manager->accentColor() : QString();
+    emitRuntimeCheck(
+        root,
+        QStringLiteral("WASM_RUNTIME check=idbfs_restore detail=config_exists=%1 "
+                       "accent=%2 sqlite_rows=%3")
+            .arg(config.exists() ? 1 : 0)
+            .arg(accent)
+            .arg(probeSqliteRows()));
+}
+
 void runSqliteCheck(QObject *root) {
     const QString connection = QStringLiteral("wasm_probe_conn");
-    const QString path = QStringLiteral("/tmp/wasm_probe.db");
-    QFile::remove(path);
+    const QString path = probeSqlitePath();
     bool ok = false;
     QString detail;
+    int rows = 0;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
                                                     connection);
@@ -59,16 +102,21 @@ void runSqliteCheck(QObject *root) {
         if (ok) {
             QSqlQuery query(db);
             ok = query.exec(QStringLiteral(
-                "CREATE TABLE probe (id INTEGER PRIMARY KEY, name TEXT)"));
+                "CREATE TABLE IF NOT EXISTS probe ("
+                "id INTEGER PRIMARY KEY, name TEXT)"));
             if (ok)
                 ok = query.exec(QStringLiteral(
-                    "INSERT INTO probe (id, name) VALUES (1, 'wasm')"));
+                    "INSERT OR REPLACE INTO probe (id, name) VALUES (1, 'wasm')"));
             if (ok)
                 ok = query.exec(QStringLiteral("SELECT name FROM probe WHERE id=1"));
             if (ok && query.next())
                 ok = query.value(0).toString() == QLatin1String("wasm");
             else
                 ok = false;
+            if (ok && query.exec(QStringLiteral("SELECT COUNT(*) FROM probe"))
+                && query.next()) {
+                rows = query.value(0).toInt();
+            }
             if (!ok)
                 detail = query.lastError().text();
             db.close();
@@ -79,11 +127,33 @@ void runSqliteCheck(QObject *root) {
     QSqlDatabase::removeDatabase(connection);
     emitRuntimeCheck(
         root,
-        QStringLiteral("WASM_RUNTIME check=sqlite result=%1 detail=%2 path=%3")
+        QStringLiteral("WASM_RUNTIME check=sqlite result=%1 detail=%2 "
+                       "path=%3 rows=%4")
             .arg(ok ? QStringLiteral("OK") : QStringLiteral("FAIL"))
             .arg(detail.isEmpty() ? QStringLiteral("write_read_back")
                                   : detail)
-            .arg(path));
+            .arg(path)
+            .arg(rows));
+#if defined(Q_OS_WASM)
+    // SQLite writes have no product-level sync entry point; flush here so the
+    // persistence test can reload deterministically. Product sqlite relies on
+    // the pre-js pagehide/visibilitychange fallback.
+    // SQLite 没有产品级回写入口; 这里显式 flush 以便确定性复验。产品内
+    // SQLite 依赖 pre-js 的 pagehide/visibilitychange 兜底。
+    EM_ASM({
+        try {
+            FS.syncfs(false, function (error) {
+                if (error) {
+                    console.error('PRISM_IDBFS probe sqlite sync failed', error);
+                } else {
+                    console.log('WASM_RUNTIME check=idbfs_sync_sqlite result=OK');
+                }
+            });
+        } catch (error) {
+            console.error('PRISM_IDBFS probe sqlite sync exception', error);
+        }
+    });
+#endif
 }
 
 void runTrayCheck(QObject *root, prism::App &app) {
@@ -122,7 +192,7 @@ void runConfigManagerCheck(QObject *root) {
             .arg(pool->activeThreadCount())
             .arg(QThread::idealThreadCount()));
 
-    const QString configPath = QString::fromLatin1(kProbeConfigPath);
+    const QString configPath = probeConfigPath();
     QElapsedTimer timer;
     timer.start();
     prism::setAccentColor(QStringLiteral("#12AB34"));
@@ -178,7 +248,7 @@ int main(int argc, char *argv[]) {
     // ConfigManager QtConcurrent path exercised below.
     // 显式配置路径开启外观持久化, 即下面要验证的 ConfigManager QtConcurrent 路径。
     prism::App app(argc, argv, QStringLiteral("qrc:/qt/qml/PrismQML"), true,
-                   QString::fromLatin1(kProbeConfigPath), true);
+                   probeConfigPath(), true);
 
     QQmlApplicationEngine *engine = app.engine();
     engine->rootContext()->setContextProperty(
@@ -189,6 +259,7 @@ int main(int argc, char *argv[]) {
         return 1;
 
     QObject *root = engine->rootObjects().constFirst();
+    runRestoreCheck(root);
     runSqliteCheck(root);
     runTrayCheck(root, app);
     runConfigManagerCheck(root);

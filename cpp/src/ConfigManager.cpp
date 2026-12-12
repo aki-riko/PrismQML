@@ -20,6 +20,7 @@
 #include <QtConcurrentRun>
 #if defined(Q_OS_WASM)
 #  include <QFuture>
+#  include <emscripten.h>
 #endif
 
 namespace prism {
@@ -397,6 +398,27 @@ void ConfigManager::startNextPersistence() {
         if (!preserveAppearance || mergeLatestAppearance(path, payload))
             result = writer(path, payload);
         m_persistenceWatcher.setFuture(QtFuture::makeReadyValueFuture(result));
+        if (result) {
+            // Flush MEMFS to IndexedDB. A sync failure is logged but does not
+            // change the write result, so finishPersistence() semantics stay
+            // unchanged. The persistent mount itself is installed by
+            // cpp/wasm/prism_idbfs_pre.js.
+            // 将 MEMFS 回写 IndexedDB; 失败只记日志, 不改变写入结果语义,
+            // finishPersistence() 语义不变。持久化挂载由 pre-js 安装。
+            EM_ASM({
+                try {
+                    FS.syncfs(false, function (error) {
+                        if (error) {
+                            console.error('PRISM_IDBFS config sync failed', error);
+                        } else {
+                            console.log('WASM_RUNTIME check=idbfs_sync result=OK');
+                        }
+                    });
+                } catch (error) {
+                    console.error('PRISM_IDBFS config sync exception', error);
+                }
+            });
+        }
 #else
         m_persistenceWatcher.setFuture(QtConcurrent::run(
             [writer, path, payload, preserveAppearance]() mutable {
