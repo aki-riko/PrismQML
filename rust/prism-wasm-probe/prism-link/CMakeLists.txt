@@ -70,7 +70,19 @@ target_link_libraries(prism_wasm_link_probe PRIVATE
 
 # Static Qt: import QML plugins from the QML files, and force the SQL driver
 # plugin into the link so sqlite coverage is real rather than assumed.
-# 静态 Qt: 按 QML 文件导入 QML 插件, 并强制把 SQL 驱动插件拉进链接。
+# Static Qt: 按 QML 文件导入 QML 插件, 并强制把 SQL 驱动插件拉进链接。
+#
+# qt_import_qml_plugins only scans the target's SOURCE_DIR by default. Both the
+# probe entry QML and the PrismQML components live outside this directory (the
+# latter is shipped as a qrc, not as a qt_add_qml_module), so add both roots;
+# otherwise QtQuick.Layouts/Effects/Shapes plugins are never imported.
+# qt_import_qml_plugins 默认只扫描目标 SOURCE_DIR; 探针入口 QML 与 PrismQML
+# 组件都在本目录之外(后者以 qrc 形式打包, 不是 qt_add_qml_module), 因此两个
+# 根都要加, 否则 QtQuick.Layouts/Effects/Shapes 插件不会被导入。
+set_target_properties(prism_wasm_link_probe PROPERTIES
+    QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cxxqt-min/qml;${CMAKE_CURRENT_SOURCE_DIR}/../../../prismqml/PrismQML"
+)
 qt_import_qml_plugins(prism_wasm_link_probe)
 qt_import_plugins(prism_wasm_link_probe INCLUDE_BY_TYPE sqldrivers)
 
