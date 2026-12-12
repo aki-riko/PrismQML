@@ -63,6 +63,14 @@ cxx_qt_import_qml_module(prism_wasm_probe_qml_module
 
 qt_add_executable(prism_wasm_link_probe cpp/main.cpp)
 
+if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    # Emit a symbol map next to the wasm output for size attribution
+    # (emcc option --emit-symbol-map, read by emscripten 4.0.7 tools/link.py).
+    # 生成符号映射用于体积归因 (emcc 选项 --emit-symbol-map, emscripten
+    # 4.0.7 tools/link.py 读取)。
+    target_link_options(prism_wasm_link_probe PRIVATE "--emit-symbol-map")
+endif()
+
 target_link_libraries(prism_wasm_link_probe PRIVATE
     prism
     prism_wasm_probe_qml_module

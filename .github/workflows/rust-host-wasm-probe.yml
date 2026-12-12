@@ -14,6 +14,9 @@ on:
   push:
     paths:
       - "rust/prism-wasm-probe/**"
+      - "cpp/wasm/**"
+      - "cpp/CMakeLists.txt"
+      - "prismqml/PrismQML/**"
       - ".github/workflows/rust-host-wasm-probe.yml"
 
 jobs:
@@ -281,6 +284,55 @@ jobs:
             echo "WASM_PROBE stage=4 result=OK configure_exit=$crc build_exit=$brc"
           fi
 
+      - name: Stage 4 size measurements (report only)
+        # Baseline measurement only; not a gate. 仅基线测量, 不作门禁。
+        if: always()
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          BUILD=.artifacts/wasm/prism-link
+          WASM=$(find "$BUILD" -name '*.wasm' 2>/dev/null | head -1)
+          JS=$(find "$BUILD" -name '*.js' ! -name 'qtloader.js' 2>/dev/null | head -1)
+          if [ -z "$WASM" ]; then
+            echo "WASM_SIZE_SKIPPED reason=no_wasm"
+            exit 0
+          fi
+          if ! command -v brotli >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq brotli >/dev/null 2>&1 || true
+          fi
+          RAW=$(stat -c%s "$WASM")
+          GZ=$(gzip -9 -c "$WASM" | wc -c)
+          if command -v brotli >/dev/null 2>&1; then
+            BR=$(brotli -q 11 -c "$WASM" | wc -c)
+          else
+            BR=unavailable
+          fi
+          echo "WASM_SIZE wasm raw=$RAW gzip9=$GZ brotli11=$BR"
+          if [ -n "$JS" ]; then
+            JRAW=$(stat -c%s "$JS")
+            JGZ=$(gzip -9 -c "$JS" | wc -c)
+            echo "WASM_SIZE js raw=$JRAW gzip9=$JGZ file=$JS"
+          fi
+          python rust/prism-wasm-probe/scripts/wasm_sections.py "$WASM" \
+            | tee .artifacts/wasm/stage4-sections.txt || true
+          SYMBOLS=$(find "$BUILD" -name '*.symbols' 2>/dev/null | head -1)
+          if [ -n "$SYMBOLS" ]; then
+            echo "WASM_SYMBOL_MAP file=$SYMBOLS size=$(stat -c%s "$SYMBOLS")"
+            python rust/prism-wasm-probe/scripts/wasm_symbol_top.py "$SYMBOLS" \
+              | tee .artifacts/wasm/stage4-symbols.txt || true
+          else
+            echo "WASM_SYMBOL_MAP missing"
+          fi
+          {
+            echo "### Stage 4 size report (not a gate)"
+            echo '```'
+            echo "wasm raw=$RAW gzip9=$GZ brotli11=$BR"
+            head -25 .artifacts/wasm/stage4-sections.txt 2>/dev/null || true
+            head -40 .artifacts/wasm/stage4-symbols.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload WASM probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -307,4 +359,7 @@ jobs:
             .artifacts/wasm/stage4-configure.log
             .artifacts/wasm/stage4-build.log
             .artifacts/wasm/stage4-errors.txt
+            .artifacts/wasm/stage4-sections.txt
+            .artifacts/wasm/stage4-symbols.txt
+            .artifacts/wasm/prism-link/**/*.symbols
           if-no-files-found: warn
