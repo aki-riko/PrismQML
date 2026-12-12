@@ -1,11 +1,14 @@
 # Rust 宿主 WASM 可行性评估
 
-> 结论先行：工具链与链接路径已由真实 CI 探针走通——Qt 6.10.3 wasm 能编出纯 Qt
-> Quick 窗口与 cxx-qt 0.10 程序，`cpp/` 在 wasm 下完整编译（`build_exit=0`），
-> prism + cxx-qt + Qt 也能静态链接成 wasm 可执行文件（`.wasm` 约 26.7 MiB）。
-> 但任何运行时行为都未验证；本阶段只做探针与评估，不实施裁剪。
+> 结论先行：工具链、链接与浏览器运行已由真实 CI + 本机浏览器复验走通——Qt
+> 6.10.3 wasm 能编出纯 Qt Quick 窗口与 cxx-qt 0.10 程序，`cpp/` 在 wasm 下完整
+> 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
+> 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用。但 ConfigManager 的
+> 异步持久化在单线程 wasm 下 10 秒未执行，是 WASM 支持的阻塞项；托盘不可用、
+> 持久化存储未接 IDBFS。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
-> （编译探针 run 48977019714 / 26c1a253；链接探针 run 48979193985 / e860c1ee）。
+> （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
+> 48983791785、48986562581、48988155875）。
 
 ## 一、现状与已知阻塞
 
@@ -15,19 +18,22 @@
    文件（阶段 4），但尚未提交任何 wasm 构建配置。
 2. **Qt Widgets**：`cpp/CMakeLists.txt` 把 `Widgets` 列为必需组件；
    `cpp/src/SystemAndInstance.cpp` 使用 `QSystemTrayIcon`/`QMenu`。
-   探针实测：Qt 6.10.3 wasm 包提供 Widgets 头与库，**编译通过且最终链接成功**，
-   因此它不再是编译/链接阻塞；但浏览器里托盘/Widgets 是空操作还是运行期失败
-   **未验证**，仍应在裁剪阶段条件编译或替换。
+   探针实测：Qt 6.10.3 wasm 包提供 Widgets 头与库，**编译通过且最终链接成功**；
+   浏览器运行时 `SystemTrayIcon::isAvailable()==0`，调用不崩溃但没有托盘语义，
+   需要降级处理。
 3. **线程**：`cpp/src/ConfigManager.cpp:20,380` 使用 `QtConcurrent::run` +
    `QFutureWatcher` 做异步持久化。探针实测 **编译与链接均通过**（`Qt::Concurrent`
-   作为 prism 的 PRIVATE 依赖以 LINK_ONLY 传播到最终链接）；但单线程 wasm 包下
-   `QtConcurrent::run` 是同步执行、正常工作还是卡住，**运行行为未验证**。
+   作为 prism 的 PRIVATE 依赖以 LINK_ONLY 传播到最终链接）；但浏览器运行时
+   单线程 wasm 的 `QThreadPool max=1` 下，该任务 **10 秒内未执行**
+   （配置文件未写入、`persistencePending` 一直为 true），这是当前 WASM 支持的
+   阻塞项。
 4. **平台代码**：`PopupOwner.cpp`、`NativeWindow.cpp`、DWM/Mica 等大量代码已有
    `Q_OS_WIN` 守卫；探针中这些文件在 wasm 目标下也编译通过。
 5. **Qt 模块**：探针逐项确认 wasm 包内 **8 个模块与 sqlite 插件（共 9 项）全部 PRESENT**：Quick、
    QuickControls2、QuickLayouts、QuickEffects、Svg、Network、Sql（含
-   `plugins/sqldrivers/libqsqlite.a`）、Concurrent。包内存在性已排除，运行可用性
-   仍未验证。
+   `plugins/sqldrivers/libqsqlite.a`）、Concurrent。包内存在性已排除；运行时
+   仅验证了 Quick/QML 渲染、SQLite 会话内读写与 Controls 组件创建，其余模块的
+   运行时行为仍未验证。
 
 ## 二、有利条件
 
@@ -35,7 +41,7 @@
   （`installation/shared.rs:195-201`、`utils.rs:53-55`）；探针已用真实 crate 验证
   这条路径可用。
 - QML/Quick 是 prism 的主体，Qt for WebAssembly 支持 Quick（WebGL/WebGPU 后端）；
-  PrismQML 组件本身是纯 QML，理论上可复用（未做浏览器运行验证）。
+  PrismQML 组件本身是纯 QML，浏览器运行已确认可创建并渲染 `Fluent.Button`。
 - 网络/Updater 依赖 `QNetworkAccessManager`，Qt wasm 通过 fetch/XHR 提供网络；
   但需要浏览器 CORS/同源条件，且 `QSaveFile` 下载路径要改为 MEMFS/浏览器下载
   （未验证）。
@@ -52,7 +58,8 @@
    - 单线程 wasm：把 ConfigManager 的 `QtConcurrent` 持久化改为单线程/延迟写入；
    - 多线程 wasm：启用 pthreads + SharedArrayBuffer，需要 COOP/COEP 响应头，
      部署复杂度更高。
-   两种模型下 QtConcurrent/QThread 的实际行为都未验证。
+   单线程模型已验证：QtConcurrent 任务 10 秒未执行（见第六节）；
+   多线程 wasm（pthreads）模型未验证。
 4. **Rust 侧**：cxx-qt 0.10 的交叉编译已由探针验证；剩余工作是 prism 链接进
    wasm 产物，以及 `build.rs` 按目标平台条件化链接库与 CMake 参数。
 5. **CI**：探针 workflow 已存在（`.github/workflows/rust-host-wasm-probe.yml`，
@@ -71,47 +78,68 @@
 - **链接段**：**已在探针中链接通过**——prism + cxx-qt + Qt 静态链接出
   `prism_wasm_link_probe.js/.wasm`，`configure_exit=0 build_exit=0`，日志无
   `undefined symbol` / `wasm-ld` / `error:`；正式裁剪后仍需重跑。
-- **运行时适配段**：窗口/QML 加载、SQLite 持久化、网络 CORS、Widgets 托盘的
-  实际行为、压缩后体积与加载时间。**无法估算**：本机规则禁止浏览器自动化，
-  验证方式需要另行授权。
+- **运行时适配段**：已确认的阻塞项：
+  1. **ConfigManager 持久化**：单线程 wasm 下 QtConcurrent 提交的持久化任务
+     10 秒内未执行（详见第六节），`persistencePending` 会一直为 true，
+     挡住 ConfigManager 中依赖它的 setter 早退判断；修复方向是在 wasm 下改为
+     同步/事件循环内写入，或为单线程目标提供替代调度（待维护者决定）。
+  2. **托盘不可用**：`SystemTrayIcon::isAvailable()==0`，调用不崩但没有托盘
+     语义；修复方向是在 wasm 下定义降级语义（no-op / 走页面内通知）。
+  3. **持久化存储**：SQLite 与配置写在 MEMFS，刷新即丢；修复方向是接入
+     Emscripten IDBFS 或 IndexedDB 同步。
+  4. **体积**：Release 未压缩 `.wasm` 约 39 MB，其中 QtQuick.Controls 的
+     6 套样式全部被扫描器导入；修复方向是扫描器排除不用的样式，再做
+     wasm-opt/gzip/brotli 统计（需另行验证）。
+  运行时的其余行为（窗口、QML 加载、网络）本次只验证到“能显示”和单会话
+  读写；网络/CORS 与压缩后加载时间未验证。**无法估算**修复工期。
 - 建议：编译与链接探针均已通过，是否继续投入运行时适配，由维护者在确定可用
   验证方式后决定。
 - 不建议在 `cpp/` 接入 wasm 前先改 Rust 宿主 API；否则会重复返工。
 
 ## 五、未验证项
 
-已验证（到“能编译 + 能链接”）：
+已验证（编译、链接与浏览器运行）：
 
 - 工具链与固定版本在 CI 上可安装、可编译；
-- 纯 Qt Quick 窗口可编出 `.html/.js/.wasm`；
-- cxx-qt 0.10（属性 + invokable）可交叉编译并链接出 `.html/.js/.wasm`；
+- 纯 Qt Quick 窗口可编出 `.html/.js/.wasm`，**浏览器中真实渲染**（首帧约
+  99–178 ms，本机）；
+- cxx-qt 0.10（属性 + invokable）可交叉编译、链接并在**浏览器中运行**：
+  QML Timer 调用 Rust `incrementCount`，属性从 1 变为 2；
 - `cpp/` 可用 wasm 工具链 configure，且 27 个 `src/*.cpp`、moc、qrc 与
   qrcodegen 全部编译通过（Updater 修复后 `build_exit=0`）；
 - wasm 包内 8 个模块与 sqlite 插件（共 9 项）均存在；
 - prism + cxx-qt + Qt 静态链接成 wasm 可执行文件，`Qt::Concurrent` 在
-  `wasm_singlethread` 下可链接（`WASM_PROBE stage=4 result=OK`，日志无
-  `undefined symbol` / `wasm-ld` / `error:`）。
+  `wasm_singlethread` 下可链接（`WASM_PROBE stage=4 result=OK`）；
+- **prism 链接探针在浏览器中启动并显示**：`prism::App` 构造、context 注入、
+  cxx-qt QML 加载均成功（首帧约 202–476 ms，本机；`.wasm` 39,265,729 字节）；
+- **真实 PrismQML 组件可用**：QML 通过 qrc 导入路径创建 `Fluent.Button` 并渲染；
+- **SQLite 在会话内可用**：`QSQLITE` 写入 `/tmp/wasm_probe.db` 后读回；
+- **托盘调用不崩溃**：但 `SystemTrayIcon::isAvailable()==0`。
 
 未验证：
 
-- sqlite 与 QML 静态插件是否真的进了产物：链接日志不是 verbose，没有逐个符号
-  或插件目标进入产物的证据；
-- `QtConcurrent` 在单线程下的运行行为：链接通过不代表 `QtConcurrent::run` 能
-  工作，可能同步执行，也可能卡住；
-- 任何运行时行为：窗口创建、QML 加载、SQLite 持久化、网络请求、Widgets 托盘
-  在浏览器里是空操作还是崩溃；
-- 压缩（gzip/brotli）后的体积、加载时间与首帧时间；当前只有未压缩 Release
-  产物体积；
-- 运行时验证需要使用浏览器，按项目规则本机禁止，属于“需要另行授权的验证方式”。
+- **ConfigManager 持久化是 WASM 支持的阻塞项**：单线程 wasm 下
+  `QThreadPool max=1 ideal=1`，`QtConcurrent::run` 提交的持久化任务 10 秒内
+  未执行（`file_exists=0`，结束 `active=1`）；`persistencePending` 会一直为
+  true，挡住 ConfigManager 中依赖它的 setter 早退判断；
+- SQLite 只证明**同一会话内 MEMFS** 能写能读，刷新后是否保留未验证（未接
+  IDBFS/IndexedDB）；
+- 托盘在 wasm 下的降级语义未验证（当前仅“调用不崩 + 不可用”）；
+- prism 自己的 stderr 日志在浏览器控制台不可见，未观测到 App 内部告警；
+- 网络/CORS、QSaveFile 下载路径、压缩（gzip/brotli）后的体积与加载时间；
+- 运行时验证本次使用 Claude Browser 预览面板 + 本地 http.server，只打开
+  本地产物（用户在本会话批准）；该方式不进入 CI，也不覆盖真实部署环境。
 
 ## 六、探针结果
 
 - **CI**：`Rust host WASM toolchain probe`，编译探针 run **48977019714** / 提交
-  **26c1a253**，链接探针 run **48979193985** / 提交 **e860c1ee**；Ubuntu + Qt
-  **6.10.3**（`wasm_singlethread`，aqt `all_os` 归档）+ Emscripten **4.0.7**（按
-  Qt 6.10 文档固定：<https://doc.qt.io/qt-6.10/wasm.html>，“Emscripten for
-  6.10.3 is Emscripten 4.0.7”）+ rustc `wasm32-unknown-emscripten`；编译器
-  Clang 21（em++）。
+  **26c1a253**；链接探针 run **48979193985** / 提交 **e860c1ee**；运行时复验
+  run **48983791785** / **48986562581** / **48988155875**（提交 **5a0acd1b** /
+  **8acba40e** / **a525399e**）。Ubuntu + Qt **6.10.3**（`wasm_singlethread`，
+  aqt `all_os` 归档）+ Emscripten **4.0.7**（按 Qt 6.10 文档固定：
+  <https://doc.qt.io/qt-6.10/wasm.html>，“Emscripten for 6.10.3 is
+  Emscripten 4.0.7”）+ rustc `wasm32-unknown-emscripten`；编译器 Clang 21
+  （em++）。
 - **阶段 1（纯 Qt Quick，`rust/prism-wasm-probe/qt-min/`）**：
   `WASM_PROBE stage=1 result=OK`，产出 `prism_wasm_qt_min.html/.js/.wasm` 与
   `qtloader.js`。
@@ -133,9 +161,51 @@
   `add_subdirectory` 构建未修改的 `cpp/`，C++ main 构造 `prism::App` 并加载
   cxx-qt QML 模块；`[100%] Linking CXX executable prism_wasm_link_probe.js`
   成功，日志无 `undefined symbol`、`wasm-ld` 或 `error:`，唯一的 cxx-qt-build
-  GNU ld.bfd 提示未造成失败。产物 `prism_wasm_link_probe.wasm` 为
-  **27,974,677 字节（约 26.7 MiB，Release、未压缩，未经 wasm-opt/gzip/brotli）**。
-  该阶段只做链接，不运行产物（无浏览器、无 node）。
+  GNU ld.bfd 提示未造成失败。`prism_wasm_link_probe.wasm` 从
+  **27,974,677 字节** 增长到 **39,265,729 字节（约 37.4 MiB，Release、未压缩，
+  未经 wasm-opt/gzip/brotli）**；增量来自修复 QML 扫描根后导入的插件。
+  阶段 4 本身只做链接；运行时验证见下一小节。
+- **运行时验证（浏览器）**：**用户在本会话明确批准浏览器操作**，工具为
+  Claude Browser 预览面板 + 本地 `python -m http.server`，只打开本地产物，
+  未访问外网；无 SharedArrayBuffer/COOP-COEP 报错，`.wasm` 响应
+  `Content-Type: application/wasm`。
+  - 阶段 1 `prism_wasm_qt_min.html`：深色底 + “PrismQML WASM probe” 正常渲染；
+    首帧约 **99 ms（warm）/ 178 ms（cold）**；`.wasm` 18,796,539 字节；控制台
+    仅页面自带 `qtlogo.svg` 404。
+  - 阶段 2 `prism_wasm_cxxqt_min.html`：页面显示 “Rust property count: 2 /
+    count=2”，QML Timer 调用 Rust `incrementCount` 在真实运行时生效；首帧约
+    **207 ms**（warm）；`.wasm` 19,125,152 字节；控制台仅页面级 404。
+  - 阶段 4 `prism_wasm_link_probe.html`：修复前（提交 e860c1ee 的产物）报
+    `qrc:/qt/qml/com/prismqml/wasm_probe/qml/main.qml:6:1: module "QtQuick"
+    plugin "qtquick2plugin" not found`；提交 5a0acd1b 通过
+    `QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS` 同时加入探针 QML 与
+    `prismqml/PrismQML` 两个扫描根后，同一页面**正常显示**（1024×768，
+    `prism::App` 构造、context 注入、cxx-qt QML 加载均成功）；首帧约
+    **202–476 ms**（warm，不同轮次）；`.wasm` 39,265,729 字节。
+  - `_conf.cmake` 静态证据：本轮导入 **49 条** QML 模块/插件，包括 QtQuick、
+    QtQml.Models、QtQuick.Layouts/Effects/Shapes/Window/Templates/Dialogs、
+    `Qt.labs.folderlistmodel`，以及 **QtQuick.Controls 与全部 6 套样式
+    （Basic/Fusion/Imagine/Material/Universal/FluentWinUI3）及其 impl**。
+    Controls 由 `controls/containers/_internal/WidgetToolTipPopup.qml` 与
+    `controls/utils/_internal/PopupInlineSurface.qml` 的内部 Popup 引入；
+    6 套样式全部导入是体积上涨的主要候选，本轮不处理。
+  - 运行时检查（`console.log` 前缀 `WASM_RUNTIME`，第 10 轮原文）：
+    ```
+    check=prismqml_component result=OK detail=button_created
+    check=sqlite result=OK detail=write_read_back path=/tmp/wasm_probe.db
+    [warn] QSystemTrayIcon::setVisible: No Icon set
+    check=system_tray result=OK detail=isAvailable=0
+    check=thread_pool detail=max=1 active=0 ideal=1
+    check=config_manager_persist result=PENDING detail=call_ms=2 settled_ms=10032 file_exists=0 file_size=-1 polling_ms=10000
+    check=thread_pool_end detail=active=1
+    ```
+    截图确认 `Fluent.Button`（“wasm probe”）与 cxx-qt 属性页同屏渲染。
+  - **结论（ConfigManager）**：单线程 wasm 下 `QThreadPool max=1 ideal=1`，
+    `QtConcurrent::run` 提交的持久化任务 **10 秒内没有执行**
+    （`file_exists=0`，结束时 `active=1`）；`persistencePending` 一直为 true。
+    这是 WASM 支持的阻塞项，根因只记录为“任务未推进”。
+  - prism 自身的 stderr 日志（ThemeManager/ConfigManager/Store 等 qInfo/
+    qWarning）在浏览器控制台**不可见**，因此“App 内部无告警”未验证。
 - **包内模块清单**：Quick、QuickControls2、QuickLayouts、QuickEffects、Svg、
   Network、Sql（`plugins/sqldrivers/libqsqlite.a`）、Concurrent 全部 PRESENT。
 - **踩过的坑**（已固定在探针里）：
@@ -147,6 +217,8 @@
      的 `QMAKE` 参数显式传目标包的 qmake，否则 qt-build-utils 读到 x86 头；
   4. cxx-qt invokable 的 `self: Pin<&mut Self>` 在连续 setter 前需
      `mut self` + `self.as_mut()`。
-- **判断**：编译与链接两段均已完成；剩余工作只有运行时验证，而它需要浏览器，
-  按项目规则必须由维护者另行授权一种验证方式。在运行时验证完成前，不应对外宣称
-  “Rust 宿主支持 WASM”；链接通过只说明符号能解析，不证明任何行为可用。
+- **判断**：编译、链接与浏览器运行均已验证到“能显示、能调用”，但
+  **ConfigManager 持久化在单线程 wasm 下不工作**（任务 10 秒未执行），属
+  WASM 支持的阻塞项；托盘不可用、持久化存储未接 IDBFS、体积约 39 MB 未优化。
+  在这些项有结论前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
+  （Claude Browser + 本地 server）也不进入 CI。
