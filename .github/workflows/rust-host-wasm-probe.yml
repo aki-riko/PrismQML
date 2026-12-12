@@ -334,14 +334,86 @@ jobs:
           else
             echo "WASM_SYMBOL_MAP missing path=$SYMBOLS"
           fi
+          # Data attribution: object files and Qt archives that can contribute
+          # large static data (qrc, fonts, bundled libs).
+          # data 归因: 可能贡献大块静态数据的对象文件与 Qt 归档。
+          echo "== link command =="
+          cat "$BUILD/CMakeFiles/prism_wasm_link_probe.dir/link.txt" 2>/dev/null || true
+          echo "== large objects =="
+          find "$BUILD" -name '*.o' -size +100k -printf '%s %p\n' 2>/dev/null \
+            | sort -n | tail -40 || true
+          echo "== qrc_prismqml_components object =="
+          find "$BUILD" -name 'qrc_prismqml_components.cpp.o' -printf '%s %p\n' 2>/dev/null || true
+          echo "== Qt wasm archives =="
+          for lib in $(find "$QT_WASM/lib" -maxdepth 1 -name 'lib*.a' -size +1M 2>/dev/null); do
+            echo "LIB $(stat -c%s "$lib") $lib"
+            ar t "$lib" 2>/dev/null | grep -Ei 'qrc|font|resource|bundled' | head -10 || true
+          done
           {
             echo "### Stage 4 size report (not a gate)"
             echo '```'
             echo "wasm raw=$RAW gzip9=$GZ brotli11=$BR"
             head -30 .artifacts/wasm/stage4-sections.txt 2>/dev/null || true
             head -60 .artifacts/wasm/stage4-symbols.txt 2>/dev/null || true
+            echo "== large objects =="
+            find "$BUILD" -name '*.o' -size +100k -printf '%s %p\n' 2>/dev/null \
+              | sort -n | tail -20 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage 4 size variants (report only)
+        # One variant per build option; failures are reported, never gated.
+        # 每个构建选项一个变体; 失败只报告, 不作门禁。
+        if: always()
+        timeout-minutes: 70
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          export QMAKE="$QT_WASM/bin/qmake"
+          measure_variant() {
+            local name="$1"
+            shift
+            local dir=".artifacts/wasm/variant-$name"
+            local log=".artifacts/wasm/stage4-variant-$name.log"
+            : > "$log"
+            if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/prism-link \
+                 -B "$dir" -DCMAKE_BUILD_TYPE=Release \
+                 -DQT_HOST_PATH="$QT_HOST" \
+                 -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" "$@" >> "$log" 2>&1; then
+              echo "WASM_VARIANT name=$name result=FAIL reason=configure"
+              tail -40 "$log"
+              return 0
+            fi
+            if ! cmake --build "$dir" --parallel 2 >> "$log" 2>&1; then
+              echo "WASM_VARIANT name=$name result=FAIL reason=build"
+              tail -60 "$log"
+              return 0
+            fi
+            local wasm="$dir/prism_wasm_link_probe.wasm"
+            local js="$dir/prism_wasm_link_probe.js"
+            if [ ! -f "$wasm" ]; then
+              echo "WASM_VARIANT name=$name result=FAIL reason=missing_wasm"
+              return 0
+            fi
+            local raw gz br jraw jgz
+            raw=$(stat -c%s "$wasm")
+            gz=$(gzip -9 -c "$wasm" | wc -c)
+            if command -v brotli >/dev/null 2>&1; then
+              br=$(brotli -q 11 -c "$wasm" | wc -c)
+            else
+              br=unavailable
+            fi
+            jraw=missing
+            jgz=missing
+            if [ -f "$js" ]; then
+              jraw=$(stat -c%s "$js")
+              jgz=$(gzip -9 -c "$js" | wc -c)
+            fi
+            echo "WASM_VARIANT name=$name result=OK raw=$raw gzip9=$gz brotli11=$br js_raw=$jraw js_gzip9=$jgz"
+          }
+          measure_variant oz -DPRISM_WASM_LINK_OPTIONS=-Oz
+          measure_variant lto -DPRISM_WASM_LINK_OPTIONS=-flto
+          measure_variant noimage -DPRISM_WASM_EXCLUDE_IMAGEFORMATS=ON
 
       - name: Upload WASM probe artifacts
         if: always()
@@ -372,4 +444,9 @@ jobs:
             .artifacts/wasm/stage4-sections.txt
             .artifacts/wasm/stage4-symbols.txt
             .artifacts/wasm/prism-link/**/*.symbols
+            .artifacts/wasm/variant-*/prism_wasm_link_probe.wasm
+            .artifacts/wasm/variant-*/prism_wasm_link_probe.js
+            .artifacts/wasm/variant-*/prism_wasm_link_probe.html
+            .artifacts/wasm/variant-*/qtloader.js
+            .artifacts/wasm/stage4-variant-*.log
           if-no-files-found: warn

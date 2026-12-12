@@ -69,6 +69,25 @@ if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     # 生成符号映射用于体积归因 (emcc 选项 --emit-symbol-map, emscripten
     # 4.0.7 tools/link.py 读取)。
     target_link_options(prism_wasm_link_probe PRIVATE "--emit-symbol-map")
+
+    # Variant experiments only: extra emcc link flags (e.g. -Oz, -flto).
+    # 仅变体实验: 额外的 emcc 链接参数。
+    set(PRISM_WASM_LINK_OPTIONS "" CACHE STRING
+        "Extra wasm link options for size experiments")
+    if(PRISM_WASM_LINK_OPTIONS)
+        separate_arguments(_prism_wasm_link_options UNIX_COMMAND
+                           "${PRISM_WASM_LINK_OPTIONS}")
+        target_link_options(prism_wasm_link_probe PRIVATE
+                            ${_prism_wasm_link_options})
+    endif()
+
+    # Variant experiment only: drop the imageformats plugin family from the
+    # static import list. 仅变体实验: 从静态插件导入中排除 imageformats。
+    option(PRISM_WASM_EXCLUDE_IMAGEFORMATS
+           "Exclude Qt imageformats static plugins (probe experiment)" OFF)
+    if(PRISM_WASM_EXCLUDE_IMAGEFORMATS)
+        qt_import_plugins(prism_wasm_link_probe EXCLUDE_BY_TYPE imageformats)
+    endif()
 endif()
 
 target_link_libraries(prism_wasm_link_probe PRIVATE
