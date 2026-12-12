@@ -17,17 +17,27 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
 
+#include <functional>
+#include <memory>
+
 namespace {
+
+// Shared by App construction and the persistence diagnostics.
+// App 构造与持久化诊断共用的配置路径。
+constexpr char kProbeConfigPath[] = "/tmp/wasm_probe_config.json";
 
 void emitRuntimeCheck(QObject *root, const QString &line) {
     if (!root)
@@ -97,22 +107,59 @@ void runConfigManagerCheck(QObject *root) {
                                  "result=FAIL detail=no_instance"));
         return;
     }
+
+    // Diagnostics only, not product logic: record the wasm thread-pool shape so
+    // PENDING can be attributed to "not executed" vs "executed but signal lost"
+    // vs "slow".
+    // 仅诊断, 不是产品逻辑: 记录 wasm 线程池形态, 以便区分“没执行/执行了但
+    // 信号没到/只是慢”。
+    QThreadPool *pool = QThreadPool::globalInstance();
+    emitRuntimeCheck(
+        root,
+        QStringLiteral("WASM_RUNTIME check=thread_pool detail=max=%1 active=%2 "
+                       "ideal=%3")
+            .arg(pool->maxThreadCount())
+            .arg(pool->activeThreadCount())
+            .arg(QThread::idealThreadCount()));
+
+    const QString configPath = QString::fromLatin1(kProbeConfigPath);
     QElapsedTimer timer;
     timer.start();
     prism::setAccentColor(QStringLiteral("#12AB34"));
     const qint64 callMs = timer.elapsed();
-    QTimer::singleShot(700, root, [root, callMs]() {
+
+    auto elapsed = std::make_shared<QElapsedTimer>(timer);
+    auto poll = std::make_shared<std::function<void()>>();
+    *poll = [root, callMs, configPath, pool, elapsed, poll]() {
         prism::ConfigManager *config = prism::ConfigManager::instance();
         const bool pending = config && config->persistencePending();
-        emitRuntimeCheck(
-            root,
-            QStringLiteral("WASM_RUNTIME check=config_manager_persist "
-                           "result=%1 detail=call_ms=%2 pending_after_700ms=%3")
-                .arg(pending ? QStringLiteral("PENDING")
-                             : QStringLiteral("SETTLED"))
-                .arg(callMs)
-                .arg(pending ? 1 : 0));
-    });
+        const QFileInfo info(configPath);
+        const qint64 ms = elapsed->elapsed();
+        constexpr qint64 kPollingBudgetMs = 10000;
+        if (!pending || ms >= kPollingBudgetMs) {
+            emitRuntimeCheck(
+                root,
+                QStringLiteral(
+                    "WASM_RUNTIME check=config_manager_persist result=%1 "
+                    "detail=call_ms=%2 settled_ms=%3 file_exists=%4 "
+                    "file_size=%5 polling_ms=%6")
+                    .arg(pending ? QStringLiteral("PENDING")
+                                 : QStringLiteral("SETTLED"))
+                    .arg(callMs)
+                    .arg(ms)
+                    .arg(info.exists() ? 1 : 0)
+                    .arg(info.exists() ? info.size() : -1)
+                    .arg(kPollingBudgetMs));
+            emitRuntimeCheck(
+                root,
+                QStringLiteral("WASM_RUNTIME check=thread_pool_end "
+                               "detail=active=%1")
+                    .arg(pool->activeThreadCount()));
+            return;
+        }
+        QTimer::singleShot(500, root, *poll);
+    };
+    QTimer::singleShot(500, root, *poll);
 }
 
 }  // namespace
@@ -122,7 +169,7 @@ int main(int argc, char *argv[]) {
     // ConfigManager QtConcurrent path exercised below.
     // 显式配置路径开启外观持久化, 即下面要验证的 ConfigManager QtConcurrent 路径。
     prism::App app(argc, argv, QStringLiteral("qrc:/qt/qml/PrismQML"), true,
-                   QStringLiteral("/tmp/wasm_probe_config.json"), true);
+                   QString::fromLatin1(kProbeConfigPath), true);
 
     QQmlApplicationEngine *engine = app.engine();
     engine->rootContext()->setContextProperty(
