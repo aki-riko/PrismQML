@@ -589,8 +589,9 @@ bool Updater::runInstallerAndQuit(const QString &installerPath, const QString &s
     qInfo() << "[Updater] 已启动安装包, 应用即将退出:" << installerPath << args;
     QCoreApplication::quit();
     return true;
-#elif defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
-    // Mobile sandboxes do not support launching an external installer process.
+#elif defined(Q_OS_IOS) || defined(Q_OS_ANDROID) || defined(Q_OS_WASM)
+    // Mobile and browser sandboxes do not support launching an external
+    // installer process. 移动端与浏览器沙箱都不支持启动外部安装包进程。
     qWarning() << "[Updater] 当前平台不支持启动外部安装包:" << installerPath;
     discardCompletedDownload(installerPath);
     return false;
