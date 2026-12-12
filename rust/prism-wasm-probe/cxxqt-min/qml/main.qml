@@ -12,6 +12,11 @@ import com.prismqml.wasm_probe 1.0
 Window {
     id: root
 
+    // ==================== Internal Methods 内部方法 ====================
+    function wasmLog(text) {
+        console.log(String(text))
+    }
+
     width: 360
     height: 240
     visible: true
@@ -42,6 +47,29 @@ Window {
                 font.pixelSize: 16
                 text: probe.label
             }
+        }
+    }
+
+    Component.onCompleted: {
+        // Only the prism link probe registers this context property; the plain
+        // cxx-qt probe has no PrismQML import path, so it skips the check.
+        // 只有 prism 链接探针注册该 context 属性; 纯 cxx-qt 探针没有 PrismQML
+        // 导入路径, 因此跳过该检查。
+        if (typeof wasmRuntimeChecks === "undefined")
+            return
+        // Runtime check: import a real PrismQML component (Button) through the
+        // qrc import path registered by prism::App.
+        // 运行时检查: 通过 prism::App 注册的 qrc 导入路径加载真实 PrismQML 组件。
+        try {
+            var component = Qt.createQmlObject(
+                'import PrismQML as Fluent\n' +
+                'Fluent.Button { text: "wasm probe"; width: 96; height: 32 }',
+                root)
+            console.log("WASM_RUNTIME check=prismqml_component result=" +
+                (component ? "OK" : "FAIL") + " detail=button_created")
+        } catch (error) {
+            console.log("WASM_RUNTIME check=prismqml_component result=FAIL detail=" +
+                error)
         }
     }
 

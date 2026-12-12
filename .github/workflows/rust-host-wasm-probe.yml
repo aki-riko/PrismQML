@@ -248,17 +248,16 @@ jobs:
             : > .artifacts/wasm/stage4-build.log
           fi
           set -e
-          # Static evidence for the runtime QML plugin question: list the
-          # Q_IMPORT_QML_PLUGIN entries generated into the build tree.
-          # 运行时 QML 插件问题的静态证据: 列出构建目录里生成的插件导入项。
+          # Static evidence for the runtime QML plugin question: print the
+          # generated qml_imports cmake file that lists imported plugins.
+          # 运行时 QML 插件问题的静态证据: 打印生成的 qml_imports cmake 文件。
           echo "== QML plugin imports =="
-          IMPORT_FILES=$(grep -rl "Q_IMPORT_QML_PLUGIN" "$BUILD" \
-            --include=*.cpp --include=*.h --include=*.cmake 2>/dev/null \
-            | head -5 || true)
-          echo "$IMPORT_FILES"
-          for import_file in $IMPORT_FILES; do
+          IMPORT_CMAKES=$(find "$BUILD" -path "*qml_imports*" -name "*_conf.cmake" 2>/dev/null | head -5 || true)
+          echo "$IMPORT_CMAKES"
+          for import_file in $IMPORT_CMAKES; do
             echo "-- $import_file"
-            grep -o "Q_IMPORT_QML_PLUGIN([^)]*)" "$import_file" | sort -u || true
+            cat "$import_file" || true
+            grep -E "PLUGIN|PATH" "$import_file" | sort -u | head -40 || true
           done
           { grep -hE "undefined symbol|wasm-ld: error|error:" \
               .artifacts/wasm/stage4-configure.log \
