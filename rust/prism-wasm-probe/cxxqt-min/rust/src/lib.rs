@@ -45,9 +45,10 @@ pub struct ProbeObjectRust {
 impl qobject::ProbeObject {
     /// Increment the count and refresh the label.
     /// 递增计数并刷新标签。
-    pub fn increment_count(self: Pin<&mut Self>) {
+    pub fn increment_count(mut self: Pin<&mut Self>) {
         let next = *self.count() + 1;
-        self.set_count(next);
-        self.set_label(QString::from(&format!("count={next}")[..]));
+        self.as_mut().set_count(next);
+        self.as_mut()
+            .set_label(QString::from(&format!("count={next}")[..]));
     }
 }

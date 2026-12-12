@@ -178,6 +178,7 @@ jobs:
         # Run even when stage 2 fails, so one CI round still yields the prism
         # trimming list. 阶段 2 失败时也运行, 一轮 CI 也能拿到 prism 裁剪清单。
         if: always()
+        timeout-minutes: 35
         run: |
           set -uo pipefail
           if [ -z "${QT_WASM:-}" ] || [ ! -x "$QT_WASM/bin/qt-cmake" ]; then
@@ -193,14 +194,30 @@ jobs:
             2>&1 | tee "$LOG"
           rc=${PIPESTATUS[0]}
           set -e
-          grep -n -i "error" "$LOG" | head -20 > .artifacts/wasm/stage3-first-errors.txt || true
+          # Configure succeeds for wasm; the trimming list only comes from the
+          # compile step. Keep going (-k) to gather as many errors as possible.
+          # configure 已通过; 裁剪清单只能来自编译。加 -k 尽量多收集错误。
+          BUILD_LOG=.artifacts/wasm/stage3-cpp-build.log
+          set +e
+          if grep -q "CMAKE_GENERATOR:INTERNAL=Ninja" .artifacts/wasm/cpp-configure/CMakeCache.txt 2>/dev/null; then
+            timeout 1500 cmake --build .artifacts/wasm/cpp-configure \
+              --target prism --parallel 2 -- -k 0 2>&1 | tee "$BUILD_LOG"
+            brc=${PIPESTATUS[0]}
+          else
+            timeout 1500 cmake --build .artifacts/wasm/cpp-configure \
+              --target prism --parallel 2 -- -k 2>&1 | tee "$BUILD_LOG"
+            brc=${PIPESTATUS[0]}
+          fi
+          set -e
+          { grep -h "error:" .artifacts/wasm/stage3-cpp-configure.log "$BUILD_LOG" 2>/dev/null || true; } \
+            | sort -u | head -40 > .artifacts/wasm/stage3-errors.txt || true
           {
-            echo "### Stage 3 first 20 errors (configure only, not a gate)"
+            echo "### Stage 3 first 40 unique errors (configure + compile, not a gate)"
             echo '```'
-            cat .artifacts/wasm/stage3-first-errors.txt
+            cat .artifacts/wasm/stage3-errors.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "WASM_PROBE stage=3 result=REPORTED configure_exit=$rc"
+          echo "WASM_PROBE stage=3 result=REPORTED configure_exit=$rc build_exit=$brc"
 
       - name: Upload WASM probe artifacts
         if: always()
@@ -219,6 +236,7 @@ jobs:
             .artifacts/wasm/stage1-build.log
             .artifacts/wasm/stage2-configure.log
             .artifacts/wasm/stage2-build.log
-            .artifacts/wasm/stage3-first-errors.txt
+            .artifacts/wasm/stage3-errors.txt
             .artifacts/wasm/stage3-cpp-configure.log
+            .artifacts/wasm/stage3-cpp-build.log
           if-no-files-found: warn
