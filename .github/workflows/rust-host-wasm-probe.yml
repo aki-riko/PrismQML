@@ -414,6 +414,7 @@ jobs:
           measure_variant oz -DPRISM_WASM_LINK_OPTIONS=-Oz
           measure_variant lto -DPRISM_WASM_LINK_OPTIONS=-flto
           measure_variant noimage -DPRISM_WASM_EXCLUDE_IMAGEFORMATS=ON
+          measure_variant nostyles -DPRISM_WASM_EXCLUDE_STYLES=ON
 
       - name: Stage 4 data attribution extras (report only)
         # Qt archive qrc members and rcc compression variants; not a gate.
@@ -426,6 +427,8 @@ jobs:
           OUT=.artifacts/wasm/stage4-data-extras.txt
           : > "$OUT"
           echo "== Qt wasm archive qrc members ==" | tee -a "$OUT"
+          echo "-- QtQuick.Controls qmldir --" | tee -a "$OUT"
+          head -40 "$QT_WASM/qml/QtQuick/Controls/qmldir" 2>/dev/null | tee -a "$OUT" || true
           mkdir -p .artifacts/wasm/qt-archives
           for lib in $(find "$QT_WASM/lib" -maxdepth 1 -name 'lib*.a' -size +1M 2>/dev/null); do
             base=$(basename "$lib" .a)

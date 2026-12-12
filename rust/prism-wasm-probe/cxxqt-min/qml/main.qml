@@ -12,6 +12,10 @@ import com.prismqml.wasm_probe 1.0
 Window {
     id: root
 
+    // ==================== Internal Props 内部属性 ====================
+    property var _popupProbe: null
+    property bool _popupOpened: false
+
     // ==================== Internal Methods 内部方法 ====================
     function wasmLog(text) {
         console.log(String(text))
@@ -70,6 +74,36 @@ Window {
         } catch (error) {
             console.log("WASM_RUNTIME check=prismqml_component result=FAIL detail=" +
                 error)
+        }
+        // Runtime check: open and close a real PrismQML popup (PopupWindowCore
+        // exercises PopupInlineSurface, which imports QtQuick.Controls).
+        // 运行时检查: 打开并关闭真实 PrismQML 弹层(PopupWindowCore 会走
+        // PopupInlineSurface, 即 QtQuick.Controls 的引入点)。
+        try {
+            root._popupProbe = Qt.createQmlObject(
+                'import PrismQML as Fluent\n' +
+                'Fluent.PopupWindowCore { implicitContentWidth: 120; ' +
+                'implicitContentHeight: 80 }',
+                root)
+            root._popupProbe.open(60, 60)
+            root._popupOpened = root._popupProbe.isOpen === true
+            if (root._popupOpened)
+                root._popupProbe.close()
+            popupCheckTimer.start()
+        } catch (error) {
+            console.log("WASM_RUNTIME check=popup result=FAIL detail=" + error)
+        }
+    }
+
+    Timer {
+        id: popupCheckTimer
+        interval: 800
+        repeat: false
+        onTriggered: {
+            var closed = !root._popupProbe || root._popupProbe.isOpen !== true
+            console.log("WASM_RUNTIME check=popup result=" +
+                (root._popupOpened && closed ? "OK" : "FAIL") +
+                " detail=open_close")
         }
     }
 

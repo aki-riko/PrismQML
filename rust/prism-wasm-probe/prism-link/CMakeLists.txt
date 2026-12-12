@@ -113,6 +113,31 @@ set_target_properties(prism_wasm_link_probe PROPERTIES
 qt_import_qml_plugins(prism_wasm_link_probe)
 qt_import_plugins(prism_wasm_link_probe INCLUDE_BY_TYPE sqldrivers)
 
+# Variant experiment: drop non-Basic Controls style plugins after import.
+# Qt 6.10 documents runtime style selection through QtQuick.Controls, so all
+# style plugins are imported by the scanner; this probe removes their static
+# libraries from the link and relies on the Basic fallback.
+# 变体实验: 导入后移除 Basic 之外的 Controls 样式插件。Qt 6.10 文档说明
+# QtQuick.Controls 走运行时样式选择, 扫描器因此导入全部样式; 本探针把非
+# Basic 样式的静态库从链接中移除, 依赖 Basic 回退。
+option(PRISM_WASM_EXCLUDE_STYLES
+       "Exclude non-Basic QtQuick.Controls style plugins (probe experiment)" OFF)
+if(PRISM_WASM_EXCLUDE_STYLES)
+    get_target_property(_prism_link_libs prism_wasm_link_probe LINK_LIBRARIES)
+    set(_prism_kept_libs "")
+    foreach(_lib IN LISTS _prism_link_libs)
+        string(TOLOWER "${_lib}" _lib_lower)
+        if(_lib_lower MATCHES "qtquickcontrols2(material|universal|fusion|imagine|fluentwinui3)styleplugin"
+           OR _lib_lower MATCHES "particlesplugin")
+            message(STATUS "nostyles: dropping ${_lib}")
+        else()
+            list(APPEND _prism_kept_libs "${_lib}")
+        endif()
+    endforeach()
+    set_property(TARGET prism_wasm_link_probe PROPERTY LINK_LIBRARIES
+                 "${_prism_kept_libs}")
+endif()
+
 set(EMSCRIPTEN_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 list(APPEND EMSCRIPTEN_CXX_FLAGS "-DRUST_CXX_NO_EXCEPTIONS")
 corrosion_set_env_vars(prism_wasm_cxxqt "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
