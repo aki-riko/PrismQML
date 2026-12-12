@@ -22,7 +22,7 @@
    QtConcurrent/QThread 的链接与运行行为**未验证**，需要链接探针与运行时验证。
 4. **平台代码**：`PopupOwner.cpp`、`NativeWindow.cpp`、DWM/Mica 等大量代码已有
    `Q_OS_WIN` 守卫；探针中这些文件在 wasm 目标下也编译通过。
-5. **Qt 模块**：探针逐项确认 wasm 包内 **9 项全部 PRESENT**：Quick、
+5. **Qt 模块**：探针逐项确认 wasm 包内 **8 个模块与 sqlite 插件（共 9 项）全部 PRESENT**：Quick、
    QuickControls2、QuickLayouts、QuickEffects、Svg、Network、Sql（含
    `plugins/sqldrivers/libqsqlite.a`）、Concurrent。包内存在性已排除，运行可用性
    仍未验证。
@@ -83,7 +83,7 @@
 - cxx-qt 0.10（属性 + invokable）可交叉编译并链接出 `.html/.js/.wasm`；
 - `cpp/` 可用 wasm 工具链 configure，且 27 个 `src/*.cpp`、moc、qrc 与
   qrcodegen 均进入编译，仅 Updater 一处编译错误；
-- wasm 包内 9 个所需模块与 sqlite 插件均存在。
+- wasm 包内 8 个模块与 sqlite 插件（共 9 项）均存在。
 
 未验证：
 
