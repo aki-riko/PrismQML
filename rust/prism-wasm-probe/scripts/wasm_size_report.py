@@ -158,6 +158,7 @@ CATEGORY_PATTERNS = (
     ("QQuickBasic", ("QQuickBasic",)),
     ("QQuickControls2", ("QQuickControls2", "QQuickStyle")),
     ("QQuickTemplates", ("QQuickTemplates", "QQuickTemplate")),
+    ("QQuickParticles", ("QQuickParticle", "ParticleSystem")),
     ("QQuick", ("QQuick",)),
     ("QtQuick", ("QtQuick",)),
     ("QQml", ("QQml",)),

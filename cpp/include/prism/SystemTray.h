@@ -70,7 +70,14 @@ public:
     void hide();
     bool usesPrismMenu() const { return !m_qmlMenu.isNull(); }
 
-    // 托盘是否可用 (无托盘环境返回 false)
+    // 托盘是否可用 (无托盘环境返回 false)。
+    // wasm 与移动端没有系统托盘, isAvailable() 恒返回 false: show()/hide()/
+    // showMessage() 不产生系统托盘效果, showMenu() 仍会调用 PrismQML 菜单。
+    // 调用方应按本方法判断是否启用托盘。
+    // Whether a system tray is available; false without one. wasm and mobile
+    // have no system tray, so isAvailable() is always false there: show(),
+    // hide() and showMessage() have no tray effect, while showMenu() still
+    // opens the PrismQML menu. Callers should gate tray usage on this method.
     static bool isAvailable();
 
 signals:

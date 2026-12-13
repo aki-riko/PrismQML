@@ -360,6 +360,87 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Stage 4 data attribution extras (report only)
+        # Qt archive qrc members, rcc variants and Particles provenance; not a gate.
+        # Qt 归档 qrc 成员、rcc 变体与 Particles 来源; 不作门禁。
+        if: always()
+        timeout-minutes: 20
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          export QMAKE="$QT_WASM/bin/qmake"
+          BUILD=.artifacts/wasm/prism-link
+          OUT=.artifacts/wasm/stage4-data-extras.txt
+          : > "$OUT"
+          echo "== Particles evidence ==" | tee -a "$OUT"
+          IMPORTS=$(find "$BUILD" -path '*qml_imports*' -name '*_conf.cmake' 2>/dev/null | head -1)
+          if [ -n "$IMPORTS" ]; then
+            echo "IMPORTS_FILE $IMPORTS" | tee -a "$OUT"
+            grep -n -i "particle" "$IMPORTS" | head -20 | tee -a "$OUT" || echo "NO_PARTICLES_IMPORT_ENTRY" | tee -a "$OUT"
+          else
+            echo "IMPORTS_FILE missing" | tee -a "$OUT"
+          fi
+          grep -n -i "Particles\|particlesplugin" \
+            "$BUILD/CMakeFiles/prism_wasm_link_probe.dir/link.txt" 2>/dev/null \
+            | head -10 | tee -a "$OUT" || echo "NO_PARTICLES_LINK_ENTRY" | tee -a "$OUT"
+          cmake -S rust/prism-wasm-probe/prism-link -B "$BUILD" \
+            --graphviz="$BUILD/deps.dot" >/dev/null 2>&1 || true
+          grep -n -i "particle" "$BUILD/deps.dot" 2>/dev/null \
+            | head -20 | tee -a "$OUT" || echo "NO_PARTICLES_GRAPH_ENTRY" | tee -a "$OUT"
+          SYMBOLS="$BUILD/prism_wasm_link_probe.js.symbols"
+          if [ -f "$SYMBOLS" ]; then
+            echo "PARTICLES_SYMBOLS $(grep -c -i 'QQuickParticle' "$SYMBOLS" || true)" | tee -a "$OUT"
+          else
+            echo "PARTICLES_SYMBOLS missing" | tee -a "$OUT"
+          fi
+          echo "== Qt wasm archive qrc members ==" | tee -a "$OUT"
+          echo "-- QtQuick.Controls qmldir --" | tee -a "$OUT"
+          head -40 "$QT_WASM/qml/QtQuick/Controls/qmldir" 2>/dev/null | tee -a "$OUT" || true
+          mkdir -p .artifacts/wasm/qt-archives
+          for lib in $(find "$QT_WASM/lib" -maxdepth 1 -name 'lib*.a' -size +1M 2>/dev/null); do
+            base=$(basename "$lib" .a)
+            members=$(ar t "$lib" 2>/dev/null \
+              | grep -Ei 'qrc|raw_qml|particles|builtins|qmake' || true)
+            [ -z "$members" ] && continue
+            dir=".artifacts/wasm/qt-archives/$base"
+            mkdir -p "$dir"
+            (cd "$dir" && ar x "$lib" $members) || true
+            echo "QT_ARCHIVE $base members=$(echo "$members" | wc -l)" | tee -a "$OUT"
+            find "$dir" -name '*.o' -printf '%s %p\n' 2>/dev/null \
+              | sort -n | tail -20 | tee -a "$OUT" || true
+          done
+          echo "== rcc compression variants ==" | tee -a "$OUT"
+          QRC=$(find "$BUILD" -name 'prismqml_components.qrc' 2>/dev/null | head -1)
+          if [ -n "$QRC" ] && [ -x "$QT_HOST/bin/rcc" ]; then
+            RCC_DIR=.artifacts/wasm/rcc-measure
+            mkdir -p "$RCC_DIR"
+            "$QT_HOST/bin/rcc" --binary --no-zstd "$QRC" -o "$RCC_DIR/zlib.rcc"
+            "$QT_HOST/bin/rcc" --binary --no-compress "$QRC" -o "$RCC_DIR/plain.rcc"
+            if ! command -v brotli >/dev/null 2>&1; then
+              sudo apt-get update -qq >/dev/null 2>&1 || true
+              sudo apt-get install -y -qq brotli >/dev/null 2>&1 || true
+            fi
+            for file in "$RCC_DIR/zlib.rcc" "$RCC_DIR/plain.rcc"; do
+              raw=$(stat -c%s "$file")
+              gz=$(gzip -9 -c "$file" | wc -c)
+              if command -v brotli >/dev/null 2>&1; then
+                br=$(brotli -q 11 -c "$file" | wc -c)
+              else
+                br=unavailable
+              fi
+              echo "RCC $(basename "$file") raw=$raw gzip9=$gz brotli11=$br" \
+                | tee -a "$OUT"
+            done
+          else
+            echo "RCC_SKIPPED qrc=$QRC rcc=$QT_HOST/bin/rcc" | tee -a "$OUT"
+          fi
+          {
+            echo "### Stage 4 data attribution extras (not a gate)"
+            echo '```'
+            cat "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload WASM probe artifacts
         if: always()
         uses: actions/upload-artifact@v4

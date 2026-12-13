@@ -58,6 +58,34 @@ def test_probe_uses_product_helper_and_has_no_private_variants():
         assert leftover not in probe
 
 
+def test_uploaded_artifacts_are_produced_by_a_step():
+    """Every uploaded wasm artifact is written by some run step.
+    每个上传的 wasm 产物都有某一步骤实际生成。"""
+    import yaml
+
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["wasm-probe"]["steps"]
+    uploaded: list[str] = []
+    run_scripts: list[str] = []
+    for step in steps:
+        if step.get("uses", "").startswith("actions/upload-artifact"):
+            uploaded.extend(
+                line.strip()
+                for line in step["with"]["path"].splitlines()
+                if line.strip()
+            )
+        if step.get("run"):
+            run_scripts.append(step["run"])
+    produced = "\n".join(run_scripts)
+    missing = []
+    for path in uploaded:
+        directory = path.split("*")[0].rstrip("/")
+        if directory not in produced and path not in produced:
+            missing.append(path)
+    assert not missing, f"上传但无步骤生成: {missing}"
+    assert "PARTICLES_SYMBOLS" in produced
+
+
 def test_wasm_workflow_tracks_cpp_and_has_no_variant_step():
     """Pushes touching cpp/ trigger the probe; the one-off variant step is gone.
     命中 cpp/ 的推送触发探针; 一次性变体步骤已删除。"""
