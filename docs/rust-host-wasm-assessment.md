@@ -5,8 +5,9 @@
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
 > 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
 > IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
-> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用需
-> 降级语义；Particles 来源待查。本阶段只做探针与评估，不实施裁剪。
+> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用
+> 且 `showMenu()` 仍会开 PrismQML 菜单（降级语义待产品决定）；Particles 已
+> 确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
 > 48983791785、48986562581、48988155875、48991355971、48998646944、
@@ -94,9 +95,10 @@
   4. **体积**：Release 未压缩 `.wasm` 约 39 MB。已产品化两项 wasm-only
      优化（217aa128）：rcc `--no-compress` 与
      `prism_wasm_drop_unused_controls_styles` 移除非 Basic 样式插件；
-     实测 raw 38,263,403 / gzip 12,799,994 / brotli 8,823,531
-     （较旧基线 −11.3%）。`oz`/`lto`/`noimage` 实测无值得保留的收益
-     （见第六节）。
+     实测 raw 38,277,001 / brotli 8,823,796（run 49095082952，较旧基线
+     brotli −11.3%）。注意移除的是 `*styleplugin` 重复副本，QML 侧
+     `*styleimplplugin` 资源仍在（第 20 轮符号复核）。`oz`/`lto`/`noimage`
+     实测无值得保留的收益（见第六节）。
   运行时的其余行为（窗口、QML 加载、网络）本次只验证到“能显示”和单会话
   读写；网络/CORS 与压缩后加载时间未验证。**无法估算**修复工期。
 - 建议：编译与链接探针均已通过，是否继续投入运行时适配，由维护者在确定可用
@@ -125,7 +127,12 @@
   改为主线程同步写 + `QtFuture::makeReadyValueFuture` 复用同一 watcher，
   浏览器复验 `SETTLED`、`file_size=328`、`accent=#12AB34`、结束
   `thread_pool_end active=0`；
-- **托盘调用不崩溃**：但 `SystemTrayIcon::isAvailable()==0`；
+- **托盘在 wasm 下的完整降级取证**（run 49095082952）：`isAvailable()==0`，
+  12 步托盘调用全部返回 OK（增删菜单项、勾选/启用、tooltip/icon、`showMenu`、
+  `showMessage`、`show`/`hide`、析构），`usesPrismMenu=1`，全程无崩溃；
+  `showMenu()` 并非空操作——可见顶层窗口数 `2→3`，即 PrismQML 菜单确实
+  创建了窗口；截图时页面无残留菜单遮挡，但本轮未记录延时后的窗口数，
+  “菜单被外部点击/Escape 关闭”没有直接观测证据；
 - **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
   `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
   `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
@@ -134,21 +141,29 @@
 - **nostyles 构建变体在浏览器验证**：基线、nostyles 两边 `check=popup`
   均 OK（`opened=1 closed=1`），四项检查与 IDBFS 冷/热无回归，无样式缺失
   警告；传输量 brotli −911 KB；
-- **两项体积优化已产品化并验证**（217aa128，run 49090168355）：wasm 下
-  rcc `--no-compress` + `prism_wasm_drop_unused_controls_styles` 移除 5 个
-  样式插件；raw 38,263,403、gzip 12,799,994、brotli 8,823,531
-  （较旧基线 −1,125,193，−11.3%）；浏览器四项检查、Popup、IDBFS 冷/热
-  均通过，无样式警告；Build All 全绿。
+- **两项体积优化已产品化并验证**（217aa128，run 49090168355；当前数据来自
+  run 49095082952）：wasm 下 rcc `--no-compress` +
+  `prism_wasm_drop_unused_controls_styles` 移除 5 个 `*styleplugin`；
+  raw 38,277,001、brotli 8,823,796（与上一产品化轮一致，托盘取证增量可忽略；
+  较旧基线 brotli −1,124,928，−11.3%）；浏览器四项检查、Popup、IDBFS 冷/热
+  均通过，无样式警告；Build All 因测试依赖 PyYAML 失败，代码本身通过。
+- **Controls 样式只移除了重复副本**：被移除的是 5 个 `*styleplugin`（QStyle
+  侧）；符号表里五个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、
+  `qmlcache_*` 与 Imagine shaders 仍在，说明 QML 侧样式资源仍被链接。
+  体积收益来自去掉重复副本，不能据此宣称“样式资源全删”。
+- **Particles 未链入最终 wasm**（run 49095082952 取证）：
+  `_conf.cmake` 导入配置、`link.txt`、CMake 依赖图三处均无 Particles，
+  符号表 `QQuickParticle` 计数 **0**；`libQt6QuickParticles.a` 只是存在于
+  Qt 安装包里的归档，未被链接。此前 data 表按归档对象大小把它计入约
+  450 KB，**该行作废**。
 
 未验证：
 
-- **Particles 来源**：`particlesplugin` 未被 nostyles 匹配（不在直接链接
-  列表），PrismQML 无 `QtQuick.Particles` import，来源待查；
-
+- **托盘菜单的关闭语义**：`showMenu()` 已确认会开窗（可见窗口 2→3），但
+  “外部点击 / Escape 能否关闭、关闭后窗口数是否回落”本轮没有打点证据；
 - **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
   `syncPersistentStorage()`；验证时探针显式 `FS.syncfs`，产品路径只观察到
   `visibilitychange` 兜底成功，浏览器异常退出（崩溃/断电）时是否丢失未验证；
-- 托盘在 wasm 下的降级语义未验证（当前仅“调用不崩 + 不可用”）；
 - prism 自己的 stderr 日志在浏览器控制台不可见，未观测到 App 内部告警；
 - 网络/CORS、QSaveFile 下载路径、压缩（gzip/brotli）后的体积与加载时间；
 - 运行时验证本次使用 Claude Browser 预览面板 + 本地 http.server，只打开
@@ -212,7 +227,9 @@
     （Basic/Fusion/Imagine/Material/Universal/FluentWinUI3）及其 impl**。
     Controls 由 `controls/containers/_internal/WidgetToolTipPopup.qml` 与
     `controls/utils/_internal/PopupInlineSurface.qml` 的内部 Popup 引入；
-    样式资源在 data 段的占用及 nostyles 实测见第 15–19 轮小节。
+    扫描结果同时含 6 套样式的 **impl** 插件，这也解释了产品化后
+    `*styleimplplugin` 资源仍在符号表里的现象；样式资源核对见第 20 轮
+    更正后的 data 段表。
   - 运行时检查（`console.log` 前缀 `WASM_RUNTIME`，第 10 轮原文）：
     ```
     check=prismqml_component result=OK detail=button_created
@@ -273,19 +290,27 @@
     完成；冷热两次的 `config_exists`/`accent`/`sqlite_rows` 与期望一致。
     第 2 次没有新的 `idbfs_sync`，是因为强调色与已加载值相同、ConfigManager
     没有产生写操作（`call_ms=0`）。
-  - **data 段与体积优化（第 15–19 轮）**：data 段 16,244,623 字节，按
-    对象大小（链接前上界）可定位的部分如下：
-    | 来源 | 字节 | 占 data 段 |
-    |------|------|-----------|
-    | `qrc_prismqml_components.cpp.o`（PrismQML QML/图标） | 7,529,376 | 46.4% |
-    | Controls 样式资源合计（Imagine 9-patch 字节 1,055,290；五套样式 raw_qml ≈458K；style/shaders ≈60K） | ≈1,570,000 | ≈9.7% |
-    | QuickDialogs2QuickImpl（raw_qml+qrc+shaders） | ≈168,000 | ≈1.0% |
-    | QtQuick.Particles（含 typeregistrations 258K） | ≈450,000 | ≈2.8% |
-    | Widgets `qrc_qstyle` | 353,000 | ≈2.2% |
-    | 其余 Qt qrc/静态数据（字体、其它 qrc、表） | ≈6,170,000 | ≈38% |
-    说明：样式在 code 段仅占 0.55%，但其 QML 资源在 data 段约 1.57 MB；
-    `nostyles` 变体在 `qt_import_qml_plugins` 之后从目标 `LINK_LIBRARIES`
-    移除 5 个非 Basic 样式插件（configure 日志逐条打印），实际效果：
+  - **data 段与体积优化（第 15–20 轮）**：基线构建 data 段 16,244,623 字节，
+    产品化构建（run 49095082952）为 **15,471,986 字节**（−772,637，−4.8%）。
+    下表是按 Qt 归档对象大小（链接前上界）做的定位，并在第 20 轮用符号表
+    逐行复核了“是否真的链入”：
+    | 来源（归档对象） | 归档对象字节（上界） | 占基线 data | 链入证据 |
+    |------|------|-----------|----------|
+    | `qrc_prismqml_components.cpp.o`（PrismQML QML/图标） | 7,529,376 | 46.4% | 是：`qInitResources_prismqml_components` 符号 + 805 处 `PrismQML` 字符串 |
+    | Controls 样式资源合计（五套样式 raw_qml ≈458K、style/shaders ≈60K、Imagine 9-patch 1,055,290） | ≈1,570,000 | ≈9.7% | 部分：5 个 `*styleplugin` 已从链接移除，但 5 个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、`qmlcache_*`、Imagine shaders 仍在符号表；实际残留量未测 |
+    | QuickDialogs2QuickImpl（raw_qml+qrc+shaders） | ≈168,000 | ≈1.0% | 是：`qInitResources_QuickDialogs2QuickImpl` 符号 |
+    | QtQuick.Particles | **0** | **0%** | **否**：导入配置、link.txt、CMake 依赖图均无 Particles，符号表 `QQuickParticle` 计数 0；此前按归档对象计入 ≈450,000（≈2.8%）有误 |
+    | Widgets `qrc_qstyle` | 353,000 | ≈2.2% | 是：`qInitResources_qstyle`/`qstyle1`/`qstyle_fusion` 符号 |
+    | 其余 Qt qrc/静态数据（字体、其它 qrc、表） | ≈6,170,000 | ≈38% | 未确认：只有归档对象上界，未逐项核对链入 |
+    说明：归档对象大小是**上界**，不等于最终 data 段贡献，各行不可直接相加
+    （表内合计会超过 100%）；凡未取得符号/链接证据的行都已标注“未确认”。
+    data 段减少约 0.77 MB 与“移除 5 个 `*styleplugin` 重复副本 + 其它产品化
+    改动”方向一致，但本表无法把减少量精确分摊到行。
+    样式在 code 段仅占 0.55%（`stage4-symbols.txt`：Basic 7.5K、Fusion 5.2K、
+    Universal 8.6K、Material 24.1K、FluentWinUI3 38.7K），但其 QML 资源在
+    data 段；`nostyles` 变体在 `qt_import_qml_plugins` 之后从目标
+    `LINK_LIBRARIES` 移除 5 个非 Basic 样式插件（configure 日志逐条打印），
+    实际效果：
     | 变体 | raw | gzip9 | brotli11 |
     |------|-----|-------|----------|
     | 基线（run 49029403008） | 39,274,284 | 14,273,595 | 9,948,724 |
@@ -297,8 +322,6 @@
     `OK detail=opened=1 closed=1`（`useQtPopupWindow + openAtControl` 走
     PopupInlineSurface），四项检查、IDBFS 冷/热两次加载无回归，控制台
     没有 `module "QtQuick.Controls.Material" is not installed` 类警告。
-    `particlesplugin` 未被 nostyles 匹配（不在目标直接 `LINK_LIBRARIES`），
-    Particles 来源待查；PrismQML 中无 `QtQuick.Particles` import。
     `QtQuick.Dialogs` 在 DropZone/AvatarSelector/ImageCropper/
     SettingsCardRenderLayer 四处真实 import，属产品需要。
     - **rcc 压缩**：当前 `--no-zstd`（zlib）与 `--no-compress` 的对比（本机
@@ -306,23 +329,27 @@
       brotli 1,754,892；plain raw 8,799,756 / gzip 2,606,611 /
       brotli 1,538,646。资源不压缩反而让传输更小（gzip −138KB、
       brotli −216KB），计划只在 wasm 下切换（桌面不变）。
-  - **体积优化已产品化（217aa128，run 49090168355）**：两项均已进入
-    prism 的 wasm 构建，探针基线即产品化后的构建：
-    - raw **38,263,403**、gzip9 **12,799,994**、brotli11 **8,823,531**
-      （对比旧基线 9,948,724，**−1,125,193，−11.3%**）；configure 日志有
-      5 条 `prism: dropping unused Controls style plugin …`，无 WARNING。
+  - **体积优化已产品化（217aa128；最新数据 run 49095082952）**：两项均已
+    进入 prism 的 wasm 构建，探针基线即产品化后的构建：
+    - raw **38,277,001**、brotli11 **8,823,796**（对比旧基线 9,948,724，
+      **−1,124,928，−11.3%**）；与上一产品化轮 38,263,403 / 8,823,531
+      只差托盘取证代码的增量；configure 日志有 5 条
+      `prism: dropping unused Controls style plugin …`，无 WARNING。
     - rcc：`prism_attach_generated_qrc` 在 wasm 下用 `--no-compress`
       （rcc main.cpp:157,230-238 表明等价 `--compress-algo=none`，隐含不用
       zstd），桌面/Android/iOS 仍 `--no-zstd`。
     - 样式：新增 `cpp/cmake/PrismWasm.cmake` 的
       `prism_wasm_drop_unused_controls_styles(<target>)`，非 wasm 空操作；
-      wasm 下移除 Material/Universal/Fusion/Imagine/FluentWinUI3 五个插件。
-      契约要求调用方先显式 `qt_import_qml_plugins`；Qt 6.10.3
-      `_QT_QML_PLUGINS_IMPORTED` 保护使 finalizer 不会重复导入。
+      wasm 下移除 Material/Universal/Fusion/Imagine/FluentWinUI3 五个
+      `*styleplugin`。契约要求调用方先显式 `qt_import_qml_plugins`；
+      Qt 6.10.3 `_QT_QML_PLUGINS_IMPORTED` 保护使 finalizer 不会重复导入。
       依据 `Accessors.h:57` 与 Python `utils.py:74` 均强制 Basic。
+      **注意**：本轮符号表确认 5 个 `*styleimplplugin` 的 raw_qml/qmlcache
+      仍被链接，移除的是 QStyle 侧重复副本，不是全部样式资源。
     - 浏览器复验（基线即产品化构建）：四项检查、`check=popup
       result=OK detail=opened=1 closed=1`、IDBFS 冷/热两次加载均通过；
-      控制台无样式解析警告。Build All 全绿（桌面/Android/iOS 未变）。
+      控制台无样式解析警告。Build All 本轮因测试误引入未声明的 PyYAML
+      依赖失败（仅测试侧，已改为纯文本解析），代码构建与探针均通过。
   - **未采用（已测）**：`oz`（启动中位数 670ms 对基线 654ms，无收益，
     传输仅 −0.5%）、`lto`（Qt 预编译库无 LTO 字节码，≈0）、`noimage`
     （brotli −87KB，但排除 imageformats 会让下游 `Image` 的 jpg/svg 读取
@@ -343,6 +370,7 @@
 - **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
   与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
   （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
-  8.82 MB。剩余项：托盘不可用（需要降级语义）；Particles 来源待查。
+  8.82 MB。剩余项：托盘不可用，且 `showMenu()` 在 wasm 上仍会开 PrismQML
+  菜单窗口（降级语义与关闭行为待产品决定）；Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
   （Claude Browser + 本地 server）也不进入 CI。

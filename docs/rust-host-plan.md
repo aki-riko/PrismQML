@@ -198,8 +198,9 @@ R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 3. **Android / iOS / WASM**：Android（arm64-v8a 库与 APK）与 iOS 模拟器库均已由 CI
    验证。WASM 探针已走通编译、链接与浏览器运行：stage1/2 OK，prism 链接探针可
    显示，PrismQML 组件与 SQLite 会话内读写可用，ConfigManager/IDBFS 持久化
-   已验证，体积优化已产品化（brotli 8.82 MB）；剩余托盘不可用（需降级语义）
-   与 Particles 来源待查。
+   已验证，体积优化已产品化（brotli 8.82 MB）；托盘在 wasm 下 `isAvailable=0`
+   且调用安全，但 `showMenu()` 仍会开 PrismQML 菜单窗口，降级语义待产品决定；
+   Particles 已取证确认未链入。
 4. **三宿主并行维护期**：迁移期间 Python / C++ / Rust 三套都在；维护者已委托决定
    采用 **B+C**（不冻结 `cpp/`，以 C++/Python/QML 合同门禁强制执行三宿主同步），
    见 `docs/host-drift-freeze-decision.md` 第五节。
@@ -282,7 +283,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
 - [x] iOS 模拟器交叉编译：CI run 48799203909 通过，产出 `libprism_host.rlib`（CI Qt 6.10.3 的 `qyieldcpu.h` 在 macOS 26.4+ SDK 上触发 QTBUG-145239，iOS job 就地应用 Qt 上游修复 a76004f；CI Qt 升到 6.11.1 后移除）；
 - [x] WASM 工具链探针：run 48977019714（提交 26c1a253）三阶段结论——Qt Quick OK、cxx-qt 0.10 OK、`cpp/` configure OK 且仅 Updater 一处编译错误；详见 `docs/rust-host-wasm-assessment.md` 第六节；
-- [ ] WASM 实际支持未完成：编译、链接与浏览器运行已覆盖主要路径，ConfigManager 与 IDBFS 持久化已验证（5ab1e24f、96557a31 + 6fd2efbb），体积优化已产品化（217aa128，brotli 8.82 MB）；剩余托盘降级语义与 Particles 来源待查；
+- [ ] WASM 实际支持未完成：编译、链接与浏览器运行已覆盖主要路径，ConfigManager 与 IDBFS 持久化已验证（5ab1e24f、96557a31 + 6fd2efbb），体积优化已产品化（217aa128，brotli 8.82 MB）；托盘取证已完成（`isAvailable=0`、12 步调用无崩溃、`showMenu` 开窗），剩余为 wasm 下托盘降级语义的产品决定；Particles 已确认未链入；
 - [x] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 推送命中 `rust/**`、`cpp/**`、`prismqml/PrismQML/**` 时自动运行，每次连续 3 次；3 轮 9 次全部通过后启用）；
 - [x] Mica 窗内区域逐像素 0 差异：标题栏 x700–1600/y80–138、导航栏 x85–165/y540–1150，中心色 #f3f3f3（窗外边距带受背景变化影响，仅作次要信息）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
@@ -291,4 +292,4 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] SqlListModel / TableListModel（R4-C）：模型由 Rust 创建并按值注册给 QML；1000 行、OFFSET/keyset 跨页、真实窗口委托与滚动；退出后数据库可删除；
 - [x] 跨平台构建（Android）：arm64-v8a 宿主库与 APK 由 CI 验证；
 - [x] 跨平台构建（iOS）：模拟器宿主静态库由 CI 验证；
-- [ ] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；实际支持未完成——剩余托盘降级与 Particles 来源。
+- [ ] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；实际支持未完成——剩余 wasm 托盘降级语义的产品决定；Particles 已确认未链入。

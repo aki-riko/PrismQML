@@ -58,30 +58,65 @@ def test_probe_uses_product_helper_and_has_no_private_variants():
         assert leftover not in probe
 
 
+def _step_blocks(workflow: str) -> list[str]:
+    """Split workflow steps without a YAML dependency.
+    不依赖 YAML 库按步骤切分 workflow。"""
+    import re
+
+    starts = [match.start() for match in re.finditer(r"(?m)^\s*- name:", workflow)]
+    return [
+        workflow[start:end]
+        for start, end in zip(starts, [*starts[1:], len(workflow)])
+    ]
+
+
+def _block_scalar(block: str, key: str) -> str:
+    """Return the indented body of `key: |` in a workflow step block.
+    取步骤块中 `key: |` 的缩进正文。"""
+    lines = block.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == f"{key}: |":
+            indent = len(line) - len(line.lstrip())
+            body = []
+            for body_line in lines[index + 1 :]:
+                if body_line.strip() and (
+                    len(body_line) - len(body_line.lstrip()) <= indent
+                ):
+                    break
+                body.append(body_line.strip())
+            return "\n".join(body)
+    return ""
+
+
 def test_uploaded_artifacts_are_produced_by_a_step():
     """Every uploaded wasm artifact is written by some run step.
     每个上传的 wasm 产物都有某一步骤实际生成。"""
-    import yaml
-
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["wasm-probe"]["steps"]
+    workflow = WORKFLOW.read_text(encoding="utf-8")
     uploaded: list[str] = []
     run_scripts: list[str] = []
-    for step in steps:
-        if step.get("uses", "").startswith("actions/upload-artifact"):
+    for block in _step_blocks(workflow):
+        uses = next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in block.splitlines()
+                if line.strip().startswith("uses:")
+            ),
+            "",
+        )
+        if uses.startswith("actions/upload-artifact"):
             uploaded.extend(
-                line.strip()
-                for line in step["with"]["path"].splitlines()
-                if line.strip()
+                line
+                for line in _block_scalar(block, "path").splitlines()
+                if line
             )
-        if step.get("run"):
-            run_scripts.append(step["run"])
+        run_scripts.append(_block_scalar(block, "run"))
     produced = "\n".join(run_scripts)
     missing = []
     for path in uploaded:
         directory = path.split("*")[0].rstrip("/")
         if directory not in produced and path not in produced:
             missing.append(path)
+    assert uploaded, "未解析到 upload-artifact 路径"
     assert not missing, f"上传但无步骤生成: {missing}"
     assert "PARTICLES_SYMBOLS" in produced
 
