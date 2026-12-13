@@ -5,9 +5,11 @@
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
 > 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
 > IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
-> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用，
-> `showMenu()` 会打开 PrismQML 菜单但真实输入能否关闭未验证，且存在首载
-> 异常态；Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
+> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。托盘不可用
+> （`isAvailable()==false`），但 `showMenu()` 打开的 PrismQML 菜单已由用户
+> 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；已知限制为鼠标未移动
+> 直接点击外部不关闭。Particles 已确认未链入最终 wasm。本阶段只做探针与评估，
+> 不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
 > 48983791785、48986562581、48988155875、48991355971、48998646944、
@@ -138,6 +140,9 @@
   与 `open` 相同，5 s 时菜单很可能仍开着。
   第 24 轮另有 1 次加载出现异常态：`isOpen=0` 但窗口 focused/active，
   原因未知，行为不稳定；
+- **托盘菜单真实输入关闭（用户本机 Chrome/Edge 手测，非自动化）**：
+  使用第 24 轮产物，菜单出现后按 **Esc 立即关闭**；菜单出现后**先移动鼠标、
+  再点击外部**也立即关闭。这两种真实输入路径均实测通过；
 - **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
   `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
   `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
@@ -165,11 +170,9 @@
 
 未验证：
 
-- **托盘菜单能否用真实输入关闭**：`showMenu()` 能打开 PrismQML 菜单窗口，
-  但 Escape 与外部点击能否关闭**未验证**。合成 `KeyboardEvent` 的
-  `isTrusted=false`，不能作为按键证据；外部点击的时序无法归因（菜单打开
-  瞬间与点击到达顺序不确定）；现有预览工具没有真实按键注入能力。第 23 轮
-  的“1 s 内自关”结论已按第 24 轮 `isOpen` 证据更正；
+- **菜单出现后鼠标未移动、直接点击外部不关闭**（用户真实输入实测；需要在
+  菜单出现后先移动鼠标再点击外部才会关闭）。原因未验证，列为已知限制与
+  后续候选；
 - **托盘菜单首载异常态**：第 24 轮 4 次加载中有 1 次 `isOpen=0` 但窗口
   focused/active，原因未知，行为不稳定；
 - **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
@@ -385,8 +388,8 @@
 - **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
   与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
   （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
-  8.82 MB。剩余项：托盘不可用；`showMenu()` 能打开 PrismQML 菜单窗口
-  （`isOpen` 在 1 s 内为 1、窗口 focused/active），但真实输入（Escape/
-  外部点击）能否关闭未验证，另有 1 次首载异常态；Particles 已确认未链入。
+  8.82 MB。托盘不可用，但 `showMenu()` 打开的 PrismQML 菜单已由用户真实输入
+  验证（Esc 关闭、鼠标移动后点击外部关闭）；已知限制为鼠标未移动直接点击
+  外部不关闭，另有 1 次首载异常态；Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
   （Claude Browser + 本地 server）也不进入 CI。
