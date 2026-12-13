@@ -5,9 +5,9 @@
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
 > 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
 > IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
-> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用
-> 且 `showMenu()` 仍会开 PrismQML 菜单（降级语义待产品决定）；Particles 已
-> 确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
+> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用，
+> `showMenu()` 会打开 PrismQML 菜单但真实输入能否关闭未验证，且存在首载
+> 异常态；Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
 > 48983791785、48986562581、48988155875、48991355971、48998646944、
@@ -127,12 +127,17 @@
   改为主线程同步写 + `QtFuture::makeReadyValueFuture` 复用同一 watcher，
   浏览器复验 `SETTLED`、`file_size=328`、`accent=#12AB34`、结束
   `thread_pool_end active=0`；
-- **托盘在 wasm 下的完整降级取证**（run 49095082952）：`isAvailable()==0`，
+- **托盘在 wasm 下的调用取证**（run 49095082952、49099369552）：`isAvailable()==0`，
   12 步托盘调用全部返回 OK（增删菜单项、勾选/启用、tooltip/icon、`showMenu`、
   `showMessage`、`show`/`hide`、析构），`usesPrismMenu=1`，全程无崩溃；
-  `showMenu()` 并非空操作——可见顶层窗口数 `2→3`，即 PrismQML 菜单确实
-  创建了窗口；截图时页面无残留菜单遮挡，但本轮未记录延时后的窗口数，
-  “菜单被外部点击/Escape 关闭”没有直接观测证据；
+  `showMenu()` 并非空操作——它打开的是 PrismQML 菜单（`PopupNativeWindow`），
+  第 24 轮直接读 `isOpen`：4 次加载中 3 次在 1 s 时仍为 1，且窗口
+  `focus_is_menu=1 menu_active=1`（拿到焦点且为 active）。
+  更正：第 23 轮据可见窗口计数得出“菜单 1 s 内自关”是**误读**——`before`
+  基线本身在 1 和 2 之间跳，`open=2` 不代表回落；且第 24 轮 `after_5s=2`
+  与 `open` 相同，5 s 时菜单很可能仍开着。
+  第 24 轮另有 1 次加载出现异常态：`isOpen=0` 但窗口 focused/active，
+  原因未知，行为不稳定；
 - **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
   `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
   `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
@@ -146,7 +151,8 @@
   `prism_wasm_drop_unused_controls_styles` 移除 5 个 `*styleplugin`；
   raw 38,277,001、brotli 8,823,796（与上一产品化轮一致，托盘取证增量可忽略；
   较旧基线 brotli −1,124,928，−11.3%）；浏览器四项检查、Popup、IDBFS 冷/热
-  均通过，无样式警告；Build All 因测试依赖 PyYAML 失败，代码本身通过。
+  均通过，无样式警告；该轮 Build All 曾因测试误引入未声明的 PyYAML 依赖
+  失败，已改为纯文本解析并在后续轮次转绿。
 - **Controls 样式只移除了重复副本**：被移除的是 5 个 `*styleplugin`（QStyle
   侧）；符号表里五个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、
   `qmlcache_*` 与 Imagine shaders 仍在，说明 QML 侧样式资源仍被链接。
@@ -159,8 +165,13 @@
 
 未验证：
 
-- **托盘菜单的关闭语义**：`showMenu()` 已确认会开窗（可见窗口 2→3），但
-  “外部点击 / Escape 能否关闭、关闭后窗口数是否回落”本轮没有打点证据；
+- **托盘菜单能否用真实输入关闭**：`showMenu()` 能打开 PrismQML 菜单窗口，
+  但 Escape 与外部点击能否关闭**未验证**。合成 `KeyboardEvent` 的
+  `isTrusted=false`，不能作为按键证据；外部点击的时序无法归因（菜单打开
+  瞬间与点击到达顺序不确定）；现有预览工具没有真实按键注入能力。第 23 轮
+  的“1 s 内自关”结论已按第 24 轮 `isOpen` 证据更正；
+- **托盘菜单首载异常态**：第 24 轮 4 次加载中有 1 次 `isOpen=0` 但窗口
+  focused/active，原因未知，行为不稳定；
 - **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
   `syncPersistentStorage()`；验证时探针显式 `FS.syncfs`，产品路径只观察到
   `visibilitychange` 兜底成功，浏览器异常退出（崩溃/断电）时是否丢失未验证；
@@ -346,6 +357,10 @@
       依据 `Accessors.h:57` 与 Python `utils.py:74` 均强制 Basic。
       **注意**：本轮符号表确认 5 个 `*styleimplplugin` 的 raw_qml/qmlcache
       仍被链接，移除的是 QStyle 侧重复副本，不是全部样式资源。
+      后续候选（本轮不追）：进一步去掉非 Basic 的 `*styleimplplugin`；
+      归档对象上界 Imagine 1,134,465、Material 128,513、Universal 98,106、
+      Fusion 98,903（FluentWinUI3 该轮未提取到，需另量），且它们由
+      qmlimportscanner 作为依赖导入，能否安全移除未验证。
     - 浏览器复验（基线即产品化构建）：四项检查、`check=popup
       result=OK detail=opened=1 closed=1`、IDBFS 冷/热两次加载均通过；
       控制台无样式解析警告。Build All 本轮因测试误引入未声明的 PyYAML
@@ -370,7 +385,8 @@
 - **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
   与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
   （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
-  8.82 MB。剩余项：托盘不可用，且 `showMenu()` 在 wasm 上仍会开 PrismQML
-  菜单窗口（降级语义与关闭行为待产品决定）；Particles 已确认未链入。
+  8.82 MB。剩余项：托盘不可用；`showMenu()` 能打开 PrismQML 菜单窗口
+  （`isOpen` 在 1 s 内为 1、窗口 focused/active），但真实输入（Escape/
+  外部点击）能否关闭未验证，另有 1 次首载异常态；Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
   （Claude Browser + 本地 server）也不进入 CI。
