@@ -183,7 +183,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
     auto *tray = new prism::SystemTrayIcon(
         icon, QStringLiteral("wasm probe"), nullptr, app.engine(), true);
     int steps = 1;
-    auto step = [&](const char *name, bool ok) {
+    auto step = [root](const char *name, bool ok) {
         emitRuntimeCheck(
             root,
             QStringLiteral("WASM_RUNTIME check=tray_step step=%1 result=%2")
@@ -198,8 +198,11 @@ void runTrayCheck(QObject *root, prism::App &app) {
     options.checked = false;
     options.enabled = true;
     options.toolTip = QStringLiteral("probe action");
-    int triggered = 0;
-    tray->addAction(QStringLiteral("Probe"), [&triggered]() { ++triggered; },
+    // shared_ptr: the callback may outlive runTrayCheck's stack frame while the
+    // menu window is still open for the close-semantics observation.
+    // shared_ptr: 菜单窗口观察期间回调可能比 runTrayCheck 栈帧活得久。
+    auto triggered = std::make_shared<int>(0);
+    tray->addAction(QStringLiteral("Probe"), [triggered]() { ++*triggered; },
                     options);
     ++steps;
     step("addAction", true);
@@ -218,6 +221,15 @@ void runTrayCheck(QObject *root, prism::App &app) {
     tray->setIcon(icon);
     ++steps;
     step("setIcon", true);
+    tray->showMessage(QStringLiteral("wasm probe"), QStringLiteral("tray call"));
+    ++steps;
+    step("showMessage", true);
+    tray->show();
+    ++steps;
+    step("show", true);
+    tray->hide();
+    ++steps;
+    step("hide", true);
     const int windowsBeforeMenu = visibleTopLevelWindows();
     tray->showMenu();
     const int windowsAfterMenu = visibleTopLevelWindows();
@@ -229,32 +241,50 @@ void runTrayCheck(QObject *root, prism::App &app) {
                        "after=%2")
             .arg(windowsBeforeMenu)
             .arg(windowsAfterMenu));
-    tray->showMessage(QStringLiteral("wasm probe"), QStringLiteral("tray call"));
-    ++steps;
-    step("showMessage", true);
-    tray->show();
-    ++steps;
-    step("show", true);
-    tray->hide();
-    ++steps;
-    step("hide", true);
-    const bool usesPrismMenu = tray->usesPrismMenu();
-    delete tray;
-    ++steps;
-    step("destroy", true);
-    emitRuntimeCheck(
-        root,
-        QStringLiteral("WASM_RUNTIME check=system_tray result=OK "
-                       "detail=isAvailable=%1 steps=%2 usesPrismMenu=%3 "
-                       "checked=%4 enabled=%5 triggered=%6 menuWindows=%7-%8")
-            .arg(available ? 1 : 0)
-            .arg(steps)
-            .arg(usesPrismMenu ? 1 : 0)
-            .arg(checkedSet ? 1 : 0)
-            .arg(enabledSet ? 1 : 0)
-            .arg(triggered)
-            .arg(windowsBeforeMenu)
-            .arg(windowsAfterMenu));
+    // Keep the tray alive so the menu window outlives showMenu(); the browser
+    // can then press Escape or click outside and the window count tells whether
+    // it closed. The tray is destroyed only after the 5 s observation.
+    // 保持托盘存活, 让菜单窗口在 showMenu() 之后继续存在; 浏览器按 Escape 或
+    // 外部点击后, 用窗口数判断是否关闭; 5 秒观察结束后才析构托盘。
+    QTimer::singleShot(1000, root, [root, windowsAfterMenu]() {
+        emitRuntimeCheck(
+            root,
+            QStringLiteral("WASM_RUNTIME check=tray_menu_open_windows "
+                           "detail=open=%1 after_showMenu=%2")
+                .arg(visibleTopLevelWindows())
+                .arg(windowsAfterMenu));
+    });
+    QTimer::singleShot(5000, root, [root, windowsAfterMenu, windowsBeforeMenu]() {
+        emitRuntimeCheck(
+            root,
+            QStringLiteral("WASM_RUNTIME check=tray_menu_close "
+                           "detail=before=%1 after_showMenu=%2 after_5s=%3")
+                .arg(windowsBeforeMenu)
+                .arg(windowsAfterMenu)
+                .arg(visibleTopLevelWindows()));
+    });
+    QTimer::singleShot(5500, root,
+                       [root, tray, step, steps, available,
+                        usesPrismMenu = tray->usesPrismMenu(), checkedSet,
+                        enabledSet, triggered, windowsBeforeMenu,
+                        windowsAfterMenu]() mutable {
+        delete tray;
+        ++steps;
+        step("destroy", true);
+        emitRuntimeCheck(
+            root,
+            QStringLiteral("WASM_RUNTIME check=system_tray result=OK "
+                           "detail=isAvailable=%1 steps=%2 usesPrismMenu=%3 "
+                           "checked=%4 enabled=%5 triggered=%6 menuWindows=%7-%8")
+                .arg(available ? 1 : 0)
+                .arg(steps)
+                .arg(usesPrismMenu ? 1 : 0)
+                .arg(checkedSet ? 1 : 0)
+                .arg(enabledSet ? 1 : 0)
+                .arg(triggered ? *triggered : 0)
+                .arg(windowsBeforeMenu)
+                .arg(windowsAfterMenu));
+    });
 }
 
 void runConfigManagerCheck(QObject *root) {
