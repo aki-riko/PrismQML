@@ -20,8 +20,10 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMetaObject>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
@@ -230,6 +232,9 @@ void runTrayCheck(QObject *root, prism::App &app) {
     tray->hide();
     ++steps;
     step("hide", true);
+    QSet<QWindow *> windowsBeforeSnap;
+    for (QWindow *window : QGuiApplication::topLevelWindows())
+        windowsBeforeSnap.insert(window);
     const int windowsBeforeMenu = visibleTopLevelWindows();
     tray->showMenu();
     const int windowsAfterMenu = visibleTopLevelWindows();
@@ -241,6 +246,97 @@ void runTrayCheck(QObject *root, prism::App &app) {
                        "after=%2")
             .arg(windowsBeforeMenu)
             .arg(windowsAfterMenu));
+
+    // Close-semantics evidence: isOpen plus focus ownership over the first
+    // second. If the menu closes without ever owning focus, the cause is the
+    // existing focus-out auto-close, not Escape or an outside click.
+    // 关闭语义取证: 记录首秒内的 isOpen 与焦点归属; 若菜单从未拿到焦点就关闭,
+    // 原因就是既有的失焦自动关闭, 而不是 Escape 或外部点击。
+    struct MenuObservation {
+        QElapsedTimer clock;
+        QSet<QWindow *> beforeWindows;
+        QPointer<QObject> menu;
+        QPointer<QWindow> window;
+        int lastOpen = -1;
+    };
+    auto observation = std::make_shared<MenuObservation>();
+    observation->clock.start();
+    observation->beforeWindows = windowsBeforeSnap;
+    observation->menu = tray->findChild<QObject *>(
+        QStringLiteral("prismSystemTrayMenu"));
+    for (QWindow *window : QGuiApplication::topLevelWindows()) {
+        if (!windowsBeforeSnap.contains(window)) {
+            observation->window = window;
+            break;
+        }
+    }
+    auto emitSample = [root, observation](int ms) {
+        if (!observation->window) {
+            for (QWindow *window : QGuiApplication::topLevelWindows()) {
+                if (!observation->beforeWindows.contains(window)) {
+                    observation->window = window;
+                    break;
+                }
+            }
+        }
+        QWindow *focus = QGuiApplication::focusWindow();
+        QWindow *menuWindow = observation->window.data();
+        const bool open = observation->menu
+                              ? observation->menu->property("isOpen").toBool()
+                              : false;
+        emitRuntimeCheck(
+            root,
+            QStringLiteral(
+                "WASM_RUNTIME check=tray_menu_sample t_ms=%1 visible=%2 "
+                "focus_is_menu=%3 menu_active=%4 focus_obj=%5 focus_class=%6 "
+                "menu_obj=%7 menu_class=%8 isOpen=%9")
+                .arg(ms)
+                .arg(visibleTopLevelWindows())
+                .arg(focus && menuWindow && focus == menuWindow ? 1 : 0)
+                .arg(menuWindow && menuWindow->isActive() ? 1 : 0)
+                .arg(focus ? focus->objectName() : QStringLiteral("<none>"))
+                .arg(focus ? QString::fromLatin1(focus->metaObject()->className())
+                           : QStringLiteral("<none>"))
+                .arg(menuWindow ? menuWindow->objectName()
+                                : QStringLiteral("<none>"))
+                .arg(menuWindow
+                         ? QString::fromLatin1(
+                               menuWindow->metaObject()->className())
+                         : QStringLiteral("<none>"))
+                .arg(open ? 1 : 0));
+    };
+    for (int ms : {0, 100, 300, 600, 1000})
+        QTimer::singleShot(ms, root, [emitSample, ms]() { emitSample(ms); });
+
+    QTimer *statePoll = new QTimer(root);
+    statePoll->setInterval(25);
+    QObject::connect(statePoll, &QTimer::timeout, root,
+                     [root, observation]() {
+                         if (observation->clock.elapsed() > 1500)
+                             return;
+                         const int open =
+                             observation->menu
+                                 && observation->menu->property("isOpen")
+                                        .toBool()
+                                 ? 1
+                                 : 0;
+                         if (open != observation->lastOpen) {
+                             observation->lastOpen = open;
+                             emitRuntimeCheck(
+                                 root,
+                                 QStringLiteral(
+                                     "WASM_RUNTIME check=tray_menu_state "
+                                     "t_ms=%1 isOpen=%2")
+                                     .arg(observation->clock.elapsed())
+                                     .arg(open));
+                         }
+                     });
+    statePoll->start();
+    QTimer::singleShot(1600, root, [statePoll]() {
+        statePoll->stop();
+        statePoll->deleteLater();
+    });
+
     // Keep the tray alive so the menu window outlives showMenu(); the browser
     // can then press Escape or click outside and the window count tells whether
     // it closed. The tray is destroyed only after the 5 s observation.
