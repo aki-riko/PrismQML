@@ -14,6 +14,10 @@ find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Core Gui Qml Quick 
 
 qt_standard_project_setup()
 
+# Wasm-only helpers (Controls style trimming); no-op on other platforms.
+# 仅 wasm 使用的辅助函数(Controls 样式裁剪); 其它平台为空操作。
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismWasm.cmake")
+
 # ==================== prism 静态库 ====================
 add_library(prism STATIC
     src/Theme.cpp
@@ -128,9 +132,23 @@ function(prism_attach_generated_qrc
     endif()
 
     set(_qrc_cpp "${CMAKE_CURRENT_BINARY_DIR}/qrc_${resource_name}.cpp")
+    # WASM: skip rcc compression. zlib-compressed resources barely compress
+    # further under the browser's brotli, while --no-compress reduces the
+    # transferred size by about 216 KB. --no-compress sets the algorithm to
+    # None (qtbase v6.10.3 src/tools/rcc/main.cpp:157,230-238), so zstd is not
+    # used and --no-zstd is unnecessary. Other platforms keep --no-zstd.
+    # WASM: 资源不做 rcc 压缩。zlib 压缩后的数据在浏览器 brotli 下几乎压不动,
+    # 不压缩反而让传输小约 216 KB。--no-compress 已把算法设为 None
+    # (qtbase v6.10.3 rcc/main.cpp:157,230-238), 不需要再加 --no-zstd。
+    # 其它平台保持 --no-zstd 不变。
+    if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+        set(_prism_rcc_compression --no-compress)
+    else()
+        set(_prism_rcc_compression --no-zstd)
+    endif()
     add_custom_command(
         OUTPUT "${_qrc_cpp}"
-        COMMAND "${PRISM_RCC}" --name "${resource_name}" --no-zstd
+        COMMAND "${PRISM_RCC}" --name "${resource_name}" ${_prism_rcc_compression}
                 -o "${_qrc_cpp}" "${_qrc_file}"
         DEPENDS "${_qrc_file}" ${${qrc_dependencies_variable}}
         VERBATIM)
@@ -547,6 +565,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prismConfig.cmake.in"
 include(CMakeFindDependencyMacro)\n\
 find_dependency(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Svg Widgets Network Sql QuickControls2 QuickLayouts QuickEffects)\n\
 include(\"\${CMAKE_CURRENT_LIST_DIR}/prismTargets.cmake\")\n\
+include(\"\${CMAKE_CURRENT_LIST_DIR}/PrismWasm.cmake\")\n\
 # QML 组件 import 路径: engine->addImportPath(prism_QML_DIR) 后即可 import PrismQML\n\
 set_and_check(prism_QML_DIR \"@PACKAGE_PRISM_QML_INSTALL_DIR@\")\n")
 
@@ -558,5 +577,8 @@ configure_package_config_file(
     PATH_VARS PRISM_QML_INSTALL_DIR
 )
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/prismConfig.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/prism
+)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismWasm.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/prism
 )

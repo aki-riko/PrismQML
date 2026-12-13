@@ -69,25 +69,6 @@ if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     # 生成符号映射用于体积归因 (emcc 选项 --emit-symbol-map, emscripten
     # 4.0.7 tools/link.py 读取)。
     target_link_options(prism_wasm_link_probe PRIVATE "--emit-symbol-map")
-
-    # Variant experiments only: extra emcc link flags (e.g. -Oz, -flto).
-    # 仅变体实验: 额外的 emcc 链接参数。
-    set(PRISM_WASM_LINK_OPTIONS "" CACHE STRING
-        "Extra wasm link options for size experiments")
-    if(PRISM_WASM_LINK_OPTIONS)
-        separate_arguments(_prism_wasm_link_options UNIX_COMMAND
-                           "${PRISM_WASM_LINK_OPTIONS}")
-        target_link_options(prism_wasm_link_probe PRIVATE
-                            ${_prism_wasm_link_options})
-    endif()
-
-    # Variant experiment only: drop the imageformats plugin family from the
-    # static import list. 仅变体实验: 从静态插件导入中排除 imageformats。
-    option(PRISM_WASM_EXCLUDE_IMAGEFORMATS
-           "Exclude Qt imageformats static plugins (probe experiment)" OFF)
-    if(PRISM_WASM_EXCLUDE_IMAGEFORMATS)
-        qt_import_plugins(prism_wasm_link_probe EXCLUDE_BY_TYPE imageformats)
-    endif()
 endif()
 
 target_link_libraries(prism_wasm_link_probe PRIVATE
@@ -113,30 +94,11 @@ set_target_properties(prism_wasm_link_probe PROPERTIES
 qt_import_qml_plugins(prism_wasm_link_probe)
 qt_import_plugins(prism_wasm_link_probe INCLUDE_BY_TYPE sqldrivers)
 
-# Variant experiment: drop non-Basic Controls style plugins after import.
-# Qt 6.10 documents runtime style selection through QtQuick.Controls, so all
-# style plugins are imported by the scanner; this probe removes their static
-# libraries from the link and relies on the Basic fallback.
-# 变体实验: 导入后移除 Basic 之外的 Controls 样式插件。Qt 6.10 文档说明
-# QtQuick.Controls 走运行时样式选择, 扫描器因此导入全部样式; 本探针把非
-# Basic 样式的静态库从链接中移除, 依赖 Basic 回退。
-option(PRISM_WASM_EXCLUDE_STYLES
-       "Exclude non-Basic QtQuick.Controls style plugins (probe experiment)" OFF)
-if(PRISM_WASM_EXCLUDE_STYLES)
-    get_target_property(_prism_link_libs prism_wasm_link_probe LINK_LIBRARIES)
-    set(_prism_kept_libs "")
-    foreach(_lib IN LISTS _prism_link_libs)
-        string(TOLOWER "${_lib}" _lib_lower)
-        if(_lib_lower MATCHES "qtquickcontrols2(material|universal|fusion|imagine|fluentwinui3)styleplugin"
-           OR _lib_lower MATCHES "particlesplugin")
-            message(STATUS "nostyles: dropping ${_lib}")
-        else()
-            list(APPEND _prism_kept_libs "${_lib}")
-        endif()
-    endforeach()
-    set_property(TARGET prism_wasm_link_probe PROPERTY LINK_LIBRARIES
-                 "${_prism_kept_libs}")
-endif()
+# Productized wasm helper: drop non-Basic Controls style plugins after the
+# explicit qt_import_qml_plugins call (the Qt finalizer then skips import).
+# 产品化的 wasm 辅助函数: 在显式 qt_import_qml_plugins 之后移除 Basic 之外
+# 的 Controls 样式插件(Qt finalizer 随后会跳过重复导入)。
+prism_wasm_drop_unused_controls_styles(prism_wasm_link_probe)
 
 set(EMSCRIPTEN_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 list(APPEND EMSCRIPTEN_CXX_FLAGS "-DRUST_CXX_NO_EXCEPTIONS")

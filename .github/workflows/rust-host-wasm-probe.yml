@@ -14,8 +14,7 @@ on:
   push:
     paths:
       - "rust/prism-wasm-probe/**"
-      - "cpp/wasm/**"
-      - "cpp/CMakeLists.txt"
+      - "cpp/**"
       - "prismqml/PrismQML/**"
       - ".github/workflows/rust-host-wasm-probe.yml"
 
@@ -361,119 +360,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Stage 4 size variants (report only)
-        # One variant per build option; failures are reported, never gated.
-        # 每个构建选项一个变体; 失败只报告, 不作门禁。
-        if: always()
-        timeout-minutes: 70
-        run: |
-          set -uo pipefail
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
-          export QMAKE="$QT_WASM/bin/qmake"
-          measure_variant() {
-            local name="$1"
-            shift
-            local dir=".artifacts/wasm/variant-$name"
-            local log=".artifacts/wasm/stage4-variant-$name.log"
-            : > "$log"
-            if ! "$QT_WASM/bin/qt-cmake" -S rust/prism-wasm-probe/prism-link \
-                 -B "$dir" -DCMAKE_BUILD_TYPE=Release \
-                 -DQT_HOST_PATH="$QT_HOST" \
-                 -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" "$@" >> "$log" 2>&1; then
-              echo "WASM_VARIANT name=$name result=FAIL reason=configure"
-              tail -40 "$log"
-              return 0
-            fi
-            if ! cmake --build "$dir" --parallel 2 >> "$log" 2>&1; then
-              echo "WASM_VARIANT name=$name result=FAIL reason=build"
-              tail -60 "$log"
-              return 0
-            fi
-            local wasm="$dir/prism_wasm_link_probe.wasm"
-            local js="$dir/prism_wasm_link_probe.js"
-            if [ ! -f "$wasm" ]; then
-              echo "WASM_VARIANT name=$name result=FAIL reason=missing_wasm"
-              return 0
-            fi
-            local raw gz br jraw jgz
-            raw=$(stat -c%s "$wasm")
-            gz=$(gzip -9 -c "$wasm" | wc -c)
-            if command -v brotli >/dev/null 2>&1; then
-              br=$(brotli -q 11 -c "$wasm" | wc -c)
-            else
-              br=unavailable
-            fi
-            jraw=missing
-            jgz=missing
-            if [ -f "$js" ]; then
-              jraw=$(stat -c%s "$js")
-              jgz=$(gzip -9 -c "$js" | wc -c)
-            fi
-            echo "WASM_VARIANT name=$name result=OK raw=$raw gzip9=$gz brotli11=$br js_raw=$jraw js_gzip9=$jgz"
-          }
-          measure_variant oz -DPRISM_WASM_LINK_OPTIONS=-Oz
-          measure_variant lto -DPRISM_WASM_LINK_OPTIONS=-flto
-          measure_variant noimage -DPRISM_WASM_EXCLUDE_IMAGEFORMATS=ON
-          measure_variant nostyles -DPRISM_WASM_EXCLUDE_STYLES=ON
-
-      - name: Stage 4 data attribution extras (report only)
-        # Qt archive qrc members and rcc compression variants; not a gate.
-        # Qt 归档 qrc 成员与 rcc 压缩变体; 不作门禁。
-        if: always()
-        timeout-minutes: 20
-        run: |
-          set -uo pipefail
-          BUILD=.artifacts/wasm/prism-link
-          OUT=.artifacts/wasm/stage4-data-extras.txt
-          : > "$OUT"
-          echo "== Qt wasm archive qrc members ==" | tee -a "$OUT"
-          echo "-- QtQuick.Controls qmldir --" | tee -a "$OUT"
-          head -40 "$QT_WASM/qml/QtQuick/Controls/qmldir" 2>/dev/null | tee -a "$OUT" || true
-          mkdir -p .artifacts/wasm/qt-archives
-          for lib in $(find "$QT_WASM/lib" -maxdepth 1 -name 'lib*.a' -size +1M 2>/dev/null); do
-            base=$(basename "$lib" .a)
-            members=$(ar t "$lib" 2>/dev/null \
-              | grep -Ei 'qrc|raw_qml|particles|builtins|qmake' || true)
-            [ -z "$members" ] && continue
-            dir=".artifacts/wasm/qt-archives/$base"
-            mkdir -p "$dir"
-            (cd "$dir" && ar x "$lib" $members) || true
-            echo "QT_ARCHIVE $base members=$(echo "$members" | wc -l)" | tee -a "$OUT"
-            find "$dir" -name '*.o' -printf '%s %p\n' 2>/dev/null \
-              | sort -n | tail -20 | tee -a "$OUT" || true
-          done
-          echo "== rcc compression variants ==" | tee -a "$OUT"
-          QRC=$(find "$BUILD" -name 'prismqml_components.qrc' 2>/dev/null | head -1)
-          if [ -n "$QRC" ] && [ -x "$QT_HOST/bin/rcc" ]; then
-            RCC_DIR=.artifacts/wasm/rcc-measure
-            mkdir -p "$RCC_DIR"
-            "$QT_HOST/bin/rcc" --binary --no-zstd "$QRC" -o "$RCC_DIR/zlib.rcc"
-            "$QT_HOST/bin/rcc" --binary --no-compress "$QRC" -o "$RCC_DIR/plain.rcc"
-            if ! command -v brotli >/dev/null 2>&1; then
-              sudo apt-get update -qq >/dev/null 2>&1 || true
-              sudo apt-get install -y -qq brotli >/dev/null 2>&1 || true
-            fi
-            for file in "$RCC_DIR/zlib.rcc" "$RCC_DIR/plain.rcc"; do
-              raw=$(stat -c%s "$file")
-              gz=$(gzip -9 -c "$file" | wc -c)
-              if command -v brotli >/dev/null 2>&1; then
-                br=$(brotli -q 11 -c "$file" | wc -c)
-              else
-                br=unavailable
-              fi
-              echo "RCC $(basename "$file") raw=$raw gzip9=$gz brotli11=$br" \
-                | tee -a "$OUT"
-            done
-          else
-            echo "RCC_SKIPPED qrc=$QRC rcc=$QT_HOST/bin/rcc" | tee -a "$OUT"
-          fi
-          {
-            echo "### Stage 4 data attribution extras (not a gate)"
-            echo '```'
-            cat "$OUT"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload WASM probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -503,11 +389,6 @@ jobs:
             .artifacts/wasm/stage4-sections.txt
             .artifacts/wasm/stage4-symbols.txt
             .artifacts/wasm/prism-link/**/*.symbols
-            .artifacts/wasm/variant-*/prism_wasm_link_probe.wasm
-            .artifacts/wasm/variant-*/prism_wasm_link_probe.js
-            .artifacts/wasm/variant-*/prism_wasm_link_probe.html
-            .artifacts/wasm/variant-*/qtloader.js
-            .artifacts/wasm/stage4-variant-*.log
             .artifacts/wasm/stage4-data-extras.txt
             .artifacts/wasm/rcc-measure/*.rcc
           if-no-files-found: warn
