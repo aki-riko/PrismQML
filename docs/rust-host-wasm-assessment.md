@@ -4,13 +4,13 @@
 > 6.10.3 wasm 能编出纯 Qt Quick 窗口与 cxx-qt 0.10 程序，`cpp/` 在 wasm 下完整
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
 > 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
-> IDBFS 跨刷新持久化均已在 wasm 下验证。剩余项：托盘不可用需降级语义；体积
-> 已有构建层候选（nostyles brotli −911KB、rcc 不压缩 −216KB，均待产品化）。
-> 本阶段只做探针与评估，不实施裁剪。
+> IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
+> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。剩余项：托盘不可用需
+> 降级语义；Particles 来源待查。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
 > 48983791785、48986562581、48988155875、48991355971、48998646944、
-> 49024688825、49029403008）。
+> 49024688825、49029403008、49090168355）。
 
 ## 一、现状与已知阻塞
 
@@ -91,12 +91,12 @@
      `sqlite_rows=0→1`。产品内只有 ConfigManager 写入会主动 `FS.syncfs`，
      SQLite 依赖 `pagehide`/`visibilitychange` 兜底；新增公开
      `syncPersistentStorage()` 列为候选项，本轮不加。
-  4. **体积**：Release 未压缩 `.wasm` 约 39 MB，其中 QtQuick.Controls 的
-     6 套样式资源约占 data 段 1.57 MB。构建层实测：排除非 Basic 样式
-     （nostyles）使 brotli 传输 −911 KB；rcc `--no-compress` 再 −216 KB；
-     `oz`/`lto`/`noimage` 均无值得保留的收益（见第六节）。产品化需分别在
-     prism 的 wasm CMake 与 rcc 调用中实现，并要求下游 QML 不使用被移除的
-     样式。
+  4. **体积**：Release 未压缩 `.wasm` 约 39 MB。已产品化两项 wasm-only
+     优化（217aa128）：rcc `--no-compress` 与
+     `prism_wasm_drop_unused_controls_styles` 移除非 Basic 样式插件；
+     实测 raw 38,263,403 / gzip 12,799,994 / brotli 8,823,531
+     （较旧基线 −11.3%）。`oz`/`lto`/`noimage` 实测无值得保留的收益
+     （见第六节）。
   运行时的其余行为（窗口、QML 加载、网络）本次只验证到“能显示”和单会话
   读写；网络/CORS 与压缩后加载时间未验证。**无法估算**修复工期。
 - 建议：编译与链接探针均已通过，是否继续投入运行时适配，由维护者在确定可用
@@ -133,13 +133,15 @@
   `idbfs_sync_sqlite` / `idbfs_flush(visibilitychange)` 均 OK；
 - **nostyles 构建变体在浏览器验证**：基线、nostyles 两边 `check=popup`
   均 OK（`opened=1 closed=1`），四项检查与 IDBFS 冷/热无回归，无样式缺失
-  警告；传输量 brotli −911 KB。
+  警告；传输量 brotli −911 KB；
+- **两项体积优化已产品化并验证**（217aa128，run 49090168355）：wasm 下
+  rcc `--no-compress` + `prism_wasm_drop_unused_controls_styles` 移除 5 个
+  样式插件；raw 38,263,403、gzip 12,799,994、brotli 8,823,531
+  （较旧基线 −1,125,193，−11.3%）；浏览器四项检查、Popup、IDBFS 冷/热
+  均通过，无样式警告；Build All 全绿。
 
 未验证：
 
-- **nostyles 的产品化**：当前只在探针中通过 `LINK_LIBRARIES` 过滤实现，
-  产品化需放入 prism 的 wasm CMake 并要求下游 QML 不使用被移除的样式；
-- **rcc `--no-compress` 仅 wasm 启用**：本机测量成立，CI 复现待下一轮；
 - **Particles 来源**：`particlesplugin` 未被 nostyles 匹配（不在直接链接
   列表），PrismQML 无 `QtQuick.Particles` import，来源待查；
 
@@ -304,15 +306,27 @@
       brotli 1,754,892；plain raw 8,799,756 / gzip 2,606,611 /
       brotli 1,538,646。资源不压缩反而让传输更小（gzip −138KB、
       brotli −216KB），计划只在 wasm 下切换（桌面不变）。
-  - **体积建议（按 brotli 传输收益排序）**：
-    1. `nostyles` 约 **−0.9 MB**：构建层删减，绕过 Qt 运行时样式导入机制；
-       产品化应放在 prism 的 wasm CMake 中，并要求下游 QML 不使用这些
-       样式（Basic 回退已验证可支撑 Popup）。
-    2. rcc `--no-compress` 约 **−0.2 MB**：仅 wasm 启用，需改
-       `cpp/CMakeLists.txt` 的 rcc 调用。
-    3. 放弃：`oz`（启动中位数 670ms 对基线 654ms，无收益，传输仅 −0.5%）、
-       `lto`（Qt 预编译库无 LTO 字节码，≈0）、`noimage`（brotli −87KB，
-       但排除 imageformats 会让下游 `Image` 的 jpg/svg 读取路径变化）。
+  - **体积优化已产品化（217aa128，run 49090168355）**：两项均已进入
+    prism 的 wasm 构建，探针基线即产品化后的构建：
+    - raw **38,263,403**、gzip9 **12,799,994**、brotli11 **8,823,531**
+      （对比旧基线 9,948,724，**−1,125,193，−11.3%**）；configure 日志有
+      5 条 `prism: dropping unused Controls style plugin …`，无 WARNING。
+    - rcc：`prism_attach_generated_qrc` 在 wasm 下用 `--no-compress`
+      （rcc main.cpp:157,230-238 表明等价 `--compress-algo=none`，隐含不用
+      zstd），桌面/Android/iOS 仍 `--no-zstd`。
+    - 样式：新增 `cpp/cmake/PrismWasm.cmake` 的
+      `prism_wasm_drop_unused_controls_styles(<target>)`，非 wasm 空操作；
+      wasm 下移除 Material/Universal/Fusion/Imagine/FluentWinUI3 五个插件。
+      契约要求调用方先显式 `qt_import_qml_plugins`；Qt 6.10.3
+      `_QT_QML_PLUGINS_IMPORTED` 保护使 finalizer 不会重复导入。
+      依据 `Accessors.h:57` 与 Python `utils.py:74` 均强制 Basic。
+    - 浏览器复验（基线即产品化构建）：四项检查、`check=popup
+      result=OK detail=opened=1 closed=1`、IDBFS 冷/热两次加载均通过；
+      控制台无样式解析警告。Build All 全绿（桌面/Android/iOS 未变）。
+  - **未采用（已测）**：`oz`（启动中位数 670ms 对基线 654ms，无收益，
+    传输仅 −0.5%）、`lto`（Qt 预编译库无 LTO 字节码，≈0）、`noimage`
+    （brotli −87KB，但排除 imageformats 会让下游 `Image` 的 jpg/svg 读取
+    路径变化）。
   - prism 自身的 stderr 日志（ThemeManager/ConfigManager/Store 等 qInfo/
     qWarning）在浏览器控制台**不可见**，因此“App 内部无告警”未验证。
 - **包内模块清单**：Quick、QuickControls2、QuickLayouts、QuickEffects、Svg、
@@ -327,9 +341,8 @@
   4. cxx-qt invokable 的 `self: Pin<&mut Self>` 在连续 setter 前需
      `mut self` + `self.as_mut()`。
 - **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
-  与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）均已完成并通过浏览器验证。
-  体积方面，构建层 `nostyles`（brotli −911KB）已在探针中验证，`rcc
-  --no-compress`（brotli −216KB）只在本机测量；二者均待产品化。剩余项：
-  托盘不可用（需要降级语义）；Particles 来源待查。在这些项完成前，不应对外
-  宣称“Rust 宿主支持 WASM”；运行时验证方式（Claude Browser + 本地 server）
-  也不进入 CI。
+  与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
+  （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
+  8.82 MB。剩余项：托盘不可用（需要降级语义）；Particles 来源待查。
+  在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
+  （Claude Browser + 本地 server）也不进入 CI。
