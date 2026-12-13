@@ -15,18 +15,22 @@
 #include "prism/SystemTray.h"
 #include "prism/Theme.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QEvent>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QStringList>
 #include <QThread>
 #include <QThreadPool>
 #include <QTimer>
@@ -92,6 +96,48 @@ int visibleTopLevelWindows() {
             ++count;
     }
     return count;
+}
+
+// Records input/focus events while the tray menu is open. The close-on-outside-
+// click path depends on focus transitions, so the event stream is the evidence.
+// 菜单打开期间记录输入/焦点事件; 外部点击关闭依赖焦点变化, 事件流就是证据。
+class TrayEventFilter : public QObject {
+public:
+    using QObject::QObject;
+
+    std::function<void(QObject *, QEvent *)> onEvent;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (onEvent && event)
+            onEvent(watched, event);
+        return false;
+    }
+};
+
+QString trayEventName(QEvent::Type type) {
+    switch (type) {
+    case QEvent::MouseMove:
+        return QStringLiteral("MouseMove");
+    case QEvent::MouseButtonPress:
+        return QStringLiteral("MouseButtonPress");
+    case QEvent::MouseButtonRelease:
+        return QStringLiteral("MouseButtonRelease");
+    case QEvent::Enter:
+        return QStringLiteral("Enter");
+    case QEvent::Leave:
+        return QStringLiteral("Leave");
+    case QEvent::FocusIn:
+        return QStringLiteral("FocusIn");
+    case QEvent::FocusOut:
+        return QStringLiteral("FocusOut");
+    case QEvent::WindowActivate:
+        return QStringLiteral("WindowActivate");
+    case QEvent::WindowDeactivate:
+        return QStringLiteral("WindowDeactivate");
+    default:
+        return QString();
+    }
 }
 
 void runRestoreCheck(QObject *root) {
@@ -257,6 +303,9 @@ void runTrayCheck(QObject *root, prism::App &app) {
         QSet<QWindow *> beforeWindows;
         QPointer<QObject> menu;
         QPointer<QWindow> window;
+        QPointer<TrayEventFilter> filter;
+        QStringList recentLines;
+        qint64 lastMoveMs = -1;
         int lastOpen = -1;
     };
     auto observation = std::make_shared<MenuObservation>();
@@ -268,6 +317,79 @@ void runTrayCheck(QObject *root, prism::App &app) {
         if (!windowsBeforeSnap.contains(window)) {
             observation->window = window;
             break;
+        }
+    }
+    // Mirrors every event line to the console and to a 15-line ring shown by
+    // the probe QML, so a screenshot carries the tail of the event stream.
+    // 每条事件同时写控制台与 QML 显示的 15 行环形缓冲, 截图即可带回事件尾部。
+    auto pushLine = [root, observation](const QString &line) {
+        observation->recentLines.append(line);
+        while (observation->recentLines.size() > 15)
+            observation->recentLines.removeFirst();
+        emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME %1").arg(line));
+        QMetaObject::invokeMethod(root, "wasmEvent",
+                                  Q_ARG(QVariant, QVariant(line)));
+    };
+    auto *eventFilter = new TrayEventFilter(root);
+    eventFilter->onEvent = [pushLine, observation](QObject *watched,
+                                                   QEvent *event) {
+        const QString name = trayEventName(event->type());
+        if (name.isEmpty())
+            return;
+        const qint64 elapsed = observation->clock.elapsed();
+        if (event->type() == QEvent::MouseMove) {
+            if (observation->lastMoveMs >= 0
+                && elapsed - observation->lastMoveMs < 100)
+                return;
+            observation->lastMoveMs = elapsed;
+        }
+        const bool isMenu = watched && observation->window
+                            && watched == observation->window.data();
+        pushLine(
+            QStringLiteral("check=tray_menu_event t_ms=%1 type=%2 menu=%3 "
+                           "cls=%4")
+                .arg(elapsed)
+                .arg(name)
+                .arg(isMenu ? 1 : 0)
+                .arg(watched
+                         ? QString::fromLatin1(watched->metaObject()->className())
+                         : QStringLiteral("<none>")));
+    };
+    QCoreApplication::instance()->installEventFilter(eventFilter);
+    observation->filter = eventFilter;
+
+    QObject::connect(
+        qGuiApp, &QGuiApplication::focusWindowChanged, root,
+        [pushLine, observation](QWindow *focus) {
+            const bool isMenu = focus && observation->window
+                                && focus == observation->window.data();
+            pushLine(QStringLiteral("check=tray_menu_focus t_ms=%1 menu=%2 "
+                                    "cls=%3")
+                         .arg(observation->clock.elapsed())
+                         .arg(isMenu ? 1 : 0)
+                         .arg(focus ? QString::fromLatin1(
+                                          focus->metaObject()->className())
+                                    : QStringLiteral("<none>")));
+        });
+    if (QWindow *menuWindow = observation->window.data()) {
+        QObject::connect(menuWindow, &QWindow::activeChanged, root,
+                         [pushLine, observation]() {
+                             QWindow *window = observation->window.data();
+                             pushLine(
+                                 QStringLiteral("check=tray_menu_active "
+                                                "t_ms=%1 active=%2")
+                                     .arg(observation->clock.elapsed())
+                                     .arg(window && window->isActive() ? 1 : 0));
+                         });
+        if (auto *quickWindow = qobject_cast<QQuickWindow *>(menuWindow)) {
+            QObject::connect(
+                quickWindow, &QQuickWindow::activeFocusItemChanged, root,
+                [pushLine, observation, quickWindow]() {
+                    pushLine(QStringLiteral("check=tray_menu_focusitem "
+                                            "t_ms=%1 has=%2")
+                                 .arg(observation->clock.elapsed())
+                                 .arg(quickWindow->activeFocusItem() ? 1 : 0));
+                });
         }
     }
     auto emitSample = [root, observation](int ms) {
@@ -312,7 +434,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
     statePoll->setInterval(25);
     QObject::connect(statePoll, &QTimer::timeout, root,
                      [root, observation]() {
-                         if (observation->clock.elapsed() > 1500)
+                         if (observation->clock.elapsed() > 20000)
                              return;
                          const int open =
                              observation->menu
@@ -332,7 +454,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
                          }
                      });
     statePoll->start();
-    QTimer::singleShot(1600, root, [statePoll]() {
+    QTimer::singleShot(20600, root, [statePoll]() {
         statePoll->stop();
         statePoll->deleteLater();
     });
@@ -350,20 +472,28 @@ void runTrayCheck(QObject *root, prism::App &app) {
                 .arg(visibleTopLevelWindows())
                 .arg(windowsAfterMenu));
     });
-    QTimer::singleShot(5000, root, [root, windowsAfterMenu, windowsBeforeMenu]() {
+    // The menu stays up for 20 s so a person can perform both input paths
+    // (click without moving, then move and click) and screenshot the ring.
+    // 菜单保持 20 秒, 让人工分别做"不移动直接点"与"移动后再点"并截图事件环。
+    QTimer::singleShot(20000, root, [root, windowsAfterMenu, windowsBeforeMenu]() {
         emitRuntimeCheck(
             root,
             QStringLiteral("WASM_RUNTIME check=tray_menu_close "
-                           "detail=before=%1 after_showMenu=%2 after_5s=%3")
+                           "detail=before=%1 after_showMenu=%2 after_20s=%3")
                 .arg(windowsBeforeMenu)
                 .arg(windowsAfterMenu)
                 .arg(visibleTopLevelWindows()));
     });
-    QTimer::singleShot(5500, root,
+    QTimer::singleShot(20500, root,
                        [root, tray, step, steps, available,
                         usesPrismMenu = tray->usesPrismMenu(), checkedSet,
                         enabledSet, triggered, windowsBeforeMenu,
-                        windowsAfterMenu]() mutable {
+                        windowsAfterMenu, observation]() mutable {
+        if (observation->filter) {
+            QCoreApplication::instance()->removeEventFilter(
+                observation->filter.data());
+            observation->filter->deleteLater();
+        }
         delete tray;
         ++steps;
         step("destroy", true);

@@ -18,10 +18,19 @@ Window {
     property bool _popupOpened: false
     property bool _popupClosed: false
     property bool _popupFinished: false
+    property var _eventLines: []
 
     // ==================== Internal Methods 内部方法 ====================
     function wasmLog(text) {
         console.log(String(text))
+    }
+
+    function wasmEvent(text) {
+        var lines = root._eventLines.slice()
+        lines.push(String(text))
+        while (lines.length > 15)
+            lines.shift()
+        root._eventLines = lines
     }
 
     function finishPopupCheck(ok) {
@@ -65,6 +74,26 @@ Window {
                 font.pixelSize: 16
                 text: probe.label
             }
+        }
+    }
+
+    // Last 15 tray-menu events, readable in a screenshot. 最近 15 条托盘事件,
+    // 截图即可带回。
+    Rectangle {
+        x: 4
+        y: 40
+        width: root.width - 8
+        height: root.height - 44
+        color: "#B0000000"
+
+        Text {
+            anchors.fill: parent
+            anchors.margins: 4
+            color: "#7CFC00"
+            font.family: "monospace"
+            font.pixelSize: 9
+            wrapMode: Text.WrapAnywhere
+            text: root._eventLines.join("\n")
         }
     }
 
