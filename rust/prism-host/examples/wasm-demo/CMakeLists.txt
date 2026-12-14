@@ -5,13 +5,15 @@
 cmake_minimum_required(VERSION 3.24)
 project(prism_host_wasm_demo LANGUAGES CXX)
 
-# Final wasm link for the browser demo. The Rust example compiles to a
-# staticlib (`cargo build --example wasm_demo --release` in the workflow);
-# this project owns the final emcc link, because the Qt wasm packages'
-# INTERFACE_LINK_OPTIONS (longjmp/embind/fetch symbols) only travel through
-# the CMake path. Mirrors rust/prism-wasm-probe/prism-link/CMakeLists.txt.
-# 浏览器示例的 wasm 终链工程。Rust 示例编成 staticlib（工作流执行
-# `cargo build --example wasm_demo --release`）；终链归本工程，因为 Qt wasm
+# Final wasm link for the browser demo. The Rust example is imported as a
+# staticlib by Corrosion below (`cxx_qt_import_crate` runs
+# `cargo rustc --lib --crate-type=staticlib`); this project owns the final
+# emcc link, because the Qt wasm packages' INTERFACE_LINK_OPTIONS
+# (longjmp/embind/fetch symbols) only travel through the CMake path. Mirrors
+# rust/prism-wasm-probe/prism-link/CMakeLists.txt.
+# 浏览器示例的 wasm 终链工程。Rust 示例由下方 Corrosion 以 staticlib 导入
+# （`cxx_qt_import_crate` 执行
+# `cargo rustc --lib --crate-type=staticlib`）；终链归本工程，因为 Qt wasm
 # 包的 INTERFACE_LINK_OPTIONS（longjmp/embind/fetch 符号）只经 CMake 路径
 # 传播。仿 rust/prism-wasm-probe/prism-link/CMakeLists.txt。
 set(CMAKE_CXX_STANDARD 17)
@@ -60,11 +62,17 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(CxxQt)
 
-# The example is a staticlib (not the lib target), so Corrosion imports it
-# under the example name; the crate's build.rs still runs, which builds cpp/
-# through the cmake crate and compiles the shim.
-# 示例是 staticlib（非 lib target），Corrosion 按示例名导入；crate 的
-# build.rs 仍会运行，经 cmake crate 构建 cpp/ 并编译 shim。
+# Corrosion imports the example crate; the staticlib crate-type comes from
+# Cargo.toml ([[example]] crate-type = ["staticlib"]), so Corrosion runs
+# `cargo rustc --lib --crate-type=staticlib` itself and the crate's build.rs
+# produces the cxx-qt glue objects and the shim inside that step. The wasm Qt
+# packages must be on CMAKE_PREFIX_PATH (qt-cmake does this) so the archive's
+# Qt references resolve at final link.
+# Corrosion 导入示例 crate；staticlib crate-type 来自 Cargo.toml
+# （[[example]] crate-type = ["staticlib"]），Corrosion 自行执行
+# `cargo rustc --lib --crate-type=staticlib`，crate 的 build.rs 在该步内产出
+# cxx-qt 胶水对象与 shim。wasm Qt 包必须在 CMAKE_PREFIX_PATH（qt-cmake 已
+# 设置），归档内的 Qt 引用才能在终链时解析。
 cxx_qt_import_crate(
     MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../Cargo.toml"
     CRATES prism-host wasm_demo

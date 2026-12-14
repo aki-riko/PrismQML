@@ -50,10 +50,11 @@ build.rs 的 emscripten CMake 分支（cpp/ 构建）保留：Corrosion 导入�
 仍运行 build.rs，由它经 `cmake` crate（自动 emcmake/emmake）构建 cpp/、编译
 shim 与 qrc；Qt/Emscripten 版本组合继续复用探针工作流固化的 6.10.3 + 4.0.7。
 
-crate 的 `[lib]` 显式为 `name = "prism_host"` +
-`crate-type = ["rlib", "staticlib"]`：rlib 保住 build-all.yml Android/iOS 的
-`libprism_host.rlib` artifact，staticlib 供桌面侧 CMake 消费者（当前仅
-Android/iOS 的 `--crate-type staticlib` 叠加构建，行为不变）。
+staticlib 只落在示例 target 上：`[[example]] wasm_demo` 注册
+`crate-type = ["staticlib"]`（默认 exe crate-type 产出二进制，Corrosion 无法
+链接）。crate 不设 `[lib]` 段——wasm 需要的是示例归档，lib 维持默认 rlib，
+build-all.yml Android/iOS 的 `libprism_host.rlib` artifact 与
+`cargo rustc --lib --crate-type staticlib` 叠加构建行为不变。
 
 ## 二、示例构成
 
@@ -71,15 +72,14 @@ Android/iOS 的 `--crate-type staticlib` 叠加构建，行为不变）。
   不定义下游 QObject。检查顺序：App 构造（ConfigManager，MEMFS/IDBFS 持久化
   配置路径 `/home/web_user/rust_host_wasm.json`）、主题 API、`add_page` 索引、
   `show()` 后 `navigate_to(second)` 恰一次 `on_current_page_changed` 回调
-  （只计数）。随后 main 经泄漏 App 指针调 `exec()`：wasm 上 exec() 经
-  `QEventDispatcherWasm::handleNonAsyncifyErrorCases` 的
-  `emscripten_set_main_loop(simulateInfiniteLoop=true)` 抛 JS 异常交还浏览器，
-  **永不返回**（qtbase v6.10.3 `qeventdispatcher_wasm.cpp:365-378`），exec 后
-  的检查（`pump_events` 轮询两页懒加载完成、`mainWindow` 根对象名、
-  `demo_ready`）紧跟在 `exec()` 调用语句之后运行——`emscripten_set_main_loop`
-  同步抛异常交还浏览器即等价于「exec() 返回」，因此 wasm 与桌面（exec 返回后
-  运行）两条路径都覆盖。汇总行
-  `RUST_HOST_WASM check=overall result=OK`。
+  （C++ 内同步分发），该回调同时承载 exec 后的报告：`pump_events` 轮询两页
+  懒加载完成、`mainWindow` 根对象名、`demo_ready`，汇总行
+  `RUST_HOST_WASM check=overall result=OK`。随后 main 经泄漏 App 指针调
+  `exec()` 收尾：wasm 上 exec() 经 `QEventDispatcherWasm::
+  handleNonAsyncifyErrorCases` 的 `emscripten_set_main_loop(simulateInfiniteLoop=true)`
+  抛 JS 异常交还浏览器，把 main 的调用栈从 exec 处截断（qtbase v6.10.3
+  `qeventdispatcher_wasm.cpp:365-378`），**exec 之后不放任何检查**；桌面宿主
+  上 exec() 返回，报告已由回调分发运行完毕。
 - `rust/prism-host/qml/wasm_demo/qml/pages/RustHostWasm{Home,Second}.qml`：
   两个示例页面（含 `objectName` 与标记 Text）。它们位于 `rust/prism-host/qml/`，
   在 cpp qrc glob（`cpp/CMakeLists.txt` 只打包 `prismqml/PrismQML/**`）之外，
@@ -124,9 +124,10 @@ Android/iOS 的 `--crate-type staticlib` 叠加构建，行为不变）。
 - wasm32-unknown-emscripten 真实编译与链接（本机无 emscripten）；
 - `app.exec()` 在 wasm 上不返回已由源码证实（qtbase v6.10.3
   `qeventdispatcher_wasm.cpp:365-378`：非 asyncify 下 `ApplicationExec` 走
-  `emscripten_set_main_loop(simulateInfiniteLoop=true)`，抛 JS 异常交还浏览器），
-  exec 后的检查紧跟在 `exec()` 调用语句之后（同步抛异常交还即等价于返回）；
-  浏览器内的真实时序（含 16 ms 懒加载定时器）由 CI 手测判定；
+  `emscripten_set_main_loop(simulateInfiniteLoop=true)`，抛 JS 异常交还浏览器，
+  main 的调用栈从 exec 处截断），示例的 exec 后检查已挪进
+  `on_current_page_changed` 回调；回调分发在浏览器内的真实时序（含 16 ms
+  懒加载定时器）由 CI 手测判定；
 - Corrosion 对示例 staticlib 的导入名 `prism-host_wasm_demo` 与
   `corrosion_set_env_vars` 按包名 `prism-host` 的匹配（探针只验证过 lib
   target 名场景），以 CI 首跑为准；

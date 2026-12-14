@@ -4,18 +4,6 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-# The lib target name stays the underscore form (Corrosion's CRATES parameter
-# matches the package name, the imported CMake target is named after the lib
-# target). crate-type keeps the default rlib for the Android/iOS artifact
-# uploads in build-all.yml and adds the staticlib the wasm demo's CMake final
-# link consumes.
-# lib target 名保持下划线形式 (Corrosion 的 CRATES 按包名匹配, 导入的 CMake
-# 目标按 lib target 命名)。crate-type 保留默认 rlib 供 build-all.yml 的
-# Android/iOS artifact 上传, 并追加 wasm 示例 CMake 终链消费的 staticlib。
-[lib]
-name = "prism_host"
-crate-type = ["rlib", "staticlib"]
-
 [dependencies]
 cxx = "1.0"
 cxx-qt = "0.10"
@@ -48,16 +36,22 @@ name = "basic"
 required-features = ["selfcheck"]
 
 # The browser demo drives the whole host stack through the typed facade; the
-# rust-host-wasm workflow builds it as a staticlib (`--lib`) for
-# wasm32-unknown-emscripten and final-links it in the demo's CMake project
-# (examples/wasm-demo, mirroring the prism-wasm-probe/prism-link pattern).
-# Plain Rust, no cxx-qt bridge module, no feature gate.
-# 浏览器示例经类型化门面驱动整个宿主栈；rust-host-wasm 工作流以 staticlib
-# （`--lib`）把它编译到 wasm32-unknown-emscripten，再由示例的 CMake 工程
+# rust-host-wasm workflow imports it through Corrosion (`cxx_qt_import_crate`,
+# which runs `cargo rustc --lib --crate-type=staticlib`) and final-links it in
+# the demo's CMake project (examples/wasm-demo, mirroring the
+# prism-wasm-probe/prism-link pattern). Plain Rust, no cxx-qt bridge module,
+# no feature gate.
+# 浏览器示例经类型化门面驱动整个宿主栈；rust-host-wasm 工作流经 Corrosion
+# 导入（`cxx_qt_import_crate`，内部执行
+# `cargo rustc --lib --crate-type=staticlib`），再由示例的 CMake 工程
 # （examples/wasm-demo，仿 prism-wasm-probe/prism-link 模式）终链。纯 Rust，
 # 无 cxx-qt bridge 模块，无 feature 门禁。
 [[example]]
 name = "wasm_demo"
+# staticlib so Corrosion's import builds an archive for the CMake final link
+# (default exe crate-type produces a binary Corrosion cannot link).
+# staticlib 使 Corrosion 导入时产出供 CMake 终链的归档（默认 exe crate-type
+# 产出二进制，Corrosion 无法链接）。
 crate-type = ["staticlib"]
 
 # The model probe creates its database with the selfcheck QtSql helper.
