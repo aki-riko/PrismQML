@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QML_ROOT = ROOT / "prismqml" / "PrismQML"
 METRICS_PATH = QML_ROOT / "PrismEnums" / "Metrics.qml"
 EXTERNAL_METRIC_SOURCES = {
+    "popup": METRICS_PATH.parent / "_internal" / "MetricsPopup.qml",
     "shadow": METRICS_PATH.parent / "_internal" / "MetricsShadow.qml",
     "mask": METRICS_PATH.parent / "_internal" / "MetricsMask.qml",
     "skeletonMetrics": METRICS_PATH.parent / "_internal" / "MetricsSkeleton.qml",

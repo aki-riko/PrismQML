@@ -61,7 +61,7 @@ cxx_qt_import_qml_module(prism_wasm_probe_qml_module
     SOURCE_CRATE prism_wasm_cxxqt
 )
 
-qt_add_executable(prism_wasm_link_probe cpp/main.cpp)
+qt_add_executable(prism_wasm_link_probe cpp/main.cpp cpp/probe_margin.cpp)
 
 if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     # Emit a symbol map next to the wasm output for size attribution

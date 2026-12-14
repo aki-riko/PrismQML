@@ -17,7 +17,12 @@ from prismqml import register_types
 
 
 ROOT = Path(__file__).resolve().parents[2]
-METRICS_SOURCE = ROOT / "prismqml" / "PrismQML" / "PrismEnums" / "Metrics.qml"
+# Popup tokens live in _internal so Metrics.qml stays inside its size gate; the
+# source contract follows the owner. 弹层令牌放在 _internal 以保证 Metrics.qml
+# 留在体积门禁内；源码合同跟随真实所有者。
+POPUP_METRICS_SOURCE = (
+    ROOT / "prismqml" / "PrismQML" / "PrismEnums" / "_internal" / "MetricsPopup.qml"
+)
 POPUP_SOURCE = (
     ROOT / "prismqml" / "PrismQML" / "controls" / "utils" / "PopupWindowCore.qml"
 )
@@ -349,11 +354,8 @@ def test_popup_surface_margin_contains_the_full_shadow_extent(qapp):
 
 
 def test_popup_window_animation_source_uses_role_tokens():
-    metrics_source = METRICS_SOURCE.read_text(encoding="utf-8")
+    metrics_block = POPUP_METRICS_SOURCE.read_text(encoding="utf-8")
     animation_source = ANIMATIONS_SOURCE.read_text(encoding="utf-8")
-    metrics_block = metrics_source.split(
-        "readonly property QtObject popup: QtObject {", 1
-    )[1].split("// ==================== InfoBar", 1)[0]
     animation_block = animation_source
 
     for declaration in (

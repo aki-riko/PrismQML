@@ -8,8 +8,9 @@
 > 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%），f2d824f0 再移除非 Basic
 > 样式 impl 插件后约 8.75 MB。托盘不可用
 > （`isAvailable()==false`），但 `showMenu()` 打开的 PrismQML 菜单已由用户
-> 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；已知限制为点在
-> 透明阴影边距上有时不关闭（取证中）；首载异常态两轮 20 次未能复现。
+> 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；点在透明阴影边距上
+> 不关闭的问题已修复（64a989db）并经用户 wasm 手测 5/5 确认；首载异常态
+> 两轮 20 次未能复现。
 > 点击菜单项后关闭期间文本左移 28px 的根因已查明
 > （勾选槽随点击收起，桌面同样存在，非 wasm 专属），已修复并经用户 wasm 手测确认。
 > Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
@@ -150,7 +151,7 @@
 - **托盘菜单真实输入关闭（用户本机 Chrome/Edge 手测，非自动化）**：
   使用第 24 轮产物，菜单出现后按 **Esc 立即关闭**；菜单出现后**先移动鼠标、
   再点击外部**也立即关闭。这两种真实输入路径均实测通过；点在弹层透明
-  边距上的情形见下方已知限制；
+  边距上的情形见下方（已修复并经用户 wasm 手测 5/5 确认）；
 - **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
   `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
   `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
@@ -184,20 +185,23 @@
   符号表 `QQuickParticle` 计数 **0**；`libQt6QuickParticles.a` 只是存在于
   Qt 安装包里的归档，未被链接。此前 data 表按归档对象大小把它计入约
   450 KB，**该行作废**。
+- **点在弹层透明阴影边距上不关闭（已修复，64a989db）**：**根因由 canary 命中
+  数据证实**——同一产物、同一条件的两轮里 `areaVisible` / `areaEffEnabled` /
+  `areaWindowMatch` / `src` 全部相同，只有 `areaHit` 与 `canaryHit` 从 1 变
+  0：按下的局部坐标落在 200×88 的 item 矩形之外，Qt Quick 的
+  `QQuickItem::contains()` 判假、`pointerTargets` 为空，没有任何 item 收到
+  press，事件也不被接受（`qquickdeliveryagent.cpp` 的 `eventTargets` /
+  `deliverPressOrReleaseEvent`）。弹层窗口左边缘与指针重合
+  （`SystemTrayMenu.qml:24,45` 把 `QCursor::pos()` 原样交给 `open()`），
+  失败样本整数 `local` 显示 0、成功样本 canary 打出 `0.0,51.7`；
+  `(-0.5, 0)` 的负小数坐标是**推断、未直接观测**（失败轮没有浮点打点，
+  修复后的手测也未留截图）。修复：`marginCloseArea` 四周外扩
+  `Enums.popupMetrics.edgeHitSlop`（=1，仅 wasm 开关下生效），按下时先换算
+  回窗口坐标再判面板，面板边界与桌面行为不变。**用户 wasm 手测 5/5 关闭**
+  （产物 run 49302642838），Build All 的 Linux QML full-suite 通过。
 
 未验证：
 
-- **点在弹层透明阴影边距上，有时不关闭**：根因已证实——按下落在原生弹层
-  窗口 20px 透明边距内（实测 `local=0,52`），事件被投递给弹层窗口本身，
-  不会触发失焦关闭。6f0632d7 增加了 wasm 专属的“边距按下关闭”
-  （`PopupNativeWindow.qml` 的 `marginCloseArea`，桌面默认关闭），但真机
-  时好时坏：第 28 轮生效，第 27、29 轮不生效，第 29 轮按下时没有任何
-  MouseArea 事件。用 ea5d194c 的打点在 run 49280640698 产物上补测：一次
-  成功（697 ms 按下，`areaEnabled=1 areaContains=1`，`QQuickMouseArea` 收到按下，
-  13 ms 内关闭）；一次失败（876 ms 按下，`areaEnabled=1 areaContains=1`，
-  `isOpen` 自 79 ms 起一直为 1，但**没有任何 item 收到按下**）。因此“按下时
-  `isOpen=0` 导致区域未启用”的假设已证伪；窗口收到按下却未投递给 MouseArea
-  的原因**取证中**；
 - **点击菜单项后，关闭期间文本左移 28px：已修复并经用户 wasm 手测确认**
   （run 49280640698：点 Probe 项后菜单消失全过程文字不动；非 wasm 专属，
   修复前所有平台同样存在）。探针托盘项本身
@@ -433,7 +437,8 @@
   （217aa128：rcc 不压缩 + 样式裁剪；f2d824f0：再移除非 Basic 样式 impl 插件）
   已产品化，brotli 由 9.95 MB 降至约 8.75 MB。托盘不可用，但 `showMenu()` 打开的
   PrismQML 菜单已由用户真实输入验证（Esc 关闭、鼠标移动后点击外部关闭）；
-  已知限制为点在透明阴影边距上有时不关闭；首载异常态两轮 20 次未能复现；
+  点在透明阴影边距上不关闭已修复（64a989db，用户 wasm 手测 5/5）；
+  首载异常态两轮 20 次未能复现；
   点击菜单项后文本左移 28px 的根因已查明
   并修复（勾选槽常驻，用户 wasm 手测确认，run 49280640698）；
   Particles 已确认未链入。

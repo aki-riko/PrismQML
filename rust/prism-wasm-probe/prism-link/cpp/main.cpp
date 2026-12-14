@@ -14,6 +14,7 @@
 #include "prism/ConfigManager.h"
 #include "prism/SystemTray.h"
 #include "prism/Theme.h"
+#include "probe_margin.h"
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -392,6 +393,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
         }
         emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME %1").arg(line));
     };
+    probeMarginAttach(observation->popupObject, pushLine);
     auto *eventFilter = new TrayEventFilter(root);
     eventFilter->onEvent = [pushLine, observation](QObject *watched,
                                                    QEvent *event) {
@@ -430,14 +432,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
                          .arg(menuGeometry.y())
                          .arg(menuGeometry.width())
                          .arg(menuGeometry.height());
-            QObject *area = observation->marginArea;
-            const int areaWidth = area ? area->property("width").toInt() : 0;
-            const int areaHeight = area ? area->property("height").toInt() : 0;
-            const bool inArea = local.x() >= 0 && local.y() >= 0
-                                && local.x() < areaWidth && local.y() < areaHeight;
-            detail += QStringLiteral(" areaEnabled=%1 areaSize=%2x%3 areaContains=%4")
-                          .arg(area && area->property("enabled").toBool() ? 1 : 0)
-                          .arg(areaWidth).arg(areaHeight).arg(inArea ? 1 : 0);
+            detail += probeMarginDetail(watched, event);
         }
         pushLine(
             QStringLiteral("check=tray_menu_event t_ms=%1 type=%2 menu=%3 "

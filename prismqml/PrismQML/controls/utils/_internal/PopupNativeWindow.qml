@@ -17,6 +17,10 @@ Window {
     // wasm-only margin press-to-close switch; desktop keeps platform behaviour.
     // wasm 专用的边距按下关闭开关; 桌面保持平台原有行为。
     property bool marginCloseEnabled: Qt.platform.os === "wasm"
+    // Hit slop applied around this window by the margin close area below.
+    // 下方边距关闭区域在本窗口四周应用的命中外扩。
+    readonly property int _edgeHitSlop:
+        popupControl.effectiveSkinContext.popupMetrics.edgeHitSlop
 
     width: popupControl._outerWidth
     height: popupControl._outerHeight
@@ -79,17 +83,33 @@ Window {
     MouseArea {
         id: marginCloseArea
 
+        readonly property int _edgeSlop: nativePopupWindow._edgeHitSlop
         property bool _pressInsidePanel: false
 
         objectName: "marginCloseArea"
-        anchors.fill: parent
+        // Overhang the window by _edgeSlop on every side. A wasm press on the
+        // window edge can carry a local coordinate in (-1, 0); Quick skips items
+        // whose contains() is false, so without the overhang such a press reaches
+        // no item at all and the popup stays open.
+        // 四周外扩 _edgeSlop。wasm 上落在窗口边缘的按下可能带 (-1, 0) 的局部坐标,
+        // 而 Quick 会跳过 contains() 为假的目标; 不外扩时这类按下没有任何投递
+        // 对象, 弹层也就关不掉。
+        x: -_edgeSlop
+        y: -_edgeSlop
+        width: parent.width + 2 * _edgeSlop
+        height: parent.height + 2 * _edgeSlop
         enabled: nativePopupWindow.marginCloseEnabled
                  && popupControl.closeOnClickOutside && popupControl.isOpen
         onPressed: function(mouse) {
-            _pressInsidePanel = mouse.x >= popupControl._panelOffset
-                && mouse.x < popupControl._panelOffset + popupControl.popupWidth
-                && mouse.y >= popupControl._panelOffset
-                && mouse.y < popupControl._panelOffset + popupControl.popupHeight
+            // Convert back to window coordinates before the panel test so the
+            // panel boundary keeps its exact pixel semantics.
+            // 先换算回窗口坐标再做面板判定, 保证面板边界逐像素不变。
+            var localX = mouse.x - _edgeSlop
+            var localY = mouse.y - _edgeSlop
+            _pressInsidePanel = localX >= popupControl._panelOffset
+                && localX < popupControl._panelOffset + popupControl.popupWidth
+                && localY >= popupControl._panelOffset
+                && localY < popupControl._panelOffset + popupControl.popupHeight
             if (_pressInsidePanel) {
                 mouse.accepted = false
                 return
