@@ -115,6 +115,23 @@ wasm 异常模型证据链（run 49414192538 `undefined symbol: __cpp_exception`
   `rustc-link-lib=static=prism` 传播 → 显式链 `prism` 目标并补 `-lc++`
   （`examples/wasm-demo/CMakeLists.txt`，同 prism-link 终链模式）。
 
+**审查修正（run 49414192538 失败行复核）**：最终链接是 CMake 的
+`qt_add_executable(wasm_demo)` 经 **em++** 驱动的（失败行
+`em++: error: '.../wasm-ld @...rsp' failed`），不是 rustc；em++ 链接 C++
+程序时默认就带 libc++/libc++abi，「终链方不同导致没带 C++ 标准库」不成立，
+`-lc++` 很可能不起作用。更合理的推断（未验证）：Rust CGU 用 native wasm EH
+引用 `__cpp_exception` tag，而 emcc 在默认 `WASM_EXCEPTIONS=false` 下选的
+libc++abi 变体不带 wasm EH、没有定义这个 tag——问题仍是 EH 模型没对齐。
+prism-link 当时能链过去：它的 Rust 侧（cxxqt-min）只有一个 `#[cxx_qt::bridge]`
+模块、无 `catch_unwind`/无显式 panic 设置（cxx/cxx-qt/cxx-qt-gen 源码均无
+`catch_unwind`），landing pad 来源与 prism-host 的 `callbacks.rs:153` 不同。
+本次提交加一次性诊断（`-v` + `-Wl,--trace-symbol=__cpp_exception` +
+`EMCC_DEBUG=1` 的 system libs 列表），让同一轮 CI 直接给出证据；若 trace
+显示 tag 只有引用没有定义，下一轮按 EH 对齐改：最终链接加 `-fwasm-exceptions`
+（前提是先确认 Qt wasm 包能和 wasm EH 的 libc++ 混用），或让 rustc 改用
+JS EH / panic=abort（查 `-Z emscripten-wasm-eh=false` 在 stable 上能不能用；
+panic=abort 则回调 panic 直接中止，须在文档写明行为差异）。
+
 prism-host 自身不设 `[lib]` 段：wasm 归档由独立 crate 产出，prism-host 的
 lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artifact
 与 `cargo rustc --lib --crate-type staticlib` 叠加构建行为不变

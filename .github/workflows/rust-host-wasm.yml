@@ -115,6 +115,11 @@ jobs:
           # (Corrosion 0.5.x 只导入 staticlib/cdylib/bin target, run
           # 49401196068)。仿 rust/prism-wasm-probe/prism-link。
           set +e
+          # One-off diagnostics for the __cpp_exception link (run 49414192538):
+          # EMCC_DEBUG=1 prints the system libraries em++ links into the log.
+          # __cpp_exception 链接（run 49414192538）的一次性诊断：EMCC_DEBUG=1
+          # 把 em++ 链接的 system libs 打进日志。
+          export EMCC_DEBUG=1
           timeout 3000 "$QT_WASM/bin/qt-cmake" -S rust/prism-host/examples/wasm-demo \
             -B "$BUILD_DIR" \
             -DCMAKE_BUILD_TYPE=Release \

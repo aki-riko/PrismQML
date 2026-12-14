@@ -115,6 +115,17 @@ target_link_libraries(wasm_demo PRIVATE
 
 if(EMSCRIPTEN)
     target_link_options(wasm_demo PRIVATE "-lc++")
+    # One-off diagnostics for the __cpp_exception undefined link (run
+    # 49414192538): -v prints the emcc command line and the system libraries
+    # it links, --trace-symbol shows every definition/reference of the tag.
+    # The final link is driven by em++ (qt_add_executable), not rustc, so the
+    # "rustc-driven link drops the stdlib" reading was wrong; this tells us
+    # whether the tag is referenced-but-never-defined (EH model mismatch).
+    # __cpp_exception undefined（run 49414192538）的一次性诊断：-v 打印 emcc
+    # 命令行与其链接的 system libs，--trace-symbol 显示 tag 的每处定义/引用。
+    # 终链由 em++（qt_add_executable）驱动而非 rustc，「rustc 驱动丢标准库」
+    # 的解读不成立；据此判断 tag 是否只有引用没有定义（EH 模型不对齐）。
+    target_link_options(wasm_demo PRIVATE "-v" "-Wl,--trace-symbol=__cpp_exception")
 endif()
 
 # WASM does not support exceptions; upstream disables them for Rust-generated
