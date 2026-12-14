@@ -61,6 +61,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CXX_QT_AUTORCC_OPTIONS");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
     println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
+    // Staticlib builds of the wasm_demo example have no main() consumer, so
+    // dead-code analysis reports every item unused; the lint is scoped by this
+    // cfg (consumed by examples/wasm_demo.rs).
+    // wasm_demo 示例的 staticlib 构建没有 main() 消费者，dead-code 分析会把
+    // 全部 item 报为未使用；用该 cfg 限定 lint（由 examples/wasm_demo.rs 消费）。
+    println!("cargo::rustc-check-cfg=cfg(prism_wasm_demo_staticlib)");
+    println!("cargo::rustc-cfg=prism_wasm_demo_staticlib");
     for input in PRISM_INPUTS {
         println!("cargo:rerun-if-changed={}", repo_root.join(input).display());
     }

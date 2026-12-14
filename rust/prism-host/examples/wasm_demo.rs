@@ -27,19 +27,32 @@
 //! Check order: App construction (ConfigManager, IDBFS-persisted config), the
 //! theme API, then a `Bar` window with two pages. `show()` builds the window
 //! inline and page 0; `navigate_to` triggers exactly one
-//! `on_current_page_changed` callback (synchronous dispatch from C++), which
-//! starts the second page's lazy build. On wasm `exec()` never returns
-//! (QEventDispatcherWasm enters `emscripten_set_main_loop` with
-//! simulateInfiniteLoop), so that single callback also runs the post-exec
-//! report: `pump_events` polls until both pages exist, then the overall line
-//! `RUST_HOST_WASM check=overall result=OK` is printed.
+//! `on_current_page_changed` callback (synchronous dispatch from C++, counted
+//! only). `exec()` then enters the wasm main loop
+//! (`QEventDispatcherWasm` -> `emscripten_set_main_loop` with
+//! simulateInfiniteLoop), which never returns there; the post-exec report
+//! (`pump_events` polls until both pages exist, then the overall line
+//! `RUST_HOST_WASM check=overall result=OK`) runs right after `exec()` is
+//! entered. On desktop hosts `exec()` returns and the same report runs after
+//! it, so both paths are covered.
 //! 检查顺序：App 构造（ConfigManager、IDBFS 持久化配置）、主题 API，随后创建
 //! 带两页的 `Bar` 窗口。`show()` 内联建窗并建页 0；`navigate_to` 恰好触发一次
-//! `on_current_page_changed` 回调（C++ 内同步分发），该回调启动第二页的懒加载。
-//! wasm 上 `exec()` 经 `emscripten_set_main_loop`（simulateInfiniteLoop）不返回，
-//! 因此这次（唯一一次）回调同时承载 exec 后的报告：由 `pump_events` 轮询直到
-//! 两页都创建并带有标记文本，最后打印汇总行
-//! `RUST_HOST_WASM check=overall result=OK`。
+//! `on_current_page_changed` 回调（C++ 内同步分发，只计数）。随后 `exec()` 进入
+//! wasm 主循环（`QEventDispatcherWasm` -> `emscripten_set_main_loop`，
+//! simulateInfiniteLoop），在 wasm 上不返回；exec 后的报告（`pump_events`
+//! 轮询直到两页都创建，再打印汇总行
+//! `RUST_HOST_WASM check=overall result=OK`）紧跟在 `exec()` 调用之后运行。
+//! 桌面宿主上 `exec()` 返回，同一报告在其后运行，两条路径都覆盖。
+
+// staticlib crate-type: cargo builds the example with no main() consumer, so
+// dead-code analysis sees nothing and every item looks unused. The wasm final
+// link always runs the entry chain (setup/exec/report), so the dead-code lint
+// is scoped to staticlib builds via the build.rs cfg.
+// staticlib crate-type: cargo 以无 main() 消费者的方式编译示例，dead-code
+// 分析看不到任何使用而报全部未使用。wasm 终链必然运行入口链
+// （setup/exec/report），故经 build.rs 的 cfg 把 dead-code 门禁限定到
+// staticlib 构建。
+#![cfg_attr(prism_wasm_demo_staticlib, allow(dead_code))]
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -197,22 +210,12 @@ fn setup() {
     );
 
     // The callback fires exactly once for the programmatic navigate_to
-    // (synchronous dispatch from C++). 编程式 navigate_to 恰好回调一次
-    // （C++ 内同步分发）。回调还承载 exec 之后的全部检查：wasm 上 exec() 经
-    // handleNonAsyncifyErrorCases 的 emulateInfiniteLoop 不返回，exec 之后的
-    // 代码不执行，因此 report 挪进这次（唯一一次）回调。
-    // The callback also carries every post-exec check: on wasm exec() never
-    // returns (handleNonAsyncifyErrorCases emulateInfiniteLoop), so the
-    // report moves into this (only) dispatch.
+    // (synchronous dispatch from C++) and only counts it; main() runs the
+    // report after exec() enters the loop.
+    // 编程式 navigate_to 恰好回调一次（C++ 内同步分发），回调只负责计数；
+    // 报告由 main() 在 exec() 进入循环后运行。
     let seen = Rc::new(Cell::new(0u32));
     let seen_cb = Rc::clone(&seen);
-    let report = Rc::new(RefCell::new(Report {
-        app: None,
-        home,
-        second,
-        config_path: CONFIG_PATH.to_owned(),
-    }));
-    let report_cb = Rc::clone(&report);
     window.on_current_page_changed(move |index| {
         let count = seen_cb.get() + 1;
         seen_cb.set(count);
@@ -225,7 +228,6 @@ fn setup() {
             },
             &format!("callback_count={count} index={index} expected_index={second}"),
         );
-        run_report(&report_cb);
     });
 
     window.show();
@@ -236,41 +238,85 @@ fn setup() {
     // 页 1 保持未建状态，真正走通懒加载路径（handleCurrentPageChanged 的 16ms 定时器）。
     window.navigate_to(second);
 
-    // Leak the App so the window handle borrows a 'static App and main() can
-    // run the event loop through it, then read the pages back afterwards. The
+    // Leak the App so the window handle borrows a 'static App; main() runs
+    // exec() on the same pointer and reports through it afterwards. The
     // Window is leaked next to it: navigate_to registered the callback above,
     // and main() must not drop the handle while the loop still dispatches into
     // it.
-    // 泄漏 App，让窗口句柄借用 'static App；main() 经它进入事件循环，事后再读回
-    // 页面。Window 随之泄漏：上面已向它注册回调，main() 不得在事件循环仍向其中
-    // 分发时释放该句柄。
+    // 泄漏 App，让窗口句柄借用 'static App；main() 在同一指针上跑 exec()，
+    // 事后经它报告。Window 随之泄漏：上面已向它注册回调，main() 不得在事件
+    // 循环仍向其中分发时释放该句柄。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
-    report.borrow_mut().app = Some(leaked);
     let leaked_window: Window<'static> =
         unsafe { mem::transmute::<Window<'_>, Window<'static>>(window) };
     let _ = leaked_window;
+    // Hand the leaked App to the report state. main()'s exec() recovers the
+    // same pointer from the report (leaked_app_for_exec), so one copy of the
+    // pointer is enough and borrowck stays quiet.
+    // 把泄漏 App 交给报告状态。main() 的 exec() 从报告取回同一指针
+    // （leaked_app_for_exec），单份指针即够，borrowck 不再冲突。
+    leak_report_app(leaked, home, second);
 }
 
-/// State the single current-page callback dispatch needs to run the report.
-/// 单次当前页回调分发运行报告所需的状态。
+/// State the post-exec report needs; stored in a thread-local because the
+/// example module is also compiled into the lib (wasm final link), where the
+/// `RefCell` field needs no static `Sync`.
+/// exec 后报告所需状态；存于线程局部，因为示例模块也会编进 lib（wasm 终链），
+/// 其中 `RefCell` 字段不要求静态 `Sync`。
 struct Report {
-    /// Leaked 'static App, registered by setup() before exec.
-    /// setup() 在 exec 前注册的泄漏 'static App。
-    app: Option<&'static mut App>,
+    /// Leaked 'static App, handed over by setup() before exec.
+    /// setup() 在 exec 前交接的泄漏 'static App。
+    app: Option<*mut App>,
     home: i32,
     second: i32,
     config_path: String,
 }
 
-/// Run the post-exec report from inside the current-page callback: pump the
-/// event loop until both lazily built pages exist, then print the remaining
-/// checks and the overall line.
-/// 从当前页回调内运行 exec 后的报告：泵送事件循环直到两页懒加载完成，再打印
-/// 其余检查与汇总行。
-fn run_report(report: &Rc<RefCell<Report>>) {
-    let mut guard = report.borrow_mut();
-    let app: &mut App = match guard.app.as_deref_mut() {
-        Some(app) => app,
+thread_local! {
+    static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) };
+}
+
+fn leak_report_app(app: &'static mut App, home: i32, second: i32) {
+    REPORT.with(|cell| {
+        *cell.borrow_mut() = Some(Report {
+            app: Some(unsafe {
+                mem::transmute::<&'static mut App, *mut App>(app)
+            }),
+            home,
+            second,
+            config_path: CONFIG_PATH.to_owned(),
+        });
+    });
+}
+
+/// Recover the leaked App for main()'s exec(); setup() must have run first.
+/// The report stores the pointer raw (the `&mut` is not Copy), and both
+/// consumers revive their own copy: exec() before the loop, run_report()
+/// after it, so the two never hold the App simultaneously.
+/// 取回泄漏 App 供 main() 的 exec() 使用；setup() 必须已先行运行。报告存裸
+/// 指针（`&mut` 非 Copy），两个消费者各自复活副本：exec() 在循环前、
+/// run_report() 在其后，二者不会同时持有 App。
+fn leaked_app_for_exec() -> &'static mut App {
+    REPORT.with(|cell| {
+        let guard = cell.borrow();
+        let report = guard.as_ref().expect("setup() leaked the App before exec");
+        match report.app {
+            Some(ptr) => unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) },
+            None => unreachable!("setup() leaked the App before exec"),
+        }
+    })
+}
+
+fn run_report() {
+    let guard = match REPORT.with(|cell| cell.take()) {
+        Some(report) => report,
+        None => {
+            check("report", "FAIL", "report state missing");
+            return;
+        }
+    };
+    let app: &mut App = match guard.app {
+        Some(ptr) => unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) },
         None => {
             check("report", "FAIL", "app handle missing");
             return;
@@ -302,13 +348,17 @@ fn run_report(report: &Rc<RefCell<Report>>) {
 }
 
 fn main() {
-    // setup() registers the single current-page callback (which runs the
-    // report) and leaks the App through it; exec() enters the wasm main loop
-    // and never returns on wasm. On desktop (cargo check / selfcheck-like
-    // hosts) exec() returns and the report runs from the callback dispatch.
-    // setup() 注册唯一的当前页回调（运行报告）并经它泄漏 App；exec() 进入
-    // wasm 主循环，在 wasm 上不返回。桌面（cargo check / 类自检宿主）exec()
-    // 会返回，报告仍由回调分发运行。
+    // setup() registers the single current-page callback (counter only) and
+    // hands the leaked App to the report. exec() enters the wasm main loop
+    // (QEventDispatcherWasm -> emscripten_set_main_loop) and never returns
+    // there, so the post-exec report runs right after exec() is entered; on
+    // desktop hosts exec() returns and the report runs after it. Both paths
+    // are covered.
+    // setup() 注册唯一的当前页回调（只计数）并把泄漏 App 交给报告。exec() 进入
+    // wasm 主循环（QEventDispatcherWasm -> emscripten_set_main_loop）且不返回，
+    // 因此 exec 后的报告紧跟在 exec() 调用之后运行；桌面宿主上 exec() 返回，
+    // 报告在其后运行。两种路径都覆盖。
     setup();
-    let _ = std::process::exit(0);
+    let _ = App::exec(leaked_app_for_exec());
+    run_report();
 }

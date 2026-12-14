@@ -99,37 +99,48 @@ jobs:
         run: |
           set -uo pipefail
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
-          # qt-build-utils 默认用 Qt::qmake(交叉编译时是宿主 Qt); prism-host
-          # 的 build.rs 经 qt-build-utils 读取 QMAKE, 必须显式指向 wasm qmake。
-          # qt-build-utils 默认使用 Qt::qmake(交叉编译时为宿主 Qt); prism-host
-          # 的 build.rs 经 qt-build-utils 读取 QMAKE, 必须显式指向 wasm qmake。
-          export QMAKE="$QT_WASM/bin/qmake"
-          cd rust/prism-host
-          LOG=../../.artifacts/wasm-demo/build.log
+          LOG=.artifacts/wasm-demo/build.log
+          BUILD_DIR=.artifacts/wasm-demo/build
+          # Final link goes through qt-cmake: the Qt wasm packages'
+          # INTERFACE_LINK_OPTIONS (longjmp/embind/fetch) only travel via the
+          # CMake path; a direct cargo+emcc final link drops them (run
+          # 49380649807). The Rust side builds as a staticlib through
+          # Corrosion inside the same CMake project. Mirrors
+          # rust/prism-wasm-probe/prism-link.
+          # 终链走 qt-cmake: Qt wasm 包的 INTERFACE_LINK_OPTIONS
+          # (longjmp/embind/fetch) 只经 CMake 路径传播; cargo+emcc 直链会丢
+          # (run 49380649807)。Rust 侧在同一 CMake 工程内经 Corrosion 编成
+          # staticlib。仿 rust/prism-wasm-probe/prism-link。
           set +e
-          timeout 3000 cargo build --release \
-            --target wasm32-unknown-emscripten \
-            --example wasm_demo \
-            --target-dir ../../.artifacts/rust/target \
+          timeout 3000 "$QT_WASM/bin/qt-cmake" -S rust/prism-host/examples/wasm-demo \
+            -B "$BUILD_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" \
             2>&1 | tee "$LOG"
+          crc=${PIPESTATUS[0]}
+          if [ "$crc" -eq 0 ]; then
+            timeout 3000 cmake --build "$BUILD_DIR" --parallel 2 \
+              2>&1 | tee -a "$LOG"
+          fi
           brc=${PIPESTATUS[0]}
           set -e
           { grep -hE "error(\[|:)|undefined symbol|wasm-ld: error" "$LOG" 2>/dev/null || true; } \
-            | sort -u | head -60 > ../../.artifacts/wasm-demo/errors.txt || true
+            | sort -u | head -60 > .artifacts/wasm-demo/errors.txt || true
           {
             echo "### WASM demo build errors (first 60 unique)"
             echo '```'
-            cat ../../.artifacts/wasm-demo/errors.txt
+            cat .artifacts/wasm-demo/errors.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          OUT=../../.artifacts/rust/target/wasm32-unknown-emscripten/release/examples
+          OUT=$BUILD_DIR
           if [ "$brc" -ne 0 ]; then
-            echo "RUST_HOST_WASM result=FAIL reason=build build_exit=$brc"
+            echo "RUST_HOST_WASM result=FAIL reason=build cmake_exit=$crc build_exit=$brc"
             exit 1
           fi
           if [ ! -f "$OUT/wasm_demo.js" ] || [ ! -f "$OUT/wasm_demo.wasm" ]; then
             echo "RUST_HOST_WASM result=FAIL reason=missing_outputs"
-            find ../../.artifacts/rust/target/wasm32-unknown-emscripten -maxdepth 4 -type f 2>/dev/null | head -20
+            find "$BUILD_DIR" -maxdepth 4 -type f 2>/dev/null | head -20
             exit 1
           fi
           echo "WASM_SIZE wasm raw=$(stat -c%s "$OUT/wasm_demo.wasm")"
@@ -141,9 +152,9 @@ jobs:
         with:
           name: rust-host-wasm-demo
           path: |
-            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.html
-            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.js
-            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.wasm
+            .artifacts/wasm-demo/build/wasm_demo.html
+            .artifacts/wasm-demo/build/wasm_demo.js
+            .artifacts/wasm-demo/build/wasm_demo.wasm
             .artifacts/wasm-demo/build.log
             .artifacts/wasm-demo/errors.txt
           if-no-files-found: warn

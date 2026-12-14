@@ -52,16 +52,23 @@ def test_workflow_tracks_demo_sources_and_triggers():
 
 
 def test_workflow_builds_the_demo_example_and_uploads_artifacts():
-    """The build step must compile the wasm_demo example for the wasm target
-    with the wasm qmake exported, and the artifact step must ship the html/js/
-    wasm outputs plus logs.
-    构建步骤必须以 wasm 目标编译 wasm_demo 示例并导出 wasm qmake；产物步骤
+    """The build step must final-link the wasm demo through qt-cmake (the Qt
+    wasm INTERFACE_LINK_OPTIONS only travel via the CMake path) with the wasm
+    qmake passed, and the artifact step must ship the html/js/wasm outputs
+    plus logs.
+    构建步骤必须经 qt-cmake 终链 wasm 示例（Qt wasm 的
+    INTERFACE_LINK_OPTIONS 只经 CMake 路径传播）并传入 wasm qmake；产物步骤
     必须上传 html/js/wasm 与日志。"""
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    assert "export QMAKE=\"$QT_WASM/bin/qmake\"" in workflow
-    assert "cargo build --release" in workflow
-    assert "--target wasm32-unknown-emscripten" in workflow
-    assert "--example wasm_demo" in workflow
+    assert '"$QT_WASM/bin/qt-cmake"' in workflow
+    assert "-S rust/prism-host/examples/wasm-demo" in workflow
+    assert "-DCMAKE_BUILD_TYPE=Release" in workflow
+    assert '-DQT_HOST_PATH="$QT_HOST"' in workflow
+    assert '-DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake"' in workflow
+    assert "cmake --build" in workflow
+    # The direct cargo final link is what dropped the emscripten symbols.
+    # cargo+emcc 直链正是丢掉 emscripten 符号的原因。
+    assert "--example wasm_demo" not in workflow
     blocks = _step_blocks(workflow)
     artifact_blocks = [b for b in blocks if "upload-artifact" in b]
     assert len(artifact_blocks) == 1, artifact_blocks
@@ -69,6 +76,36 @@ def test_workflow_builds_the_demo_example_and_uploads_artifacts():
     for output in ("wasm_demo.html", "wasm_demo.js", "wasm_demo.wasm"):
         assert output in paths, output
     assert "build.log" in paths
+
+
+def test_demo_cmake_project_follows_the_link_probe_pattern():
+    """The demo CMake project mirrors prism-link: cpp/ as a subproject, the
+    staticlib example imported through cxx_qt_import_crate, QML plugins
+    imported with both scanner roots, and the SQL driver forced in.
+    示例 CMake 工程仿 prism-link：cpp/ 作子工程、经 cxx_qt_import_crate 导入
+    staticlib 示例、双扫描根导入 QML 插件、强制拉入 SQL 驱动插件。"""
+    cmake = (CRATE / "examples" / "wasm-demo" / "CMakeLists.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "add_subdirectory" in cmake
+    assert "../../../../cpp" in cmake
+    assert "cxx_qt_import_crate" in cmake
+    assert "CRATES prism-host wasm_demo" in cmake
+    assert "LOCKED" in cmake
+    for module in (
+        "Qt::Core", "Qt::Gui", "Qt::Qml", "Qt::Quick", "Qt::Svg",
+        "Qt::Widgets", "Qt::Network", "Qt::Sql", "Qt::Concurrent",
+        "Qt::QuickControls2", "Qt::QuickLayouts", "Qt::QuickEffects",
+    ):
+        assert module in cmake, module
+    assert "qt_add_executable(wasm_demo)" in cmake
+    assert "target_link_libraries(wasm_demo PRIVATE prism-host_wasm_demo)" in cmake
+    assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
+    assert "../../../../prismqml/PrismQML" in cmake
+    assert "qt_import_qml_plugins(wasm_demo)" in cmake
+    assert "qt_import_plugins(wasm_demo INCLUDE_BY_TYPE sqldrivers)" in cmake
+    assert "prism_wasm_drop_unused_controls_styles(wasm_demo)" in cmake
+    assert "-DRUST_CXX_NO_EXCEPTIONS" in cmake
 
 
 def test_demo_pages_are_packed_into_crate_qrc():
@@ -86,17 +123,28 @@ def test_demo_pages_are_packed_into_crate_qrc():
 def test_example_is_registered_without_feature_gate():
     """The example has no feature gate: it is a plain Rust example registered
     only in Cargo.toml (build.rs tracks its sources for rebuilds but never
-    registers it into a cxx-qt bridge), so the wasm workflow needs no
-    --features.
+    registers it into a cxx-qt bridge), and it builds as a staticlib so the
+    CMake final link can consume it.
     示例无 feature 门禁：它是纯 Rust 示例，只在 Cargo.toml 注册（build.rs 仅
-    追踪其源用于重建，不注册进 cxx-qt bridge），wasm 工作流无需 --features。"""
+    追踪其源用于重建，不注册进 cxx-qt bridge），且以 staticlib 构建供 CMake
+    终链消费。"""
     cargo = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
-    example_blocks = re.findall(
-        r"\[\[example\]\]\n(?:[^\[]*\n)*", cargo
-    )
-    demo_blocks = [b for b in example_blocks if 'name = "wasm_demo"' in b]
+    # Blocks run to the start of the *next* section header, so filter on the
+    # header lines themselves and include the body up to the next header.
+    # 块按「下一个节头起始」切分，因此用节头行过滤并取到下一节头之前的正文。
+    # Split on section headers, keeping each chunk up to the next header.
+    # A lookahead keeps the `[` of the next header in the current chunk, so
+    # the chunk body excludes it without the bracket eating array values.
+    # 按节头切分，每块保留到下一节头之前。前瞻把下一节头的 `[` 留在当前块
+    # 内，块体即可不含该括号，也不会把数组值里的 `[` 当节头。
+    chunks = re.findall(r"(?ms)^\[[^\]]+\](?:(?!^\[).)*", cargo)
+    demo_blocks = [
+        chunk for chunk in chunks
+        if chunk.startswith("[[example]]") and 'name = "wasm_demo"' in chunk
+    ]
     assert len(demo_blocks) == 1, demo_blocks
     assert "required-features" not in demo_blocks[0]
+    assert 'crate-type = ["staticlib"]' in demo_blocks[0]
     build = (CRATE / "build.rs").read_text(encoding="utf-8")
     assert 'rerun-if-changed=examples/wasm_demo.rs' in build
     assert '.file("examples/wasm_demo.rs")' not in build

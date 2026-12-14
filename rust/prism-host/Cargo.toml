@@ -4,6 +4,18 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# The lib target name stays the underscore form (Corrosion's CRATES parameter
+# matches the package name, the imported CMake target is named after the lib
+# target). crate-type keeps the default rlib for the Android/iOS artifact
+# uploads in build-all.yml and adds the staticlib the wasm demo's CMake final
+# link consumes.
+# lib target 名保持下划线形式 (Corrosion 的 CRATES 按包名匹配, 导入的 CMake
+# 目标按 lib target 命名)。crate-type 保留默认 rlib 供 build-all.yml 的
+# Android/iOS artifact 上传, 并追加 wasm 示例 CMake 终链消费的 staticlib。
+[lib]
+name = "prism_host"
+crate-type = ["rlib", "staticlib"]
+
 [dependencies]
 cxx = "1.0"
 cxx-qt = "0.10"
@@ -35,13 +47,18 @@ warnings = "deny"
 name = "basic"
 required-features = ["selfcheck"]
 
-# The browser demo drives the whole host stack through the typed facade; it is
-# compiled for wasm32-unknown-emscripten by the rust-host-wasm workflow. It is
-# a plain Rust example (no cxx-qt bridge module) with no feature gate.
-# 浏览器示例经类型化门面驱动整个宿主栈；由 rust-host-wasm 工作流编译到
-# wasm32-unknown-emscripten。纯 Rust 示例（无 cxx-qt bridge 模块），无 feature 门禁。
+# The browser demo drives the whole host stack through the typed facade; the
+# rust-host-wasm workflow builds it as a staticlib (`--lib`) for
+# wasm32-unknown-emscripten and final-links it in the demo's CMake project
+# (examples/wasm-demo, mirroring the prism-wasm-probe/prism-link pattern).
+# Plain Rust, no cxx-qt bridge module, no feature gate.
+# 浏览器示例经类型化门面驱动整个宿主栈；rust-host-wasm 工作流以 staticlib
+# （`--lib`）把它编译到 wasm32-unknown-emscripten，再由示例的 CMake 工程
+# （examples/wasm-demo，仿 prism-wasm-probe/prism-link 模式）终链。纯 Rust，
+# 无 cxx-qt bridge 模块，无 feature 门禁。
 [[example]]
 name = "wasm_demo"
+crate-type = ["staticlib"]
 
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。
