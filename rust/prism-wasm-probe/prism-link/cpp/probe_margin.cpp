@@ -69,6 +69,13 @@ QPointer<QQuickWindow> g_window;
 QPointer<QQuickItem> g_area;
 QPointer<MarginCanary> g_canary;
 
+// Mirrors Enums.popupMetrics.edgeHitSlop: the probe canary must overhang the
+// window exactly like the product's margin close area, otherwise it reports
+// canaryHit=0 for the very presses the area now catches.
+// 与 Enums.popupMetrics.edgeHitSlop 保持一致: 探针 canary 必须和产品的边距
+// 关闭区域一样外扩窗口, 否则会对着被产品捕获的按下报 canaryHit=0。
+constexpr int kEdgeHitSlop = 1;
+
 // Source of the mouse event: only SynthesizedBySystem is silently accepted and
 // dropped by QQuickDeliveryAgentPrivate::handleMouseEvent.
 // 鼠标事件来源: 只有 BySystem 会被 Quick 的 handleMouseEvent 静默接受并丢弃。
@@ -114,17 +121,18 @@ void probeMarginAttach(QObject *popupObject,
         delete g_canary.data();
     g_canary = new MarginCanary(pushLine);
     g_canary->setParentItem(content);
-    g_canary->setPosition(QPointF(0, 0));
-    g_canary->setWidth(content->width());
-    g_canary->setHeight(content->height());
+    g_canary->setPosition(QPointF(-kEdgeHitSlop, -kEdgeHitSlop));
+    g_canary->setWidth(content->width() + 2 * kEdgeHitSlop);
+    g_canary->setHeight(content->height() + 2 * kEdgeHitSlop);
     if (pushLine) {
         pushLine(QStringLiteral(
                      "check=margin_canary type=attach result=ok content=%1x%2"
-                     " area=%3 children=%4")
+                     " area=%3 children=%4 slop=%5")
                      .arg(content->width(), 0, 'f', 0)
                      .arg(content->height(), 0, 'f', 0)
                      .arg(g_area ? 1 : 0)
-                     .arg(content->childItems().size()));
+                     .arg(content->childItems().size())
+                     .arg(kEdgeHitSlop));
     }
 }
 
@@ -160,13 +168,13 @@ QString probeMarginDetail(QObject *watched, QEvent *event)
     if (watchedWindow && popupWindow && watchedWindow != popupWindow)
         popupLocal = popupWindow->mapFromGlobal(mouse->globalPosition());
 
-    // Keep the canary exactly over the content item even if the popup resized
-    // after the attach.
-    // 弹层在挂接后改变尺寸时, 让 canary 仍然精确覆盖 content item。
+    // Keep the canary exactly over the (overhung) content item even if the popup
+    // resized after the attach.
+    // 弹层在挂接后改变尺寸时, 让 canary 仍然精确覆盖外扩后的 content item。
     if (g_canary) {
         if (QQuickItem *content = g_canary->parentItem()) {
-            g_canary->setWidth(content->width());
-            g_canary->setHeight(content->height());
+            g_canary->setWidth(content->width() + 2 * kEdgeHitSlop);
+            g_canary->setHeight(content->height() + 2 * kEdgeHitSlop);
         }
     }
 
