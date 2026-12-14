@@ -308,12 +308,12 @@ bool prism_single_instance_is_running(const prism::SingleInstance &single);
 void prism_quit();
 
 void prism_set_theme(int theme);
-int prism_app_get_theme(const std::unique_ptr<prism::App> &app);
+int prism_get_theme();
 void prism_set_skin(int skin);
-int prism_app_get_skin(const std::unique_ptr<prism::App> &app);
-bool prism_app_is_dark(const std::unique_ptr<prism::App> &app);
-void prism_app_set_accent_color(const std::unique_ptr<prism::App> &app, const QString &color);
-QString prism_app_get_accent_color(const std::unique_ptr<prism::App> &app);
+int prism_get_skin();
+bool prism_is_dark();
+void prism_set_accent_color(const QString &color);
+QString prism_get_accent_color();
 void prism_set_reduce_motion(bool enabled);
 bool prism_is_reduce_motion();
 

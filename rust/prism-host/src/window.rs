@@ -67,6 +67,15 @@ impl<'a> Window<'a> {
     pub fn app_mut(&mut self) -> &mut &'a mut App {
         &mut self.app
     }
+
+    /// Pump pending events for up to `timeout_ms` milliseconds through the App
+    /// this window borrows. The wasm demo polls for lazily built page objects
+    /// from inside a timer callback with it.
+    /// 经本窗口借用的 App 泵送最多 `timeout_ms` 毫秒的待处理事件。wasm 示例在
+    /// 定时器回调内用它轮询懒加载的页面对象。
+    pub fn pump_events(&mut self, timeout_ms: i32) {
+        self.app.pump_events(timeout_ms);
+    }
 }
 
 impl Window<'_> {

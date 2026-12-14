@@ -317,37 +317,21 @@ void prism_set_theme(int theme) {
     prism::setTheme(static_cast<prism::Theme>(theme));
 }
 
-int prism_app_get_theme(const std::unique_ptr<prism::App> &app) {
-    // The App reference keeps the ThemeManager singleton alive: it is only
-    // constructed once a prism::App exists.
-    // App 引用保住 ThemeManager 单例：它只在 prism::App 存在后才构造。
-    Q_UNUSED(app);
-    return static_cast<int>(prism::getTheme());
-}
+int prism_get_theme() { return static_cast<int>(prism::getTheme()); }
 
 void prism_set_skin(int skin) {
     prism::setSkin(static_cast<prism::Skin>(skin));
 }
 
-int prism_app_get_skin(const std::unique_ptr<prism::App> &app) {
-    Q_UNUSED(app);
-    return static_cast<int>(prism::getSkin());
-}
+int prism_get_skin() { return static_cast<int>(prism::getSkin()); }
 
-bool prism_app_is_dark(const std::unique_ptr<prism::App> &app) {
-    Q_UNUSED(app);
-    return prism::isDark();
-}
+bool prism_is_dark() { return prism::isDark(); }
 
-void prism_app_set_accent_color(const std::unique_ptr<prism::App> &app, const QString &color) {
-    Q_UNUSED(app);
+void prism_set_accent_color(const QString &color) {
     prism::setAccentColor(color);
 }
 
-QString prism_app_get_accent_color(const std::unique_ptr<prism::App> &app) {
-    Q_UNUSED(app);
-    return prism::getAccentColor();
-}
+QString prism_get_accent_color() { return prism::getAccentColor(); }
 
 void prism_set_reduce_motion(bool enabled) {
     prism::setReduceMotion(enabled);

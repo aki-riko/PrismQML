@@ -326,15 +326,6 @@ impl App {
         ffi::prism_app_exec(self.inner.pin_mut())
     }
 
-    /// Crate-internal accessor for the opaque prism::App handle, so modules that
-    /// extend `App` outside app.rs (theme.rs) can call const fns without taking
-    /// `&mut self`.
-    /// crate 内部访问器：供 app.rs 之外扩展 `App` 的模块（theme.rs）以只读方式
-    /// 调用桥接函数，无需 `&mut self`。
-    pub(crate) fn inner(&self) -> &UniquePtr<ffi::App> {
-        &self.inner
-    }
-
     #[cfg(feature = "selfcheck")]
     pub(crate) fn run_selfcheck_inner(
         &mut self,

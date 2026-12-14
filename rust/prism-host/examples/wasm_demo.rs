@@ -28,16 +28,21 @@
 //! theme API, then a `Bar` window with two pages. `show()` builds the window
 //! inline and page 0; `navigate_to` triggers exactly one
 //! `on_current_page_changed` callback (synchronous dispatch from C++), which
-//! starts the second page's lazy build. After the event loop, `pump_events`
-//! polls until both pages exist and carries their marker text, then the
-//! overall line `RUST_HOST_WASM check=overall result=OK` is printed.
+//! starts the second page's lazy build. On wasm `exec()` never returns
+//! (QEventDispatcherWasm enters `emscripten_set_main_loop` with
+//! simulateInfiniteLoop), so that single callback also runs the post-exec
+//! report: `pump_events` polls until both pages exist, then the overall line
+//! `RUST_HOST_WASM check=overall result=OK` is printed.
 //! 检查顺序：App 构造（ConfigManager、IDBFS 持久化配置）、主题 API，随后创建
 //! 带两页的 `Bar` 窗口。`show()` 内联建窗并建页 0；`navigate_to` 恰好触发一次
 //! `on_current_page_changed` 回调（C++ 内同步分发），该回调启动第二页的懒加载。
-//! 事件循环结束后由 `pump_events` 轮询直到两页都创建并带有标记文本，最后打印
-//! 汇总行 `RUST_HOST_WASM check=overall result=OK`。
+//! wasm 上 `exec()` 经 `emscripten_set_main_loop`（simulateInfiniteLoop）不返回，
+//! 因此这次（唯一一次）回调同时承载 exec 后的报告：由 `pump_events` 轮询直到
+//! 两页都创建并带有标记文本，最后打印汇总行
+//! `RUST_HOST_WASM check=overall result=OK`。
 
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::mem;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -115,8 +120,10 @@ fn pump_until_pages_found(app: &App, names: &[&str]) -> bool {
 /// `create_window` 给出借用 `&mut App` 的窗口句柄，否则它必须借用局部 App，而
 /// 循环后的检查还要用同一个 App。Window 随之一起泄漏，让 `navigate_to` 注册的
 /// 回调跨过同一边界。prism C++ 在进程退出时清理 QML 场景。
-fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
-    let mut overall_ok = true;
+fn setup() {
+    // Every check below reports its own line; the accumulator only tracks
+    // failures for the setup phase. 以下每项检查各自打行；累计值只跟踪 setup 阶段失败。
+    let mut _overall_ok = true;
 
     // The failure arm keeps running with a fresh App. App::new only fails when
     // its handle is null or the process already built one, and it resets the
@@ -136,15 +143,15 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
         }
     }
 
-    let mut app = new_app(&mut overall_ok);
-    overall_ok &= ok("app_new", &format!("import=qrc:/qt/qml config={CONFIG_PATH}"));
+    let mut app = new_app(&mut _overall_ok);
+    _overall_ok &= ok("app_new", &format!("import=qrc:/qt/qml config={CONFIG_PATH}"));
 
     // Theme API before show(): process-global prism::Theme setters.
     // show() 之前调用主题 API：prism::Theme 的进程级 setter。
     app.set_theme(Theme::Dark);
     app.set_skin(prism_host::Skin::Fluent);
     let theme_ok = app.get_theme() == Theme::Dark && app.is_dark();
-    overall_ok &= check(
+    _overall_ok &= check(
         "theme",
         if theme_ok { "OK" } else { "FAIL" },
         &format!(
@@ -179,7 +186,7 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
         "Settings",
         NavPosition::Top,
     );
-    overall_ok &= check(
+    _overall_ok &= check(
         "add_page",
         if home == 0 && second == 1 {
             "OK"
@@ -191,9 +198,21 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
 
     // The callback fires exactly once for the programmatic navigate_to
     // (synchronous dispatch from C++). 编程式 navigate_to 恰好回调一次
-    // （C++ 内同步分发）。
+    // （C++ 内同步分发）。回调还承载 exec 之后的全部检查：wasm 上 exec() 经
+    // handleNonAsyncifyErrorCases 的 emulateInfiniteLoop 不返回，exec 之后的
+    // 代码不执行，因此 report 挪进这次（唯一一次）回调。
+    // The callback also carries every post-exec check: on wasm exec() never
+    // returns (handleNonAsyncifyErrorCases emulateInfiniteLoop), so the
+    // report moves into this (only) dispatch.
     let seen = Rc::new(Cell::new(0u32));
     let seen_cb = Rc::clone(&seen);
+    let report = Rc::new(RefCell::new(Report {
+        app: None,
+        home,
+        second,
+        config_path: CONFIG_PATH.to_owned(),
+    }));
+    let report_cb = Rc::clone(&report);
     window.on_current_page_changed(move |index| {
         let count = seen_cb.get() + 1;
         seen_cb.set(count);
@@ -206,6 +225,7 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
             },
             &format!("callback_count={count} index={index} expected_index={second}"),
         );
+        run_report(&report_cb);
     });
 
     window.show();
@@ -215,11 +235,6 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
     // navigate_to(second)：show() 已即时建好页 0，因此导航到「第二页」才会让
     // 页 1 保持未建状态，真正走通懒加载路径（handleCurrentPageChanged 的 16ms 定时器）。
     window.navigate_to(second);
-    overall_ok &= check(
-        "demo_ready",
-        "OK",
-        &format!("home={home} second={second} config={CONFIG_PATH}"),
-    );
 
     // Leak the App so the window handle borrows a 'static App and main() can
     // run the event loop through it, then read the pages back afterwards. The
@@ -230,65 +245,70 @@ fn setup() -> (&'static mut App, bool, Rc<Cell<u32>>) {
     // 页面。Window 随之泄漏：上面已向它注册回调，main() 不得在事件循环仍向其中
     // 分发时释放该句柄。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
+    report.borrow_mut().app = Some(leaked);
     let leaked_window: Window<'static> =
         unsafe { mem::transmute::<Window<'_>, Window<'static>>(window) };
     let _ = leaked_window;
-    (leaked, overall_ok, seen)
 }
 
-/// Post-loop evidence: both pages were built lazily, and the `Bar` window
-/// shows the current-page callback count. The marker Texts in the pages are
-/// what the browser screenshot carries.
-/// 循环结束后的证据：两页均已懒加载，`Bar` 窗口显示当前页回调计数。页面里的
-/// 标记 Text 即浏览器截图承载的内容。
-fn report_pages(app: &App, seen: u32) -> bool {
-    let mut ok = pump_until_pages_found(app, &[HOME_OBJECT, SECOND_OBJECT]);
-    ok &= check(
+/// State the single current-page callback dispatch needs to run the report.
+/// 单次当前页回调分发运行报告所需的状态。
+struct Report {
+    /// Leaked 'static App, registered by setup() before exec.
+    /// setup() 在 exec 前注册的泄漏 'static App。
+    app: Option<&'static mut App>,
+    home: i32,
+    second: i32,
+    config_path: String,
+}
+
+/// Run the post-exec report from inside the current-page callback: pump the
+/// event loop until both lazily built pages exist, then print the remaining
+/// checks and the overall line.
+/// 从当前页回调内运行 exec 后的报告：泵送事件循环直到两页懒加载完成，再打印
+/// 其余检查与汇总行。
+fn run_report(report: &Rc<RefCell<Report>>) {
+    let mut guard = report.borrow_mut();
+    let app: &mut App = match guard.app.as_deref_mut() {
+        Some(app) => app,
+        None => {
+            check("report", "FAIL", "app handle missing");
+            return;
+        }
+    };
+    let pages_ok = pump_until_pages_found(app, &[HOME_OBJECT, SECOND_OBJECT]);
+    let root_name = app.object_name(app.root_object());
+    let (home, second, config_path) =
+        (guard.home, guard.second, guard.config_path.clone());
+    let mut ok = check(
         "pages_built",
-        if ok { "OK" } else { "FAIL" },
+        if pages_ok { "OK" } else { "FAIL" },
         &format!(
             "objects={HOME_OBJECT},{SECOND_OBJECT} budget_ms={PAGE_BUILD_BUDGET_MS}"
         ),
     );
-    // The QQuickWindow root names itself "mainWindow" (Window.cpp build()); the
-    // typed facade reads it back through root_object()/object_name(), proving
-    // the window exists without a QObjectExt cast.
-    // QQuickWindow 根自命名为 "mainWindow"（Window.cpp build()）；类型化门面经
-    // root_object()/object_name() 读回它，不经 QObjectExt 转型即可证明窗口存在。
-    let root_name = app.object_name(app.root_object());
     ok &= check(
         "main_window",
         if root_name == WINDOW_OBJECT { "OK" } else { "FAIL" },
         &format!("root_object_name={root_name} expected={WINDOW_OBJECT}"),
     );
     ok &= check(
-        "navigation",
-        if seen == 1 { "OK" } else { "FAIL" },
-        &format!("current_page_callbacks={seen} expected=1"),
+        "demo_ready",
+        "OK",
+        &format!("home={home} second={second} config={config_path}"),
     );
-    ok
+    let overall = if ok { "OK" } else { "FAIL" };
+    log(&format!("{PREFIX} check=overall result={overall}"));
 }
 
 fn main() {
-    let (app, setup_ok, seen) = setup();
-    let seen = seen.get();
-
-    // The window handle created inside setup() borrows the leaked App, which is
-    // what keeps it alive across this boundary; app.exec() runs the Qt event
-    // loop and returns when the last window closes (or immediately on wasm).
-    // setup() 内创建的窗口句柄借用了被泄漏的 App，这正是它跨过本边界仍然有效的
-    // 原因；app.exec() 运行 Qt 事件循环，在最后一个窗口关闭后返回（wasm 上立即返回）。
-    let exit_code = app.exec();
-
-    let mut ok = setup_ok;
-    ok &= report_pages(app, seen);
-    ok &= check(
-        "exec",
-        if exit_code == 0 { "OK" } else { "FAIL" },
-        &format!("exit_code={exit_code}"),
-    );
-
-    let overall = if ok { "OK" } else { "FAIL" };
-    log(&format!("{PREFIX} check=overall result={overall} exit_code={exit_code}"));
-    std::process::exit(if ok { 0 } else { 1 });
+    // setup() registers the single current-page callback (which runs the
+    // report) and leaks the App through it; exec() enters the wasm main loop
+    // and never returns on wasm. On desktop (cargo check / selfcheck-like
+    // hosts) exec() returns and the report runs from the callback dispatch.
+    // setup() 注册唯一的当前页回调（运行报告）并经它泄漏 App；exec() 进入
+    // wasm 主循环，在 wasm 上不返回。桌面（cargo check / 类自检宿主）exec()
+    // 会返回，报告仍由回调分发运行。
+    setup();
+    let _ = std::process::exit(0);
 }

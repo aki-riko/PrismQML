@@ -42,9 +42,14 @@
   crate 自带 shim（`pump_events`/`find_item`/`root_object`/`object_name`），
   不定义下游 QObject。检查顺序：App 构造（ConfigManager，MEMFS/IDBFS 持久化
   配置路径 `/home/web_user/rust_host_wasm.json`）、主题 API、`add_page` 索引、
-  `show()` 后 `navigate_to(second)` 恰一次 `on_current_page_changed` 回调、
-  `pump_events` 轮询两页懒加载完成、`mainWindow` 根对象名、`exec()` 退出码，
-  最后汇总 `RUST_HOST_WASM check=overall result=OK`。
+  `show()` 后 `navigate_to(second)` 恰一次 `on_current_page_changed` 回调。
+  wasm 上 `exec()` 经 `QEventDispatcherWasm::handleNonAsyncifyErrorCases` 的
+  `emscripten_set_main_loop(simulateInfiniteLoop=true)` 抛 JS 异常交还浏览器，
+  **永不返回**（qtbase v6.10.3 `qeventdispatcher_wasm.cpp:365-378`），因此
+  exec 后的全部检查挪进这次（唯一一次）回调：`pump_events` 轮询两页懒加载
+  完成、`mainWindow` 根对象名、`demo_ready`，最后汇总
+  `RUST_HOST_WASM check=overall result=OK`。`exec` 检查只记录「已进入事件
+  循环」（回调分发即证明）。
 - `rust/prism-host/qml/wasm_demo/qml/pages/RustHostWasm{Home,Second}.qml`：
   两个示例页面（含 `objectName` 与标记 Text）。它们位于 `rust/prism-host/qml/`，
   在 cpp qrc glob（`cpp/CMakeLists.txt` 只打包 `prismqml/PrismQML/**`）之外，
@@ -65,6 +70,15 @@
   `mainWindow` 是 QQuickWindow 根自身（`Window.cpp` build()）；
   主题 setter 同步生效（`ConfigManager::enqueueRuntimeUpdate` 立即
   `applyTheme`）；
+- 主题 getter 保持全局 `prism_get_theme` 等（曾试过改成 `prism_app_*` 带
+  App 句柄，后回退）：`ThemeManager::instance()` 是 Meyers 单例
+  （`ThemeManager.cpp:37-41`），构造函数只读环境变量/系统配色
+  （`ThemeManager.cpp:43-51`），不创建 ConfigManager；`prism::getTheme()`
+  等全局入口（`Theme.cpp:47-57`）只经 `ThemeManager::instance()` 转发，
+  在首个 App 之前调用只会新建同一 Meyers 单例，不会「另建未初始化单例」；
+  Windows selfcheck 的全部调用点（`selfcheck.cpp:151-176` 用 `prism::getTheme`
+  等 C++ 全局函数、`selfcheck_icons.rs:54-59` 用 `app.get_theme()`）走的是
+  同一条 `ThemeManager::instance()` 路径，回退后无需同步；
 - 本机 `cargo check --example wasm_demo`（Windows，`QMAKE`/`QT_HOST_PATH`
   指向本机 Qt 6.10.3 msvc2022_64）通过；
 - 合同测试 `tests/tooling/test_rust_host_wasm_contract.py` 与
@@ -73,9 +87,11 @@
 未验证（留给 CI 与用户手测）：
 
 - wasm32-unknown-emscripten 真实编译与链接（本机无 emscripten）；
-- `app.exec()` 在 wasm 上是否立即返回（评估文档与探针 main.cpp 用
-  `return app.exec();` 作 main 返回值成功，本示例在 exec 后继续做检查，
-  若 exec 阻塞则检查不会执行——由 CI 手测判定）；
+- `app.exec()` 在 wasm 上不返回已由源码证实（qtbase v6.10.3
+  `qeventdispatcher_wasm.cpp:365-378`：非 asyncify 下 `ApplicationExec` 走
+  `emscripten_set_main_loop(simulateInfiniteLoop=true)`，抛 JS 异常交还浏览器），
+  示例的 exec 后检查已挪进 `on_current_page_changed` 回调；回调分发在浏览器
+  内的真实时序（含 16 ms 懒加载定时器）由 CI 手测判定；
 - 浏览器内渲染与 `RUST_HOST_WASM check=... result=OK` 控制台输出。
 
 ## 四、CI
@@ -105,7 +121,7 @@ CI run 号占位：首次运行后回填（见第六节）。
    `check=theme ...`、`check=add_page home=0 second=1`、
    `check=current_page ... index=1`、`check=pages_built result=OK`、
    `check=main_window ... root_object_name=mainWindow`、
-   `check=exec ...`，最后 `RUST_HOST_WASM check=overall result=OK`；
+   `check=demo_ready ...`，最后 `RUST_HOST_WASM check=overall result=OK`；
    页面内应显示首页 `RUST_HOST_WASM home page` 文本，点导航第二项后显示
    `RUST_HOST_WASM second page`。
 

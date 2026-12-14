@@ -11,12 +11,6 @@ use cxx_qt_lib::QString;
 use crate::app::App;
 use crate::ffi;
 
-// Theme access goes through the App handle because ThemeManager::instance()
-// is only constructed once a prism::App exists; calling the global getters
-// before the first App would build a second, uninitialized singleton.
-// 主题访问走 App 句柄：ThemeManager::instance() 只在 prism::App 存在后才构造，
-// 在首个 App 之前调用全局 getter 会另建一个未初始化的单例。
-
 /// Light/dark theme, matching `prism::Theme` (0/1/2).
 /// 明暗主题，与 `prism::Theme`（0/1/2）对齐。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +69,7 @@ impl App {
     }
 
     pub fn get_theme(&self) -> Theme {
-        match Theme::try_from(ffi::prism_app_get_theme(self.inner())) {
+        match Theme::try_from(ffi::prism_get_theme()) {
             Ok(theme) => theme,
             Err(raw) => {
                 eprintln!("prism-host: prism::Theme returned unknown value {raw}");
@@ -90,7 +84,7 @@ impl App {
     }
 
     pub fn get_skin(&self) -> Skin {
-        match Skin::try_from(ffi::prism_app_get_skin(self.inner())) {
+        match Skin::try_from(ffi::prism_get_skin()) {
             Ok(skin) => skin,
             Err(raw) => {
                 eprintln!("prism-host: prism::Skin returned unknown value {raw}");
@@ -101,15 +95,15 @@ impl App {
     }
 
     pub fn is_dark(&self) -> bool {
-        ffi::prism_app_is_dark(self.inner())
+        ffi::prism_is_dark()
     }
 
     pub fn set_accent_color(&mut self, color: &str) {
-        ffi::prism_app_set_accent_color(self.inner(), &QString::from(color));
+        ffi::prism_set_accent_color(&QString::from(color));
     }
 
     pub fn get_accent_color(&self) -> String {
-        ffi::prism_app_get_accent_color(self.inner()).to_string()
+        ffi::prism_get_accent_color().to_string()
     }
 
     pub fn set_reduce_motion(&mut self, enabled: bool) {

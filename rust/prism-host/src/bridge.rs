@@ -329,12 +329,12 @@ pub(crate) mod ffi {
         ) -> bool;
 
         fn prism_set_theme(theme: i32);
-        fn prism_app_get_theme(app: &UniquePtr<App>) -> i32;
+        fn prism_get_theme() -> i32;
         fn prism_set_skin(skin: i32);
-        fn prism_app_get_skin(app: &UniquePtr<App>) -> i32;
-        fn prism_app_is_dark(app: &UniquePtr<App>) -> bool;
-        fn prism_app_set_accent_color(app: &UniquePtr<App>, color: &QString);
-        fn prism_app_get_accent_color(app: &UniquePtr<App>) -> QString;
+        fn prism_get_skin() -> i32;
+        fn prism_is_dark() -> bool;
+        fn prism_set_accent_color(color: &QString);
+        fn prism_get_accent_color() -> QString;
         fn prism_set_reduce_motion(enabled: bool);
         fn prism_is_reduce_motion() -> bool;
 
