@@ -34,9 +34,9 @@ NavigationWindowCore {
     // Use the left layout mode. 使用左侧布局模式。
     titleBarPosition: Enums.windowType.title_bar_left
     // WinUI NavigationView PaneDisplayMode="Left": the pane is always expanded
-    // beside the content at the expanded width.
-    // WinUI NavigationView Left 模式: 面板以展开宽度常驻在内容左侧。
-    leftPanelWidth: Enums.controlSize.navPanelExpandWidth
+    // beside the content, at its own narrower width.
+    // WinUI NavigationView Left 模式: 面板常驻在内容左侧, 使用独立的较窄宽度。
+    leftPanelWidth: Enums.controlSize.navPanelLeftWidth
     // Override the base navigation reference. 覆盖基类导航引用。
     navigationView: navigationBar
     // No pane divider; the title bar owns a back control. 无面板分割线; 标题栏带返回按钮。

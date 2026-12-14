@@ -5,11 +5,11 @@
 """WindowsLeftNavigation contracts. 左侧常驻展开导航窗口合同。
 
 Locks the WinUI NavigationView ``PaneDisplayMode="Left"`` shell: the pane is
-always expanded at the expanded width, selection is neutral (no accent
-capsule), the pane divider is gone, the left title bar owns a back control
+always expanded at its own pane width, selection is a static surface plus
+an accent bar, the pane divider is gone, the left title bar owns a back control
 backed by page history, and the centred title content carries the search box.
-锁定 WinUI NavigationView 的 Left 模式外壳: 面板以展开宽度常驻、选中为中性
-(不是强调色胶囊)、没有面板分割线、左标题栏有由页面历史驱动的返回按钮, 且
+锁定 WinUI NavigationView 的 Left 模式外壳: 面板以独立宽度常驻、选中为静态底色
+加强调竖条、没有面板分割线、左标题栏有由页面历史驱动的返回按钮, 且
 标题栏居中内容承载搜索框。
 """
 
@@ -77,7 +77,8 @@ Internal.WindowsLeftNavigation {
 }
 """
 
-EXPANDED_PANE_WIDTH = 320
+# Enums.controlSize.navPanelLeftWidth
+EXPANDED_PANE_WIDTH = 256
 # Enums.controlSize.navIndicatorWidth / navIndicatorHeight
 INDICATOR_BAR_WIDTH = 3
 INDICATOR_BAR_HEIGHT = 16

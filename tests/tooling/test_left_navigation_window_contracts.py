@@ -50,7 +50,7 @@ def test_left_navigation_window_owns_the_left_navigation_shell():
     # title-bar back control, centred title content below the title bar row.
     # WinUI NavigationView Left: 展开面板、中性选中、无分割线、标题栏返回按钮、
     # 标题栏下方的居中标题内容。
-    assert "Enums.controlSize.navPanelExpandWidth" in source
+    assert "Enums.controlSize.navPanelLeftWidth" in source
     assert "property bool navigationSelectionNeutral" not in source
     assert "neutralSelection: true" in source
     assert "panelDividerVisible: false" in source

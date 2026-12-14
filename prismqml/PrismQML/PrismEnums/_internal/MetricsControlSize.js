@@ -105,6 +105,9 @@ function create(touchTargetFloor) {
         navIndicatorHeightPressed: 18,
         navIndicatorWidth: 3,
         navPanelExpandWidth: 320,
+        // LeftNavigationWindow pane: narrower than the expanded NavigationView pane
+        // so content keeps the larger share. 左导航窗口面板: 比展开的 NavigationView 窄, 让内容占比更大。
+        navPanelLeftWidth: 256,
         navPanelCompactWidth: 48,
         navItemHeight: Math.max(40, floor),
         navItemSpacing: 4,
