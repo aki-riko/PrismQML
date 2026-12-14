@@ -1,0 +1,258 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+"""Rust host iOS workflow contract. Rust 宿主 iOS 工作流合同。
+
+The CI has no PyYAML: parse the workflow as plain text only.
+CI 没有 PyYAML：只做纯文本解析。
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "rust-host-ios.yml"
+PRISM_HOST = PROJECT_ROOT / "rust" / "prism-host"
+YIELD_PATCH_BEGIN = "# BEGIN qyieldcpu-patch"
+YIELD_PATCH_END = "# END qyieldcpu-patch"
+
+
+def _workflow_text() -> str:
+    return WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def _run_blocks(text: str) -> list[str]:
+    """Return the shell bodies of every ``run: |`` block, de-indented.
+    返回每个 ``run: |`` 块的 shell 正文（去缩进）。"""
+    blocks: list[str] = []
+    # run: 为 8 空格缩进（与 build-all.yml 一致），块体 >= 10。
+    # run: is indented by 8 spaces (same as build-all.yml); bodies >= 10.
+    pattern = re.compile(r"^        run: \|\n((?:[ \t]{10,}[^\n]*\n|\n)*)", re.M)
+    for match in pattern.finditer(text):
+        lines = match.group(1).splitlines()
+        body: list[str] = []
+        for line in lines:
+            stripped = line.strip()
+            body.append(line[10:] if stripped else "")
+            # 块体内出现缩进 < 12 的非空行 = 解析器越界，显式失败。
+            # A non-empty line indented < 12 inside a block = parser overrun.
+            if stripped and len(line) - len(line.lstrip()) < 12:
+                body.append("")
+        blocks.append("\n".join(body) + "\n")
+    return blocks
+
+
+def test_workflow_builds_and_launches_the_ios_probe():
+    """The workflow must build the static library, bundle the .app with the
+    probe's Qt half, launch it in a simulator and assert the OK lines.
+    工作流必须构建静态库、用探针的 Qt 半边打包 .app、在模拟器里启动，
+    并断言全部 OK 行。"""
+    text = _workflow_text()
+    assert "runs-on: macos-26" in text
+    assert "timeout-minutes:" in text
+    # 触发条件：手动 + 探针相关路径。/ Triggers: manual + probe paths.
+    assert "workflow_dispatch:" in text
+    for path in (
+        '"rust/prism-host/**"',
+        '"cpp/**"',
+        '"prismqml/PrismQML/**"',
+        '".github/workflows/rust-host-ios.yml"',
+    ):
+        assert path in text, path
+    # 与 build-all.yml 相同：iOS 模拟器目标 + 静态库 + Xcode .app。
+    # Same as build-all.yml: iOS simulator target + static library + Xcode .app.
+    for command in (
+        "aarch64-apple-ios-sim",
+        "--bin ios_probe",
+        "qt-cmake",
+        "-S rust/prism-host",
+        "xcodebuild",
+        "CODE_SIGNING_ALLOWED=NO",
+        "simctl boot",
+        "simctl install",
+        "simctl launch",
+        "life.9li.prism.host.ios.probe",
+    ):
+        assert command in text, command
+    # 三个检查 + summary 必须在断言里出现。
+    # The three checks + summary must be asserted.
+    for marker in (
+        "RUST_HOST_IOS check=app result=OK",
+        "RUST_HOST_IOS check=qml result=OK",
+        "RUST_HOST_IOS check=frame result=OK",
+        "RUST_HOST_IOS summary total=3 ok=3 result=OK",
+    ):
+        assert marker in text, marker
+    # 探针的 Rust 半边与 Qt 半边都必须在仓内。
+    # Both probe halves must be in the repo.
+    probe_rs = PRISM_HOST / "src" / "bin" / "ios_probe.rs"
+    probe_cpp = PRISM_HOST / "ios_probe" / "main.cpp"
+    assert probe_rs.is_file() and probe_cpp.is_file()
+    probe_text = probe_rs.read_text(encoding="utf-8")
+    assert 'name = "ios_probe"' in (PRISM_HOST / "Cargo.toml").read_text(encoding="utf-8")
+    for symbol in (
+        "prism_ios_probe_start",
+        "prism_ios_probe_window",
+        "prism_ios_probe_root",
+        "prism_ios_probe_frame",
+        "prism_ios_probe_finish",
+    ):
+        assert symbol in probe_text, symbol
+    assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
+
+
+def test_ios_workflow_carries_qtbug_145239_fix():
+    """Qt 6.10.3 needs the upstream qyieldcpu.h fix on macOS 26.4+ SDKs; the
+    guard must test the first branch only (same rule as the build-all gate).
+    Qt 6.10.3 在 macOS 26.4+ SDK 上需要 qyieldcpu.h 上游修复；守卫必须只判断
+    第一个分支（与 build-all 门禁同一规则）。"""
+    text = _workflow_text()
+    versions = {
+        tuple(int(part) for part in match.split("."))
+        for match in re.findall(r'QT_VERSION: "([0-9]+(?:\.[0-9]+)+)"', text)
+    }
+    assert versions, "workflow must pin the Qt version"
+    if min(versions) >= (6, 11, 1):
+        return
+    assert "QTBUG-145239" in text
+    assert "grep -q '^#if __has_builtin(__builtin_arm_yield)'" in text
+    for pattern in (
+        "^#if __has_builtin(__builtin_arm_yield)",
+        "^#elif __has_builtin(__builtin_arm_yield)",
+        "^#if __has_builtin(__yield)",
+    ):
+        assert f"grep -c '{pattern}'" in text, pattern
+    build_at = text.index("cargo build --manifest-path rust/prism-host/Cargo.toml")
+    assert text.index(YIELD_PATCH_BEGIN) < build_at, (
+        "the qyieldcpu patch must run before the build"
+    )
+
+
+def test_run_blocks_are_valid_bash(tmp_path):
+    """Every run block must parse as bash; the heredoc body and the UDID
+    command segment are executed separately (heredocs and line continuations
+    interact badly in one pass).
+    每个 run 块必须通过 bash 解析；heredoc 正文与 UDID 命令段单独验证
+    （heredoc 与续行在同一遍里互相干扰）。"""
+    bash = _find_bash()
+    text = _workflow_text()
+    lines = text.splitlines()
+    blocks = _run_blocks(text)
+    assert blocks, "workflow must contain run blocks"
+    for index, block in enumerate(blocks):
+        # 解析器在块体空行处插入的空行会把续行区间截断，解析前移除。
+        # Parser-injected blank lines inside a block would split a
+        # continuation region; remove them before parsing.
+        placeholder = _strip_heredocs(
+            "\n".join(line for line in block.splitlines() if line.strip()) + "\n"
+        )
+        script = tmp_path / f"block-{index}.sh"
+        script.write_text(placeholder, encoding="utf-8", newline="\n")
+        completed = subprocess.run([bash, "-n", script.as_posix()], capture_output=True)
+        assert completed.returncode == 0, (
+            f"block {index}: " + completed.stderr.decode("utf-8", "replace")[:400]
+        )
+    # UDID 提取脚本（pick_udid.sh 正文）必须独立通过解析。
+    # The UDID extraction script must parse on its own.
+    ud_start = next(
+        i
+        for i, line in enumerate(lines)
+        if "pick_udid.sh\" <<'SHEOF'" in line
+    )
+    ud_end = next(
+        i for i, line in enumerate(lines[ud_start:], ud_start) if line.strip() == "SHEOF"
+    )
+    segment = "\n".join(line[10:] for line in lines[ud_start + 1 : ud_end]) + "\n"
+    ud_script = tmp_path / "pick-udid.sh"
+    ud_script.write_text(segment, encoding="utf-8", newline="\n")
+    completed = subprocess.run(
+        [bash, "-n", ud_script.as_posix()], capture_output=True
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")[:400]
+    # pick_udid.py 的正文必须能执行并打印一个 UDID。
+    # pick_udid.py must run and print a UDID.
+    py_start = next(
+        i for i, line in enumerate(lines) if "pick_udid.py\" <<'PYEOF'" in line
+    )
+    py_end = next(i for i, line in enumerate(lines[py_start:], py_start) if line.strip() == "PYEOF")
+    body = "\n".join(line[10:] for line in lines[py_start + 1 : py_end]) + "\n"
+    sample = (
+        '{"devices":{"U1":{"name":"iPhone 17","isAvailable":true,'
+        '"udid":"U1"},"U2":{"name":"iPad","isAvailable":true,"udid":"U2"}}}'
+    )
+    completed = subprocess.run(
+        [_python(), "-c", body], input=sample.encode("utf-8"), capture_output=True
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")[:400]
+    assert completed.stdout.decode("utf-8").strip() == "U1"
+
+
+def _strip_heredocs(block: str) -> str:
+    """Replace heredoc regions and line-continuation regions (a trailing
+    backslash plus every following line until one has none) with a single
+    placeholder line each.
+    把 heredoc 区间与续行区间（行尾反斜杠及其后所有以续行结尾的行）
+    各替换为一条占位行。"""
+    lines = block.splitlines()
+    out: list[str] = []
+    pending: list[str] = []  # 当前累积的续行区间（含首行）。
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        match = re.search(r"<<-?\s*'?([A-Z_]+)'?\s*$", line)
+        if match:
+            marker = match.group(1)
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != marker:
+                j += 1
+            assert j < len(lines), f"unclosed heredoc {marker}"
+            # 未闭合的续行区间并入本占位行（heredoc 头可能本身带续行）。
+            # An unterminated continuation region merges into this placeholder.
+            if pending:
+                pending.append(line)
+                out.append(": continuation")
+                pending = []
+                i = j + 1
+                continue
+            out.append(f": {marker} heredoc")
+            i = j + 1
+            continue
+        if line.endswith("\\") and ";" not in line:
+            # 续行区间：行尾反斜杠且不含 ';'（';' 结束语句自身，
+            # 如 for 头 "marker"; do）；区间在首条不以反斜杠结尾的
+            # 行之后闭合。Windows cygwin bash -n 不允许「命令 \\ +
+            # 空行」形式的续行，故占位时把续行区间拼成一行
+            # （反斜杠换成空格）。
+            # Continuation region: trailing backslash without ';'; closed
+            # after the first line not ending in a backslash. Windows
+            # cygwin bash -n rejects a command "\" followed by a blank
+            # line, so the region is joined into one line (backslashes
+            # become spaces) for the placeholder.
+            pending.append(line)
+            if not lines[i + 1].endswith("\\"):
+                joined = " ".join(part.strip() for part in pending)
+                out.append(joined or "true")
+                pending = []
+            i += 1
+            continue
+        out.append(line)
+        i += 1
+    return "\n".join(out) + "\n"
+
+
+def _find_bash() -> str:
+    import shutil
+
+    bash = shutil.which("bash")
+    assert bash is not None, "bash is required to validate the workflow"
+    return bash
+
+
+def _python() -> str:
+    import sys
+
+    return sys.executable

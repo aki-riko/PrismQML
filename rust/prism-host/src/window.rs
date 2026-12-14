@@ -239,6 +239,19 @@ impl Window<'_> {
         ffi::prism_window_has_previous_page(self.pin())
     }
 
+    /// The window's root object address, or `0` before the window was built.
+    /// It belongs to the window handle: cast it back to `cxx_qt_lib::QObject`
+    /// (or any QML root class) while the window is alive. Used by hosts whose
+    /// final executable lives outside this crate (e.g. the iOS probe's Qt
+    /// executable), which cannot reach the private bridge module.
+    /// 窗口根对象地址；窗口尚未构建时为 `0`。所有权属于窗口句柄：窗口存活期间
+    /// 可将其转回 `cxx_qt_lib::QObject`（或任意 QML 根类）。供最终可执行体位于
+    /// 本 crate 之外的宿主使用（例如 iOS 探针的 Qt 可执行体），它们到不了私有
+    /// 桥接模块。
+    pub fn root_object(&mut self) -> usize {
+        ffi::prism_window_root_object(self.pin())
+    }
+
     pub fn is_valid(&mut self) -> bool {
         ffi::prism_window_is_valid(self.pin())
     }

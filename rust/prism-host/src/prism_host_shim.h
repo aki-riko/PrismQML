@@ -102,6 +102,7 @@ bool prism_window_go_back(prism::Window &window);
 bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
+std::size_t prism_window_root_object(prism::Window &window);
 
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);

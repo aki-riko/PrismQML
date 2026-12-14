@@ -56,6 +56,15 @@ required-features = ["selfcheck"]
 name = "updater_runtime_probe"
 required-features = ["selfcheck"]
 
+# iOS simulator launch probe. Its executable main lives in ios_probe/main.cpp
+# (the Qt half); this bin target only guarantees the static library and its
+# Rust checks are built for the iOS target in CI.
+# iOS 模拟器启动探针。其可执行体 main 在 ios_probe/main.cpp（Qt 半边）；该
+# bin 目标只保证 CI 的 iOS 目标构出静态库与 Rust 检查代码。
+[[bin]]
+name = "ios_probe"
+path = "src/bin/ios_probe.rs"
+
 # Fake installer used by the runtime probe; it only writes a marker file.
 # 运行时探针使用的假安装包，只写一个标记文件。
 [[bin]]

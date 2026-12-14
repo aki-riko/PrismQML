@@ -1,0 +1,219 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# iOS 模拟器启动探针。不挂进 Build All: 这里的失败不得影响现有门禁平台。
+# iOS simulator launch probe. Not part of Build All: failures here must not
+# gate the existing platforms. 手动触发, 或推送探针源码/本文件时运行。
+name: Rust host iOS simulator probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-ios.yml"
+
+jobs:
+  ios-probe:
+    name: iOS simulator probe (macos)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.10.3"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (iOS simulator target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: Install Qt (macOS desktop host)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Install Qt for iOS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: ios
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Cache Rust host build (iOS simulator)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-ios-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-ios-
+
+      - name: Export Qt paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          QT_BASE="$RUNNER_WORKSPACE/Qt/$QT_VERSION"
+          {
+            echo "QT_IOS=$QT_BASE/ios"
+            echo "QT_HOST=$QT_BASE/macos"
+          } >> "$GITHUB_ENV"
+
+      - name: Build prism-host static library for iOS simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QT_HOST_PATH="$QT_HOST"
+          export PRISM_QT_IOS="$QT_IOS"
+          export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          test -x "$QT_HOST/bin/qmake6"
+          mkdir -p "$RUNNER_TEMP/qt-ios"
+          cat > "$RUNNER_TEMP/qt-ios/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_IOS
+          [Paths]
+          Prefix=$QT_IOS
+          Documentation=$QT_IOS/doc
+          Headers=$QT_IOS/include
+          Libraries=$QT_IOS/lib
+          LibraryExecutables=$QT_IOS/libexec
+          Binaries=$QT_IOS/bin
+          Plugins=$QT_IOS/plugins
+          QmlImports=$QT_IOS/qml
+          ArchData=$QT_IOS
+          Data=$QT_IOS
+          Translations=$QT_IOS/translations
+          Settings=$QT_IOS/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-ios/qt.conf" > "$RUNNER_TEMP/qt-ios/qmake"
+          chmod +x "$RUNNER_TEMP/qt-ios/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-ios/qmake"
+          # Qt 6.10.3 ships the pre-QTBUG-145239 branch order in qyieldcpu.h:
+          # with the macOS 26.4+ SDK clang, __has_builtin(__yield) reports true
+          # while __yield() needs a declaration from <arm_acle.h>, so cc-rs
+          # compiling Qt headers for cxx-qt fails with "implicitly declaring
+          # library function '__yield'". Apply Qt's own upstream fix (commit
+          # a76004f, first released in 6.11.1) by checking the real intrinsic
+          # first, and fail loudly if the installed header no longer matches.
+          # The guard tests the FIRST branch only: the original header already
+          # contains the later "#elif __has_builtin(__builtin_arm_yield)" line.
+          # Qt 6.10.3 的 qyieldcpu.h 仍是 QTBUG-145239 修复前的分支顺序: macOS
+          # 26.4+ SDK 的 clang 会报告 __has_builtin(__yield) 为真, 但 __yield()
+          # 需要 <arm_acle.h> 的声明, cc-rs 为 cxx-qt 编译 Qt 头因此失败。这里
+          # 应用 Qt 官方修复(提交 a76004f, 6.11.1 起发布)优先使用真实内建, 并在
+          # 已安装头文件不再匹配时显式失败。守卫只判断第一个分支: 原始头文件里
+          # 本来就含有后面那条 "#elif __has_builtin(__builtin_arm_yield)"。
+          # BEGIN qyieldcpu-patch
+          QYIELD="${QYIELD:-$QT_IOS/lib/QtCore.framework/Headers/qyieldcpu.h}"
+          test -f "$QYIELD"
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+          test "$(grep -c '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
+          test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
+          # END qyieldcpu-patch
+          # 与 build-all.yml ios job 相同的静态库构建（bin target 同时保证
+          # ios_probe.rs 与 libprism_host.a 被构建）。
+          # Same static library build as build-all.yml's ios job (the bin
+          # target also guarantees ios_probe.rs and libprism_host.a).
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release \
+            --target aarch64-apple-ios-sim --bin ios_probe
+
+      - name: Configure & build iOS probe .app (simulator)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$QT_IOS/bin/qt-cmake" -S rust/prism-host -B .artifacts/cpp/ci-ios-rust \
+            -G Xcode \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
+            -DPRISM_RUST_DIR="$GITHUB_WORKSPACE/rust/prism-host" \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator
+          cd .artifacts/cpp/ci-ios-rust
+          # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj
+          # 不用 | tail(pipefail下会吞 xcodebuild 失败码 → 假成功)。
+          xcodebuild -project prism_host_ios_probe.xcodeproj \
+            -scheme prism_ios_probe \
+            -configuration Release -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          echo "=== 产物 .app ==="
+          find . -name "*.app" -type d
+
+      - name: Launch probe in simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "PrismHostIosProbe.app" -type d | head -n 1)"
+          test -n "$APP"
+          # 选一台可用的 iPhone 模拟器（无设备时 python 报错退出）。
+          # Pick an available iPhone simulator (python fails without one).
+          cat > "$RUNNER_TEMP/pick_udid.py" <<'PYEOF'
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          for udid, info in devices.items():
+              if info.get("isAvailable") and info["name"].startswith("iPhone"):
+                  print(udid)
+                  break
+          else:
+              sys.exit("no available iPhone simulator")
+          PYEOF
+          # 单独脚本：heredoc 与续行同块时 bash 解析互相干扰。
+          # Separate script: heredocs and continuations clash in one block.
+          cat > "$RUNNER_TEMP/pick_udid.sh" <<'SHEOF'
+          UDID="$(xcrun simctl list devices available --json | python3 "$RUNNER_TEMP/pick_udid.py")"
+          echo "$UDID"
+          SHEOF
+          UDID="$(bash "$RUNNER_TEMP/pick_udid.sh")"
+          echo "UDID=$UDID  APP=$APP"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+            | tee "$RUNNER_TEMP/ios-probe.log" || true
+          # 兜底: --console-pty 失败时用系统日志抓取。
+          # Fallback: capture via the system log if --console-pty fails.
+          xcrun simctl spawn "$UDID" log show --predicate \
+            'processImagePath CONTAINS "PrismHostIosProbe"' --last 2m \
+            > "$RUNNER_TEMP/ios-probe-syslog.log" 2>&1 || true
+          # 断言: console-pty 输出或系统日志任一包含全部 OK 行。
+          # Assert: console-pty output or the system log contains all OK lines.
+          # 合同测试的 bash -n 解析把续行区间占位为不带反斜杠的首行，
+          # 故 for 头必须整体以 "; do" 结束，管道续接行才有命令开头。
+          # The contract test's bash -n parse strips continuation backslashes,
+          # so the for header must end wholly with "; do" for the body's
+          # grep to remain a standalone command.
+          for marker in "RUST_HOST_IOS check=app result=OK" "RUST_HOST_IOS check=qml result=OK" "RUST_HOST_IOS check=frame result=OK" "RUST_HOST_IOS summary total=3 ok=3 result=OK"; do
+            grep -q "$marker" "$RUNNER_TEMP/ios-probe.log" "$RUNNER_TEMP/ios-probe-syslog.log"
+          done
+
+      - name: Upload Rust host iOS simulator library
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-ios-simulator-probe
+          path: |
+            .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.rlib
+            .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a
+            .artifacts/cpp/ci-ios-rust/**/*.app
+          if-no-files-found: error

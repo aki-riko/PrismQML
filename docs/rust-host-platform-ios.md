@@ -1,0 +1,59 @@
+# PrismQML Rust 宿主 iOS 平台探针
+
+> 目标：让 `rust/prism-host` 在 **iOS 模拟器**上打出 Rust 应用（`.app`），
+> 在 CI 模拟器里启动，输出可判读的 `RUST_HOST_IOS check=... result=OK` 行
+> （App 创建成功 / PrismQML 组件加载成功 / 首帧），并沉淀各步骤的验证状态。
+>
+> 与 `rust-host-plan.md` 的关系：本文只记录 iOS 平台落地结论，不改动总方案。
+> 严格区分「已验证」与「待 CI 验证」。
+
+## 一、路线与理由
+
+1. **Rust → staticlib**。`build.rs` 的 ios 分支（`PRISM_QT_IOS`/`QT_IOS` 环境变量 +
+   `qt.toolchain.cmake` + `CMAKE_OSX_SYSROOT=iphonesimulator` + arm64）已经能把
+   `prism` 静态库与 cxx-qt 绑定编成 iOS 模拟器目标产物；`build-all.yml` 的 ios job
+   长期只编出 `libprism_host.rlib`，证明该路线在 CI 可用。
+2. **最终链接与打包交给 Qt 的 CMake iOS 流程**。`rust/prism-host/CMakeLists.txt`
+   用 `find_package(prism CONFIG REQUIRED)` + `find_library(prism_host)` 拿到
+   `cpp/` 与 Rust 两侧静态库，`qt_add_executable` + `-G Xcode` 生成器 +
+   `xcodebuild CODE_SIGNING_ALLOWED=NO` 完成链接、`.app` 打包与免签名——与
+   `cpp/CMakeLists.txt` 的 `prism_demo` 同一套约定（`MACOSX_BUNDLE`、
+   `TARGETED_DEVICE_FAMILY "1,2"`、bundle id 独立为 `life.9li.prism.host.ios.probe`）。
+3. **探针拆两半**。Rust 侧 `src/bin/ios_probe.rs`（`[[bin]]` 目标，无 main，
+   保证库与检查代码都被构建）导出 5 个 `#[no_mangle] extern "C"` 符号
+   （`prism_ios_probe_start/window/root/frame/finish`）；Qt 侧
+   `ios_probe/main.cpp` 直接 `extern "C"` 声明调用，链接期解析，避免再写一层
+   cxx bridge。cxx-qt 0.10 没有「QObject 指针」桥接类型，窗口根对象用
+   `std::size_t` 地址跨 FFI（`prism_window_root_object`，window.rs/bridge.rs/
+   shim 三处同批新增）。
+4. **检查协议**。`RUST_HOST_IOS check=app|qml|frame result=OK` 逐条打印，
+   `finish` 打印 `RUST_HOST_IOS summary total=3 ok=3 result=OK`；CI 用
+   `grep` 断言四个 marker，`--console-pty` 输出与 `log show` 系统日志兜底
+   任一命中即可。
+5. **工作流独立**（`.github/workflows/rust-host-ios.yml`），不挂 Build All：
+   iOS 模拟器启动失败不得拖红现有门禁平台。触发 = `workflow_dispatch` +
+   探针相关路径（`rust/prism-host/**`、`cpp/**`、`prismqml/PrismQML/**`、自身）。
+   Qt 上游修复 QTBUG-145239（a76004f，`qyieldcpu.h` 在 macOS 26.4+ SDK 的
+   分支顺序问题）从 `build-all.yml` 原样复制，守卫只测第一分支。
+
+## 二、验证状态
+
+| 步骤 | 状态 | 证据 |
+|------|------|------|
+| 静态库构建路线（rlib/.a） | ✅ 已验证（build-all.yml ios job 长期运行） | `build-all.yml` ios job |
+| QTBUG-145239 补丁 | ✅ 已验证（build-all 同款） | workflow 内 `qyieldcpu-patch` 段 |
+| 探针 Rust 侧编译 | ⏳ 待 CI | 本机 Windows 无 iOS SDK，仅静态检查 |
+| Qt CMake 配置 + xcodebuild `.app` | ⏳ 待 CI | 同上 |
+| 模拟器启动 + OK 行 | ⏳ 待 CI | 同上；macOS runner 排队 15 分钟拿不到机器时属基础设施问题，非代码问题 |
+| 合同测试（纯文本解析） | ✅ 已验证 | `tests/tooling/test_rust_host_ios_contract.py` 全绿（本机 bash -n + pick_udid 实跑） |
+
+已知 Windows 侧怪癖（合同测试已消化）：cygwin bash 5.3.9 的 `bash -n` 下
+heredoc 区间与续行区间互相干扰、且「命令 `\` + 空行」形式的续行被拒——
+测试用 `_strip_heredocs` 把 heredoc 与续行区间各拼为单行占位再解析，
+workflow 的 `for` 头因此必须整体以 `; do` 结束。
+
+## 三、结论
+
+iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +
+simctl 启动断言**。CI 全绿前，除上表「已验证」行外的一切 iOS 结论均为
+待验证。
