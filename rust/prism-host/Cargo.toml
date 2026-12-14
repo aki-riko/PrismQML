@@ -62,6 +62,15 @@ required-features = ["selfcheck"]
 name = "fake_installer"
 required-features = ["selfcheck"]
 
+# Android APK probe binary; packaged by the CMake target prism_host_android_apk
+# (built as a staticlib, so it has no Windows entry point requirements).
+# Android APK 探针二进制；由 CMake 目标 prism_host_android_apk 打包
+# （按 staticlib 构建，不受 Windows 入口要求约束）。
+[[bin]]
+name = "android_probe"
+path = "src/bin/android_probe.rs"
+required-features = ["selfcheck"]
+
 [[test]]
 name = "models"
 required-features = ["selfcheck"]

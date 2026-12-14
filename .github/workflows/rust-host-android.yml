@@ -1,0 +1,165 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# Rust 宿主 Android 平台门禁
+# Rust host Android platform gate
+
+name: Rust host Android APK
+
+# Android 上的 Rust 宿主 APK 门禁：打包 Rust 应用 APK、在模拟器中启动并从
+# logcat 判读 RUST_HOST_ANDROID check=... 行。路线选择与验证边界见
+# docs/rust-host-platform-android.md。
+# Android Rust-host APK gate: packages the Rust application APK, launches it
+# in the emulator and reads the RUST_HOST_ANDROID check=... lines from logcat.
+# Route choice and verification scope: docs/rust-host-platform-android.md.
+
+on:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-android.yml"
+  workflow_dispatch:
+
+env:
+  QT_VERSION: "6.10.3"
+
+jobs:
+  android-apk:
+    name: Android arm64-v8a Rust APK + emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (Android arm64-v8a target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-android-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-android-
+      - name: Install Qt (desktop host)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "${{ env.QT_VERSION }}"
+          modules: qtshadertools
+      - name: Install Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "${{ env.QT_VERSION }}"
+          # Qt 6.8+ 的移动端归档在 all_os host；不指定时 action 按 runner OS
+          # 推断成 linux_x64。见 cpp/ANDROID.md。
+          # The Qt 6.8+ mobile archive lives on the all_os host; without it the
+          # action guesses linux_x64. See cpp/ANDROID.md.
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          modules: qtshadertools
+      - name: Configure the Rust host CMake tree
+        shell: bash
+        run: |
+          # 两次 install-qt 后 QT_ROOT_DIR 被 android 覆盖, 用固定路径结构
+          # (与 build-all.yml android job 相同)。
+          # After two install-qt steps QT_ROOT_DIR points at the android kit, so
+          # use the fixed path layout (same as the build-all.yml android job).
+          QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
+          QT_ANDROID="$QT_BASE/android_arm64_v8a"
+          QT_HOST="$QT_BASE/gcc_64"
+          test -x "$QT_HOST/bin/qmake6"
+          test -d "$QT_ANDROID/lib/cmake/Qt6"
+          "$QT_ANDROID/bin/qt-cmake" -S rust/prism-host/cmake/android -B .artifacts/rust/android-apk \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:?}" \
+            -DANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:?}" \
+            -DQT_ANDROID_ABIS=arm64-v8a
+          test -f .artifacts/rust/android-apk/build.ninja
+          grep -q "prism_host_android_rust" .artifacts/rust/android-apk/build.ninja
+      - name: Build the Rust host APK
+        shell: bash
+        run: |
+          # build-all.yml 的 CI 经验：两次 install-qt 后 android kit 的
+          # bin/qmake 是构建机包装脚本，给 cargo 一个宿主 qmake + 绝对路径
+          # qt.conf（host moc/rcc）。与 build-all.yml android job 相同做法。
+          # The build-all.yml android-job experience: the android kit's
+          # bin/qmake is a build-machine wrapper; give cargo a host qmake plus
+          # an absolute-path qt.conf (host moc/rcc). Same as build-all.yml.
+          QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
+          QT_ANDROID="$QT_BASE/android_arm64_v8a"
+          QT_HOST="$QT_BASE/gcc_64"
+          mkdir -p "$RUNNER_TEMP/qt-android"
+          cat > "$RUNNER_TEMP/qt-android/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_ANDROID
+          [Paths]
+          Prefix=$QT_ANDROID
+          Documentation=$QT_ANDROID/doc
+          Headers=$QT_ANDROID/include
+          Libraries=$QT_ANDROID/lib
+          LibraryExecutables=$QT_ANDROID/libexec
+          Binaries=$QT_ANDROID/bin
+          Plugins=$QT_ANDROID/plugins
+          QmlImports=$QT_ANDROID/qml
+          ArchData=$QT_ANDROID
+          Data=$QT_ANDROID
+          Translations=$QT_ANDROID/translations
+          Settings=$QT_ANDROID/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-android/qt.conf" > "$RUNNER_TEMP/qt-android/qmake"
+          chmod +x "$RUNNER_TEMP/qt-android/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-android/qmake"
+          export QT_HOST_PATH="$QT_HOST"
+          cmake --build .artifacts/rust/android-apk \
+            --target prism_host_android_make_apk
+          find .artifacts/rust/android-apk -name "*.apk"
+      - name: Upload Rust host Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-android-rust-apk
+          path: .artifacts/rust/android-apk/**/*.apk
+          if-no-files-found: warn
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch the APK in the emulator and read the check lines
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          disable-animations: true
+          script: |
+            set -e
+            APK=$(find .artifacts/rust/android-apk -name "*.apk" | head -1)
+            PKG=$(sed -n 's/.*package="\([^"]*\)".*/\1/p' \
+              .artifacts/rust/android-apk/app/src/main/AndroidManifest.xml | head -1)
+            test -n "$PKG"
+            adb install -r -g "$APK"
+            adb logcat -c
+            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+            for _ in $(seq 1 60); do
+              if adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary"; then
+                break
+              fi
+              sleep 2
+            done
+            adb logcat -d -s RUST_HOST_ANDROID
+            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
+            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"
+            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=window result=OK"
+            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=3 passed=3"

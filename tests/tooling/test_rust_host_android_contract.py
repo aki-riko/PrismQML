@@ -1,0 +1,175 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+"""Rust host Android APK workflow contract (plain-text parsing only).
+Rust 宿主 Android APK 工作流合同（仅纯文本解析）。
+
+Plain text parsing keeps this test dependency-free: PyYAML exists on the
+dev machine but not on every CI runner (see
+test_maintenance_scripts.py for the same rule).
+纯文本解析让本测试零依赖：开发机有 PyYAML，CI runner 不一定有
+（同 test_maintenance_scripts.py 的规则）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "rust-host-android.yml"
+BUILD_RS = PROJECT_ROOT / "rust" / "prism-host" / "build.rs"
+CMAKE_MODULE = (
+    PROJECT_ROOT / "rust" / "prism-host" / "cmake" / "PrismRustAndroid.cmake"
+)
+CMAKE_ENTRY = (
+    PROJECT_ROOT / "rust" / "prism-host" / "cmake" / "android" / "CMakeLists.txt"
+)
+WRAPPER_CPP = (
+    PROJECT_ROOT / "rust" / "prism-host" / "src" / "prism_host_android_main.cpp"
+)
+PROBE_RS = (
+    PROJECT_ROOT / "rust" / "prism-host" / "src" / "bin" / "android_probe.rs"
+)
+PAGE_QML = (
+    PROJECT_ROOT / "rust" / "prism-host" / "qml" / "AndroidProbePage.qml"
+)
+
+
+def _read(path: Path) -> str:
+    """Read one source file as UTF-8. 以 UTF-8 读取单个源文件。"""
+    return path.read_text(encoding="utf-8")
+
+
+def test_workflow_triggers_and_jobs():
+    """Dispatch + push paths, and the emulator action usage.
+    触发器与 job 配置；模拟器动作按官方 README 用法。"""
+    source = _read(WORKFLOW)
+    assert "workflow_dispatch:" in source
+    for trigger_path in (
+        '"rust/prism-host/**"',
+        '"cpp/**"',
+        '"prismqml/PrismQML/**"',
+        '".github/workflows/rust-host-android.yml"',
+    ):
+        assert trigger_path in source
+    assert "runs-on: ubuntu-latest" in source
+    assert "targets: aarch64-linux-android" in source
+    assert "reactivecircus/android-emulator-runner@v2" in source
+    assert "api-level: 34" in source
+    # The APK is launched through adb, and the gate reads the check lines.
+    # APK 经 adb 启动，门禁判读检查行。
+    assert "adb install" in source
+    assert "check=app result=OK" in source
+    assert "check=qml result=OK" in source
+    assert "check=window result=OK" in source
+    assert "check=summary result=OK total=3 passed=3" in source
+
+
+def test_workflow_file_is_standalone():
+    """The workflow is its own file; build-all.yml is not modified by it.
+    工作流独立成文件；不依赖 build-all.yml。"""
+    source = _read(WORKFLOW)
+    assert "uses: ./" not in source
+    assert "jobs:" in source and "android-apk:" in source
+
+
+def test_qt_and_sdk_environment_are_wired():
+    """Both Qt kits, the SDK/NDK roots and the shared path layout.
+    两个 Qt kit、SDK/NDK 根与共享路径结构。"""
+    source = _read(WORKFLOW)
+    assert 'version: "${{ env.QT_VERSION }}"' in source
+    assert "host: all_os" in source
+    assert "target: android" in source
+    assert "arch: android_arm64_v8a" in source
+    assert "-S rust/prism-host/cmake/android" in source
+    assert 'QT_ANDROID_ABIS=arm64-v8a' in source
+    assert "--target prism_host_android_make_apk" in source
+
+
+def test_emulator_script_greps_all_checks():
+    """The in-emulator script asserts every check line individually.
+    模拟器脚本逐条断言每个检查行。"""
+    source = _read(WORKFLOW)
+    for check in (
+        "check=app result=OK",
+        "check=qml result=OK",
+        "check=window result=OK",
+        "check=summary result=OK total=3 passed=3",
+    ):
+        # Asserted once inside the emulator script.
+        # 模拟器脚本内断言一次。
+        assert source.count(check) == 1, check
+    assert "logcat -d -s RUST_HOST_ANDROID" in source
+
+
+def test_build_rs_android_branch_pinned():
+    """The android branch keeps the probe page pinned and compiles the entry
+    wrapper; windows/ios branches stay untouched, and no MSVC-only link-arg
+    leaks in (rustc-link-arg never applies to a staticlib).
+    android 分支钉住探针页并编译入口包装器；windows/ios 分支不动，且不得混入
+    MSVC 专属 link-arg（rustc-link-arg 对 staticlib 本就不生效）。"""
+    source = _read(BUILD_RS)
+    assert 'const ANDROID_PROBE_QML: &str = "qml/AndroidProbePage.qml";' in source
+    assert "src/bin/android_probe.rs" in source
+    assert "prism_host_android_main.cpp" in source
+    # MSVC-only syntax must not leak in; the comment documents why no
+    # link-arg is emitted at all.
+    # MSVC 专属语法不得混入；注释说明了为何根本不发 link-arg。
+    assert "println!(\"cargo:rustc-link-arg=/nodefaultlib:prism\")" not in source
+
+
+def test_cmake_module_links_rust_staticlib():
+    """The module builds the staticlib with cargo and links it through
+    qt_add_executable; the archive name matches the cargo default.
+    模块用 cargo 编 staticlib 并经 qt_add_executable 链接；归档名与 cargo
+    默认一致。"""
+    source = _read(CMAKE_MODULE)
+    assert "cargo rustc" in source
+    assert "--crate-type staticlib" in source
+    assert "--target aarch64-linux-android" in source
+    assert "qt_add_executable(prism_host_android" in source
+    assert "prism_host_android_main.cpp" in source
+    assert "libprism_host.a" in source
+    assert "CARGO_TARGET_DIR" in source
+    assert "add_dependencies(prism_host_android prism_host_android_rust)" in source
+
+
+def test_cmake_entry_includes_module():
+    """The standalone entry lives under cmake/android and includes the module.
+    独立入口位于 cmake/android 并 include 模块。"""
+    source = _read(CMAKE_ENTRY)
+    assert "project(prism_host_android" in source
+    assert 'include("${CMAKE_CURRENT_LIST_DIR}/../PrismRustAndroid.cmake")' in source
+
+
+def test_wrapper_exports_entry_and_logcat_handler():
+    """The wrapper exports prism_host_android_main and forwards Qt messages
+    to logcat under the PrismQML tag; it calls prism_app_main.
+    包装器导出 prism_host_android_main、以 PrismQML tag 转发 Qt 消息，并调用
+    prism_app_main。"""
+    source = _read(WRAPPER_CPP)
+    assert 'extern "C" int prism_app_main();' in source
+    assert "extern \"C\" int prism_host_android_main(int argc, char *argv[])" in source
+    assert "qInstallMessageHandler" in source
+    assert '"PrismQML"' in source
+
+
+def test_probe_rs_emits_required_checks():
+    """The probe binary emits the four check lines and the page URL.
+    探针二进制输出四个检查行与页面 URL。"""
+    source = _read(PROBE_RS)
+    assert 'check_names() -> [&\'static str; CHECK_TOTAL]' in source
+    assert '"app", "qml", "window"' in source
+    assert "check=summary" in source
+    assert 'const PAGE_QML_URL: &str = "qrc:/qt/qml/AndroidProbePage.qml";' in source
+    assert "prism_app_main" in source
+
+
+def test_page_qml_uses_prismqml_module():
+    """The page imports PrismQML and lives under the qrc alias prefix.
+    页面 import PrismQML，且位于 qrc alias 前缀下。"""
+    source = _read(PAGE_QML)
+    assert "import PrismQML as Fluent" in source
+    assert "Fluent.Enums" in source
+    assert "Fluent.Button" in source

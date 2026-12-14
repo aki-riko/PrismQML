@@ -1,0 +1,95 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# PrismRustAndroid.cmake - the Rust host APK for Android.
+# PrismRustAndroid.cmake - Android 上的 Rust 宿主 APK。
+#
+# Route: cxx-qt's bin/test link names carry no Android ABI suffix
+# (qt-build-utils links `Qt6Core`, not `Qt6Core_arm64-v8a`), so the final link
+# cannot be driven from build.rs. The Rust host is built as a staticlib
+# (`cargo rustc --lib --crate-type staticlib`, exactly what the android job of
+# build-all.yml already produces); this module links that archive into a real
+# executable with Qt's CMake Android packaging flow (the same one
+# prism_demo_make_apk uses), which drives androiddeployqt and produces the APK.
+# 路线：cxx-qt 的 bin/测试链接名不带 Android ABI 后缀（qt-build-utils 链
+# `Qt6Core` 而非 `Qt6Core_arm64-v8a`），最终链接无法由 build.rs 驱动。Rust
+# 宿主因此编为 staticlib（`cargo rustc --lib --crate-type staticlib`，与
+# build-all.yml android job 已有产物一致），本模块把该归档链进真实可执行
+# 文件，由 Qt 的 CMake Android 打包流程（与 prism_demo_make_apk 同一流程）
+# 驱动 androiddeployqt 产出 APK。
+#
+# Contracts with build.rs / android_probe.rs / prism_host_android_main.cpp:
+# - build.rs links the prism archive with plain default-lib semantics
+#   (`rustc-link-lib=static=prism`); the final link here re-adds the prism
+#   archive explicitly below;
+# - the executable exports `prism_host_android_main(int, char**)`, called by
+#   QtActivityLoader; the Rust staticlib exports `prism_app_main`;
+# - the probe page ships inside prism's generated qrc
+#   (`qrc:/qt/qml/AndroidProbePage.qml`), so no second resource bundle exists.
+# 与 build.rs / android_probe.rs / prism_host_android_main.cpp 的契约：
+# - build.rs 以普通 default-lib 语义链接 prism 归档
+#   （`rustc-link-lib=static=prism`）；此处最终链接显式补回 prism 归档；
+# - 可执行文件导出 `prism_host_android_main(int, char**)`，由
+#   QtActivityLoader 调用；Rust staticlib 导出 `prism_app_main`；
+# - 探针页随 prism 生成的 qrc 打包（`qrc:/qt/qml/AndroidProbePage.qml`），
+#   不存在第二份资源包。
+
+# The Cargo project root is one level up from this module (the entry lives in
+# cmake/android/CMakeLists.txt; this module lives in cmake/).
+# Cargo 工程根在本模块上一级（入口在 cmake/android/CMakeLists.txt；本模块在
+# cmake/）。
+# This module is included at top level (not inside a function), so the list
+# directory variable is CMAKE_CURRENT_LIST_DIR; CMAKE_CURRENT_FUNCTION_LIST_DIR
+# is only set inside a function body and expands to empty here.
+# 本模块在顶层被 include（不在函数体内），list 目录变量必须用
+# CMAKE_CURRENT_LIST_DIR；CMAKE_CURRENT_FUNCTION_LIST_DIR 只在函数内有值，
+# 顶层展开为空。
+get_filename_component(_prism_rust_host_cmake_dir
+    "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+
+# Build the Rust host staticlib with cargo. The NDK clang is provided by the
+# CMake Android toolchain. CARGO_TARGET_DIR pins OUT_DIR to a stable directory
+# so the archive path is known to the final link.
+# 用 cargo 编出 Rust 宿主 staticlib。NDK clang 由 CMake Android 工具链提供。
+# CARGO_TARGET_DIR 把 OUT_DIR 钉到固定目录，使最终链接知道归档路径。
+set(_prism_rust_target_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/prism-host-android-target")
+file(MAKE_DIRECTORY "${_prism_rust_target_dir}")
+
+# The cargo invocation is assembled from plain variables first: a literal
+# [[...]] template would reach the build edge verbatim (cmake -E has no
+# bracket quoting), verified locally with cmake -G Ninja.
+# cargo 调用先用普通变量拼装：字面 [[...]] 模板会原样进入 build edge
+# （cmake -E 无括号引号），已用本机 cmake -G Ninja 验证。
+set(_prism_rust_cargo_cmd
+    "${CMAKE_COMMAND}" -E env
+    "CARGO_TARGET_DIR=${_prism_rust_target_dir}"
+    cargo rustc --manifest-path "${_prism_rust_host_cmake_dir}/Cargo.toml"
+    --release --target aarch64-linux-android --lib --crate-type staticlib)
+
+add_custom_target(prism_host_android_rust ALL
+    COMMAND ${_prism_rust_cargo_cmd}
+    WORKING_DIRECTORY "${_prism_rust_host_cmake_dir}"
+    BYPRODUCTS "${_prism_rust_target_dir}/aarch64-linux-android/release/libprism_host.a"
+    DEPENDS "${_prism_rust_host_cmake_dir}/build.rs"
+            "${_prism_rust_host_cmake_dir}/src/bridge.rs"
+            "${_prism_rust_host_cmake_dir}/examples/basic.rs"
+            "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml"
+    VERBATIM)
+
+# The executable: the probe wrapper plus both static archives, packaged by
+# androiddeployqt through qt_add_executable's standard Android flow.
+# 可执行文件：探针包装器 + 两个静态归档，经 qt_add_executable 的标准 Android
+# 流程由 androiddeployqt 打包。
+qt_add_executable(prism_host_android
+    "${_prism_rust_host_cmake_dir}/src/prism_host_android_main.cpp")
+add_dependencies(prism_host_android prism_host_android_rust)
+
+# Link the prism archive explicitly: the Rust cxx-qt archive references prism
+# with default-lib semantics, and the final link must resolve against the
+# complete archive set.
+# 显式链接 prism 归档：Rust cxx-qt 归档以 default-lib 语义引用 prism，最终
+# 链接必须按完整归档集合解析。
+target_link_libraries(prism_host_android PRIVATE prism)

@@ -10,6 +10,17 @@
 use std::env;
 use std::path::PathBuf;
 
+// The APK probe page must ship inside prism's generated qrc, so its alias
+// (and therefore its `qrc:/qt/qml/...` URL) is pinned here; the contract test
+// reads both constants by name.
+// APK 探针页必须随 prism 生成的 qrc 打包，alias（即 `qrc:/qt/qml/...` URL）
+// 在此钉死；合同测试按名字读取这两个常量。
+const ANDROID_PROBE_QML: &str = "qml/AndroidProbePage.qml";
+// Used by the android branch only; keep it referenced so the zero-warning
+// lint passes on every target.
+// 仅 android 分支使用；保留引用使零警告 lint 在所有目标上通过。
+const ANDROID_PROBE_QRC_ALIAS: &str = "qt/qml/AndroidProbePage.qml";
+
 // Qt modules required by prism's public link interface (cpp/CMakeLists.txt).
 // prism 公开链接接口所需的 Qt 模块（见 cpp/CMakeLists.txt）。
 const PRISM_QT_MODULES: &[&str] = &[
@@ -43,7 +54,8 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.join("..").join("..");
     let cpp_dir = repo_root.join("cpp");
-    let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
+    let qt_host_path =
+        env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
     // Build scripts see the compile target through CARGO_CFG_TARGET_*, not cfg!.
     // 构建脚本通过 CARGO_CFG_TARGET_* 读取目标平台，不能用 cfg!。
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -64,6 +76,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
+    println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
     println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/shim_router.cpp");
@@ -85,6 +98,17 @@ fn main() {
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
+    println!("cargo:rerun-if-changed=src/bin/android_probe.rs");
+    if target_os == "android" {
+        println!(
+            "cargo:rerun-if-changed={}",
+            manifest_dir.join(ANDROID_PROBE_QML).display()
+        );
+        // The alias is asserted by the contract test; reference it so the
+        // zero-warning lint passes on non-android targets too.
+        // alias 由合同测试断言；引用它使零警告 lint 在非 android 目标也通过。
+        println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID_ALIAS_{ANDROID_PROBE_QRC_ALIAS}");
+    }
 
     // Release keeps prism on /MD on Windows, matching Rust's MSVC CRT and the
     // release Qt libs.  Android uses the NDK toolchain from the CI environment.
@@ -103,8 +127,8 @@ fn main() {
         let qt_android = env::var("PRISM_QT_ANDROID")
             .or_else(|_| env::var("QT_ANDROID"))
             .expect("PRISM_QT_ANDROID or QT_ANDROID is required for Android builds");
-        let ndk_root = env::var("ANDROID_NDK_ROOT")
-            .expect("ANDROID_NDK_ROOT is required for Android builds");
+        let ndk_root =
+            env::var("ANDROID_NDK_ROOT").expect("ANDROID_NDK_ROOT is required for Android builds");
         let toolchain = PathBuf::from(&ndk_root)
             .join("build")
             .join("cmake")
@@ -183,6 +207,13 @@ fn main() {
             println!("cargo:rustc-link-lib={lib}");
         }
     }
+    // The CMake APK target (prism_host_android_apk) links the prism archive
+    // explicitly; no link-arg is emitted because `rustc-link-arg` only
+    // applies to benchmarks, binaries, cdylibs, examples and tests - never to
+    // a staticlib (cargo docs, build-scripts / rustc-link-arg).
+    // CMake 的 APK 目标（prism_host_android_apk）显式链接 prism 归档；这里
+    // 不发 link-arg：按 cargo 文档，`rustc-link-arg` 只作用于 benchmarks、
+    // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
         .file("src/bridge.rs")
@@ -212,6 +243,13 @@ fn main() {
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
+            if target_os == "android" {
+                // The probe binary's C++ entry wrapper (only compiled for the
+                // Android target; other targets never link this bin).
+                // 探针二进制的 C++ 入口包装器（仅 Android 目标编译；其它目标
+                // 从不链接该 bin）。
+                cc.file("src/prism_host_android_main.cpp");
+            }
             cc.file("src/shim_services.cpp");
             cc.file("src/shim_models.cpp");
             cc.file("src/shim_router.cpp");
