@@ -39,6 +39,10 @@
 
 ## macOS 说明
 
+- Qt 6.10.3 的 qyieldcpu.h 在 macOS 26.x SDK 触发 QTBUG-145239（cc-rs/cmake 为
+  cxx-qt 编 Qt 头按 -Werror 失败）；workflow 应用 build-all.yml iOS job 同款
+  上游补丁（守卫只判断第一个分支）。
+
 - macOS runner 没有任何显示；Qt Quick 默认后端会回退到 offscreen 平台插件，
   它同样是真实窗口表面，自检其余检查照常运行。
 - `updater_runtime` 的安装包用例在 macOS 走 `Updater.cpp` 的

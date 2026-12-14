@@ -78,10 +78,43 @@ jobs:
           if [ -d "$QT_ROOT_DIR/libexec" ]; then
             echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
           fi
+      - name: Patch Qt QTBUG-145239 fix (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Qt 6.10.3 的 qyieldcpu.h 仍是 QTBUG-145239 修复前的分支顺序:
+          # macOS 26.x SDK 的 clang 报告 __has_builtin(__yield) 为真, 但
+          # __yield() 需要 <arm_acle.h> 声明, cc-rs/cmake 为 cxx-qt 编译 Qt 头
+          # 时按 -Werror 失败。应用 Qt 官方修复(提交 a76004f, 6.11.1 起发布);
+          # 守卫只判断第一个分支: 原始头文件本来就含后面那条
+          # "#elif __has_builtin(__builtin_arm_yield)"。
+          # build-all.yml 的 iOS job 用同一段补丁, Qt 升到 6.11.1 后一并移除。
+          QYIELD="$QT_ROOT_DIR/lib/QtCore.framework/Headers/qyieldcpu.h"
+          test -f "$QYIELD"
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+          test "$(grep -c '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
+          test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
       - name: Build prism-host (release, zero warnings)
         run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
       - name: Test prism-host (release, incl. doctests and mock integration tests)
-        run: cargo test --manifest-path rust/prism-host/Cargo.toml --release
+        shell: bash
+        run: |
+          # The default test harness spawns child processes that create a
+          # QApplication; without a display Linux dies in xcb ("could not
+          # connect to display"). Run the whole test step headless instead of
+          # per-test xvfb so child processes inherit the server.
+          # 默认测试 harness 会拉起创建 QApplication 的子进程; Linux 无显示时
+          # xcb 直接起不来。整步无头运行(而非逐测试 xvfb), 子进程继承显示。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          fi
       - name: Test selfcheck model probe
         run: >-
           cargo test --manifest-path rust/prism-host/Cargo.toml --release
@@ -95,9 +128,19 @@ jobs:
           cargo test --manifest-path rust/prism-host/Cargo.toml --release
           --features selfcheck --test config
       - name: Test updater runtime probe
-        run: >-
-          cargo test --manifest-path rust/prism-host/Cargo.toml --release
-          --features selfcheck --test updater_runtime
+        shell: bash
+        run: |
+          # Same headless reason as the main test step: the updater probes
+          # spawn QApplication children. macOS has no display either.
+          # 与主测试步骤同理: 更新器探针也拉起 QApplication 子进程; macOS 同样无显示。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test updater_runtime
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test updater_runtime
+          fi
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release

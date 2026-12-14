@@ -441,7 +441,7 @@ void checkWiring(ProbeState &state) {
     const QVariant asyncFlag =
         state.context->contextProperty(QStringLiteral("PrismQmlAsynchronousPageLoaderEnabled"));
     check(state, "async page loader flag", asyncFlag.toBool() == expectedAsync,
-          QStringLiteral("value=%1 expected=%2 qt=%3")
+          QStringLiteral("value=%1 expected=%2 qt=%3 platform=%4")
               .arg(asyncFlag.toBool()).arg(expectedAsync)
               .arg(QLatin1String(qVersion())).arg(QSysInfo::productType()));
 

@@ -81,9 +81,24 @@ fn second_instance_notifies_first_and_both_exit() {
         spawn_reader(first.stdout.take().expect("first stdout"));
 
     if !wait_for_line(&first_rx, "FIRST_READY") {
+        // Diagnostics first: drain whatever the first process printed so the
+        // panic shows whether it died before exec (Qt platform failure, etc.)
+        // instead of hiding behind "never reported FIRST_READY".
+        // 先诊断：排空首个进程已打印的内容，panic 里直接可见它是否死在
+        // exec 之前（Qt 平台起不来等），不再只报"从未 FIRST_READY"。
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if first_rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
+                break;
+            }
+        }
+        let drained: Vec<String> = first_rx.try_iter().collect();
         let _ = first.kill();
         let _ = first.wait();
-        panic!("first instance never reported FIRST_READY");
+        panic!("first instance never reported FIRST_READY, output={drained:?}");
     }
 
     let mut second = Command::new(exe)
