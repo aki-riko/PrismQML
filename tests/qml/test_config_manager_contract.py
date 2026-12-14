@@ -102,7 +102,7 @@ def test_qml_reads_exact_runtime_options(qml_config_bridge):
         175,
         200,
     ]
-    assert _evaluate(bridge, "ConfigManager.windowTypeOptions") == [0, 1, 2, 3]
+    assert _evaluate(bridge, "ConfigManager.windowTypeOptions") == [0, 1, 2]
 
 
 @pytest.mark.parametrize(
@@ -145,7 +145,7 @@ def test_qml_dpi_setter_rejects_values_before_numeric_conversion(
         "setWindow(1.75)",
         "setWindow(String(0))",
         "setWindow([1])",
-        "setWindow(4)",
+        "setWindow(3)",
         "setWindow(NaN)",
         "setWindow(Infinity)",
     ],
@@ -192,10 +192,10 @@ def test_qml_legal_dpi_candidates_commit_once(qml_config_bridge, scale):
     assert config_changes == [True]
 
 
-@pytest.mark.parametrize("window_type", [0, 1, 2, 3])
+@pytest.mark.parametrize("window_type", [0, 1, 2])
 def test_qml_legal_window_types_commit_once(qml_config_bridge, window_type):
     manager, bridge, path = qml_config_bridge
-    baseline = (window_type + 1) % 4
+    baseline = (window_type + 1) % 3
     manager.setWindowType(baseline)
     _wait_persistence(manager)
     window_changes = []

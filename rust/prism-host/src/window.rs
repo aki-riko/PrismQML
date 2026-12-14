@@ -15,15 +15,14 @@ use cxx_qt_lib::QString;
 use crate::app::App;
 use crate::ffi;
 
-/// Window type, matching `prism::WindowType` (0/1/2/3).
-/// 窗口类型，与 `prism::WindowType`（0/1/2/3）对齐。
+/// Window type, matching `prism::WindowType` (0/1/2).
+/// 窗口类型，与 `prism::WindowType`（0/1/2）对齐。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum WindowType {
     Split = 0,
     Bar = 1,
-    Filled = 2,
-    LeftNavigation = 3,
+    LeftNavigation = 2,
 }
 
 /// Navigation position, matching `prism::NavPosition`.

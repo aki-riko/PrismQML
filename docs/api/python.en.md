@@ -8,7 +8,7 @@ Top-level API importable via `from prismqml import ...`.
 |------|-------------|
 | `App` | Application entry; auto-handles DPI / register_types / incubation controller / Translator environment |
 | `Window` / `WindowCore` | Main window |
-| `WindowType` | Window type enum (BAR / SPLIT / FILLED) |
+| `WindowType` | Window type enum (BAR / SPLIT / LEFT_NAVIGATION) |
 | `NavigationItem` | Navigation item |
 | `AsyncQmlPage` | Creates a Python-backed QML page through the engine LoadingOverlay and incubation controller |
 | `prepare_windows_icon` | Derives a multi-size Windows ICO from one source image |

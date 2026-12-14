@@ -5,10 +5,10 @@
 """LeftNavigationWindow source contracts. 左侧常驻展开导航窗口源码合同。
 
 The WinUI NavigationView ``PaneDisplayMode="Left"`` shell is a thin variant of
-WindowsFilled, so the page stack keeps its single owner and SplitWindow keeps
-its original accent-capsule look.
+WindowsFilled, so the page stack keeps its single owner. Type 2 is this shell:
+the old SplitWindow name and accent-capsule look are gone.
 该 WinUI NavigationView Left 外壳是 WindowsFilled 的薄变体, 因此页面栈仍只有
-一个所有者, SplitWindow 也保持原有的强调色胶囊外观。
+一个所有者。类型 2 就是该外壳: 旧的 SplitWindow 名称与强调色胶囊外观均移除。
 """
 
 from qml_architecture_shared import _source
@@ -18,9 +18,12 @@ def test_window_type_enum_exposes_left_navigation():
     source = _source("prismqml/PrismQML/PrismEnums/WindowType.qml").read_text(
         encoding="utf-8"
     )
-    assert "readonly property int type_left_navigation: 3" in source
+    assert "readonly property int type_left_navigation: 2" in source
     assert '"LeftNavigationWindow"' in source
     assert "左侧常驻展开导航（WinUI Left）" in source
+    # The wrong "Split" name must not come back. 错误名称 SplitWindow 不得回流。
+    assert "SplitWindow" not in source
+    assert "type_filled_split" not in source
 
 
 def test_left_navigation_window_is_a_thin_windowsfilled_variant():
@@ -46,7 +49,7 @@ def test_left_navigation_window_is_a_thin_windowsfilled_variant():
     assert "LocalSearchBar {" in source
 
 
-def test_filled_window_keeps_its_original_selection_default():
+def test_windowsfilled_stays_the_neutral_off_base():
     filled = _source("prismqml/PrismQML/_internal/WindowsFilled.qml").read_text(
         encoding="utf-8"
     )

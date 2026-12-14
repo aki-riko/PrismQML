@@ -8,7 +8,7 @@
 |------|------|
 | `App` | 应用入口，自动完成 DPI / register_types / 孵化控制器 / Translator 环境初始化 |
 | `Window` / `WindowCore` | 主窗口 |
-| `WindowType` | 窗口类型枚举（BAR / SPLIT / FILLED） |
+| `WindowType` | 窗口类型枚举（BAR / SPLIT / LEFT_NAVIGATION） |
 | `NavigationItem` | 导航项 |
 | `AsyncQmlPage` | 使用引擎标准 LoadingOverlay 和孵化控制器异步创建带 Python backend 的 QML 页面 |
 | `prepare_windows_icon` | 从单一图片生成 Windows 多尺寸 ICO |

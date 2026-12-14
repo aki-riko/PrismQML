@@ -216,7 +216,6 @@ def main():
         _exercise_rich_bar(bar_class, temp_dir, WindowType.BAR)
         for prefix, window_type, component in (
             ("split", WindowType.SPLIT, "WindowsSplit"),
-            ("filled", WindowType.FILLED, "WindowsFilled"),
             ("left-navigation", WindowType.LEFT_NAVIGATION, "WindowsLeftNavigation"),
         ):
             window_class = _isolated_window_class(Window, temp_dir, prefix)

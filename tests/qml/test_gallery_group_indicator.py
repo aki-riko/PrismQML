@@ -8,11 +8,11 @@
 Runs the real Gallery in each window type and checks that the selection
 indicator sits on the row that carries the current page. Group headers own a
 model slot but no page slot, so a shell that treats the page index as a row
-index puts the pill one row off (SplitWindow), loses it on a collapsed group
-(Window), or highlights the wrong page (MSStyle).
+index puts the pill one row off (LeftNavigationWindow), loses it on a collapsed
+group (Window), or highlights the wrong page (MSStyle).
 在每种窗口类型下运行真实画廊, 检查选中指示条落在承载当前页的行上。分组头占模型
-槽位但不占页面槽位, 外壳若把页面索引当行下标, 胶囊会错一行(SplitWindow)、在折叠
-分组上丢失(Window)、或高亮错误页面(MSStyle)。
+槽位但不占页面槽位, 外壳若把页面索引当行下标, 胶囊会错一行(LeftNavigationWindow)、
+在折叠分组上丢失(Window)、或高亮错误页面(MSStyle)。
 """
 
 from __future__ import annotations
@@ -247,8 +247,8 @@ def _toggle(nav, model_index: int) -> None:
     _pump(SETTLE_MS // 2)
 
 
-# 0 = Window (NavigationView), 2 = SplitWindow (ToggleNavigationBar).
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+# 0 = Window (NavigationView), 2 = LeftNavigationWindow (ToggleNavigationBar).
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_grouped_indicator_lands_on_the_selected_page_row(gallery) -> None:
     window, nav = gallery
     _toggle(nav, FIRST_GROUP)
@@ -260,7 +260,7 @@ def test_grouped_indicator_lands_on_the_selected_page_row(gallery) -> None:
         _assert_indicator_on(indicator, selected[0], page)
 
 
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_collapsed_group_carries_the_indicator(gallery) -> None:
     """A page inside a collapsed group is marked on its group row, as in WinUI.
 
@@ -285,7 +285,7 @@ def test_collapsed_group_carries_the_indicator(gallery) -> None:
     _assert_indicator_on(indicator, selected[0], "expanded")
 
 
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
     """Expanding a group above the selection moves the selected row; the pill
     must arrive with it. 在选中项上方展开分组会挪动选中行, 胶囊必须随之到位。
@@ -300,7 +300,7 @@ def test_indicator_follows_rows_displaced_by_a_toggle(gallery) -> None:
     _assert_indicator_on(indicator, selected[0], "displaced")
 
 
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_indicator_lands_when_one_long_frame_finishes_the_toggle(gallery) -> None:
     """A frame that outlasts the whole pass (first-time work, a busy machine)
     finishes the pass before the rows' Behavior moves them in the same tick; the
@@ -336,7 +336,7 @@ def _pill_path(nav, model_index: int, frames: int = 12) -> list:
     return path
 
 
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_indicator_glides_when_a_toggle_moves_the_selection(gallery) -> None:
     """Opening or closing the selection's group hands the pill to another row;
     it must travel there on the rows' rhythm, not jump in one frame.
@@ -401,7 +401,7 @@ def _tail_path(nav, frames: int = 14) -> list:
     return path
 
 
-@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "split"))
+@pytest.mark.parametrize("gallery", (0, 2), indirect=True, ids=("window", "left-navigation"))
 def test_tail_group_wipes_instead_of_popping(gallery) -> None:
     """Nothing follows the last group, so no row glides to carry the motion.
     Expanding must not idle before the rows appear, and collapsing must not drop

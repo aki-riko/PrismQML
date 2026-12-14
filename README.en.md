@@ -89,7 +89,7 @@ prismqml/
 |------|-------|-------------|
 | `WindowType.BAR` | 1 | Compact side navigation (default) |
 | `WindowType.SPLIT` | 0 | Expandable side navigation |
-| `WindowType.FILLED` | 2 | Filled split window |
+| `WindowType.LEFT_NAVIGATION` | 2 | Expanded left navigation (WinUI Left) |
 
 ```python
 from prismqml import App, WindowType

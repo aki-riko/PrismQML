@@ -114,7 +114,6 @@ QString Window::qmlComponentName(WindowType type) {
     switch (type) {
         case WindowType::Split:  return QStringLiteral("WindowsSplit");
         case WindowType::Bar:    return QStringLiteral("WindowsBar");
-        case WindowType::Filled: return QStringLiteral("WindowsFilled");
         case WindowType::LeftNavigation:
             return QStringLiteral("WindowsLeftNavigation");
     }

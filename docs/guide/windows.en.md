@@ -8,7 +8,7 @@ PrismQML creates navigated main windows via `App.create_window(WindowType)`.
 |------|-------|-------------|
 | `WindowType.BAR` | 1 | Compact side navigation (default) |
 | `WindowType.SPLIT` | 0 | Expanded side navigation |
-| `WindowType.FILLED` | 2 | Filled split window |
+| `WindowType.LEFT_NAVIGATION` | 2 | Expanded left navigation (WinUI Left) |
 
 ```python
 from pathlib import Path
@@ -19,7 +19,7 @@ app = App(application_icon=Path(__file__).with_name("app_icon.png"))
 
 window = app.create_window(WindowType.BAR)     # compact side nav
 # window = app.create_window(WindowType.SPLIT) # expanded side nav
-# window = app.create_window(WindowType.FILLED)# filled split
+# window = app.create_window(WindowType.LEFT_NAVIGATION) # expanded left nav
 ```
 
 Configure the application icon once on `App`; existing windows, future

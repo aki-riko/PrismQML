@@ -265,7 +265,7 @@ void testRejectedBoundaries(Checks &checks, const QString &rootPath,
     const QStringList windowExpressions = {
         "setWindow(true)", "setWindow(1.75)", "setWindow(String(0))",
         "setWindow([1])", "setWindow({value: 1})", "setWindow(null)",
-        "setWindow(-1)", "setWindow(4)", "setWindow(NaN)",
+        "setWindow(-1)", "setWindow(3)", "setWindow(NaN)",
         "setWindow(Infinity)", "setWindow(-Infinity)",
     };
     for (int i = 0; i < windowExpressions.size(); ++i)

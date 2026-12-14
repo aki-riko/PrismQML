@@ -143,7 +143,7 @@ def test_apply_dpi_scale_rejects_valid_dpi_when_peer_window_field_is_invalid(
 ):
     path = tmp_path / "app.json"
     path.write_text(
-        '{"Window":{"DpiScale":150,"WindowType":4}}', encoding="utf-8"
+        '{"Window":{"DpiScale":150,"WindowType":3}}', encoding="utf-8"
     )
     _dirty_qt_dpi_environment(monkeypatch)
     monkeypatch.setattr(dpi_module, "getSystemDpiScale", lambda: 125)
@@ -160,7 +160,7 @@ def test_apply_dpi_scale_rejects_valid_dpi_when_peer_window_field_is_invalid(
 
 def test_app_config_options_are_the_python_runtime_contract():
     assert AppConfig.dpi_scale.options == [0, 100, 125, 150, 175, 200]
-    assert AppConfig.window_type.options == [0, 1, 2, 3]
+    assert AppConfig.window_type.options == [0, 1, 2]
     assert AppConfig.lazy_loading_style.options == [0, 1]
 
 

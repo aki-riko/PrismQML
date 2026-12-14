@@ -281,8 +281,7 @@ class TestWindowType:
 
         assert WindowType.SPLIT == 0
         assert WindowType.BAR == 1
-        assert WindowType.FILLED == 2
-        assert WindowType.LEFT_NAVIGATION == 3
+        assert WindowType.LEFT_NAVIGATION == 2
 
     def test_intenum_type(self):
         """WindowType 应为 IntEnum 实例"""

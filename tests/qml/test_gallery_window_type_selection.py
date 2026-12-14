@@ -22,8 +22,7 @@ GALLERY_QML = ROOT / "examples" / "main.qml"
 WINDOW_TYPES = (
     (0, "WindowsSplit"),
     (1, "WindowsBar"),
-    (2, "WindowsFilled"),
-    (3, "WindowsLeftNavigation"),
+    (2, "WindowsLeftNavigation"),
 )
 
 

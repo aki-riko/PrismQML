@@ -8,8 +8,7 @@
 提供统一的Window API，通过window_type参数选择窗口风格：
 - WindowType.BAR (1): 紧凑侧边导航（默认）
 - WindowType.SPLIT (0): 展开式侧边导航
-- WindowType.FILLED (2): 填充式分割窗口
-- WindowType.LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left）
+- WindowType.LEFT_NAVIGATION (2): 左侧常驻展开导航（WinUI NavigationView Left）
 
 懒加载机制：
 - 懒加载完全由Python侧管理，QML侧只负责动画和UI渲染
@@ -26,8 +25,8 @@
     # 展开式侧边导航
     window = Window(window_type=WindowType.SPLIT)
 
-    # 填充式分割窗口
-    window = Window(window_type=WindowType.FILLED)
+    # 左侧常驻展开导航（Windows 设置同款布局）
+    window = Window(window_type=WindowType.LEFT_NAVIGATION)
 
     window.setWindowTitle("My App")
     window.resize(1200, 800)
@@ -53,21 +52,18 @@ class WindowType(IntEnum):
     与QML侧 PrismEnums.windowType 对应：
     - SPLIT (0): 展开式侧边导航
     - BAR (1): 紧凑侧边导航（默认）
-    - FILLED (2): 填充式分割窗口
-    - LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left 模式）
+    - LEFT_NAVIGATION (2): 左侧常驻展开导航（WinUI NavigationView Left 模式）
     """
 
     SPLIT = 0  # type_fluent - 展开式侧边导航
     BAR = 1  # type_ms - 紧凑侧边导航（默认）
-    FILLED = 2  # type_filled_split - 填充式分割窗口
-    LEFT_NAVIGATION = 3  # type_left_navigation - 左侧常驻展开导航（WinUI Left）
+    LEFT_NAVIGATION = 2  # type_left_navigation - 左侧常驻展开导航（WinUI Left）
 
 
 # 类型名称映射（用于QML）— IntEnum 不允许非成员类属性
 _WINDOW_TYPE_QML_NAMES = {
     WindowType.SPLIT: "WindowsSplit",  # _internal/WindowsSplit.qml
     WindowType.BAR: "WindowsBar",  # _internal/WindowsBar.qml (default)
-    WindowType.FILLED: "WindowsFilled",  # _internal/WindowsFilled.qml
     WindowType.LEFT_NAVIGATION: "WindowsLeftNavigation",  # _internal/WindowsLeftNavigation.qml
 }
 
@@ -210,7 +206,7 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             window_type: 窗口类型，使用 WindowType 枚举
                 - WindowType.SPLIT (0): 展开式侧边导航
                 - WindowType.BAR (1): 紧凑侧边导航（默认）
-                - WindowType.FILLED (2): 填充式分割窗口
+                - WindowType.LEFT_NAVIGATION (2): 左侧常驻展开导航（WinUI NavigationView Left）
             parent: 父对象
         """
         super().__init__(parent)

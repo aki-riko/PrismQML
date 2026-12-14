@@ -24,7 +24,7 @@ inline constexpr char kQtScaleFactorEnvironment[] = "QT_SCALE_FACTOR";
 inline constexpr std::array<int, 6> kValidDpiScales = {
     0, 100, 125, 150, 175, 200,
 };
-inline constexpr std::array<int, 4> kValidWindowTypes = {0, 1, 2, 3};
+inline constexpr std::array<int, 3> kValidWindowTypes = {0, 1, 2};
 inline constexpr std::array<int, 2> kValidLazyLoadingStyles = {0, 1};
 inline constexpr std::array<const char *, 3> kValidThemes = {
     "auto", "light", "dark",

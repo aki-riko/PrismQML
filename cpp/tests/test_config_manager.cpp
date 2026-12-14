@@ -311,9 +311,9 @@ static void testInvalidFieldLoads(const QTemporaryDir &directory) {
                      "写入非法窗口类型真实 JSON",
                      "非法窗口类型使整份加载回退默认状态");
     testRejectedLoad(directory.filePath(QStringLiteral("missing-window-type/app.json")),
-                     invalidWindow(QStringLiteral("WindowType"), 4),
-                     "写入不存在的窗口类型 4",
-                     "WindowType=4 使整份加载回退默认状态");
+                     invalidWindow(QStringLiteral("WindowType"), 3),
+                     "写入不存在的窗口类型 3",
+                     "WindowType=3 使整份加载回退默认状态");
     testRejectedLoad(directory.filePath(QStringLiteral("bool-dpi/app.json")),
                      invalidWindow(QStringLiteral("DpiScale"), true),
                      "写入 bool DPI 真实 JSON",
@@ -417,7 +417,7 @@ static void testSuccessfulCommit(const QTemporaryDir &directory) {
               reloaded.accentColor() == QStringLiteral("#e81123"),
           "重新构造 C++ ConfigManager 后恢复十项持久化状态");
     config.setDpiScale(999);
-    config.setWindowType(4);
+    config.setWindowType(3);
     config.setWindowType(99);
     config.setLazyLoadingStyle(7);
     config.setLazyLoadingStyle(-1);

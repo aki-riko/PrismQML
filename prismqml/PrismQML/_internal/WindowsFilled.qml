@@ -20,9 +20,9 @@ NavigationWindowCore {
     default property list<QtObject> pages
     property var pageSources: []
     // Neutral selected row instead of the accent capsule (WinUI NavigationView
-    // Left / Windows Settings look). Off keeps the original filled style.
+    // Left / Windows Settings look). Off keeps the accent capsule.
     // 用中性选中行替代强调色胶囊 (WinUI NavigationView Left / Windows 设置同款)。
-    // 关闭时保持原填充分割样式。
+    // 关闭时保持强调色胶囊样式。
     property bool navigationSelectionNeutral: false
     // Space left above page content for a shell that owns the title bar row
     // (WinUI NavigationView Left starts its content below the 48px title bar).

@@ -60,8 +60,7 @@ class AppConfig(SettingsCore):
         restart=True,
     )
 
-    # Window type: 0=展开式侧边导航, 1=紧凑底栏导航, 2=填充分割式导航,
-    # 3=左侧常驻展开导航（WinUI NavigationView Left）
+    # Window type: 0=展开式侧边导航, 1=紧凑底栏导航, 2=左侧常驻展开导航（WinUI NavigationView Left）
     window_type: ClassVar[EnumEntry] = EnumEntry(
         group="Window",
         name="WindowType",

@@ -195,7 +195,7 @@ C++ 宿主一旦做出，**本身即覆盖所有 Qt 支持的平台**。"全平�
 | Python | C++ 镜像签名（建议） | 备注 |
 |---|---|---|
 | `App(argv)` | `prism::App app(argc, argv);` | 内部建 `QGuiApplication` + `QQmlApplicationEngine`，构造时调 `register_types` 等价装配 |
-| `app.create_window(WindowType.BAR)` | `prism::Window& app.createWindow(WindowType::Bar);` | 三布局 SPLIT=0/BAR=1/FILLED=2 |
+| `app.create_window(WindowType.BAR)` | `prism::Window& app.createWindow(WindowType::Bar);` | 三布局 SPLIT=0/BAR=1/LEFT_NAVIGATION=2 |
 | `app.exec()` | `app.exec();` | 转发 `QGuiApplication::exec` |
 | `app.engine()` | `app.engine()` → `QQmlApplicationEngine*` | |
 | `app.quit/exit/clipboard/screens/...` | 直接用 `QGuiApplication`/`qApp` | **Qt 已有，免实现** |

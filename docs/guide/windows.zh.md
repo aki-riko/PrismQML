@@ -8,7 +8,7 @@ PrismQML 通过 `App.create_window(WindowType)` 创建带导航的主窗口。
 |------|--------|------|
 | `WindowType.BAR` | 1 | 紧凑侧边导航（默认） |
 | `WindowType.SPLIT` | 0 | 展开式侧边导航 |
-| `WindowType.FILLED` | 2 | 填充式分割窗口 |
+| `WindowType.LEFT_NAVIGATION` | 2 | 左侧常驻展开导航（WinUI Left） |
 
 ```python
 from pathlib import Path
@@ -19,7 +19,7 @@ app = App(application_icon=Path(__file__).with_name("app_icon.png"))
 
 window = app.create_window(WindowType.BAR)     # 紧凑侧边导航
 # window = app.create_window(WindowType.SPLIT) # 展开式侧边导航
-# window = app.create_window(WindowType.FILLED)# 填充式分割
+# window = app.create_window(WindowType.LEFT_NAVIGATION) # 左侧常驻展开导航
 ```
 
 应用图标在 `App` 层配置一次即可；现有窗口、后续窗口、任务栏和默认启动画面会自动
