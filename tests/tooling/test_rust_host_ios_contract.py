@@ -82,13 +82,14 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "life.9li.prism.host.ios.probe",
     ):
         assert command in text, command
-    # 三个检查 + summary 必须在断言里出现。
-    # The three checks + summary must be asserted.
+    # 四个检查 + summary 必须在断言里出现。
+    # The four checks + summary must be asserted.
     for marker in (
         "RUST_HOST_IOS check=app result=OK",
+        "RUST_HOST_IOS check=window result=OK",
         "RUST_HOST_IOS check=qml result=OK",
         "RUST_HOST_IOS check=frame result=OK",
-        "RUST_HOST_IOS summary total=3 ok=3 result=OK",
+        "RUST_HOST_IOS summary total=4 ok=4 result=OK",
     ):
         assert marker in text, marker
     # 探针的 Rust 半边与 Qt 半边都必须在仓内。

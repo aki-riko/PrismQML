@@ -13,8 +13,6 @@
 // 全部检查都在 Rust 侧（src/bin/ios_probe.rs）；本文件只经 prism-host 的
 // CMake 导出链接静态库、把探针窗口的 frameSwapped 转发给 Rust 侧，并在固定
 // 延时后退出事件循环。
-#include "prism/App.h"
-
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -23,6 +21,14 @@
 
 #include <cstddef>
 #include <cstdio>
+
+// prism-host crate 的 C ABI：quit / exec（cxx bridge 导出，链接静态库解析）。
+// prism-host crate's C ABI: quit / exec (cxx bridge exports, resolved by
+// linking the static library).
+namespace prism_host {
+void quit();
+int exec();
+} // namespace prism_host
 
 // C bridge exported by the prism-host static library (bin/ios_probe.rs).
 // prism-host 静态库导出的 C 桥（bin/ios_probe.rs）。
@@ -33,11 +39,21 @@ extern "C" void prism_ios_probe_frame();
 extern "C" void prism_ios_probe_finish();
 
 int main(int argc, char *argv[]) {
-    prism::App app(argc, argv);
+    // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
+    // 本文件不再另建 prism::App：双 App 会触发 C++ 的 s_instance qFatal。
+    // 参数未用：argv 由 Rust 侧固定提供。
+    // The Rust-side probe's prism::App IS the QApplication (the shim
+    // constructs it with fixed argv); this file must not create another one —
+    // two Apps trip the C++ s_instance qFatal. argc/argv stay unused: the
+    // Rust side supplies them.
+    (void) argc;
+    (void) argv;
 
-    // 1) start：prism::App 构造即 Qt 应用 + QML 引擎；Rust 侧记录 app 检查。
-    // 1) start: constructing prism::App means Qt app + QML engine; the Rust
-    // side records the app check.
+    // 1) start：Rust 侧探针的 prism::App（shim 以固定 argv 构造）即 Qt 应用
+    // + QML 引擎；Rust 侧记录 app 检查。
+    // 1) start: the Rust-side probe's prism::App (the shim constructs it with
+    // fixed argv) IS the Qt app + QML engine; the Rust side records the app
+    // check.
     if (!prism_ios_probe_start()) {
         std::printf("RUST_HOST_IOS stage=app result=FAIL error=start\n");
         std::fflush(stdout);
@@ -70,16 +86,22 @@ int main(int argc, char *argv[]) {
     }
 
     // 5) finish：固定延时后打印 summary 并退出事件循环。模拟器上首帧与
-    // 加载均应在该窗口内完成；渲染失败时超时路径同样收尾。
+    // 加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环属
+    // Rust 侧探针的 prism::App（shim 内部持有），退出经 prism_host::quit。
     // 5) finish: print the summary and quit the event loop after a fixed
     // delay. Loading and the first frame must finish within this window on
-    // the simulator; the timeout path finalizes on failure too.
-    QTimer::singleShot(2500, &app, [] {
+    // the simulator; the timeout path finalizes on failure too. The event
+    // loop belongs to the Rust-side probe's prism::App (held by the shim);
+    // quitting goes through prism_host::quit.
+    QTimer::singleShot(2500, [] {
         prism_ios_probe_finish();
-        app.quit();
+        prism_host::quit();
     });
 
-    const int code = app.exec();
+    // Rust 侧 App::exec 即 QApplication::exec；退出码经 C 桥回传。
+    // The Rust-side App::exec IS QApplication::exec; the exit code crosses
+    // the C bridge.
+    const int code = static_cast<int>(prism_host::exec());
     std::fflush(stdout);
     return code;
 }
