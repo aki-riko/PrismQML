@@ -5,10 +5,12 @@
 > 编译，prism + cxx-qt + Qt 静态链接成 wasm 可执行文件（约 39 MB 未压缩）并在
 > 浏览器中显示；PrismQML 组件与 SQLite 会话内读写可用，ConfigManager 持久化与
 > IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
-> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。托盘不可用
+> 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%），f2d824f0 再移除非 Basic
+> 样式 impl 插件后约 8.75 MB。托盘不可用
 > （`isAvailable()==false`），但 `showMenu()` 打开的 PrismQML 菜单已由用户
 > 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；已知限制为点在
-> 透明阴影边距上有时不关闭。点击菜单项后关闭期间文本左移 28px 的根因已查明
+> 透明阴影边距上有时不关闭（取证中）；首载异常态两轮 20 次未能复现。
+> 点击菜单项后关闭期间文本左移 28px 的根因已查明
 > （勾选槽随点击收起，桌面同样存在，非 wasm 专属），已修复并经用户 wasm 手测确认。
 > Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
@@ -99,9 +101,9 @@
      优化（217aa128）：rcc `--no-compress` 与
      `prism_wasm_drop_unused_controls_styles` 移除非 Basic 样式插件；
      实测 raw 38,277,001 / brotli 8,823,796（run 49095082952，较旧基线
-     brotli −11.3%）。注意移除的是 `*styleplugin` 重复副本，QML 侧
-     `*styleimplplugin` 资源仍在（第 20 轮符号复核）。`oz`/`lto`/`noimage`
-     实测无值得保留的收益（见第六节）。
+     brotli −11.3%）。当时移除的只是 `*styleplugin` 重复副本；f2d824f0 起
+     同时移除 5 个非 Basic 的 `*styleimplplugin`（见第五节），brotli 再降到
+     约 8.75 MB。`oz`/`lto`/`noimage` 实测无值得保留的收益（见第六节）。
   运行时的其余行为（窗口、QML 加载、网络）本次只验证到“能显示”和单会话
   读写；网络/CORS 与压缩后加载时间未验证。**无法估算**修复工期。
 - 建议：编译与链接探针均已通过，是否继续投入运行时适配，由维护者在确定可用
@@ -164,10 +166,19 @@
   较旧基线 brotli −1,124,928，−11.3%）；浏览器四项检查、Popup、IDBFS 冷/热
   均通过，无样式警告；该轮 Build All 曾因测试误引入未声明的 PyYAML 依赖
   失败，已改为纯文本解析并在后续轮次转绿。
-- **Controls 样式只移除了重复副本**：被移除的是 5 个 `*styleplugin`（QStyle
-  侧）；符号表里五个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、
-  `qmlcache_*` 与 Imagine shaders 仍在，说明 QML 侧样式资源仍被链接。
-  体积收益来自去掉重复副本，不能据此宣称“样式资源全删”。
+- **非 Basic 的 Controls 样式资源已全部移除**（f2d824f0）：217aa128 只移除了
+  5 个 `*styleplugin`（QStyle 侧），5 个 `*styleimplplugin` 仍被链接。原因是
+  QtQuick.Controls 的 qmldir 为每套样式生成 `optional import
+  QtQuick.Controls.<style> auto`，qmlimportscanner 把 optional import 也计入
+  依赖（qtdeclarative v6.10.3 `tools/qmlimportscanner/main.cpp:214-225`），
+  每套样式的 `.impl` 模块因此各占一条 LINKTARGET。f2d824f0 把匹配式扩展为
+  `style(impl)?plugin`，Basic 及共用 impl 不受影响，并在探针 CI 增加符号门禁
+  （非 Basic 样式的资源或插件实例符号残留即失败）。实测 run 49233619785 两次
+  运行：raw 37,870,433 / brotli 8,754,525 与 8,752,724；对比基线 run
+  49228322838（单样本）raw 38,326,518 / brotli 8,833,796，raw −456,085
+  （−1.2%）、brotli 约 −80 KB（−0.9%）。实际收益远小于此前估计的归档对象
+  上界，因为上界按未经链接裁剪的 `.o` 计算。符号门禁 `WASM_STYLE_SYMBOLS
+  result=OK`，探针原有运行时检查均通过。
 - **Particles 未链入最终 wasm**（run 49095082952 取证）：
   `_conf.cmake` 导入配置、`link.txt`、CMake 依赖图三处均无 Particles，
   符号表 `QQuickParticle` 计数 **0**；`libQt6QuickParticles.a` 只是存在于
@@ -181,10 +192,12 @@
   不会触发失焦关闭。6f0632d7 增加了 wasm 专属的“边距按下关闭”
   （`PopupNativeWindow.qml` 的 `marginCloseArea`，桌面默认关闭），但真机
   时好时坏：第 28 轮生效，第 27、29 轮不生效，第 29 轮按下时没有任何
-  MouseArea 事件。**时好时坏的原因未查明，取证已停止**；第 30 轮探针
-  ea5d194c 的钉住属性（`platformOs/mce/area/open/close`）、按键行
-  `areaEnabled/areaSize/areaContains` 与 `tray_text_frame` 打点保留，
-  以后接着查时可直接使用；
+  MouseArea 事件。用 ea5d194c 的打点在 run 49280640698 产物上补测：一次
+  成功（697 ms 按下，`areaEnabled=1 areaContains=1`，`QQuickMouseArea` 收到按下，
+  13 ms 内关闭）；一次失败（876 ms 按下，`areaEnabled=1 areaContains=1`，
+  `isOpen` 自 79 ms 起一直为 1，但**没有任何 item 收到按下**）。因此“按下时
+  `isOpen=0` 导致区域未启用”的假设已证伪；窗口收到按下却未投递给 MouseArea
+  的原因**取证中**；
 - **点击菜单项后，关闭期间文本左移 28px：已修复并经用户 wasm 手测确认**
   （run 49280640698：点 Probe 项后菜单消失全过程文字不动；非 wasm 专属，
   修复前所有平台同样存在）。探针托盘项本身
@@ -273,8 +286,8 @@
     Controls 由 `controls/containers/_internal/WidgetToolTipPopup.qml` 与
     `controls/utils/_internal/PopupInlineSurface.qml` 的内部 Popup 引入；
     扫描结果同时含 6 套样式的 **impl** 插件，这也解释了产品化后
-    `*styleimplplugin` 资源仍在符号表里的现象；样式资源核对见第 20 轮
-    更正后的 data 段表。
+    `*styleimplplugin` 资源仍在符号表里的现象（后由 f2d824f0 移除，见第五节）；
+    样式资源核对见第 20 轮更正后的 data 段表。
   - 运行时检查（`console.log` 前缀 `WASM_RUNTIME`，第 10 轮原文）：
     ```
     check=prismqml_component result=OK detail=button_created
@@ -342,7 +355,7 @@
     | 来源（归档对象） | 归档对象字节（上界） | 占基线 data | 链入证据 |
     |------|------|-----------|----------|
     | `qrc_prismqml_components.cpp.o`（PrismQML QML/图标） | 7,529,376 | 46.4% | 是：`qInitResources_prismqml_components` 符号 + 805 处 `PrismQML` 字符串 |
-    | Controls 样式资源合计（五套样式 raw_qml ≈458K、style/shaders ≈60K、Imagine 9-patch 1,055,290） | ≈1,570,000 | ≈9.7% | 部分：5 个 `*styleplugin` 已从链接移除，但 5 个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、`qmlcache_*`、Imagine shaders 仍在符号表；实际残留量未测 |
+    | Controls 样式资源合计（五套样式 raw_qml ≈458K、style/shaders ≈60K、Imagine 9-patch 1,055,290） | ≈1,570,000 | ≈9.7% | 部分：5 个 `*styleplugin` 已从链接移除，但 5 个 `*styleimplplugin` 的 `qInitResources_*_raw_qml_0`、`qmlcache_*`、Imagine shaders 仍在符号表（第 20 轮时点；f2d824f0 起已移除，符号门禁 OK，实测 brotli 约 −80 KB） |
     | QuickDialogs2QuickImpl（raw_qml+qrc+shaders） | ≈168,000 | ≈1.0% | 是：`qInitResources_QuickDialogs2QuickImpl` 符号 |
     | QtQuick.Particles | **0** | **0%** | **否**：导入配置、link.txt、CMake 依赖图均无 Particles，符号表 `QQuickParticle` 计数 0；此前按归档对象计入 ≈450,000（≈2.8%）有误 |
     | Widgets `qrc_qstyle` | 353,000 | ≈2.2% | 是：`qInitResources_qstyle`/`qstyle1`/`qstyle_fusion` 符号 |
@@ -391,10 +404,9 @@
       依据 `Accessors.h:57` 与 Python `utils.py:74` 均强制 Basic。
       **注意**：本轮符号表确认 5 个 `*styleimplplugin` 的 raw_qml/qmlcache
       仍被链接，移除的是 QStyle 侧重复副本，不是全部样式资源。
-      后续候选（本轮不追）：进一步去掉非 Basic 的 `*styleimplplugin`；
-      归档对象上界 Imagine 1,134,465、Material 128,513、Universal 98,106、
-      Fusion 98,903（FluentWinUI3 该轮未提取到，需另量），且它们由
-      qmlimportscanner 作为依赖导入，能否安全移除未验证。
+      后续已由 f2d824f0 一并移除非 Basic 的 `*styleimplplugin`，实测 brotli
+      约 −80 KB，见第五节；本轮记录的归档对象上界（Imagine 1,134,465 等）
+      不代表实际链接体积。
     - 浏览器复验（基线即产品化构建）：四项检查、`check=popup
       result=OK detail=opened=1 closed=1`、IDBFS 冷/热两次加载均通过；
       控制台无样式解析警告。Build All 本轮因测试误引入未声明的 PyYAML
@@ -418,10 +430,11 @@
      `mut self` + `self.as_mut()`。
 - **判断**：编译、链接与浏览器运行均已验证；ConfigManager 持久化（5ab1e24f）
   与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
-  （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
-  8.82 MB。托盘不可用，但 `showMenu()` 打开的 PrismQML 菜单已由用户真实输入
-  验证（Esc 关闭、鼠标移动后点击外部关闭）；已知限制为点在透明阴影边距上
-  有时不关闭、另有 1 次首载异常态；点击菜单项后文本左移 28px 的根因已查明
+  （217aa128：rcc 不压缩 + 样式裁剪；f2d824f0：再移除非 Basic 样式 impl 插件）
+  已产品化，brotli 由 9.95 MB 降至约 8.75 MB。托盘不可用，但 `showMenu()` 打开的
+  PrismQML 菜单已由用户真实输入验证（Esc 关闭、鼠标移动后点击外部关闭）；
+  已知限制为点在透明阴影边距上有时不关闭；首载异常态两轮 20 次未能复现；
+  点击菜单项后文本左移 28px 的根因已查明
   并修复（勾选槽常驻，用户 wasm 手测确认，run 49280640698）；
   Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
