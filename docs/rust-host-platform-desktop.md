@@ -17,11 +17,7 @@
 ## build.rs 非 Windows 分支
 
 - Linux/macOS 的 `QT_HOST_PATH` 直接用 CI 套件根目录（不存在 MSVC SDK 根目录）。
-- `CC`/`CXX` 经 `PRISM_CC_LAUNCHER` 包装脚本过一遍：包装脚本在
-  `PRISM_CC_TRACE` 开启时把环境变量与 argv 原样记录到
-  `.artifacts` 同级的 `cc-trace.log`，再 exec 真实编译器；第一个 CI run 先
-  记录后修，不做盲猜。
-- `/utf-8` 继续走 `flag_if_supported`；Ninja 生成器只在非 Windows 分支固定。
+- `/utf-8` 继续走 `flag_if_supported`。
 - Windows 路径（`QT_HOST_PATH` MSVC SDK、`PRISM_SYSTEM_LIBS` 链接、
   `/utf-8`）一字未动。
 

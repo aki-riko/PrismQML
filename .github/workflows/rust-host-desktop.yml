@@ -40,6 +40,10 @@ jobs:
           key: ${{ runner.os }}-prism-host-desktop-${{ hashFiles('rust/prism-host/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-prism-host-desktop-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install Qt (desktop)
         uses: jurplel/install-qt-action@v4
         with:
@@ -68,25 +72,6 @@ jobs:
           echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
           echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
-      - name: Write compiler launcher wrapper
-        shell: bash
-        run: |
-          # The non-Windows branch of build.rs has never run on a real local
-          # toolchain; route cc/cxx through one wrapper so the first failure
-          # is visible verbatim (env + argv) before any fix is attempted.
-          # build.rs 的非 Windows 分支从未在真实本地工具链上跑过；把 cc/cxx
-          # 经一个包装脚本过一遍，让第一个失败（环境变量 + argv）原样可见，
-          # 再决定怎么修。
-          cat > "$RUNNER_TEMP/cc-launcher.sh" <<'EOF'
-          #!/usr/bin/env bash
-          if [ "${PRISM_CC_TRACE:-0}" = "1" ]; then
-            { echo "== $(date -u +%FT%TZ) $(basename "$0") $(pwd)"; env; printf 'argv:'; printf ' %q' "$@"; echo; } >> "$PRISM_CC_TRACE"
-          fi
-          exec "${PRISM_CC_LAUNCHER_REAL:-cc}" "$@"
-          EOF
-          chmod +x "$RUNNER_TEMP/cc-launcher.sh"
-          echo "PRISM_CC_LAUNCHER=$RUNNER_TEMP/cc-launcher.sh" >> "$GITHUB_ENV"
-          echo "PRISM_CC_LAUNCHER_REAL=$(command -v cc)" >> "$GITHUB_ENV"
       - name: Build prism-host (release, zero warnings)
         run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
       - name: Test prism-host (release, incl. doctests and mock integration tests)
@@ -121,7 +106,6 @@ jobs:
           # 屏幕像素依赖可靠前台；其余检查照常运行。
           export PRISM_HOST_SELFCHECK_SKIP="tray,models"
           export PRISM_HOST_SELFCHECK_SKIP_PIXELS=1
-          export PRISM_CC_TRACE="$RUNNER_TEMP/cc-trace.log"
           if [ "$RUNNER_OS" = "Linux" ]; then
             # Xvfb provides the X server; the EGL/OpenGL drivers above let the
             # default Qt Quick backend open a real window there.
@@ -142,7 +126,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rust-host-desktop-selfcheck-${{ runner.os }}
-          path: |
-            .artifacts/rust/prism-host/**
-            ${{ runner.temp }}/cc-trace.log
+          path: .artifacts/rust/prism-host/**
           if-no-files-found: warn
