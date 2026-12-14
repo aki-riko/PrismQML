@@ -19,11 +19,16 @@ Window {
     property bool _popupClosed: false
     property bool _popupFinished: false
     property var _eventLines: []
+    property string _pinnedText: ""
     readonly property string platformOs: Qt.platform.os
 
     // ==================== Internal Methods 内部方法 ====================
     function wasmLog(text) {
         console.log(String(text))
+    }
+
+    function wasmPinned(text) {
+        root._pinnedText = String(text)
     }
 
     function wasmEvent(text) {
@@ -95,6 +100,26 @@ Window {
             font.pixelSize: 10
             wrapMode: Text.WrapAnywhere
             text: root._eventLines.join("\n")
+        }
+    }
+
+    // Pinned margin-close properties: outside the scrolling ring so a press
+    // screenshot always carries them. 钉住边距关闭关键属性, 不参与事件环滚动。
+    Rectangle {
+        x: root.width - 340
+        y: 4
+        width: 336
+        height: 30
+        color: "#E0101010"
+
+        Text {
+            anchors.fill: parent
+            anchors.margins: 3
+            color: "#FFD24A"
+            font.family: "monospace"
+            font.pixelSize: 10
+            wrapMode: Text.WrapAnywhere
+            text: root._pinnedText
         }
     }
 

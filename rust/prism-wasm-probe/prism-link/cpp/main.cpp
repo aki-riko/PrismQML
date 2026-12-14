@@ -331,7 +331,10 @@ void runTrayCheck(QObject *root, prism::App &app) {
         QPointer<QObject> popupObject;
         QPointer<QObject> surfaceObject;
         QPointer<QQuickItem> textItem;
+        QPointer<QQuickItem> rowItem;
+        QPointer<QQuickItem> actionItem;
         QString lastTextSignature;
+        qint64 lastPinnedMs = -1;
         QStringList recentLines;
         qint64 lastMoveMs = -1;
         int lastOpen = -1;
@@ -355,8 +358,18 @@ void runTrayCheck(QObject *root, prism::App &app) {
         QObject *marginArea = popupObject ? popupObject->findChild<QObject *>(QStringLiteral("marginCloseArea")) : nullptr;
         QQuickItem *popupContent = popupObject ? popupObject->property("contentItem").value<QQuickItem *>() : nullptr;
         observation->popupObject = popupObject;
-        observation->surfaceObject = popupObject ? popupObject->findChild<QObject *>(QStringLiteral("_popupSurface")) : nullptr;
         observation->textItem = findPopupTextItem(popupContent);
+        if (QQuickItem *textItem = observation->textItem) {
+            observation->rowItem = textItem->parentItem();
+            if (observation->rowItem)
+                observation->actionItem = observation->rowItem->parentItem();
+            for (QQuickItem *ancestor = textItem; ancestor; ancestor = ancestor->parentItem()) {
+                if (ancestor->objectName() == QStringLiteral("_popupSurface")) {
+                    observation->surfaceObject = ancestor;
+                    break;
+                }
+            }
+        }
         const auto prop = [](QObject *o, const char *n) { return o ? o->property(n).toString() : QStringLiteral("<none>"); };
         emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME check=tray_menu_props platformOs=%1 marginCloseEnabled=%2 areaEnabled=%3 isOpen=%4 closeOutside=%5 panelOffset=%6 popupW=%7 popupH=%8 winW=%9 winH=%10")
             .arg(root->property("platformOs").toString()).arg(prop(popupObject, "marginCloseEnabled"))
@@ -417,6 +430,14 @@ void runTrayCheck(QObject *root, prism::App &app) {
                          .arg(menuGeometry.y())
                          .arg(menuGeometry.width())
                          .arg(menuGeometry.height());
+            QObject *area = observation->marginArea;
+            const int areaWidth = area ? area->property("width").toInt() : 0;
+            const int areaHeight = area ? area->property("height").toInt() : 0;
+            const bool inArea = local.x() >= 0 && local.y() >= 0
+                                && local.x() < areaWidth && local.y() < areaHeight;
+            detail += QStringLiteral(" areaEnabled=%1 areaSize=%2x%3 areaContains=%4")
+                          .arg(area && area->property("enabled").toBool() ? 1 : 0)
+                          .arg(areaWidth).arg(areaHeight).arg(inArea ? 1 : 0);
         }
         pushLine(
             QStringLiteral("check=tray_menu_event t_ms=%1 type=%2 menu=%3 "
@@ -432,40 +453,6 @@ void runTrayCheck(QObject *root, prism::App &app) {
     QCoreApplication::instance()->installEventFilter(eventFilter);
     observation->filter = eventFilter;
 
-    QObject::connect(
-        qGuiApp, &QGuiApplication::focusWindowChanged, root,
-        [pushLine, observation](QWindow *focus) {
-            const bool isMenu = focus && observation->window
-                                && focus == observation->window.data();
-            pushLine(QStringLiteral("check=tray_menu_focus t_ms=%1 menu=%2 "
-                                    "cls=%3")
-                         .arg(observation->clock.elapsed())
-                         .arg(isMenu ? 1 : 0)
-                         .arg(focus ? QString::fromLatin1(
-                                          focus->metaObject()->className())
-                                    : QStringLiteral("<none>")));
-        });
-    if (QWindow *menuWindow = observation->window.data()) {
-        QObject::connect(menuWindow, &QWindow::activeChanged, root,
-                         [pushLine, observation]() {
-                             QWindow *window = observation->window.data();
-                             pushLine(
-                                 QStringLiteral("check=tray_menu_active "
-                                                "t_ms=%1 active=%2")
-                                     .arg(observation->clock.elapsed())
-                                     .arg(window && window->isActive() ? 1 : 0));
-                         });
-        if (auto *quickWindow = qobject_cast<QQuickWindow *>(menuWindow)) {
-            QObject::connect(
-                quickWindow, &QQuickWindow::activeFocusItemChanged, root,
-                [pushLine, observation, quickWindow]() {
-                    pushLine(QStringLiteral("check=tray_menu_focusitem "
-                                            "t_ms=%1 has=%2")
-                                 .arg(observation->clock.elapsed())
-                                 .arg(quickWindow->activeFocusItem() ? 1 : 0));
-                });
-        }
-    }
     QTimer *statePoll = new QTimer(root);
     statePoll->setInterval(25);
     QObject::connect(statePoll, &QTimer::timeout, root,
@@ -517,19 +504,46 @@ void runTrayCheck(QObject *root, prism::App &app) {
                              QQuickItem *popupContent = popupObject->property("contentItem").value<QQuickItem *>();
                              if (popupContent) {
                                  const QRectF rect = textItem->mapRectToItem(popupContent, textItem->boundingRect());
+                                 QString children;
+                                 if (QQuickItem *row = observation->rowItem) {
+                                     int index = 0;
+                                     for (QQuickItem *child : row->childItems()) {
+                                         const QRectF childRect = child->mapRectToItem(row, child->boundingRect());
+                                         children += QStringLiteral(" c%1=%2,%3,%4").arg(index++)
+                                             .arg(child->isVisible() ? 1 : 0).arg(child->width(), 0, 'f', 0)
+                                             .arg(childRect.x(), 0, 'f', 0);
+                                     }
+                                 }
                                  const QString body = QStringLiteral(
-                                     "check=tray_text_frame x=%1 y=%2 w=%3 h=%4 iw=%5 clip=%6 opacity=%7 isOpen=%8")
+                                     "check=tray_text_frame x=%1 y=%2 w=%3 h=%4 iw=%5 clip=%6 opacity=%7 isOpen=%8 rowX=%9 rowW=%10 actionX=%11%12")
                                      .arg(rect.x(), 0, 'f', 1).arg(rect.y(), 0, 'f', 1)
                                      .arg(rect.width(), 0, 'f', 1).arg(rect.height(), 0, 'f', 1)
                                      .arg(textItem->property("implicitWidth").toDouble(), 0, 'f', 1)
                                      .arg(observation->menu ? observation->menu->property("_clipHeight").toDouble() : 0, 0, 'f', 1)
                                      .arg(observation->surfaceObject ? observation->surfaceObject->property("opacity").toDouble() : 0, 0, 'f', 2)
-                                     .arg(observation->menu && observation->menu->property("isOpen").toBool() ? 1 : 0);
+                                     .arg(observation->menu && observation->menu->property("isOpen").toBool() ? 1 : 0)
+                                     .arg(observation->rowItem ? observation->rowItem->mapRectToItem(popupContent, observation->rowItem->boundingRect()).x() : -1, 0, 'f', 1)
+                                     .arg(observation->rowItem ? observation->rowItem->width() : -1, 0, 'f', 1)
+                                     .arg(observation->actionItem ? observation->actionItem->mapRectToItem(popupContent, observation->actionItem->boundingRect()).x() : -1, 0, 'f', 1)
+                                     .arg(children);
                                  if (body != observation->lastTextSignature) {
                                      observation->lastTextSignature = body;
                                      pushLine(QStringLiteral("t_ms=%1 %2").arg(observation->clock.elapsed()).arg(body));
                                  }
                              }
+                         }
+                         if (observation->clock.elapsed() - observation->lastPinnedMs >= 100) {
+                             observation->lastPinnedMs = observation->clock.elapsed();
+                             const QString pinned = QStringLiteral(
+                                 "os=%1 mce=%2 area=%3 open=%4 close=%5 clip=%6 x=%7")
+                                 .arg(root->property("platformOs").toString())
+                                 .arg(observation->popupObject ? observation->popupObject->property("marginCloseEnabled").toBool() : false)
+                                 .arg(observation->marginArea ? observation->marginArea->property("enabled").toBool() : false)
+                                 .arg(observation->menu ? observation->menu->property("isOpen").toBool() : false)
+                                 .arg(observation->menu ? observation->menu->property("closeOnClickOutside").toBool() : false)
+                                 .arg(observation->menu ? observation->menu->property("_clipHeight").toDouble() : 0, 0, 'f', 0)
+                                 .arg(observation->textItem ? observation->textItem->x() : -1, 0, 'f', 1);
+                             QMetaObject::invokeMethod(root, "wasmPinned", Q_ARG(QVariant, QVariant(pinned)));
                          }
                      });
     statePoll->start();
@@ -538,19 +552,10 @@ void runTrayCheck(QObject *root, prism::App &app) {
         statePoll->deleteLater();
     });
 
-    // Keep the tray alive so the menu window outlives showMenu(); the browser
-    // can then press Escape or click outside and the window count tells whether
-    // it closed. The tray is destroyed only after the 5 s observation.
-    // 保持托盘存活, 让菜单窗口在 showMenu() 之后继续存在; 浏览器按 Escape 或
-    // 外部点击后, 用窗口数判断是否关闭; 5 秒观察结束后才析构托盘。
-    QTimer::singleShot(1000, root, [root, windowsAfterMenu]() {
-        emitRuntimeCheck(
-            root,
-            QStringLiteral("WASM_RUNTIME check=tray_menu_open_windows "
-                           "detail=open=%1 after_showMenu=%2")
-                .arg(visibleTopLevelWindows())
-                .arg(windowsAfterMenu));
-    });
+    // Keep the tray alive for 20 s so the menu window outlives showMenu() and a
+    // person can click it; the tray is destroyed after the observation.
+    // 保持托盘存活 20 秒, 让菜单窗口在 showMenu() 之后继续存在供人工点击;
+    // 观察结束后析构托盘。
     // The menu stays up for 20 s so a person can perform both input paths
     // (click without moving, then move and click) and screenshot the ring.
     // 菜单保持 20 秒, 让人工分别做"不移动直接点"与"移动后再点"并截图事件环。
