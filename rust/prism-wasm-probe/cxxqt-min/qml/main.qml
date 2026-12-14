@@ -44,8 +44,8 @@ Window {
             " closed=" + (root._popupClosed ? 1 : 0))
     }
 
-    width: 360
-    height: 240
+    width: 720
+    height: 420
     visible: true
     title: qsTr("PrismQML cxx-qt WASM probe")
 
@@ -91,7 +91,7 @@ Window {
             anchors.margins: 4
             color: "#7CFC00"
             font.family: "monospace"
-            font.pixelSize: 9
+            font.pixelSize: 10
             wrapMode: Text.WrapAnywhere
             text: root._eventLines.join("\n")
         }

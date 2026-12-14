@@ -16,12 +16,14 @@
 #include "prism/Theme.h"
 
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QEvent>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -292,6 +294,13 @@ void runTrayCheck(QObject *root, prism::App &app) {
                        "after=%2")
             .arg(windowsBeforeMenu)
             .arg(windowsAfterMenu));
+    const QPoint cursorAtShowMenu = QCursor::pos();
+    emitRuntimeCheck(
+        root,
+        QStringLiteral("WASM_RUNTIME check=tray_menu_cursor "
+                       "detail=pos=%1,%2")
+            .arg(cursorAtShowMenu.x())
+            .arg(cursorAtShowMenu.y()));
 
     // Close-semantics evidence: isOpen plus focus ownership over the first
     // second. If the menu closes without ever owning focus, the cause is the
@@ -323,12 +332,14 @@ void runTrayCheck(QObject *root, prism::App &app) {
     // the probe QML, so a screenshot carries the tail of the event stream.
     // 每条事件同时写控制台与 QML 显示的 15 行环形缓冲, 截图即可带回事件尾部。
     auto pushLine = [root, observation](const QString &line) {
-        observation->recentLines.append(line);
-        while (observation->recentLines.size() > 15)
-            observation->recentLines.removeFirst();
+        if (!line.contains(QStringLiteral("type=MouseMove"))) {
+            observation->recentLines.append(line);
+            while (observation->recentLines.size() > 15)
+                observation->recentLines.removeFirst();
+            QMetaObject::invokeMethod(root, "wasmEvent",
+                                      Q_ARG(QVariant, QVariant(line)));
+        }
         emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME %1").arg(line));
-        QMetaObject::invokeMethod(root, "wasmEvent",
-                                  Q_ARG(QVariant, QVariant(line)));
     };
     auto *eventFilter = new TrayEventFilter(root);
     eventFilter->onEvent = [pushLine, observation](QObject *watched,
@@ -345,15 +356,40 @@ void runTrayCheck(QObject *root, prism::App &app) {
         }
         const bool isMenu = watched && observation->window
                             && watched == observation->window.data();
+        QString detail;
+        if (event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonRelease) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            const QPoint local = mouse->position().toPoint();
+            const QPoint global = mouse->globalPosition().toPoint();
+            const QPoint cursor = QCursor::pos();
+            QRect menuGeometry;
+            if (QWindow *menuWindow = observation->window.data())
+                menuGeometry = menuWindow->geometry();
+            detail = QStringLiteral(
+                         " local=%1,%2 global=%3,%4 cursor=%5,%6 "
+                         "menuGeom=%7,%8,%9,%10")
+                         .arg(local.x())
+                         .arg(local.y())
+                         .arg(global.x())
+                         .arg(global.y())
+                         .arg(cursor.x())
+                         .arg(cursor.y())
+                         .arg(menuGeometry.x())
+                         .arg(menuGeometry.y())
+                         .arg(menuGeometry.width())
+                         .arg(menuGeometry.height());
+        }
         pushLine(
             QStringLiteral("check=tray_menu_event t_ms=%1 type=%2 menu=%3 "
-                           "cls=%4")
+                           "cls=%4%5")
                 .arg(elapsed)
                 .arg(name)
                 .arg(isMenu ? 1 : 0)
                 .arg(watched
                          ? QString::fromLatin1(watched->metaObject()->className())
-                         : QStringLiteral("<none>")));
+                         : QStringLiteral("<none>"))
+                .arg(detail));
     };
     QCoreApplication::instance()->installEventFilter(eventFilter);
     observation->filter = eventFilter;
