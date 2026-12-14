@@ -205,9 +205,17 @@ fn run_case(exe: &str, port: u16, mode: &str) -> (std::process::ExitStatus, Vec<
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    // Diagnostics first: the reader thread keeps draining
+                    // until EOF, so joining after the kill captures whatever
+                    // the probe printed before it hung.
+                    // 先诊断：reader 线程排空到 EOF 为止，kill 后 join 即可
+                    // 拿到探针挂起前打印的全部内容。
                     let _ = child.kill();
                     let _ = child.wait();
-                    panic!("updater probe mode {mode} did not exit within {TIMEOUT:?}");
+                    let lines = reader.join().expect("probe reader thread");
+                    panic!(
+                        "updater probe mode {mode} did not exit within {TIMEOUT:?}, output={lines:?}"
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
