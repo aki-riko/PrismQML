@@ -141,8 +141,8 @@ def test_toggle_navigation_bar_never_writes_current_index():
     # A group header has no page slot and must never switch pages.
     assert "if (pageIndex < 0) return control.toggleGroup(modelIndex)" in bar
 
-    filled = _source("prismqml/PrismQML/_internal/WindowsFilled.qml").read_text(
-        encoding="utf-8"
-    )
-    assert "Binding {" not in filled
-    assert "currentIndex: window.currentIndex" in filled
+    left_navigation = _source(
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml"
+    ).read_text(encoding="utf-8")
+    assert "Binding {" not in left_navigation
+    assert "currentIndex: window.currentIndex" in left_navigation

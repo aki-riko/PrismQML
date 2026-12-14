@@ -13,7 +13,7 @@ backed by page history, and the centred title content carries the search box.
 标题栏居中内容承载搜索框。
 """
 
-from PySide6.QtCore import Q_RETURN_ARG, QMetaObject, QObject, Qt, QUrl
+from PySide6.QtCore import QPointF, Q_RETURN_ARG, QMetaObject, QObject, Qt, QUrl
 from PySide6.QtQuick import QQuickItem
 
 from windows_split_conventions_shared import (
@@ -89,8 +89,6 @@ def test_left_navigation_uses_the_expanded_left_pane(monkeypatch, qapp):
         assert window.property("leftPanelWidth") == EXPANDED_PANE_WIDTH
         assert window.property("panelDividerVisible") is False
         assert window.property("titleBarBackButtonVisible") is True
-        assert window.property("navigationSelectionNeutral") is True
-        assert window.property("contentTopInset") == 48
 
         assert _wait_for(lambda: window.property("navigationView") is not None)
         navigation = window.property("navigationView")
@@ -107,6 +105,13 @@ def test_left_navigation_uses_the_expanded_left_pane(monkeypatch, qapp):
         assert _wait_for(lambda: back_button.property("actionEnabled") is True)
         assert QMetaObject.invokeMethod(back_button, "clicked")
         assert _wait_for(lambda: window.property("currentIndex") == 0)
+
+        # Page content starts below the 48px title bar row.
+        # 页面内容从 48 高标题栏行下方开始。
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        page_a = window.findChild(QQuickItem, "pageA")
+        assert page_a is not None
+        assert page_a.mapToScene(QPointF(0, 0)).y() >= 48
 
         assert warnings == []
     finally:

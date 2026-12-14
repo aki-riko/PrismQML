@@ -52,19 +52,19 @@ def test_windows_split_startup_timer_preserves_delayed_loader_activation(
         _dispose_scene(engine, component, window)
         assert _new_visible_windows(windows_before) == []
 
-def test_windows_filled_loads_core_and_transfers_default_pages(monkeypatch, qapp):
-    _exercise_page_transfer(monkeypatch, FILLED_SCENE_SOURCE)
+def test_left_navigation_loads_core_and_transfers_default_pages(monkeypatch, qapp):
+    _exercise_page_transfer(monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE)
 
-def test_windows_filled_startup_timer_preserves_delayed_loader_activation(
+def test_left_navigation_startup_timer_preserves_delayed_loader_activation(
     monkeypatch, qapp
 ):
     windows_before = tuple(QGuiApplication.topLevelWindows())
     engine, component, window, warnings = _create_scene(
-        monkeypatch, FILLED_SCENE_SOURCE, activate=False
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE, activate=False
     )
     try:
-        timer = window.findChild(QObject, "windowsFilledStartupTimer")
-        loader = window.findChild(QObject, "windowsFilledCoreLoader")
+        timer = window.findChild(QObject, "windowsLeftNavigationStartupTimer")
+        loader = window.findChild(QObject, "windowsLeftNavigationCoreLoader")
         assert timer is not None and loader is not None
         assert timer.parent() is loader.parent()
         assert timer.property("targetLoader") is loader
@@ -124,8 +124,8 @@ def test_windows_bar_startup_timer_preserves_gate_and_loader_setup(
 def test_windows_split_creates_loading_overlay_only_while_needed(monkeypatch, qapp):
     _exercise_loading_overlay_lifecycle(monkeypatch, SPLIT_SCENE_SOURCE)
 
-def test_windows_filled_creates_loading_overlay_only_while_needed(monkeypatch, qapp):
-    _exercise_loading_overlay_lifecycle(monkeypatch, FILLED_SCENE_SOURCE)
+def test_left_navigation_creates_loading_overlay_only_while_needed(monkeypatch, qapp):
+    _exercise_loading_overlay_lifecycle(monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE)
 
 def test_windows_bar_creates_loading_overlay_only_while_needed(monkeypatch, qapp):
     _exercise_loading_overlay_lifecycle(monkeypatch, BAR_SCENE_SOURCE)
@@ -235,11 +235,11 @@ def test_windows_split_source_conventions_and_startup_delay_token():
     metrics = METRICS_PATH.read_text(encoding="utf-8")
     assert "readonly property int splitStartupDelayMs: 50" in metrics
 
-def test_windows_filled_source_conventions_and_stack_binding():
-    source = FILLED_SOURCE_PATH.read_text(encoding="utf-8")
-    helper_source = FILLED_STARTUP_TIMER_PATH.read_text(encoding="utf-8")
-    path = PurePosixPath(FILLED_SOURCE_PATH.relative_to(ROOT).as_posix())
-    helper_path = PurePosixPath(FILLED_STARTUP_TIMER_PATH.relative_to(ROOT).as_posix())
+def test_left_navigation_source_conventions_and_stack_binding():
+    source = LEFT_NAVIGATION_SOURCE_PATH.read_text(encoding="utf-8")
+    helper_source = LEFT_NAVIGATION_STARTUP_TIMER_PATH.read_text(encoding="utf-8")
+    path = PurePosixPath(LEFT_NAVIGATION_SOURCE_PATH.relative_to(ROOT).as_posix())
+    helper_path = PurePosixPath(LEFT_NAVIGATION_STARTUP_TIMER_PATH.relative_to(ROOT).as_posix())
     violations = scan_source_text(source, path) + scan_source_text(
         helper_source, helper_path
     )
@@ -248,12 +248,12 @@ def test_windows_filled_source_conventions_and_stack_binding():
         for violation in violations
         if violation.rule in {"QML008", "QML009"}
     ] == []
-    assert "WindowsFilledStartupTimer {" in source
+    assert "WindowsLeftNavigationStartupTimer {" in source
     assert "targetLoader: mainLoader" in source
     assert "\n        Timer {" not in source
     assert "onTriggered: mainLoader.active = true" not in source
     assert "required property var targetLoader" in helper_source
-    assert 'objectName: "windowsFilledStartupTimer"' in helper_source
+    assert 'objectName: "windowsLeftNavigationStartupTimer"' in helper_source
     assert "interval: Enums.window.splitStartupDelayMs" in helper_source
     assert "running: true" in helper_source
     assert "onTriggered: targetLoader.active = true" in helper_source

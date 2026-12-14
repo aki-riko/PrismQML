@@ -150,10 +150,10 @@ def test_windows_bar_keeps_startup_timer_modularized():
     assert "mainLoader.setSource" not in helper_source
     assert "id: mainLoader" not in helper_source
 
-def test_windows_filled_keeps_startup_timer_modularized():
-    entry = _source("prismqml/PrismQML/_internal/WindowsFilled.qml")
+def test_left_navigation_keeps_startup_timer_modularized():
+    entry = _source("prismqml/PrismQML/_internal/WindowsLeftNavigation.qml")
     helper = _source(
-        "prismqml/PrismQML/_internal/WindowsFilledStartupTimer.qml"
+        "prismqml/PrismQML/_internal/WindowsLeftNavigationStartupTimer.qml"
     )
     source = entry.read_text(encoding="utf-8")
     helper_source = helper.read_text(encoding="utf-8")
@@ -161,13 +161,13 @@ def test_windows_filled_keeps_startup_timer_modularized():
     assert len(source.splitlines()) < 200
     assert helper.exists()
     assert len(helper_source.splitlines()) < 60
-    assert "WindowsFilledStartupTimer {" in source
+    assert "WindowsLeftNavigationStartupTimer {" in source
     assert "id: startupTimer" in source
     assert "targetLoader: mainLoader" in source
-    assert 'objectName: "windowsFilledCoreLoader"' in source
+    assert 'objectName: "windowsLeftNavigationCoreLoader"' in source
     assert "\n        Timer {" not in source
     assert "required property var targetLoader" in helper_source
-    assert 'objectName: "windowsFilledStartupTimer"' in helper_source
+    assert 'objectName: "windowsLeftNavigationStartupTimer"' in helper_source
     assert "interval: Enums.window.splitStartupDelayMs" in helper_source
     assert "running: true" in helper_source
     assert "onTriggered: targetLoader.active = true" in helper_source

@@ -7,7 +7,7 @@ import ".."
 import "../controls/data/Label"
 
 // LoadingOverlay - Reusable loading spinner overlay 可复用的加载动画覆盖层
-// Extracted from Window*/WindowsBar/WindowsFilled 从三个窗口组件中提取
+// Extracted from Window*/WindowsBar/WindowsLeftNavigation 从三个窗口组件中提取
 Rectangle {
     id: root
     

@@ -11,14 +11,14 @@ import "../controls/feedback"
 // WindowsPageStack - 三种窗口外壳共用的页面栈与懒加载覆盖层
 //
 // Single owner of the StackedWidget bindings, the overlay Loader lifecycle and the
-// host signal forwarding. WindowsFilled, WindowsSplit and WindowsBarContent kept
-// three copies of this that differed only in the navigation id they read, whether
-// the host may be null, and where the loading text comes from. Those three are
-// parameters here; the loading state machine itself stays in
-// NavigationWindowLoading.js, which this only forwards into.
+// host signal forwarding. WindowsLeftNavigation, WindowsSplit and
+// WindowsBarContent kept three copies of this that differed only in the
+// navigation id they read, whether the host may be null, and where the loading
+// text comes from. Those three are parameters here; the loading state machine
+// itself stays in NavigationWindowLoading.js, which this only forwards into.
 // StackedWidget 绑定、overlay Loader 生命周期与宿主信号转发的唯一归属。
-// WindowsFilled、WindowsSplit、WindowsBarContent 原先各持一份，差异只有读哪个
-// 导航 id、宿主是否可为空、文案来源三点，这三点在此参数化。loading 状态机本身
+// WindowsLeftNavigation、WindowsSplit、WindowsBarContent 原先各持一份，差异只有
+// 读哪个导航 id、宿主是否可为空、文案来源三点，这三点在此参数化。loading 状态机本身
 // 仍在 NavigationWindowLoading.js，此处只做转发。
 Item {
     id: root

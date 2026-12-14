@@ -204,7 +204,7 @@ def test_stacked_widget_page_components_mode_is_removed():
         "prismqml/PrismQML/_internal/WindowsBar.qml",
         "prismqml/PrismQML/_internal/WindowsBarContent.qml",
         "prismqml/PrismQML/_internal/WindowsSplit.qml",
-        "prismqml/PrismQML/_internal/WindowsFilled.qml",
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml",
         "tests/qml/test_lazy_reload_components.py",
     )
 

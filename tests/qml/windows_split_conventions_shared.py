@@ -44,9 +44,9 @@ SOURCE_PATH = INTERNAL_PATH / "WindowsSplit.qml"
 
 STARTUP_TIMER_PATH = INTERNAL_PATH / "WindowsSplitStartupTimer.qml"
 
-FILLED_SOURCE_PATH = INTERNAL_PATH / "WindowsFilled.qml"
+LEFT_NAVIGATION_SOURCE_PATH = INTERNAL_PATH / "WindowsLeftNavigation.qml"
 
-FILLED_STARTUP_TIMER_PATH = INTERNAL_PATH / "WindowsFilledStartupTimer.qml"
+LEFT_NAVIGATION_STARTUP_TIMER_PATH = INTERNAL_PATH / "WindowsLeftNavigationStartupTimer.qml"
 
 BAR_SOURCE_PATH = INTERNAL_PATH / "WindowsBar.qml"
 
@@ -88,13 +88,13 @@ Internal.WindowsSplit {
 }
 """
 
-FILLED_SCENE_SOURCE = b"""
+LEFT_NAVIGATION_SCENE_SOURCE = b"""
 import QtQuick
 import PrismQML
 import "." as Internal
 
-Internal.WindowsFilled {
-    objectName: "filledWindow"
+Internal.WindowsLeftNavigation {
+    objectName: "leftNavigationWindow"
     width: 760
     height: 540
     visible: true

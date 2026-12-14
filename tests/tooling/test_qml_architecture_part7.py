@@ -104,10 +104,10 @@ def test_tree_traversal_has_exactly_one_owner():
 def test_window_page_stack_has_exactly_one_owner():
     """页面栈与懒加载 overlay 只允许 WindowsPageStack.qml 一处实现。
 
-    WindowsFilled, WindowsSplit and WindowsBarContent each carried the same
-    StackedWidget bindings and overlay Loader lifecycle, differing only in the
-    navigation id they read, whether the host may be null, and where the loading
-    caption comes from. Those three are now parameters on one helper.
+    WindowsLeftNavigation, WindowsSplit and WindowsBarContent each carried the
+    same StackedWidget bindings and overlay Loader lifecycle, differing only in
+    the navigation id they read, whether the host may be null, and where the
+    loading caption comes from. Those three are now parameters on one helper.
     """
     owner = QML_ROOT / "_internal" / "WindowsPageStack.qml"
     assert owner.exists()
@@ -143,7 +143,7 @@ def test_window_page_stack_has_exactly_one_owner():
     assert "function finish(" not in owner_source
 
     consumers = (
-        "prismqml/PrismQML/_internal/WindowsFilled.qml",
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml",
         "prismqml/PrismQML/_internal/WindowsSplit.qml",
         "prismqml/PrismQML/_internal/WindowsBarContent.qml",
     )

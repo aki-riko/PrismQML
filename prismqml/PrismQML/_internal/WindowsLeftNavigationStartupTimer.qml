@@ -5,15 +5,15 @@
 import QtQuick
 import ".."
 
-// WindowsFilledStartupTimer - Defer filled-window core loading
-// WindowsFilledStartupTimer - 延迟加载填充式窗口核心界面
+// WindowsLeftNavigationStartupTimer - Defer left-navigation core loading
+// WindowsLeftNavigationStartupTimer - 延迟加载左侧常驻导航窗口核心界面
 Timer {
     id: startupTimer
 
     // ==================== Required Props 必需属性 ====================
     required property var targetLoader
 
-    objectName: "windowsFilledStartupTimer"
+    objectName: "windowsLeftNavigationStartupTimer"
     interval: Enums.window.splitStartupDelayMs
     running: true
     onTriggered: targetLoader.active = true
