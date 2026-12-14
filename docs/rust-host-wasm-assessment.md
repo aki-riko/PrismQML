@@ -171,23 +171,26 @@
 
 未验证：
 
-- **点在弹层透明阴影边距上，有时不关闭**：根因已证实——按下落在原生弹层
-  窗口 20px 透明边距内（实测 `local=0,52`），事件被投递给弹层窗口本身，
-  不会触发失焦关闭。6f0632d7 增加了 wasm 专属的“边距按下关闭”
-  （`PopupNativeWindow.qml` 的 `marginCloseArea`，桌面默认关闭），但真机
-  时好时坏：第 28 轮生效，第 27、29 轮不生效，第 29 轮按下时没有任何
-  MouseArea 事件。**时好时坏的原因未查明，取证已停止**；第 30 轮探针
-  ea5d194c 的钉住属性（`platformOs/mce/area/open/close`）、按键行
-  `areaEnabled/areaSize/areaContains` 与 `tray_text_frame` 打点保留，
-  以后接着查时可直接使用；
+- **点在弹层透明阴影边距上，有时不关闭**：**根因已确认，修复已落地、待真机
+  复验**。原生弹层窗口的左边缘与指针重合（`SystemTrayMenu.qml:24,45` 把
+  `QCursor::pos()` 原样交给 `open()`），Qt wasm 先把 DOM 指针映射成浮点屏幕
+  坐标、再减去整数窗口原点，因此按下可能带 `(-0.5, 0)` 的局部 x（失败样本
+  `local=0,52 areaContains=0 areaHit=0 canaryHit=0`，成功样本
+  `local=0.0,51.7`）；Qt Quick 的命中测试用 `QQuickItem::contains()` 严格判
+  `x >= 0`，于是 `pointerTargets` 为空、没有任何 item 收到 press，事件也不被
+  接受（`qquickdeliveryagent.cpp` 的 `eventTargets` /
+  `deliverPressOrReleaseEvent`）。修复：`marginCloseArea` 四周外扩
+  `Enums.popupMetrics.edgeHitSlop`（=1，仍只在 wasm 开关下生效），按下时先
+  换算回窗口坐标再判面板，面板边界与桌面行为不变。真机复验方式：鼠标不动直接
+  点边距，日志应同时出现 `popupLocalF.x≈-0.3`、`canaryHit=1` 与 `isOpen=0`；
 - **点击菜单项后，关闭期间文本左移 28px**（wasm 专属，修复前就存在）：
   文本 x 从 64 变为 36。28 正好等于勾选图标宽度 `spacing.xl` 16 加上
   Row 间距 `spacing.l` 12（`Action.qml:136,144`），但托盘菜单项不可勾选，
   **原因未查明，取证已停止**。桌面上用 D3D11 真实窗口逐帧抓屏验证过：
   关闭期间文本像素位置不变，没有这个问题；
 - **托盘菜单首载异常态**：第 24 轮 4 次加载中有 1 次 `isOpen=0` 但窗口
-  focused/active，原因未知，行为不稳定；可能与上一条“边距时好时坏”的
-  时序有关，未验证；
+  focused/active，原因未知，行为不稳定；与边距关闭的亚像素命中问题无关
+  （后者已单独立案），未验证；
 - **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
   `syncPersistentStorage()`；验证时探针显式 `FS.syncfs`，产品路径只观察到
   `visibilitychange` 兜底成功，浏览器异常退出（崩溃/断电）时是否丢失未验证；

@@ -127,3 +127,65 @@ def test_native_popup_escape_still_closes_when_margin_close_enabled(menu_scene):
     finally:
         if tray.property("isOpen"):
             _close_tray(window, tray, windows_before)
+
+
+def test_native_popup_margin_press_before_left_edge_closes(menu_scene):
+    """A wasm press just outside the left edge still closes the popup.
+    wasm 边缘亚像素: 左边界外 1px 的按下仍关闭弹层。"""
+    window, items, warnings, windows_before = menu_scene
+    tray = items["systemTrayMenu"]
+    popup_window = _open_tray(window, tray, windows_before)
+    try:
+        popup_window.setProperty("marginCloseEnabled", True)
+        mid_y = int(popup_window.height() / 2)
+        QTest.mouseClick(
+            popup_window,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(-1, mid_y),
+        )
+        assert _wait_for(lambda: not tray.property("isOpen"))
+        assert warnings == []
+    finally:
+        if tray.property("isOpen"):
+            _close_tray(window, tray, windows_before)
+
+
+def test_native_popup_margin_press_after_right_edge_closes(menu_scene):
+    """A wasm press just outside the right edge still closes the popup.
+    wasm 边缘亚像素: 右边界外 1px 的按下仍关闭弹层。"""
+    window, items, warnings, windows_before = menu_scene
+    tray = items["systemTrayMenu"]
+    popup_window = _open_tray(window, tray, windows_before)
+    try:
+        popup_window.setProperty("marginCloseEnabled", True)
+        mid_y = int(popup_window.height() / 2)
+        QTest.mouseClick(
+            popup_window,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(popup_window.width()), mid_y),
+        )
+        assert _wait_for(lambda: not tray.property("isOpen"))
+        assert warnings == []
+    finally:
+        if tray.property("isOpen"):
+            _close_tray(window, tray, windows_before)
+
+
+def test_native_popup_negative_edge_press_is_off_on_desktop(menu_scene):
+    """Desktop keeps the platform behaviour outside the window edge too.
+    桌面在窗口边缘外同样保持平台原有行为。"""
+    window, items, warnings, windows_before = menu_scene
+    tray = items["systemTrayMenu"]
+    popup_window = _open_tray(window, tray, windows_before)
+    try:
+        assert popup_window.property("marginCloseEnabled") is False
+        mid_y = int(popup_window.height() / 2)
+        QTest.mouseClick(
+            popup_window,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(-1, mid_y),
+        )
+        assert _wait_for(lambda: tray.property("isOpen"))
+        assert warnings == []
+    finally:
+        _close_tray(window, tray, windows_before)
