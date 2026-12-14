@@ -13,6 +13,11 @@ Window {
     // ==================== Required Props 必需属性 ====================
     required property Item popupControl
 
+    // ==================== Internal Props 内部属性 ====================
+    // wasm-only margin press-to-close switch; desktop keeps platform behaviour.
+    // wasm 专用的边距按下关闭开关; 桌面保持平台原有行为。
+    property bool marginCloseEnabled: Qt.platform.os === "wasm"
+
     width: popupControl._outerWidth
     height: popupControl._outerHeight
     visible: false
@@ -58,6 +63,38 @@ Window {
             if (!popupControl.isOpen || !popupControl.closeOnClickOutside) return
             popupControl.close()
             event.accepted = true
+        }
+    }
+
+    // wasm: a programmatic showMenu() can open the popup under the pointer, and
+    // the transparent shadow margin is still part of this native window. A press
+    // there must close the popup like a click outside the panel, while presses
+    // inside the panel stay untouched so the first item click works. MouseArea is
+    // used (not a PointerHandler) because it exposes `accepted` on press and the
+    // repo already relies on that pass-through pattern (InputCore.qml).
+    // wasm: 代码调用的 showMenu() 可能把弹层开在指针下方, 透明阴影边距仍属于本原生
+    // 窗口; 按在边距上应像点击面板外部一样关闭, 面板内的按下则保持原样, 保证菜单项
+    // 首击有效。选用 MouseArea 而非 PointerHandler, 因为它在按下时可写 `accepted`,
+    // 且仓库已有同样的透传用法(InputCore.qml)。
+    MouseArea {
+        id: marginCloseArea
+
+        property bool _pressInsidePanel: false
+
+        anchors.fill: parent
+        enabled: nativePopupWindow.marginCloseEnabled
+                 && popupControl.closeOnClickOutside && popupControl.isOpen
+        onPressed: function(mouse) {
+            _pressInsidePanel = mouse.x >= popupControl._panelOffset
+                && mouse.x < popupControl._panelOffset + popupControl.popupWidth
+                && mouse.y >= popupControl._panelOffset
+                && mouse.y < popupControl._panelOffset + popupControl.popupHeight
+            if (_pressInsidePanel) {
+                mouse.accepted = false
+                return
+            }
+            mouse.accepted = true
+            popupControl.close()
         }
     }
 }
