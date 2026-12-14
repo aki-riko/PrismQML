@@ -16,7 +16,7 @@ def test_cpp_gallery_restores_persisted_window_type():
     source = CPP_GALLERY_MAIN.read_text(encoding="utf-8")
     window_header = WINDOW_HEADER.read_text(encoding="utf-8")
 
-    assert "enum class WindowType { Split = 0, Bar = 1, Filled = 2 };" in window_header
+    assert "enum class WindowType { Split = 0, Bar = 1, LeftNavigation = 2 };" in window_header
     assert "ConfigManager::instance()->windowType()" in source
     assert "app.createWindow(WindowType::Bar)" not in source
 
