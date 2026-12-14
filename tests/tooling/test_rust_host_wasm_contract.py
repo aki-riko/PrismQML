@@ -142,7 +142,16 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
     # Staticlibs have no main: the entry is C++ and calls wasm_demo_main.
     # staticlib 无 main：入口是 C++，调用 wasm_demo_main。
     assert "qt_add_executable(wasm_demo cpp/main.cpp)" in cmake
-    assert "target_link_libraries(wasm_demo PRIVATE prism_host_wasm_demo)" in cmake
+    # The bare rustc-link-lib=static=prism does not carry the CMake `prism`
+    # target's INTERFACE (pre-js/idbfs) nor the emcc C++ stdlib (run
+    # 49414192538: undefined __cpp_exception), so both are linked explicitly.
+    # 裸 rustc-link-lib=static=prism 不带 CMake prism 目标的 INTERFACE
+    # （pre-js/idbfs）也不带 emcc C++ 标准库（run 49414192538：undefined
+    # __cpp_exception），故两者都显式链接。
+    assert "target_link_libraries(wasm_demo PRIVATE" in cmake
+    assert "prism\n" in cmake.replace("\r\n", "\n")
+    assert "prism_host_wasm_demo\n)" in cmake.replace("\r\n", "\n")
+    assert 'target_link_options(wasm_demo PRIVATE "-lc++")' in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
     # The demo QML root must be spelled out explicitly: `../qml` used to
     # resolve to examples/qml (run 49401196068).

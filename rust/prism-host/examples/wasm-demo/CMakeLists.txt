@@ -92,14 +92,30 @@ cxx_qt_import_crate(
 # 的类型化 Rust 门面运行。
 qt_add_executable(wasm_demo cpp/main.cpp)
 
-# The demo staticlib carries the entry and the demo qrc; its prism-host
-# dependency links the `prism` archive and the cxx-qt glue through its own
-# build.rs (cxx-qt-build dependency mechanism: prism-host `[package] links` +
-# export, see rust/prism-host/build.rs).
-# 示例 staticlib 承载入口与 demo qrc; 其 prism-host 依赖经自身 build.rs
-# （cxx-qt-build 依赖机制: prism-host `[package] links` + export，见
-# rust/prism-host/build.rs）链接 `prism` 归档与 cxx-qt 胶水。
-target_link_libraries(wasm_demo PRIVATE prism_host_wasm_demo)
+# The demo staticlib carries the entry and the demo qrc. Its prism-host
+# dependency compiles the shim/moc C++ through cc and links the `prism`
+# archive, but cc emits those as bare `rustc-link-lib=static=<name>` lines:
+# neither the CMake `prism` target's INTERFACE (emscripten `--pre-js`
+# prism_idbfs_pre.js, `-lidbfs.js`) nor the emcc C++ stdlib travels with
+# them, and the C++ main's references do too (run 49414192538: undefined
+# `__cpp_exception`). Link the `prism` target explicitly and add the emcc
+# C++ stdlib, like prism-link's final link does (prism target + Qt/cxx-qt
+# staticlib; emcc provides the stdlib to its own links by default).
+# 示例 staticlib 承载入口与 demo qrc。其 prism-host 依赖经 cc 编译 shim/moc
+# C++ 并链接 `prism` 归档，但 cc 把它们发成裸 `rustc-link-lib=static=<name>`：
+# CMake `prism` 目标的 INTERFACE（emscripten `--pre-js` prism_idbfs_pre.js、
+# `-lidbfs.js`）与 emcc C++ 标准库都不随它们传播，C++ main 的引用同理
+# （run 49414192538：undefined `__cpp_exception`）。显式链接 `prism` 目标并
+# 补上 emcc C++ 标准库，与 prism-link 的终链做法一致（prism 目标 +
+# Qt/cxx-qt staticlib；emcc 给自己的链接默认带标准库）。
+target_link_libraries(wasm_demo PRIVATE
+    prism
+    prism_host_wasm_demo
+)
+
+if(EMSCRIPTEN)
+    target_link_options(wasm_demo PRIVATE "-lc++")
+endif()
 
 # WASM does not support exceptions; upstream disables them for Rust-generated
 # C++ (same as the cxxqt-min probe).

@@ -86,6 +86,35 @@ prism-host 生成物进终链的机制（cxx-qt-build 0.10 依赖机制）：
 
 Qt/Emscripten 版本组合继续复用探针工作流固化的 6.10.3 + 4.0.7。
 
+wasm 异常模型证据链（run 49414192538 `undefined symbol: __cpp_exception` 的
+定性，rustc 1.96 / LLVM 21.x / emscripten 4.0.7 源码核实）：
+
+- rustc 1.96.0 的 `wasm32-unknown-emscripten`：target spec
+  `panic_strategy: PanicStrategy::Unwind`（`spec/targets/wasm32_unknown_emscripten.rs`），
+  `rustc --print cfg` 输出 `panic="unwind"`；选项 `emscripten_wasm_eh` 默认
+  **true**（`rustc_session/src/options.rs:2356`）→ `wants_wasm_eh()` 为真 →
+  codegen 用 native wasm EH：personality `__gxx_wasm_personality_v0`
+  （`rustc_codegen_llvm/src/context.rs:866-871`）、`-wasm-enable-eh=false`、
+  feature `+exception-handling`（`rustc_codegen_llvm/src/llvm_util.rs:105-113,628`）；
+- emscripten 4.0.7 默认：`WASM_EXCEPTIONS = false`（`src/settings_internal.js:193`）、
+  `DISABLE_EXCEPTION_CATCHING = 1`（`src/settings.js:708`）→ 默认走 JS-based
+  EH，`-fwasm-exceptions` 才切到 wasm EH（`tools/building.py:284-291` 的
+  `-mllvm -wasm-enable-eh -exception-model=wasm`）；`__cpp_exception` tag 在
+  JS 侧 `libcore.js:2201` 定义（动态链接）、静态链接时由 LLVM
+  `WasmException::endModule` 在模块内定义（LLVM `WebAssemblyAsmPrinter.cpp:253-258`
+  注释）；
+- LLVM 21.x `WebAssemblyTargetMachine.cpp:162-167`：ExceptionModel 只在
+  `-wasm-enable-eh`/`-enable-emscripten-cxx-exceptions` 开启时升级为 Wasm，
+  否则 None（landing pad 被 LowerInvoke 降级，不产生 tag 引用）。
+  Rust CGU 引用 `__cpp_exception` 说明该 CGU 编译时 wasm EH 已开启
+  （`-Cpanic=unwind` 下 `catch_unwind` 的 landing pad 需要它）；
+- Qt 6.10.3 wasm 包与 prism-link 探针的 C++ 编译/链接都经 emcc（qt-cmake），
+  emcc 给自己的链接默认带 C++ 标准库（libc++.a，含 `__cxa_throw`/personality/
+  tag 定义），而本示例终链由 rustc 驱动 emcc：cc 只发裸
+  `rustc-link-lib=static=<name>`，标准库与 prism 目标的 INTERFACE 都不随
+  `rustc-link-lib=static=prism` 传播 → 显式链 `prism` 目标并补 `-lc++`
+  （`examples/wasm-demo/CMakeLists.txt`，同 prism-link 终链模式）。
+
 prism-host 自身不设 `[lib]` 段：wasm 归档由独立 crate 产出，prism-host 的
 lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artifact
 与 `cargo rustc --lib --crate-type staticlib` 叠加构建行为不变
@@ -121,8 +150,13 @@ lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artif
     `extern "C" void wasm_demo_main()`；
   - `CMakeLists.txt`：cpp/ 子工程、`cxx_qt_import_crate` 导入
     `../../wasm/Cargo.toml`（`CRATES prism_host_wasm_demo`）、
-    `qt_add_executable(wasm_demo cpp/main.cpp)`、双扫描根（demo QML 根明确
-    拼写为 `../../qml/wasm_demo/qml`，曾用 `../qml` 解析到 examples/qml）、
+    `qt_add_executable(wasm_demo cpp/main.cpp)`、
+    `target_link_libraries(wasm_demo PRIVATE prism prism_host_wasm_demo)` +
+    emscripten 下 `target_link_options(wasm_demo PRIVATE "-lc++")`
+    （run 49414192538：cc 只发裸 `rustc-link-lib=static=prism`，不带 prism
+    目标的 `--pre-js`/`-lidbfs.js` INTERFACE 与 emcc C++ 标准库，
+    `__cpp_exception` 等 undefined）、双扫描根（demo QML 根明确拼写为
+    `../../qml/wasm_demo/qml`，曾用 `../qml` 解析到 examples/qml）、
     sqldrivers 强制导入、Controls 样式裁剪、
     `-DRUST_CXX_NO_EXCEPTIONS`。工作流以 `qt-cmake -S
     rust/prism-host/examples/wasm-demo -B .artifacts/wasm-demo/build
@@ -226,4 +260,5 @@ CI run 号占位：首次运行后回填（见第六节）。
 |------|--------|------|
 | f919f49b 起系列 | 49380649807 | FAIL：cargo 直链丢 emscripten 符号（→ 路线 (b)） |
 | a5b1910c / fbba8150 | 49401196068 | FAIL：Corrosion 只导入 bin（example 被忽略）+ QML 扫描根 `../qml` 解析错 |
-| （本次 wasm-only crate 迁移） | （待回填） | （待回填） |
+| db9d93cc | 49414192538 | FAIL（末段链接）：qt-cmake 配置过、Corrosion 导入新 crate；`undefined symbol: __cpp_exception`（→ 显式链 prism + `-lc++`） |
+| （本次） | （待回填） | （待回填） |
