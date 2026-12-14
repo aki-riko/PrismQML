@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +43,54 @@ def test_prism_wasm_helper_is_exposed_and_installed():
         'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismWasm.cmake"' in source
     )
     assert "PrismWasm.cmake" in source[source.index("prismConfig.cmake.in") :]
+
+
+def _helper_style_pattern(helper: str) -> str:
+    """Return the MATCHES pattern the helper uses for style plugin targets.
+    返回辅助函数匹配样式插件目标的 MATCHES 正则。"""
+    match = re.search(r'MATCHES\s*\n\s*"([^"]+)"', helper)
+    assert match, "未找到样式插件匹配式"
+    return match.group(1)
+
+
+def test_helper_drops_style_and_impl_plugins_but_keeps_basic():
+    """Both the QStyle and QML impl plugins of non-Basic styles are dropped.
+    非 Basic 样式的 QStyle 插件与 QML impl 插件都要移除。"""
+    helper = PRISM_WASM.read_text(encoding="utf-8")
+    pattern = _helper_style_pattern(helper)
+    styles = ("material", "universal", "fusion", "imagine", "fluentwinui3")
+
+    dropped = [
+        f"Qt6::qtquickcontrols2{style}{suffix}plugin"
+        for style in styles
+        for suffix in ("style", "styleimpl")
+    ]
+    kept = [
+        "Qt6::qtquickcontrols2plugin",
+        "Qt6::qtquickcontrols2basicstyleplugin",
+        "Qt6::qtquickcontrols2basicstyleimplplugin",
+        "Qt6::qtquickcontrols2implplugin",
+        "Qt6::qtquicktemplates2plugin",
+    ]
+    for target in dropped:
+        assert re.search(pattern, target.lower()), f"未匹配到应移除目标: {target}"
+    for target in kept:
+        assert not re.search(pattern, target.lower()), f"误匹配到应保留目标: {target}"
+
+
+def test_workflow_gates_surviving_style_impl_symbols():
+    """CI fails if non-Basic style impl resources return to the final wasm.
+    若非 Basic 样式 impl 资源重新进入最终 wasm, CI 直接失败。"""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "WASM_STYLE_SYMBOLS result=FAIL" in workflow
+    for marker in (
+        "qInitResources_(QuickControls2",
+        "qmlcache_QuickControls2",
+        "qtquickcontrols2imaginestyleimplplugin_shaders",
+        "qt_plugin_instance_QtQuickControls2",
+        "QmlCacheGeneratedCode",
+    ):
+        assert marker in workflow
 
 
 def test_probe_uses_product_helper_and_has_no_private_variants():

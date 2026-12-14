@@ -441,6 +441,31 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Stage 4 non-Basic Controls style symbols (gate)
+        # The productized helper must drop both the QStyle-side style plugins
+        # and their QML impl plugins. Any surviving resource/plugin-instance
+        # symbol means non-Basic style resources are linked again.
+        # 产品化辅助函数必须同时移除 QStyle 样式插件与其 QML impl 插件;
+        # 只要有资源或插件实例符号残留, 就说明非 Basic 样式资源又被链入。
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -uo pipefail
+          SYMBOLS=.artifacts/wasm/prism-link/prism_wasm_link_probe.js.symbols
+          if [ ! -f "$SYMBOLS" ]; then
+            echo "WASM_STYLE_SYMBOLS result=SKIPPED reason=missing_symbol_map path=$SYMBOLS"
+            exit 0
+          fi
+          STYLES='(Material|Universal|Fusion|Imagine|FluentWinUI3)'
+          PATTERN="(qInitResources_(QuickControls2${STYLES}StyleImpl_raw_qml_0|qmlcache_QuickControls2${STYLES}StyleImpl|qtquickcontrols2imaginestyleimplplugin_shaders)|qt_plugin_instance_QtQuickControls2${STYLES}StyleImplPlugin|QmlCacheGeneratedCode::.*QtQuick_Controls_${STYLES}(_impl_|StyleImpl))"
+          if grep -Eq "$PATTERN" "$SYMBOLS"; then
+            echo "WASM_STYLE_SYMBOLS result=FAIL surviving non-Basic Controls style symbols:"
+            grep -Eo "$PATTERN" "$SYMBOLS" | sort -u
+            echo "WASM_PROBE styleimpl result=FAIL"
+            exit 1
+          fi
+          echo "WASM_STYLE_SYMBOLS result=OK no non-Basic Controls style impl symbols"
+
       - name: Upload WASM probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
