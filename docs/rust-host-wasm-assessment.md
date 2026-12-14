@@ -7,8 +7,9 @@
 > IDBFS 跨刷新持久化均已在 wasm 下验证。体积优化的两项（nostyles、rcc 不压缩）
 > 已产品化：brotli 由 9.95 MB 降至 8.82 MB（−11.3%）。托盘不可用
 > （`isAvailable()==false`），但 `showMenu()` 打开的 PrismQML 菜单已由用户
-> 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；已知限制为点在
-> 透明阴影边距上有时不关闭，以及点击菜单项后关闭期间文本左移 28px。
+> 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；点在透明阴影边距上
+> 不关闭的问题已修复（64a989db）并经用户 wasm 手测 5/5 确认；已知限制为
+> 点击菜单项后关闭期间文本左移 28px。
 > Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
@@ -143,7 +144,7 @@
 - **托盘菜单真实输入关闭（用户本机 Chrome/Edge 手测，非自动化）**：
   使用第 24 轮产物，菜单出现后按 **Esc 立即关闭**；菜单出现后**先移动鼠标、
   再点击外部**也立即关闭。这两种真实输入路径均实测通过；点在弹层透明
-  边距上的情形见下方已知限制；
+  边距上的情形见下方（已修复并经用户 wasm 手测 5/5 确认）；
 - **IDBFS 跨刷新持久化**（96557a31 + 6fd2efbb）：冷启动
   `idbfs_restore config_exists=0 accent=#0e5a9c sqlite_rows=0`，刷新后
   `config_exists=1 accent=#12AB34 sqlite_rows=1`；`idbfs_populate` 均先于
@@ -168,21 +169,23 @@
   符号表 `QQuickParticle` 计数 **0**；`libQt6QuickParticles.a` 只是存在于
   Qt 安装包里的归档，未被链接。此前 data 表按归档对象大小把它计入约
   450 KB，**该行作废**。
+- **点在弹层透明阴影边距上不关闭（已修复，64a989db）**：**根因由 canary 命中
+  数据证实**——同一产物、同一条件的两轮里 `areaVisible` / `areaEffEnabled` /
+  `areaWindowMatch` / `src` 全部相同，只有 `areaHit` 与 `canaryHit` 从 1 变
+  0：按下的局部坐标落在 200×88 的 item 矩形之外，Qt Quick 的
+  `QQuickItem::contains()` 判假、`pointerTargets` 为空，没有任何 item 收到
+  press，事件也不被接受（`qquickdeliveryagent.cpp` 的 `eventTargets` /
+  `deliverPressOrReleaseEvent`）。弹层窗口左边缘与指针重合
+  （`SystemTrayMenu.qml:24,45` 把 `QCursor::pos()` 原样交给 `open()`），
+  失败样本整数 `local` 显示 0、成功样本 canary 打出 `0.0,51.7`；
+  `(-0.5, 0)` 的负小数坐标是**推断、未直接观测**（失败轮没有浮点打点，
+  修复后的手测也未留截图）。修复：`marginCloseArea` 四周外扩
+  `Enums.popupMetrics.edgeHitSlop`（=1，仅 wasm 开关下生效），按下时先换算
+  回窗口坐标再判面板，面板边界与桌面行为不变。**用户 wasm 手测 5/5 关闭**
+  （产物 run 49302642838），Build All 的 Linux QML full-suite 通过。
 
 未验证：
 
-- **点在弹层透明阴影边距上，有时不关闭**：**根因已确认，修复已落地、待真机
-  复验**。原生弹层窗口的左边缘与指针重合（`SystemTrayMenu.qml:24,45` 把
-  `QCursor::pos()` 原样交给 `open()`），Qt wasm 先把 DOM 指针映射成浮点屏幕
-  坐标、再减去整数窗口原点，因此按下可能带 `(-0.5, 0)` 的局部 x（失败样本
-  `local=0,52 areaContains=0 areaHit=0 canaryHit=0`，成功样本
-  `local=0.0,51.7`）；Qt Quick 的命中测试用 `QQuickItem::contains()` 严格判
-  `x >= 0`，于是 `pointerTargets` 为空、没有任何 item 收到 press，事件也不被
-  接受（`qquickdeliveryagent.cpp` 的 `eventTargets` /
-  `deliverPressOrReleaseEvent`）。修复：`marginCloseArea` 四周外扩
-  `Enums.popupMetrics.edgeHitSlop`（=1，仍只在 wasm 开关下生效），按下时先
-  换算回窗口坐标再判面板，面板边界与桌面行为不变。真机复验方式：鼠标不动直接
-  点边距，日志应同时出现 `popupLocalF.x≈-0.3`、`canaryHit=1` 与 `isOpen=0`；
 - **点击菜单项后，关闭期间文本左移 28px**（wasm 专属，修复前就存在）：
   文本 x 从 64 变为 36。28 正好等于勾选图标宽度 `spacing.xl` 16 加上
   Row 间距 `spacing.l` 12（`Action.qml:136,144`），但托盘菜单项不可勾选，
@@ -405,8 +408,8 @@
   与 IDBFS 跨刷新持久化（96557a31 + 6fd2efbb）已完成；体积优化
   （217aa128：rcc 不压缩 + 样式裁剪）已产品化，brotli 由 9.95 MB 降至
   8.82 MB。托盘不可用，但 `showMenu()` 打开的 PrismQML 菜单已由用户真实输入
-  验证（Esc 关闭、鼠标移动后点击外部关闭）；已知限制为点在透明阴影边距上
-  有时不关闭、点击菜单项后关闭期间文本左移 28px，另有 1 次首载异常态；
-  Particles 已确认未链入。
+  验证（Esc 关闭、鼠标移动后点击外部关闭）；点在透明阴影边距上不关闭的问题
+  已修复（64a989db）并经用户 wasm 手测 5/5 确认；仍存在的已知限制为点击
+  菜单项后关闭期间文本左移 28px，另有 1 次首载异常态；Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
   （Claude Browser + 本地 server）也不进入 CI。
