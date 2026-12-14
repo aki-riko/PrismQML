@@ -52,6 +52,13 @@
     // Placeholder main on non-iOS platforms (e.g. the Windows gate).
     allow(dead_code)
 )]
+// iOS 上本 crate 是 bin：main 由链接进来的 ios_probe/main.cpp 提供，crate
+// 级 no_main 去掉 Rust main 要求（rustc no_main 属性；cargo 文档：bin 目标
+// 缺 main 即 E0601）。
+// On iOS this crate is a bin: main comes from the linked
+// ios_probe/main.cpp, so crate-level no_main drops the Rust main requirement
+// (rustc no_main attribute; cargo docs: a bin target without main is E0601).
+#![cfg_attr(target_os = "ios", no_main)]
 
 use std::cell::RefCell;
 
