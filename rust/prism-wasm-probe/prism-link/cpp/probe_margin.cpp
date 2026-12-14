@@ -8,6 +8,7 @@
 #include <QMouseEvent>
 #include <QPointF>
 #include <QPointer>
+#include <QRect>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QString>
@@ -175,7 +176,28 @@ QString probeMarginDetail(QObject *watched, QEvent *event)
                               && popupLocal.x() < areaWidth
                               && popupLocal.y() < areaHeight;
 
+    // Float positions: the printed integer local rounds toward the nearest
+    // pixel, so a hit test that actually saw a small negative x still prints 0.
+    // 浮点位置: 打印的整数局部坐标四舍五入到最近像素, 因此实际看到略负 x 的
+    // 命中测试仍会打印 0。
+    const QRect windowGeometry = popupWindow ? popupWindow->geometry() : QRect();
+    const qreal windowDpr = popupWindow ? popupWindow->devicePixelRatio() : 0.0;
+
     QString detail;
+    detail += QStringLiteral(
+                  " localF=%1,%2 globalF=%3,%4 popupLocalF=%5,%6"
+                  " winGeom=%7,%8,%9,%10 dpr=%11")
+                  .arg(mouse->position().x(), 0, 'f', 3)
+                  .arg(mouse->position().y(), 0, 'f', 3)
+                  .arg(mouse->globalPosition().x(), 0, 'f', 3)
+                  .arg(mouse->globalPosition().y(), 0, 'f', 3)
+                  .arg(popupLocal.x(), 0, 'f', 3)
+                  .arg(popupLocal.y(), 0, 'f', 3)
+                  .arg(windowGeometry.x())
+                  .arg(windowGeometry.y())
+                  .arg(windowGeometry.width())
+                  .arg(windowGeometry.height())
+                  .arg(windowDpr, 0, 'f', 3);
     detail += QStringLiteral(
                   " src=%1 areaEnabled=%2 areaSize=%3x%4 areaContains=%5"
                   " areaVisible=%6 areaEffEnabled=%7 areaHit=%8"
