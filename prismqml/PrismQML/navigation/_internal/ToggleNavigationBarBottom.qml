@@ -54,6 +54,9 @@ Item {
             visible: itemVisible
             text: modelData ? (modelData.text || "") : ""
             icon: modelData ? (modelData.icon || "") : ""
+            // Bottom rows follow the host's selection style, like the top rows.
+            // 底部行与顶部行一样跟随宿主的选中样式。
+            neutralSelection: root.host.neutralSelection
             width: itemVisible ? (root.fillWidth ? parent.width : contentWidth) : 0
             height: itemVisible ? Enums.controlSize.buttonHeight : 0
             y: NavigationLayout.itemY(

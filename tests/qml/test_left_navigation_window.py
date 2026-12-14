@@ -44,6 +44,9 @@ Internal.WindowsLeftNavigation {
         { key: "first", text: "First", icon: "Home" },
         { key: "second", text: "Second", icon: "Settings" }
     ]
+    bottomNavigationItems: [
+        { text: "Bottom", selectable: false }
+    ]
 
     function neutralRowCount() {
         var bar = navigationView
@@ -54,6 +57,14 @@ Internal.WindowsLeftNavigation {
             if (item && item.neutralSelection) count += 1
         }
         return count
+    }
+
+    function bottomRowNeutral() {
+        var bar = navigationView
+        if (!bar) return false
+        // Bottom rows follow the top model in the bar's global index space.
+        var item = bar._getItemAt(bar.model.length)
+        return !!(item && item.neutralSelection)
     }
 
     Item {
@@ -94,6 +105,7 @@ def test_left_navigation_uses_the_expanded_left_pane(monkeypatch, qapp):
         navigation = window.property("navigationView")
         assert navigation.property("neutralSelection") is True
         assert _wait_for(lambda: _call(window, "neutralRowCount") == 2)
+        assert _wait_for(lambda: _call(window, "bottomRowNeutral") is True)
 
         # The back control is disabled until a second page is visited.
         # 在访问第二个页面前返回按钮是禁用的。
@@ -109,6 +121,10 @@ def test_left_navigation_uses_the_expanded_left_pane(monkeypatch, qapp):
         # Page content starts below the 48px title bar row.
         # 页面内容从 48 高标题栏行下方开始。
         assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        stack = window.property("stackedWidget")
+        # The page switch lands instantly; only the indicator animates.
+        # 页面切换立即落位; 只有指示条带动画。
+        assert stack.property("animationEnabled") is False
         page_a = window.findChild(QQuickItem, "pageA")
         assert page_a is not None
         assert page_a.mapToScene(QPointF(0, 0)).y() >= 48

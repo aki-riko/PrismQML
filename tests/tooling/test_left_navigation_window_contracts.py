@@ -54,11 +54,18 @@ def test_left_navigation_window_owns_the_left_navigation_shell():
     assert "property bool navigationSelectionNeutral" not in source
     assert "neutralSelection: true" in source
     assert "panelDividerVisible: false" in source
+    assert "pageAnimationEnabled: false" in source
     assert "anchors.topMargin: window.titleBarHeight" in source
     assert "titleBarBackButtonVisible: true" in source
     assert "NavigationPageHistory" in source
     assert "titleBarCenterContent: Component {" in source
     assert "LocalSearchBar {" in source
+
+    stack = _source(
+        "prismqml/PrismQML/_internal/WindowsPageStack.qml"
+    ).read_text(encoding="utf-8")
+    assert "property bool pageAnimationEnabled: true" in stack
+    assert "animationEnabled: root.pageAnimationEnabled" in stack
 
 
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
@@ -68,6 +75,9 @@ def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
     row = _source(
         "prismqml/PrismQML/navigation/_internal/ToggleNavigationBarRow.qml"
     ).read_text(encoding="utf-8")
+    bottom = _source(
+        "prismqml/PrismQML/navigation/_internal/ToggleNavigationBarBottom.qml"
+    ).read_text(encoding="utf-8")
     item = _source(
         "prismqml/PrismQML/navigation/ToggleNavigationBarItem.qml"
     ).read_text(encoding="utf-8")
@@ -75,5 +85,6 @@ def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
     assert "indicatorColor: control.neutralSelection" in bar
     assert "Enums.stateColor.navSelected" in bar
     assert "neutralSelection: host.neutralSelection" in row
+    assert "neutralSelection: root.host.neutralSelection" in bottom
     assert "readonly property color _selectedContentColor" in item
     assert "control._selectedContentColor" in item

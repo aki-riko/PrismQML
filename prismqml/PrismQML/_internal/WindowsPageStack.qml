@@ -35,6 +35,10 @@ Item {
     // Loading caption, owned by the caller so translation deps stay there.
     // 文案由调用方持有，翻译依赖因此留在调用方。
     required property string overlayText
+    // Page-switch animation. Shells that let the selection indicator own the
+    // motion pass false; the default keeps the shared slide-in.
+    // 页面切换动画。由选中指示条独占动效的外壳传 false; 默认保持共用滑入动画。
+    property bool pageAnimationEnabled: true
 
     readonly property alias stackAlias: stack
     readonly property alias overlayLoader: loadingOverlayLoader
@@ -46,6 +50,7 @@ Item {
         id: stack
 
         anchors.fill: parent
+        animationEnabled: root.pageAnimationEnabled
         // Window shells keep their original page-stack feel: the incoming page
         // always slides in from the bottom and lands smoothly, in both switch
         // directions. `bounce` changed that landing curve to OutBounce, which was
