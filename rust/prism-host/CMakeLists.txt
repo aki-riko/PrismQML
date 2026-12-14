@@ -63,5 +63,10 @@ if(IOS)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
         MACOSX_BUNDLE_BUNDLE_VERSION "1"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"  # iPhone+iPad
+        # 与 rustc iOS target 最低版本（14.0）及 Qt 6.10.3 iOS 包要求一致，
+        # 消除 26.5 vs 14.0 的 deployment target 警告。
+        # Matches the rustc iOS target minimum (14.0) and Qt 6.10.3's iOS
+        # package requirement, removing the 26.5-vs-14.0 warnings.
+        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "14.0"
     )
 endif()

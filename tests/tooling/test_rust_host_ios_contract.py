@@ -71,10 +71,11 @@ def test_workflow_builds_and_launches_the_ios_probe():
     # Same as build-all.yml: iOS simulator target + static library + Xcode .app.
     for command in (
         "aarch64-apple-ios-sim",
-        "--bin ios_probe",
+        "--lib --crate-type staticlib",
         "qt-cmake",
         "-S rust/prism-host",
         "xcodebuild",
+        "IPHONEOS_DEPLOYMENT_TARGET=14.0",
         "CODE_SIGNING_ALLOWED=NO",
         "simctl boot",
         "simctl install",
@@ -94,11 +95,17 @@ def test_workflow_builds_and_launches_the_ios_probe():
         assert marker in text, marker
     # 探针的 Rust 半边与 Qt 半边都必须在仓内。
     # Both probe halves must be in the repo.
-    probe_rs = PRISM_HOST / "src" / "bin" / "ios_probe.rs"
+    probe_rs = PRISM_HOST / "src" / "ios_probe.rs"
     probe_cpp = PRISM_HOST / "ios_probe" / "main.cpp"
     assert probe_rs.is_file() and probe_cpp.is_file()
     probe_text = probe_rs.read_text(encoding="utf-8")
-    assert 'name = "ios_probe"' in (PRISM_HOST / "Cargo.toml").read_text(encoding="utf-8")
+    # 探针检查是 lib 模块（staticlib 携带全部符号），不再是 bin。
+    # The probe checks are a lib module (the staticlib carries every symbol),
+    # not a bin.
+    assert "mod ios_probe;" in (PRISM_HOST / "src" / "lib.rs").read_text(
+        encoding="utf-8"
+    )
+    assert not (PRISM_HOST / "src" / "bin" / "ios_probe.rs").exists()
     for symbol in (
         "prism_ios_probe_start",
         "prism_ios_probe_window",
@@ -108,13 +115,6 @@ def test_workflow_builds_and_launches_the_ios_probe():
     ):
         assert symbol in probe_text, symbol
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
-    # 探针 bin 在 Windows 门禁（build-all 的 cargo build --release）上也必须
-    # 干净编过：crate 级 cfg 门禁 + 占位 main + host 侧 cargo check。
-    # The probe bin must also compile cleanly in the Windows gate (build-all's
-    # cargo build --release): crate-level cfg gate + placeholder main + a
-    # host-side cargo check step.
-    assert 'cfg_attr(\n    not(target_os = "ios")' in probe_text
-    assert '#[cfg(not(target_os = "ios"))]\nfn main() {}' in probe_text
 
 
 def test_ios_workflow_carries_qtbug_145239_fix():

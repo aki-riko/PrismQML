@@ -143,18 +143,20 @@ jobs:
           test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
           test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
           # END qyieldcpu-patch
-          # 与 build-all.yml ios job 相同的静态库构建（bin target 同时保证
-          # ios_probe.rs 与 libprism_host.a 被构建）。
-          # Same static library build as build-all.yml's ios job (the bin
-          # target also guarantees ios_probe.rs and libprism_host.a).
+          # 探针检查逻辑在 lib 模块 src/ios_probe.rs：先编 rlib（build-all
+          # ios job 同款，验证 lib 干净），再编 staticlib（最终链接交给
+          # qt-cmake + xcodebuild，rustc 不再直接链接 iOS 可执行文件——
+          # 直接链接会选进 Qt 包 device 切片，ld 报 iOS vs iOS-simulator）。
+          # The probe checks live in the lib module src/ios_probe.rs: build the
+          # rlib first (same as build-all's ios job, proving the lib is clean),
+          # then the staticlib (final linking goes to qt-cmake + xcodebuild;
+          # rustc must not link the iOS executable directly — that picks the
+          # Qt package's device slice and ld reports iOS vs iOS-simulator).
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
-            --target aarch64-apple-ios-sim --bin ios_probe
-
-      # 非 iOS 平台（Windows 门禁）也要干净编过本 bin：cargo check 覆盖。
-      # Non-iOS platforms (the Windows gate) must compile this bin cleanly too.
-      - name: Check iOS probe bin compiles on the host
-        shell: bash
-        run: cargo check --manifest-path rust/prism-host/Cargo.toml --bin ios_probe
+            --target aarch64-apple-ios-sim --lib
+          cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
+            --target aarch64-apple-ios-sim --lib --crate-type staticlib
+          test -f .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a
 
       - name: Configure & build iOS probe .app (simulator)
         shell: bash
@@ -170,9 +172,15 @@ jobs:
           cd .artifacts/cpp/ci-ios-rust
           # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj
           # 不用 | tail(pipefail下会吞 xcodebuild 失败码 → 假成功)。
+          # IPHONEOS_DEPLOYMENT_TARGET 与 rustc iOS target 的最低版本
+          # （14.0）及 Qt 6.10.3 iOS 包要求一致，消除 26.5 vs 14.0 警告。
+          # IPHONEOS_DEPLOYMENT_TARGET matches the rustc iOS target minimum
+          # (14.0) and Qt 6.10.3's iOS package requirement, removing the
+          # 26.5-vs-14.0 warnings.
           xcodebuild -project prism_host_ios_probe.xcodeproj \
             -scheme prism_ios_probe \
             -configuration Release -sdk iphonesimulator \
+            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           echo "=== 产物 .app ==="
           find . -name "*.app" -type d

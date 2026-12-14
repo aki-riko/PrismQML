@@ -1,68 +1,26 @@
-// coding: utf-8
-// SPDX-License-Identifier: MIT
-// This file is part of PrismQML, licensed under MIT.
-// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
-
-//! iOS simulator launch probe: boots prism::App, loads a PrismQML window and
-//! prints `RUST_HOST_IOS check=... result=OK` lines.
-//! iOS 模拟器启动探针：启动 prism::App、加载 PrismQML 窗口，并打印
-//! `RUST_HOST_IOS check=... result=OK` 行。
-//!
-//! The probe is the Rust half of the `.app` produced by Qt's CMake iOS flow
-//! (`rust/prism-host/CMakeLists.txt`): prism-host's static library carries
-//! every check, the Qt executable links it, bundles it into a `.app` (Qt
-//! frameworks, plugins, Info.plist) and drives the probe through the
-//! command protocol below while forwarding `frameSwapped` as a frame tick.
-//! 探针是 Qt CMake iOS 流程产出的 `.app` 的 Rust 半边
-//! （`rust/prism-host/CMakeLists.txt`）：prism-host 静态库承载全部检查，Qt
-//! 可执行体只负责链接它、打包成 `.app`（Qt 框架、插件、Info.plist），并经下方
-//! 命令协议驱动探针、把 `frameSwapped` 转发为帧计数。
+//! iOS simulator launch probe (library module): carries the check state
+//! machine of the probe .app; the Qt half (ios_probe/main.cpp) links the
+//! static library and drives it through the C bridge below.
+//! iOS 模拟器启动探针（库模块）：承载探针 .app 的检查状态机；Qt 半边
+//! （ios_probe/main.cpp）链接静态库并经下方 C 桥驱动。
 //!
 //! Checks (each prints `RUST_HOST_IOS check=<name> result=OK`; the first
 //! failure prints `result=FAIL`; the final line is
 //! `RUST_HOST_IOS summary total=4 ok=N result=OK|FAIL`):
-//! 检查项（每项打印 `RUST_HOST_IOS check=<name> result=OK`；首个失败打印
-//! `result=FAIL`；末行为 `RUST_HOST_IOS summary total=4 ok=N result=OK|FAIL`）：
 //! - `app`: prism::App created (Qt application + QML engine).
-//!   prism::App 创建成功（Qt 应用 + QML 引擎）。
-//! - `window`: 页面创建成功且窗口 show()（addPage 返回非负索引）。
-//!   页面创建成功且窗口已 show()（addPage 返回非负索引）。
-//! - `qml`: a PrismQML window root object was created from the qrc-embedded
-//!   module. The mobile import path is `qrc:/qt/qml`, so the check also proves
-//!   the qrc resources and the static runtime plugin are intact.
-//!   从 qrc 内嵌模块创建的 PrismQML 窗口根对象。移动端 import path 即
-//!   `qrc:/qt/qml`，因此该检查同时证明 qrc 资源与静态运行时插件完整。
+//! - `window`: page created and window shown (addPage index >= 0).
+//! - `qml`: PrismQML window root object created from the qrc module.
 //! - `frame`: the root window saw a frame swap (first frame rendered).
-//!   根窗口经历一次帧交换（首帧完成渲染）。
-//!
-//! Command protocol (one call per line, `main.cpp`'s `QProcess`/C bridge):
-//! 命令协议（每行一次调用，供 `main.cpp` 的 C 桥使用）：
-//! - `start` -> `RUST_HOST_IOS stage=app result=OK|FAIL`
-//! - `window` -> `RUST_HOST_IOS stage=window result=OK|FAIL`
-//!   （失败时附 `error=<说明>`）
-//! - `root` -> `RUST_HOST_IOS stage=root result=OK|FAIL root=<指针>`
-//! - `finish`：打印 summary。
-//! - 帧回调：Qt 可执行体把根窗口的 `frameSwapped` 转发到
-//!   `prism_ios_probe_frame()`，首帧即记录 frame 检查。
-//! - `finish` 之后进程由 Qt 可执行体退出（prism::App::exec 返回前）。
 
-#![cfg_attr(
-    not(target_os = "ios"),
-    // 非 iOS 平台（如 Windows 门禁）的占位 main，见文件末尾。
-    // Placeholder main on non-iOS platforms (e.g. the Windows gate).
-    allow(dead_code)
-)]
-// iOS 上本 crate 是 bin：main 由链接进来的 ios_probe/main.cpp 提供，crate
-// 级 no_main 去掉 Rust main 要求（rustc no_main 属性；cargo 文档：bin 目标
-// 缺 main 即 E0601）。
-// On iOS this crate is a bin: main comes from the linked
-// ios_probe/main.cpp, so crate-level no_main drops the Rust main requirement
-// (rustc no_main attribute; cargo docs: a bin target without main is E0601).
-#![cfg_attr(target_os = "ios", no_main)]
+// 非 iOS 平台（Windows 门禁）无人调用本模块的 C 桥符号；lib 构建要求
+// 零警告，故豁免 dead_code。
+// On non-iOS platforms (the Windows gate) nobody calls this module's C bridge
+// symbols; lib builds deny warnings, so exempt dead_code.
+#![allow(dead_code)]
 
 use std::cell::RefCell;
 
-use prism_host::{App, NavPosition, WindowType};
+use crate::{App, NavPosition, WindowType};
 
 /// prism::App 只允许构造一次；失败即打印 FAIL 并终止进程。
 /// prism::App may only be constructed once; failures print FAIL and exit.
@@ -243,11 +201,3 @@ extern "C" fn prism_ios_probe_frame() {
 extern "C" fn prism_ios_probe_finish() {
     with_probe(|probe| probe.finish());
 }
-
-/// 非 iOS 平台的占位 main：iOS 上的可执行体由 ios_probe/main.cpp（Qt 半边）
-/// 提供，非 iOS 平台只要求本 bin 干净编过（dead_code 已在 crate 顶部豁免）。
-/// Placeholder main on non-iOS platforms: on iOS the executable comes from
-/// ios_probe/main.cpp (the Qt half); elsewhere this bin only needs to compile
-/// cleanly (dead_code is exempted at the crate root).
-#[cfg(not(target_os = "ios"))]
-fn main() {}
