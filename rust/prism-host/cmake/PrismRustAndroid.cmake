@@ -58,6 +58,13 @@ set(_prism_rust_target_dir
     "${CMAKE_CURRENT_BINARY_DIR}/prism-host-android-target")
 file(MAKE_DIRECTORY "${_prism_rust_target_dir}")
 
+# Dependency crates (link-cplusplus via cc-rs) must find the NDK compiler:
+# give cargo the same CC/CXX/AR the build-all.yml android job uses.
+# 依赖 crate（经 cc-rs 的 link-cplusplus）必须找到 NDK 编译器：给 cargo 与
+# build-all.yml android job 相同的 CC/CXX/AR。
+set(_prism_ndk_llvm_bin
+    "${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin")
+
 # The cargo invocation is assembled from plain variables first: a literal
 # [[...]] template would reach the build edge verbatim (cmake -E has no
 # bracket quoting), verified locally with cmake -G Ninja.
@@ -66,6 +73,9 @@ file(MAKE_DIRECTORY "${_prism_rust_target_dir}")
 set(_prism_rust_cargo_cmd
     "${CMAKE_COMMAND}" -E env
     "CARGO_TARGET_DIR=${_prism_rust_target_dir}"
+    "CC_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang"
+    "CXX_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang++"
+    "AR_aarch64-linux-android=${_prism_ndk_llvm_bin}/llvm-ar"
     cargo rustc --manifest-path "${_prism_rust_host_cmake_dir}/Cargo.toml"
     --release --target aarch64-linux-android --lib --crate-type staticlib)
 

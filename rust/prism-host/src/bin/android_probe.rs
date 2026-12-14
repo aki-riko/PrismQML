@@ -38,6 +38,7 @@
 // cfg 门控）；占位 main 保证 `cargo build --release` 在其上零警告。
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
+#[cfg(target_os = "android")]
 use std::ffi::c_char;
 #[cfg(target_os = "android")]
 use std::ptr;
@@ -69,6 +70,7 @@ const PAGE_QML_URL: &str = "qrc:/qt/qml/AndroidProbePage.qml";
 /// handler under the `PrismQML` tag (see prism_host_android_main.cpp).
 /// Release 应用会丢弃 stderr，因此检查行全部经 logcat 输出；Qt 自身消息由
 /// CMake 包装器的消息处理器以 `PrismQML` tag 转发（见 prism_host_android_main.cpp）。
+#[cfg(target_os = "android")]
 fn log_line(line: &str) {
     let tag = std::ffi::CString::new(LOG_TAG).expect("static tag contains no NUL");
     let message = std::ffi::CString::new(line)
@@ -78,6 +80,13 @@ fn log_line(line: &str) {
 
 const ANDROID_LOG_INFO: i32 = 4;
 
+// The extern block itself is cfg-gated: `#[link(name = "android")]` makes the
+// linker search android.lib even on Windows, and `cargo check` never links,
+// so only a real `cargo build --bins` proves it (CI: LNK1181 android.lib).
+// extern 块整体 cfg 门控：`#[link(name = "android")]` 让链接器在 Windows 上
+// 也找 android.lib，而 `cargo check` 不做链接，只有 `cargo build --bins`
+// 能证明（CI：LNK1181 android.lib）。
+#[cfg(target_os = "android")]
 #[link(name = "android")]
 extern "C" {
     fn android_log_print(priority: i32, tag: *const c_char, fmt: *const c_char) -> i32;
@@ -87,15 +96,19 @@ fn check_names() -> [&'static str; CHECK_TOTAL] {
     ["app", "qml", "window"]
 }
 
+#[cfg(target_os = "android")]
 fn emit(check: &str, ok: bool) {
     let result = if ok { "OK" } else { "FAIL" };
     log_line(&format!("RUST_HOST_ANDROID check={check} result={result}"));
 }
 
-/// `#[cfg(test)]` keeps the unit tests warning-free under `[lints.rust]`;
-/// Android CI builds the staticlib, which compiles `--cfg test`.
-/// `#[cfg(test)]` 让单元测试在 `[lints.rust]` 零警告下成立；Android CI 构建的是
-/// 编译 `--cfg test` 的 staticlib。
+/// Unit tests run on every target: `cargo test --release` must link the bin
+/// everywhere (the log helpers are Android-only and cfg-gated, and a plain
+/// `cargo build --bins` proves that), so the tests stick to target-neutral
+/// constants under `[lints.rust]` warnings = deny.
+/// 单元测试在每个目标都跑：`cargo test --release` 必须在所有平台链接本 bin
+/// （log 助手为 Android 专属且已 cfg 门控，裸 `cargo build --bins` 即为证明），
+/// 故测试只用目标中立的常量，遵守 `[lints.rust]` warnings = deny。
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,7 +243,7 @@ extern "C" fn prism_app_main() -> i32 {
     run_android_probe()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "android"))]
 mod entry_tests {
     use super::*;
 
