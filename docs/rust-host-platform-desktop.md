@@ -17,6 +17,9 @@
 ## build.rs 非 Windows 分支
 
 - Linux/macOS 的 `QT_HOST_PATH` 直接用 CI 套件根目录（不存在 MSVC SDK 根目录）。
+- rcc 查找（cpp/CMakeLists.txt:127）先查 `${QT_HOST_PATH}/bin|libexec`，Linux 6 把
+  moc/uic/rcc 放在 `libexec`；workflow 把 `$QT_ROOT_DIR/libexec` 追加进 `$GITHUB_PATH`，
+  不改 build.rs 的桌面 else 分支（Windows 也会走）。
 - `/utf-8` 继续走 `flag_if_supported`。
 - Windows 路径（`QT_HOST_PATH` MSVC SDK、`PRISM_SYSTEM_LIBS` 链接、
   `/utf-8`）一字未动。

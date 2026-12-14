@@ -72,6 +72,12 @@ jobs:
           echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
           echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+          # Qt 6 on Linux ships moc/uic/rcc in <kit>/libexec, which is not on
+          # PATH; cpp/CMakeLists.txt falls back to a bare `find_program(rcc)`.
+          # 加 <套件>/libexec 到 PATH，覆盖 Linux 上 Qt 6 的 moc/uic/rcc 位置。
+          if [ -d "$QT_ROOT_DIR/libexec" ]; then
+            echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
+          fi
       - name: Build prism-host (release, zero warnings)
         run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
       - name: Test prism-host (release, incl. doctests and mock integration tests)
