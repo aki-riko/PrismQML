@@ -65,6 +65,24 @@ file(MAKE_DIRECTORY "${_prism_rust_target_dir}")
 set(_prism_ndk_llvm_bin
     "${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin")
 
+# Every env::var(...).expect in build.rs must be present in the cargo
+# environment: QT_HOST_PATH (common), PRISM_QT_ANDROID/QT_ANDROID and
+# ANDROID_NDK_ROOT (android branch), ANDROID_SDK_ROOT (optional, defaults to
+# empty). Values come from the CMake-side Qt6/NDK knowledge: QT6_INSTALL_PREFIX
+# is the Android kit root (qt-cmake resolves it), ANDROID_NDK/ANDROID_SDK_ROOT
+# come from the NDK toolchain file.
+# build.rs 的每个 env::var(...).expect 都必须在 cargo 环境里：QT_HOST_PATH
+# （通用）、PRISM_QT_ANDROID/QT_ANDROID 与 ANDROID_NDK_ROOT（android 分支）、
+# ANDROID_SDK_ROOT（可选，空默认）。取值用 CMake 侧的 Qt6/NDK 知识：
+# QT6_INSTALL_PREFIX 是 Android kit 根（qt-cmake 解析），ANDROID_NDK/
+# ANDROID_SDK_ROOT 来自 NDK 工具链文件。
+if(NOT QT6_INSTALL_PREFIX)
+    message(FATAL_ERROR "PrismRustAndroid: QT6_INSTALL_PREFIX is empty")
+endif()
+if(NOT ANDROID_NDK)
+    message(FATAL_ERROR "PrismRustAndroid: ANDROID_NDK is empty")
+endif()
+
 # The cargo invocation is assembled from plain variables first: a literal
 # [[...]] template would reach the build edge verbatim (cmake -E has no
 # bracket quoting), verified locally with cmake -G Ninja.
@@ -73,6 +91,10 @@ set(_prism_ndk_llvm_bin
 set(_prism_rust_cargo_cmd
     "${CMAKE_COMMAND}" -E env
     "CARGO_TARGET_DIR=${_prism_rust_target_dir}"
+    "QT_HOST_PATH=${QT_HOST_PATH}"
+    "PRISM_QT_ANDROID=${QT6_INSTALL_PREFIX}"
+    "ANDROID_NDK_ROOT=${ANDROID_NDK}"
+    "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
     "CC_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang"
     "CXX_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang++"
     "AR_aarch64-linux-android=${_prism_ndk_llvm_bin}/llvm-ar"
