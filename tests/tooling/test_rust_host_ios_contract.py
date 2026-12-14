@@ -73,7 +73,7 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "aarch64-apple-ios-sim",
         "--lib --crate-type staticlib",
         "qt-cmake",
-        "-S rust/prism-host",
+        "-S rust/prism-host/cmake/ios",
         "xcodebuild",
         "IPHONEOS_DEPLOYMENT_TARGET=14.0",
         "CODE_SIGNING_ALLOWED=NO",
@@ -99,12 +99,13 @@ def test_workflow_builds_and_launches_the_ios_probe():
     probe_cpp = PRISM_HOST / "ios_probe" / "main.cpp"
     assert probe_rs.is_file() and probe_cpp.is_file()
     probe_text = probe_rs.read_text(encoding="utf-8")
-    # 探针检查是 lib 模块（staticlib 携带全部符号），不再是 bin。
+    # 探针检查是 lib 模块（staticlib 携带全部符号），不再是 bin；
+    # 且只编进 iOS 目标（产品库不带探针导出符号）。
     # The probe checks are a lib module (the staticlib carries every symbol),
-    # not a bin.
-    assert "mod ios_probe;" in (PRISM_HOST / "src" / "lib.rs").read_text(
-        encoding="utf-8"
-    )
+    # not a bin; and compiled for the iOS target only (product libraries carry
+    # no probe exports).
+    lib_rs = (PRISM_HOST / "src" / "lib.rs").read_text(encoding="utf-8")
+    assert '#[cfg(target_os = "ios")]\nmod ios_probe;' in lib_rs
     assert not (PRISM_HOST / "src" / "bin" / "ios_probe.rs").exists()
     for symbol in (
         "prism_ios_probe_start",

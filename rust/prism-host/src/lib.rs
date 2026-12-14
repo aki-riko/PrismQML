@@ -41,12 +41,13 @@ mod updater;
 mod window;
 
 // iOS 模拟器探针的检查状态机（Qt 半边 ios_probe/main.cpp 经 C 桥驱动）。
-// 编进 lib，staticlib 产物即含全部探针符号；非 iOS 平台无人调用，
-// dead_code 豁免见模块内说明。
+// 只编进 iOS 目标的 lib：staticlib 产物含全部探针符号，产品库
+// （Windows/Linux/Android）不带探针导出符号。
 // Check state machine of the iOS simulator probe (the Qt half
 // ios_probe/main.cpp drives it through the C bridge). Compiled into the lib
-// so the staticlib carries every probe symbol; on non-iOS platforms nobody
-// calls it (dead_code exemption lives in the module).
+// for the iOS target only: the staticlib carries every probe symbol while
+// product libraries (Windows/Linux/Android) carry no probe exports.
+#[cfg(target_os = "ios")]
 mod ios_probe;
 
 #[cfg(feature = "selfcheck")]

@@ -1,0 +1,96 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# PrismQML Rust 宿主 iOS 模拟器探针（独立 CMake 工程，由
+# .github/workflows/rust-host-ios.yml 以 qt-cmake -G Xcode 配置构建；
+# 与 wasm 探针的 prism-link/CMakeLists.txt 同一 add_subdirectory 路线）。
+# PrismQML Rust host iOS simulator probe (standalone CMake project, configured
+# by .github/workflows/rust-host-ios.yml with qt-cmake -G Xcode; same
+# add_subdirectory route as the wasm probe's prism-link/CMakeLists.txt).
+#
+# 路线（详见 docs/rust-host-platform-ios.md）：
+# - prism 静态库以子工程构建未修改的 cpp/（add_subdirectory，选项与
+#   build.rs 一致：demo/gallery/tests/mobile-verify 全关）。CI 证据：
+#   find_package(prism CONFIG) 失败——build.rs 的 prism 构建在 cargo
+#   OUT_DIR，未安装，prismConfig.cmake 不存在。
+# - prism-host 静态库（cargo rustc --crate-type staticlib 产物
+#   libprism_host.a）以 find_library 定位并直接链接：build.rs 的
+#   rustc-link-lib=static=prism 只影响 rustc 自身链接（bin 路线，已废），
+#   staticlib 不内联依赖，prism 符号由本工程的 prism 目标提供，无重复。
+# - qt_add_executable 把 Qt 半边（ios_probe/main.cpp）+ prism + prism-host
+#   打包成 .app；QML 资源与静态运行时插件都在 libprism 内。
+# Route (see docs/rust-host-platform-ios.md): prism is built as a subproject
+# from the unmodified cpp/ tree (add_subdirectory, options matching build.rs:
+# demo/gallery/tests/mobile-verify all off; CI evidence: find_package(prism
+# CONFIG) failed because build.rs's prism build lives in cargo's OUT_DIR and
+# is never installed). The prism-host static library (libprism_host.a from
+# cargo rustc --crate-type staticlib) is located via find_library and linked
+# directly: build.rs's rustc-link-lib=static=prism only affected rustc's own
+# linking (the retired bin route); a staticlib does not inline dependencies,
+# so prism symbols come from this project's prism target — no duplicates.
+cmake_minimum_required(VERSION 3.16)
+project(prism_host_ios_probe LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+# ==================== 定位 cpp / prism-host ====================
+# Locate cpp / prism-host.
+# PRISM_CPP_DIR: cpp/ 源码树（add_subdirectory 构建 prism；与 build.rs 收到
+# 的同一路径，保证两棵 prism 构建树一致）。
+# PRISM_RUST_DIR: rust/prism-host 目录（libprism_host.a 所在）。
+get_filename_component(_probe_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+if(NOT DEFINED PRISM_CPP_DIR)
+    set(PRISM_CPP_DIR "${_probe_root}/cpp")
+endif()
+if(NOT DEFINED PRISM_RUST_DIR)
+    set(PRISM_RUST_DIR "${_probe_root}/rust/prism-host")
+endif()
+message(STATUS "prism cpp dir: ${PRISM_CPP_DIR}")
+message(STATUS "prism rust dir: ${PRISM_RUST_DIR}")
+
+# ==================== prism 子工程 ====================
+# 选项与 build.rs 的 cmake crate 一致（wasm 探针同款 FORCE 写法）。
+# Options match build.rs's cmake crate (same FORCE style as the wasm probe).
+set(PRISM_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(PRISM_BUILD_GALLERY OFF CACHE BOOL "" FORCE)
+set(PRISM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PRISM_VERIFY_MOBILE OFF CACHE BOOL "" FORCE)
+add_subdirectory(
+    "${PRISM_CPP_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}/prism")
+
+# ==================== prism-host 静态库 ====================
+# cargo rustc --crate-type staticlib 产物；find_library 只定位不链接第二份。
+# Produced by cargo rustc --crate-type staticlib; find_library only locates
+# it — prism is linked once, through the target above.
+find_library(PRISM_HOST_LIBRARY NAMES prism_host REQUIRED
+    HINTS "${PRISM_RUST_DIR}")
+message(STATUS "prism-host static library: ${PRISM_HOST_LIBRARY}")
+
+# ==================== iOS .app ====================
+qt_add_executable(prism_ios_probe "${PRISM_RUST_DIR}/ios_probe/main.cpp")
+target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
+# iOS: 可执行需为 app bundle + bundle identifier(否则 Xcode 无法生成 .app)，
+# 与 cpp/CMakeLists.txt 的 prism_demo 同一约定。
+# iOS: the executable must be an app bundle with a bundle identifier (or
+# Xcode cannot produce a .app), same convention as prism_demo in
+# cpp/CMakeLists.txt.
+if(IOS)
+    set_target_properties(prism_ios_probe PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER "life.9li.prism.host.ios.probe"
+        MACOSX_BUNDLE_BUNDLE_NAME "PrismHostIosProbe"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
+        MACOSX_BUNDLE_BUNDLE_VERSION "1"
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"  # iPhone+iPad
+        # 与 rustc iOS target 最低版本（14.0）及 Qt 6.10.3 iOS 包要求一致，
+        # 消除 26.5 vs 14.0 的 deployment target 警告。
+        # Matches the rustc iOS target minimum (14.0) and Qt 6.10.3's iOS
+        # package requirement, removing the 26.5-vs-14.0 warnings.
+        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "14.0"
+    )
+endif()

@@ -42,7 +42,14 @@ const PRISM_INPUTS: &[&str] = &[
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.join("..").join("..");
-    let cpp_dir = repo_root.join("cpp");
+    // PRISM_CPP_DIR overrides the cpp/ tree (the iOS probe CMake project passes
+    // the same absolute path so build.rs's prism build and the subproject's
+    // point at one tree). Default stays repo_root/cpp.
+    // PRISM_CPP_DIR 覆盖 cpp/ 源码树（iOS 探针 CMake 工程传同一路径，保证
+    // build.rs 的 prism 构建与子工程指向同一棵树）。默认 repo_root/cpp。
+    let cpp_dir = env::var("PRISM_CPP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| repo_root.join("cpp"));
     let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
     // Build scripts see the compile target through CARGO_CFG_TARGET_*, not cfg!.
     // 构建脚本通过 CARGO_CFG_TARGET_* 读取目标平台，不能用 cfg!。
@@ -53,6 +60,7 @@ fn main() {
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
+    println!("cargo:rerun-if-env-changed=PRISM_CPP_DIR");
     println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID");
     println!("cargo:rerun-if-env-changed=QT_ANDROID");
     println!("cargo:rerun-if-env-changed=PRISM_QT_IOS");

@@ -162,7 +162,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$QT_IOS/bin/qt-cmake" -S rust/prism-host -B .artifacts/cpp/ci-ios-rust \
+          "$QT_IOS/bin/qt-cmake" -S rust/prism-host/cmake/ios -B .artifacts/cpp/ci-ios-rust \
             -G Xcode \
             -DCMAKE_BUILD_TYPE=Release \
             -DQT_HOST_PATH="$QT_HOST" \

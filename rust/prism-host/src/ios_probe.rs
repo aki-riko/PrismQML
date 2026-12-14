@@ -12,12 +12,6 @@
 //! - `qml`: PrismQML window root object created from the qrc module.
 //! - `frame`: the root window saw a frame swap (first frame rendered).
 
-// 非 iOS 平台（Windows 门禁）无人调用本模块的 C 桥符号；lib 构建要求
-// 零警告，故豁免 dead_code。
-// On non-iOS platforms (the Windows gate) nobody calls this module's C bridge
-// symbols; lib builds deny warnings, so exempt dead_code.
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 
 use crate::{App, NavPosition, WindowType};

@@ -13,14 +13,19 @@
    `qt.toolchain.cmake` + `CMAKE_OSX_SYSROOT=iphonesimulator` + arm64）已经能把
    `prism` 静态库与 cxx-qt 绑定编成 iOS 模拟器目标产物；`build-all.yml` 的 ios job
    长期只编出 `libprism_host.rlib`，证明该路线在 CI 可用。
-2. **最终链接与打包交给 Qt 的 CMake iOS 流程**。`rust/prism-host/CMakeLists.txt`
-   用 `find_package(prism CONFIG REQUIRED)` + `find_library(prism_host)` 拿到
-   `cpp/` 与 Rust 两侧静态库，`qt_add_executable` + `-G Xcode` 生成器 +
-   `xcodebuild CODE_SIGNING_ALLOWED=NO` 完成链接、`.app` 打包与免签名——与
-   `cpp/CMakeLists.txt` 的 `prism_demo` 同一套约定（`MACOSX_BUNDLE`、
-   `TARGETED_DEVICE_FAMILY "1,2"`、bundle id 独立为 `life.9li.prism.host.ios.probe`）。
-3. **探针拆两半**。Rust 侧 `src/bin/ios_probe.rs`（`[[bin]]` 目标，无 main，
-   保证库与检查代码都被构建）导出 5 个 `#[no_mangle] extern "C"` 符号
+2. **最终链接与打包交给 Qt 的 CMake iOS 流程**。`rust/prism-host/cmake/ios/CMakeLists.txt`
+   （与 wasm 探针 `prism-link/` 同一路线）用 `add_subdirectory(cpp/)` 以子工程构建
+   `prism`（CI 证据：`find_package(prism CONFIG)` 失败——build.rs 的 prism 构建在
+   cargo OUT_DIR，未安装），`find_library(prism_host)` 定位 `libprism_host.a`
+   直接链接（staticlib 不内联依赖，prism 符号由子工程目标提供，无重复），
+   `qt_add_executable` + `-G Xcode` 生成器 +
+   `xcodebuild CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=14.0` 完成链接、
+   `.app` 打包与免签名——与 `cpp/CMakeLists.txt` 的 `prism_demo` 同一套约定
+   （`MACOSX_BUNDLE`、`TARGETED_DEVICE_FAMILY "1,2"`、bundle id 独立为
+   `life.9li.prism.host.ios.probe`）。
+3. **探针拆两半**。Rust 侧 `src/ios_probe.rs`（lib 模块，`#[cfg(target_os = "ios")]`
+   只编进 iOS 目标的 lib，staticlib 携带全部检查符号）导出 5 个
+   `#[no_mangle] extern "C"` 符号
    （`prism_ios_probe_start/window/root/frame/finish`）；Qt 侧
    `ios_probe/main.cpp` 直接 `extern "C"` 声明调用，链接期解析，避免再写一层
    cxx bridge。cxx-qt 0.10 没有「QObject 指针」桥接类型，窗口根对象用
