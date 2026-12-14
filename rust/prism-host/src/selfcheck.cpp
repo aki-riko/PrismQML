@@ -233,8 +233,7 @@ void checkTheme(ProbeState &state, prism::App &app) {
           QStringLiteral("value=%1").arg(prism::isReduceMotion()));
 }
 
-// Verify navigation history and goBack after the second page is shown.
-// 第二页显示后验证导航历史与 goBack。
+// Verify navigation history and goBack after the second page is shown. 第二页显示后验证导航历史与 goBack。
 void checkWindowState(ProbeState &state, prism::Window &window,
                       int secondIndex) {
     QObject *root = window.rootObject();
@@ -263,8 +262,7 @@ void checkWindowState(ProbeState &state, prism::Window &window,
           QStringLiteral("canGoBack=%1").arg(window.canGoBack()));
 }
 
-// Trigger the registered callbacks and verify they were reached.
-// 触发已注册的回调并验证确实到达。
+// Trigger the registered callbacks and verify they were reached. 触发已注册的回调并验证确实到达。
 void checkCallbacks(ProbeState &state, prism::App &app,
                     prism::Window &window, int secondIndex) {
     QObject *root = window.rootObject();
@@ -455,7 +453,6 @@ void checkWiring(ProbeState &state) {
           QStringLiteral("api=%1").arg(graphicsApi));
 #else
     // Other platforms use the Qt default backend (cpp/src/App.cpp).
-    // 其他平台使用 Qt 默认后端（cpp/src/App.cpp）。
     const char *const apiName = renderer
         ? QSGRendererInterface::GraphicsApiName(renderer->graphicsApi()) : "none";
     std::printf("CHECK %-28s INFO  api=%d %s (platform default)\n",
@@ -493,8 +490,7 @@ void checkFinalFrame(ProbeState &state) {
           second ? QStringLiteral("visible=%1").arg(second->isVisible())
                  : QStringLiteral("page missing"));
 
-    // Scene readback proves the rendered frame itself is not blank.
-    // 场景回读证明渲染出的帧不是空白。
+    // Scene readback proves the rendered frame itself is not blank. 场景回读证明渲染出的帧不是空白。
     const QImage scene = state.window->grabWindow();
     const QString scenePath =
         QDir(state.artifactDir).filePath(QStringLiteral("scene.png"));
@@ -515,8 +511,7 @@ void checkFinalFrame(ProbeState &state) {
     // A screen grab only counts when the probe window really owns those pixels.
     // 只有探针窗口确实占据那片屏幕像素时，屏幕抓图才算数。
 #ifdef Q_OS_WIN
-    // Hit-test the center in physical pixels; Qt geometry is logical.
-    // 按物理像素命中测试窗口中心；Qt geometry 为逻辑坐标。
+    // Hit-test the center in physical pixels (Qt geometry is logical).
     const QRect windowRect = state.window->geometry();
     const HWND hwnd = reinterpret_cast<HWND>(state.window->winId());
     QString hitDetail;
@@ -651,8 +646,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         check(state, "no device lost", g_deviceLostCount.load() == 0,
                               QStringLiteral("deviceLost=%1").arg(g_deviceLostCount.load()));
                         // Check warnings before closing; window destruction
-                        // after the close is outside this self-check's scope.
-                        // 关闭前检查告警；关闭后的窗口销毁不属于本次自检范围。
+                        // after the close is out of scope. 关闭后窗口销毁不在范围内。
                         check(state, "no Qt/QML warnings", g_warningCount.load() == 0,
                               QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
@@ -660,6 +654,12 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
                                            [&, guarded]() {
                             checkClosingAfterAllow(state, guarded);
+                            // Phase-0 attribution: final count + raw warning text. 阶段 0 归因：打印计数与告警原文。
+                            const int closingWarnings = g_warningCount.load();
+                            check(state, "closing phase warnings", closingWarnings == 0,
+                                  QStringLiteral("warnings=%1").arg(closingWarnings));
+                            if (closingWarnings != 0)
+                                prism_host_dump_warning_log(state.artifactDir, closingWarnings);
                             finished = true;
                             QCoreApplication::quit();
                         });

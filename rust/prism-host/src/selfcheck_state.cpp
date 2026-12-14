@@ -119,6 +119,23 @@ void prism_host_set_warning_phase(int phase) {
     g_warningPhase = phase;
 }
 
+void prism_host_dump_warning_log(const QString &artifactDir, int expectedCount) {
+    QFile file(QDir(artifactDir).filePath(QStringLiteral("warnings.log")));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        std::printf("WARNING_LOG_DUMP count=%d file_missing\n", expectedCount);
+        std::fflush(stdout);
+        return;
+    }
+    QTextStream in(&file);
+    int printed = 0;
+    while (!in.atEnd()) {
+        std::printf("WARNING_LOG %s\n", in.readLine().toUtf8().constData());
+        ++printed;
+    }
+    std::printf("WARNING_LOG_DUMP count=%d printed=%d\n", expectedCount, printed);
+    std::fflush(stdout);
+}
+
 void prism_host_install_message_handler() {
     g_previousHandler = qInstallMessageHandler(countingMessageHandler);
 }
