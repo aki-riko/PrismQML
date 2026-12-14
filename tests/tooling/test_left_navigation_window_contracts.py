@@ -54,18 +54,11 @@ def test_left_navigation_window_owns_the_left_navigation_shell():
     assert "property bool navigationSelectionNeutral" not in source
     assert "neutralSelection: true" in source
     assert "panelDividerVisible: false" in source
-    assert "pageAnimationEnabled: false" in source
     assert "anchors.topMargin: window.titleBarHeight" in source
     assert "titleBarBackButtonVisible: true" in source
     assert "NavigationPageHistory" in source
     assert "titleBarCenterContent: Component {" in source
     assert "LocalSearchBar {" in source
-
-    stack = _source(
-        "prismqml/PrismQML/_internal/WindowsPageStack.qml"
-    ).read_text(encoding="utf-8")
-    assert "property bool pageAnimationEnabled: true" in stack
-    assert "animationEnabled: root.pageAnimationEnabled" in stack
 
 
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
@@ -82,8 +75,18 @@ def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
         "prismqml/PrismQML/navigation/ToggleNavigationBarItem.qml"
     ).read_text(encoding="utf-8")
     assert "property bool neutralSelection: false" in bar
-    assert "indicatorColor: control.neutralSelection" in bar
-    assert "Enums.stateColor.navSelected" in bar
+    layout = _source(
+        "prismqml/PrismQML/navigation/_internal/NavigationLayout.js"
+    ).read_text(encoding="utf-8")
+    # Neutral mode: the shared SlidingIndicator becomes the 3x16 accent bar and
+    # keeps the accent colour; the row surface is static.
+    # 中性模式: 共用 SlidingIndicator 变为 3x16 强调竖条并保持强调色; 行底色静态。
+    assert "NavigationLayout.selectionRect(control.neutralSelection" in bar
+    assert "indicatorColor:" not in bar
+    assert "controlSize.navIndicatorWidth" in layout
+    assert "controlSize.navIndicatorHeight" in layout
+    assert "Enums.stateColor.navSelected" in item
+    assert "Behavior on color" not in item
     assert "neutralSelection: host.neutralSelection" in row
     assert "neutralSelection: root.host.neutralSelection" in bottom
     assert "readonly property color _selectedContentColor" in item

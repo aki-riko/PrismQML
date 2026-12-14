@@ -32,7 +32,7 @@ Item {
     // Animate group expand/collapse row movement and reveal
     // 分组的展开/收起是否有行位移与显形动画
     property bool groupAnimationEnabled: true
-    property bool neutralSelection: false // Neutral selection: themed surface, normal text (WinUI Left); default accent capsule 中性选中: 主题底色+常规文字 (WinUI Left); 默认强调胶囊
+    property bool neutralSelection: false // WinUI Left: static row surface + animated accent bar; default accent capsule 中性选中: 行内静态底色+带动画的强调竖条; 默认强调胶囊
 
     // ==================== Internal Props 内部属性 ====================
     readonly property var _safeModel:
@@ -135,8 +135,8 @@ Item {
 
     // Build the indicator rect (whole pill, full width, height follows the item) 构造指示器矩形 (整块胶囊, 横向占满, 纵向随 item)
     function _rectFor(y, h) {
-        return Qt.rect(Enums.spacing.xs, y,
-                       control.width - Enums.spacing.xs * 2, h)
+        return NavigationLayout.selectionRect(control.neutralSelection, Enums.spacing.xs, y,
+            control.width - Enums.spacing.xs * 2, h, Enums.controlSize)
     }
 
     function _applyIndicator(y, h, animate) {
@@ -236,12 +236,12 @@ Item {
             ? control.height
             : control._indicatorClipBottom
         clip: true
+        z: control.neutralSelection ? Enums.zIndex.controlsAbove + 1 : 0 // The bar sits above the row surfaces 竖条压在行底色之上
 
         SlidingIndicator {
             id: slidingIndicator
             orientation: Qt.Vertical
-            radius: Enums.radius.small
-            indicatorColor: control.neutralSelection ? Enums.stateColor.navSelected : Enums.accentColor
+            radius: control.neutralSelection ? Enums.radius.micro : Enums.radius.small
             visible: (control._safeModel.length + control._safeBottomItems.length) > 0
                 && control._indicatorVisible
             // Keep the capsule in lockstep with the item it marks 胶囊与所标记的项锁步渐隐

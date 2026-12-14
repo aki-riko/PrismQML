@@ -25,6 +25,17 @@ function contentHeight(items, itemHeight, itemSpacing) {
     return count > 0 ? count * itemHeight + (count - 1) * itemSpacing : 0
 }
 
+// Selection indicator rect for a row at (x, y, w, h). Neutral selection (WinUI
+// Left) uses a short accent bar centred on the row's left edge; the default is
+// the full-row capsule.
+// 行 (x, y, w, h) 的选中指示器矩形。中性选中 (WinUI Left) 用贴行左缘、纵向居中的
+// 短强调竖条; 默认是整行胶囊。
+function selectionRect(neutral, x, y, w, h, controlSize) {
+    if (!neutral) return Qt.rect(x, y, w, h)
+    var barHeight = controlSize.navIndicatorHeight
+    return Qt.rect(x, y + (h - barHeight) / 2, controlSize.navIndicatorWidth, barHeight)
+}
+
 function itemY(items, index, itemHeight, itemSpacing) {
     if (!items || typeof items.length !== "number") return 0
 

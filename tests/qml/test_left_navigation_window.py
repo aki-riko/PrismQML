@@ -78,6 +78,36 @@ Internal.WindowsLeftNavigation {
 """
 
 EXPANDED_PANE_WIDTH = 320
+# Enums.controlSize.navIndicatorWidth / navIndicatorHeight
+INDICATOR_BAR_WIDTH = 3
+INDICATOR_BAR_HEIGHT = 16
+
+
+def _walk(item, out):
+    out.append(item)
+    for child in item.childItems():
+        _walk(child, out)
+
+
+def _selection_geometry(navigation):
+    """Selected row, indicator bar and whether the row surface shows.
+    选中行、指示竖条, 以及行底色是否显示。"""
+    items: list = []
+    _walk(navigation, items)
+    row = bar = surface = None
+    for item in items:
+        name = item.metaObject().className()
+        if bar is None and "SlidingIndicator" in name and "Animation" not in name:
+            shown = [c for c in item.childItems() if c.height() > 0 and c.isVisible()]
+            if shown and item.isVisible():
+                bar = shown[0]
+        if (row is None and item.property("selected") is True and item.isVisible()
+                and item.metaObject().indexOfProperty("rowSlot") >= 0):
+            row = item
+    if row is None or bar is None:
+        return None
+    surface = row.findChild(QQuickItem, "toggleNavigationBarItemSurface")
+    return row, bar, bool(surface and surface.isVisible())
 
 
 def _call(target, method):
@@ -118,13 +148,23 @@ def test_left_navigation_uses_the_expanded_left_pane(monkeypatch, qapp):
         assert QMetaObject.invokeMethod(back_button, "clicked")
         assert _wait_for(lambda: window.property("currentIndex") == 0)
 
+        # Selection: the row paints a static neutral surface and the shared
+        # sliding indicator is the short accent bar on the row's left edge.
+        # 选中: 行绘制静态中性底色, 共用滑动指示器是贴行左缘的短强调竖条。
+        assert _wait_for(lambda: _selection_geometry(navigation) is not None)
+        row, bar, surface_visible = _selection_geometry(navigation)
+        assert surface_visible is True
+        assert round(bar.width()) == INDICATOR_BAR_WIDTH
+        assert round(bar.height()) == INDICATOR_BAR_HEIGHT
+        row_top = row.mapToScene(QPointF(0, 0))
+        bar_top = bar.mapToScene(QPointF(0, 0))
+        assert abs(bar_top.x() - row_top.x()) <= 1
+        bar_centre = bar_top.y() + bar.height() / 2
+        assert abs(bar_centre - (row_top.y() + row.height() / 2)) <= 1
+
         # Page content starts below the 48px title bar row.
         # 页面内容从 48 高标题栏行下方开始。
         assert _wait_for(lambda: window.property("stackedWidget") is not None)
-        stack = window.property("stackedWidget")
-        # The page switch lands instantly; only the indicator animates.
-        # 页面切换立即落位; 只有指示条带动画。
-        assert stack.property("animationEnabled") is False
         page_a = window.findChild(QQuickItem, "pageA")
         assert page_a is not None
         assert page_a.mapToScene(QPointF(0, 0)).y() >= 48

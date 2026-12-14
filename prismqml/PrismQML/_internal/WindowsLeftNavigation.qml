@@ -129,9 +129,6 @@ NavigationWindowCore {
                     id: pageStack
 
                     host: window
-                    // Page switches land instantly; the sliding indicator owns the motion.
-                    // 页面切换立即落位; 动效由滑动指示条独占。
-                    pageAnimationEnabled: false
                     // ToggleNavigationBar 是 Item，没有 indicatorAnimationEnabled，此处恒为
                     // false。原代码用三元表达式把 undefined 吞成 falsy，行为相同；这里显式
                     // 布尔化以满足 required bool。修不修是单独议题，不并入本次去重。

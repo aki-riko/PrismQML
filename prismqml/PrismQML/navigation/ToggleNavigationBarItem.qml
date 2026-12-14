@@ -19,9 +19,11 @@ Item {
     // Grouping support 分组支持
     property bool hasChildren: false  // Row owns child rows 该行拥有子行
     property bool expanded: false  // Children are currently shown 子行当前可见
-    // Keep normal text colour on a neutral selected surface; the default uses
-    // the accent foreground that pairs with the accent capsule.
-    // 中性选中底色上保持常规文字色; 默认使用与强调色胶囊配套的强调前景色。
+    // Neutral selection (WinUI Left): the row paints a static selected surface
+    // and keeps normal text; the host's accent bar carries the motion. The
+    // default leaves the surface to the host's accent capsule.
+    // 中性选中 (WinUI Left): 行自绘静态选中底色并保持常规文字色, 动效由宿主的
+    // 强调竖条承载。默认由宿主的强调色胶囊充当底色。
     property bool neutralSelection: false
     property int depth: 0  // Nesting depth, 0 for top-level rows 嵌套深度, 顶层为 0
     property int indentPerLevel: Enums.spacing.xl  // Indent per nesting level 每层缩进
@@ -52,8 +54,14 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Enums.radius.small
-        visible: !control.selected && (control._touchActive || control.pressed)
-        color: control.pressed ? Enums.stateColor.transparentPressed :
+        objectName: "toggleNavigationBarItemSurface"
+        // A neutral selected row shows its surface instantly, without animation.
+        // 中性选中行的底色立即出现, 不带动画。
+        visible: control.selected
+            ? control.neutralSelection
+            : (control._touchActive || control.pressed)
+        color: control.selected ? Enums.stateColor.navSelected :
+               control.pressed ? Enums.stateColor.transparentPressed :
                control._touchActive ? Enums.stateColor.transparentHover :
                Enums.transparent
     }
