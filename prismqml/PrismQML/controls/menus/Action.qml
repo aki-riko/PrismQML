@@ -137,13 +137,14 @@ Rectangle {
         visible: !control._isBottomText
         
         // Selection indicator: a radio glyph inside a group, otherwise a check mark
-        // 选中指示器: 组内使用单选图标, 其余使用勾选图标
+        // 选中指示器: 组内使用单选图标, 其余使用勾选图标; 可勾选行的槽位常驻, 切换不重排文本
         Icon {
             iconSize: Enums.iconSize.xs
             color: Enums.accentColor
             width: Enums.spacing.xl
             anchors.verticalCenter: parent.verticalCenter
-            visible: (control.checkable || control.radioMode) && control.checked
+            visible: control.checkable || control.radioMode
+            opacity: control.checked ? 1 : 0
             icon: control.radioMode ? Enums.icon.radio_button : Enums.icon.checkmark
         }
         
