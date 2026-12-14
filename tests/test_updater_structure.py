@@ -13,6 +13,8 @@ import subprocess
 import sys
 
 from prismqml.python.core import (
+    _updater_cache,
+    _updater_check,
     _updater_download,
     _updater_install,
     _updater_release,
@@ -22,7 +24,14 @@ from prismqml.python.core import (
 
 _MAX_FILE_LINES = 499
 _MAX_FUNCTION_LINES = 30
-_MODULES = (updater, _updater_download, _updater_install, _updater_release)
+_MODULES = (
+    updater,
+    _updater_cache,
+    _updater_check,
+    _updater_download,
+    _updater_install,
+    _updater_release,
+)
 _ROOT = Path(__file__).resolve().parents[1]
 _SUBPROCESS_TIMEOUT_SECONDS = 30
 

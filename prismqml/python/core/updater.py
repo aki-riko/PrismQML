@@ -27,13 +27,20 @@ from PySide6.QtCore import (
 from PySide6.QtNetwork import (
     QNetworkAccessManager,
     QNetworkReply,
-    QNetworkRequest,
 )
 
+from ._updater_cache import ReleaseCache
+from ._updater_check import (
+    _latest_release_url,
+    _network_request,
+    _resolve_api_base_url,
+    build_check_request,
+    handle_check_reply,
+    process_release_data,
+)
 from ._updater_release import (
     _is_newer,
     _parse_version,
-    decode_release_payload,
     is_safe_update_url,
     is_sha256_digest,
     pick_asset as _pick_asset,
@@ -42,17 +49,7 @@ from .logger import getLogger
 
 logger = getLogger()
 
-# GitHub API 要求带 User-Agent,否则返回 403。
-_USER_AGENT = b"PrismQML-Updater"
-_UPDATER_API_BASE_ENV = "PRISMQML_UPDATER_API_BASE_URL"
-_DEFAULT_API_BASE_URL = "https://api.github.com"
-_CONNECTION_CACHE_EXPIRY_SECONDS = 0
 _INSTALL_STRATEGIES = frozenset(("in_place", "dual_slot"))
-
-
-def _download_runtime():
-    from . import _updater_download
-    return _updater_download
 
 
 def _validate_install_strategy(value: str) -> str:
@@ -61,45 +58,9 @@ def _validate_install_strategy(value: str) -> str:
     return value
 
 
-def _normalize_api_base_url(value: Optional[str]) -> str:
-    """Normalize one API base candidate. 归一化单个 API 根地址候选值。"""
-    return str(value or "").strip().rstrip("/")
-
-
-def _resolve_api_base_url(api_base_url: Optional[str]) -> str:
-    """Resolve explicit, environment, then default API base. 解析更新 API 根地址。"""
-    for candidate in (
-        api_base_url,
-        os.environ.get(_UPDATER_API_BASE_ENV),
-        _DEFAULT_API_BASE_URL,
-    ):
-        normalized = _normalize_api_base_url(candidate)
-        if normalized:
-            return normalized
-    return _DEFAULT_API_BASE_URL
-
-
-def _latest_release_url(repo: str, api_base_url: Optional[str] = None) -> str:
-    """Build the latest-release endpoint. 构造 latest release 端点。"""
-    normalized_repo = repo.strip().strip("/")
-    return f"{_resolve_api_base_url(api_base_url)}/repos/{normalized_repo}/releases/latest"
-
-
-def _network_request(url: str) -> QNetworkRequest:
-    """Build one updater request with bounded connection lifetime. 构造连接寿命受控的更新请求。"""
-    request = QNetworkRequest(QUrl(url))
-    request.setRawHeader(b"User-Agent", _USER_AGENT)
-    request.setAttribute(
-        QNetworkRequest.Attribute.RedirectPolicyAttribute,
-        QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
-    )
-    # GitHub 关闭空闲 HTTP/2 连接时，Qt 可能在关闭回调中读取已关闭的
-    # QSslSocket；不缓存更新器连接可避免该 Qt 生命周期竞态。
-    request.setAttribute(
-        QNetworkRequest.Attribute.ConnectionCacheExpiryTimeoutSecondsAttribute,
-        _CONNECTION_CACHE_EXPIRY_SECONDS,
-    )
-    return request
+def _download_runtime():
+    from . import _updater_download
+    return _updater_download
 
 
 class Updater(QObject):
@@ -126,6 +87,9 @@ class Updater(QObject):
     installPreparationFinished = Signal()
     installPreparationFailed = Signal(str)
 
+    # 宿主据此判断引擎是否已内置条件请求与缓存兜底。下游能力探测用。
+    supports_release_cache = True
+
     def __init__(
         self,
         repo: str,
@@ -135,24 +99,28 @@ class Updater(QObject):
         *,
         api_base_url: Optional[str] = None,
         install_strategy: str = "in_place",
+        release_cache_path: Optional[str] = None,
     ):
         super().__init__(parent)
         self._repo = repo
         self._current_version = current_version
         self._asset_keyword = asset_keyword
         self._api_base_url = _resolve_api_base_url(api_base_url)
+        self._release_cache = self._create_release_cache(repo, release_cache_path)
         self._nam = QNetworkAccessManager(self)
         self._check_reply: Optional[QNetworkReply] = None
         self._download_reply: Optional[QNetworkReply] = None
         self._download_file: Optional[BinaryIO] = None
-        self._download_partial_path = ""
-        self._download_path = ""
+        self._download_partial_path = self._download_path = ""
         self._download_error = ""
         self._expected_digest = ""
         self._expected_download_url = ""
         self._require_artifact_digest = True
         self._install_strategy = _validate_install_strategy(install_strategy)
         self._slot_preparation = self._create_slot_preparation()
+
+    def _create_release_cache(self, repo: str, path: Optional[str]) -> ReleaseCache:
+        return ReleaseCache(repo, self._api_base_url, path=path)
 
     def _create_slot_preparation(self):
         if self._install_strategy != "dual_slot":
@@ -202,9 +170,8 @@ class Updater(QObject):
         if not is_safe_update_url(url):
             self.checkFailed.emit("更新 API 地址不安全")
             return
-        req = _network_request(url)
-        req.setRawHeader(b"Accept", b"application/vnd.github+json")
-        self._check_reply = self._nam.get(req)
+        request = build_check_request(url, self._release_cache.load())
+        self._check_reply = self._nam.get(request)
         self._check_reply.finished.connect(self._on_check_finished)
 
     def _on_check_finished(self):
@@ -212,31 +179,14 @@ class Updater(QObject):
         self._check_reply = None
         if reply is None:
             return
-        try:
-            err = reply.error()
-            if err != QNetworkReply.NetworkError.NoError:
-                msg = reply.errorString()
-                logger.warning(f"[Updater] 检测更新网络错误: {msg}")
-                self.checkFailed.emit(msg)
-                return
-            raw = bytes(reply.readAll())
-        finally:
-            reply.deleteLater()
-        self._process_release_data(raw)
+        handle_check_reply(self, reply)
 
     def _process_release_data(self, raw: bytes):
         """解析 latest release 的 JSON 原始字节,发对应信号。
 
         从网络回调中抽出,便于注入假数据做单元测试(见 _inject_release_for_test)。
         """
-        try:
-            data = decode_release_payload(raw)
-        except (ValueError, UnicodeDecodeError) as e:
-            logger.warning(f"[Updater] 解析 release JSON 失败: {e}")
-            self.checkFailed.emit("解析更新信息失败")
-            return
-
-        self._handle_release_data(data)
+        process_release_data(self, raw)
 
     def _handle_release_data(self, data: dict):
         """Emit one validated release result. 发出一个已校验的 release 结果。"""

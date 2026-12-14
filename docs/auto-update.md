@@ -28,6 +28,17 @@ PrismQML 的自动更新由两层组成：Python `Updater` 负责读取 GitHub L
 
 如果没有匹配的当前平台资产，更新确认后会打开 Release 页面，而不会把任意文件当成安装器。
 
+### 条件请求与限流兜底
+
+GitHub 未认证接口按 IP 限制每小时 60 次，多个应用共享同一出口 IP 时很容易被限流。`Updater` 因此采用条件请求：
+
+- 每次成功检查后，把应答的 `ETag` 与 release JSON 持久化到应用数据目录，按仓库与 API 根地址区分；
+- 下次检查携带 `If-None-Match`，GitHub 命中缓存返回 `304`，该应答不计入配额；
+- 接口返回 `403` 且缓存仍在 7 天内时，检查结果直接取自缓存，用户不会看到“检查更新失败”；
+- 缓存过期或不存在时，`403` 会显示“GitHub 接口限流（403），请稍后重试”。
+
+缓存只保存公开的 release 信息，不含令牌或用户数据。宿主可通过 `Updater.supports_release_cache` 判断引擎是否已内置该能力。
+
 ## 2. 注入 Python 更新后端
 
 使用 `App` 时，在创建 `App` 后、加载消费 `appUpdater` 的 QML 前调用 `enable_auto_update()`：
@@ -191,6 +202,8 @@ Windows 运行参数由应用传给 `AutoUpdater.silentArgs`：
 | 只有已下载大小，没有总大小 | 服务器是否返回有效的下载总长度；获得总长度后会自动切换 |
 | 找到新版但没有安装包 | Release 资产后缀或 `asset_keyword` 是否匹配当前平台 |
 | 报资产摘要缺失或校验失败 | GitHub API 的资产 `digest` 是否存在且与下载内容一致 |
+| 检查更新报 403 | 共享出口 IP 的 GitHub 未认证配额耗尽；确认缓存文件存在且未超过 7 天，否则等待配额重置 |
+| 提示已是最新但实际有新版本 | 检查被限流且本地缓存尚未包含新 Release；稍后重试即可刷新缓存 |
 | 安装时完全没有进度窗口 | 是否误用了 `/VERYSILENT`；需要进度窗口时改为 `/SILENT` |
 | 双槽安装后仍进入旧版 | 检查 `prism-update-slot.ini` 的 `LaunchSlot`、目标槽 EXE 和 `App` 是否使用默认槽重定向 |
 | 安装后启动两次 | 是否同时启用了 Restart Manager 重启和 `[Run] postinstall` |
