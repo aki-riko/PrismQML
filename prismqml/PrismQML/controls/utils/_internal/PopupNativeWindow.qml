@@ -81,6 +81,7 @@ Window {
 
         property bool _pressInsidePanel: false
 
+        objectName: "marginCloseArea"
         anchors.fill: parent
         enabled: nativePopupWindow.marginCloseEnabled
                  && popupControl.closeOnClickOutside && popupControl.isOpen

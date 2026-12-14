@@ -19,6 +19,7 @@ Window {
     property bool _popupClosed: false
     property bool _popupFinished: false
     property var _eventLines: []
+    readonly property string platformOs: Qt.platform.os
 
     // ==================== Internal Methods 内部方法 ====================
     function wasmLog(text) {

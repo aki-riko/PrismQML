@@ -295,12 +295,8 @@ void runTrayCheck(QObject *root, prism::App &app) {
             .arg(windowsBeforeMenu)
             .arg(windowsAfterMenu));
     const QPoint cursorAtShowMenu = QCursor::pos();
-    emitRuntimeCheck(
-        root,
-        QStringLiteral("WASM_RUNTIME check=tray_menu_cursor "
-                       "detail=pos=%1,%2")
-            .arg(cursorAtShowMenu.x())
-            .arg(cursorAtShowMenu.y()));
+    emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME check=tray_menu_cursor detail=pos=%1,%2")
+        .arg(cursorAtShowMenu.x()).arg(cursorAtShowMenu.y()));
 
     // Close-semantics evidence: isOpen plus focus ownership over the first
     // second. If the menu closes without ever owning focus, the cause is the
@@ -313,9 +309,11 @@ void runTrayCheck(QObject *root, prism::App &app) {
         QPointer<QObject> menu;
         QPointer<QWindow> window;
         QPointer<TrayEventFilter> filter;
+        QPointer<QObject> marginArea;
         QStringList recentLines;
         qint64 lastMoveMs = -1;
         int lastOpen = -1;
+        int lastMarginPressed = -1;
     };
     auto observation = std::make_shared<MenuObservation>();
     observation->clock.start();
@@ -327,6 +325,20 @@ void runTrayCheck(QObject *root, prism::App &app) {
             observation->window = window;
             break;
         }
+    }
+    // Evidence-only dump of the properties gating the wasm margin close path.
+    // 仅取证: 输出 wasm 边距关闭路径依赖的产品属性。
+    if (QObject *menuObject = tray->findChild<QObject *>(QStringLiteral("prismSystemTrayMenu"))) {
+        QObject *popupObject = menuObject->property("_popupWindow").value<QObject *>();
+        QObject *marginArea = popupObject ? popupObject->findChild<QObject *>(QStringLiteral("marginCloseArea")) : nullptr;
+        const auto prop = [](QObject *o, const char *n) { return o ? o->property(n).toString() : QStringLiteral("<none>"); };
+        emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME check=tray_menu_props platformOs=%1 marginCloseEnabled=%2 areaEnabled=%3 isOpen=%4 closeOutside=%5 panelOffset=%6 popupW=%7 popupH=%8 winW=%9 winH=%10")
+            .arg(root->property("platformOs").toString()).arg(prop(popupObject, "marginCloseEnabled"))
+            .arg(prop(marginArea, "enabled")).arg(prop(menuObject, "isOpen"))
+            .arg(prop(menuObject, "closeOnClickOutside")).arg(prop(menuObject, "_panelOffset"))
+            .arg(prop(menuObject, "popupWidth")).arg(prop(menuObject, "popupHeight"))
+            .arg(prop(popupObject, "width")).arg(prop(popupObject, "height")));
+        observation->marginArea = marginArea;
     }
     // Mirrors every event line to the console and to a 15-line ring shown by
     // the probe QML, so a screenshot carries the tail of the event stream.
@@ -487,6 +499,30 @@ void runTrayCheck(QObject *root, prism::App &app) {
                                      "t_ms=%1 isOpen=%2")
                                      .arg(observation->clock.elapsed())
                                      .arg(open));
+                         }
+                         if (QObject *marginArea = observation->marginArea) {
+                             const int pressed =
+                                 marginArea->property("pressed").toBool() ? 1
+                                                                          : 0;
+                             if (pressed != observation->lastMarginPressed) {
+                                 observation->lastMarginPressed = pressed;
+                                 emitRuntimeCheck(
+                                     root,
+                                     QStringLiteral(
+                                         "WASM_RUNTIME "
+                                         "check=margin_close_area pressed=%1 "
+                                         "t_ms=%2 x=%3 y=%4 enabled=%5")
+                                         .arg(pressed)
+                                         .arg(observation->clock.elapsed())
+                                         .arg(marginArea->property("mouseX")
+                                                  .toInt())
+                                         .arg(marginArea->property("mouseY")
+                                                  .toInt())
+                                         .arg(marginArea->property("enabled")
+                                                  .toBool()
+                                              ? 1
+                                              : 0));
+                             }
                          }
                      });
     statePoll->start();
