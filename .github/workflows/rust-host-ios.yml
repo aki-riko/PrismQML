@@ -27,6 +27,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # install-qt-action 内部用 python3 执行 pip install；macos-26 的
+      # Homebrew python3 受 PEP 668 保护（externally-managed-environment），
+      # 必须由 setup-python 提供可用解释器并让 action 跳过自装。照
+      # build-all.yml 的做法。
+      # install-qt-action runs pip install with python3; macOS-26's Homebrew
+      # python3 is PEP 668 protected, so setup-python must supply the
+      # interpreter and the action must skip its own. Same as build-all.yml.
+      - name: Set up Python (for install-qt-action pip)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install Rust (iOS simulator target)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -137,6 +149,12 @@ jobs:
           # target also guarantees ios_probe.rs and libprism_host.a).
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
             --target aarch64-apple-ios-sim --bin ios_probe
+
+      # 非 iOS 平台（Windows 门禁）也要干净编过本 bin：cargo check 覆盖。
+      # Non-iOS platforms (the Windows gate) must compile this bin cleanly too.
+      - name: Check iOS probe bin compiles on the host
+        shell: bash
+        run: cargo check --manifest-path rust/prism-host/Cargo.toml --bin ios_probe
 
       - name: Configure & build iOS probe .app (simulator)
         shell: bash

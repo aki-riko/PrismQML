@@ -54,6 +54,10 @@ def test_workflow_builds_and_launches_the_ios_probe():
     text = _workflow_text()
     assert "runs-on: macos-26" in text
     assert "timeout-minutes:" in text
+    # install-qt-action 的 pip 需要 setup-python 提供的解释器（PEP 668）。
+    # install-qt-action's pip needs the interpreter from setup-python (PEP 668).
+    assert "actions/setup-python@v5" in text
+    assert text.count("setup-python: false") == 2
     # 触发条件：手动 + 探针相关路径。/ Triggers: manual + probe paths.
     assert "workflow_dispatch:" in text
     for path in (
@@ -103,6 +107,13 @@ def test_workflow_builds_and_launches_the_ios_probe():
     ):
         assert symbol in probe_text, symbol
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
+    # 探针 bin 在 Windows 门禁（build-all 的 cargo build --release）上也必须
+    # 干净编过：crate 级 cfg 门禁 + 占位 main + host 侧 cargo check。
+    # The probe bin must also compile cleanly in the Windows gate (build-all's
+    # cargo build --release): crate-level cfg gate + placeholder main + a
+    # host-side cargo check step.
+    assert 'cfg_attr(\n    not(target_os = "ios")' in probe_text
+    assert '#[cfg(not(target_os = "ios"))]\nfn main() {}' in probe_text
 
 
 def test_ios_workflow_carries_qtbug_145239_fix():

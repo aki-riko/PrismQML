@@ -44,6 +44,13 @@
 //!   `prism_ios_probe_frame()`，首帧即记录 frame 检查。
 //! - `finish` 之后进程由 Qt 可执行体退出（prism::App::exec 返回前）。
 
+#![cfg_attr(
+    not(target_os = "ios"),
+    // 非 iOS 平台（如 Windows 门禁）的占位 main，见文件末尾。
+    // Placeholder main on non-iOS platforms (e.g. the Windows gate).
+    allow(dead_code)
+)]
+
 use std::cell::RefCell;
 
 use prism_host::{App, NavPosition, Window, WindowType};
@@ -60,10 +67,15 @@ fn require_app() -> App {
     }
 }
 
-/// 探针状态：跨 main 帧共享，由 Qt main.cpp 的命令驱动。
+/// 探针状态：跨 main 帧共享，由 Qt main.cpp 的命令驱动。`app` 先于 `window`
+/// 声明，借用检查器按字段声明顺序借出，`window` 可借用 `self.app`。
 /// Probe state: shared across the main frame, driven by main.cpp commands.
+/// `app` is declared before `window` so borrowck lends `self.app` to it.
 struct Probe {
     app: App,
+    /// 窗口借用 `app`（App 拥有窗口指针）；App 析构前必须 drop。
+    /// The window borrows `app` (the App owns the window pointer); it must be
+    /// dropped before the App is.
     window: Option<Window<'static>>,
     /// (检查名, 是否通过) 顺序即打印顺序。/ (check name, passed) in print order.
     checks: Vec<(&'static str, bool)>,
@@ -113,10 +125,11 @@ impl Probe {
     /// Root object address; non-null proves the PrismQML component loaded
     /// (qrc module). The qml check is recorded here on first success.
     fn root(&mut self) -> usize {
-        let mut window = self
-            .window
-            .as_mut()
-            .expect("window must be built before root");
+        let Some(window) = self.window.as_mut() else {
+            // start/window 协议保证先行；违约即探针 bug。
+            // The start/window protocol guarantees this; a miss is a probe bug.
+            panic!("window must be built before root");
+        };
         let ptr = window.root_object();
         if ptr != 0 && !self.checks.iter().any(|(name, _)| *name == "qml") {
             self.record("qml");
@@ -195,3 +208,11 @@ extern "C" fn prism_ios_probe_frame() {
 extern "C" fn prism_ios_probe_finish() {
     with_probe(|probe| probe.finish());
 }
+
+/// 非 iOS 平台的占位 main：iOS 上的可执行体由 ios_probe/main.cpp（Qt 半边）
+/// 提供，非 iOS 平台只要求本 bin 干净编过（dead_code 已在 crate 顶部豁免）。
+/// Placeholder main on non-iOS platforms: on iOS the executable comes from
+/// ios_probe/main.cpp (the Qt half); elsewhere this bin only needs to compile
+/// cleanly (dead_code is exempted at the crate root).
+#[cfg(not(target_os = "ios"))]
+fn main() {}
