@@ -41,6 +41,18 @@ Window {
     property bool captionActionEnabled: true
     property int titleBarLeftMargin: Enums.window.titleBarLeftMargin
     property string windowTitle: ""
+    // Optional back control in the left title bar (left layout only). The host
+    // owns the action; the window only places and styles the control.
+    // 左侧标题栏可选返回按钮(仅左侧布局); 动作归宿主, 窗口只负责位置与样式。
+    property bool titleBarBackButtonVisible: false
+    property bool titleBarBackButtonEnabled: true
+    // Optional centered title-bar content in the left layout (e.g. a search box).
+    // Its root item should provide implicitWidth; out-of-bounds space is clamped.
+    // 左侧布局标题栏可选居中内容(例如搜索框)。根元素应提供 implicitWidth; 越界空间会被夹紧。
+    property Component titleBarCenterContent: null
+    // Divider between the left panel and the content (left layout only).
+    // 左栏与内容之间的分割线(仅左侧布局)。
+    property bool panelDividerVisible: true
     property int windowRadius: Enums.surfaceRadius(Enums.radius.large)
     property int shadowSize: Enums.window.qmlShadowSize
     property color windowColor: Enums.backgroundColor
@@ -118,6 +130,9 @@ Window {
     // Fired when the optional host-defined caption action is activated.
     // 可选宿主标题栏动作被点击时发射。
     signal captionActionTriggered()
+    // Fired when the optional left-title-bar back control is activated.
+    // 可选的左侧标题栏返回按钮被激活时发射。
+    signal titleBarBackRequested()
     // Fired before a user/system close request is accepted. Handlers may set 用户/系统关闭请求被接受前触发; 置 closeRequestAccepted=false 可保持窗口存活
     // closeRequestAccepted to false to keep the window alive.
     signal closeRequested()

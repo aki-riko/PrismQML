@@ -19,6 +19,16 @@ NavigationWindowCore {
     // ==================== Public Props 公开属性 ====================
     default property list<QtObject> pages
     property var pageSources: []
+    // Neutral selected row instead of the accent capsule (WinUI NavigationView
+    // Left / Windows Settings look). Off keeps the original filled style.
+    // 用中性选中行替代强调色胶囊 (WinUI NavigationView Left / Windows 设置同款)。
+    // 关闭时保持原填充分割样式。
+    property bool navigationSelectionNeutral: false
+    // Space left above page content for a shell that owns the title bar row
+    // (WinUI NavigationView Left starts its content below the 48px title bar).
+    // 为拥有标题栏行的外壳在页面内容上方留出的空间
+    // (WinUI NavigationView Left 的内容从 48 高标题栏下方开始)。
+    property int contentTopInset: 0
 
     windowTitle: ""
 
@@ -36,6 +46,7 @@ NavigationWindowCore {
             anchors.fill: parent
             model: window.navigationItems
             bottomItems: window.bottomNavigationItems
+            neutralSelection: window.navigationSelectionNeutral
             smoothScroll: window.navigationSmoothScroll
             scrollDuration: window.navigationScrollDuration
             scrollStep: window.navigationScrollStep
@@ -57,6 +68,7 @@ NavigationWindowCore {
     // Content area. 内容区域。
     content: Rectangle {
         anchors.fill: parent
+        anchors.topMargin: window.contentTopInset
         color: window.contentBgColor
         
         WindowsFilledStartupTimer {

@@ -23,6 +23,7 @@ WINDOW_TYPES = (
     (0, "WindowsSplit"),
     (1, "WindowsBar"),
     (2, "WindowsFilled"),
+    (3, "WindowsLeftNavigation"),
 )
 
 

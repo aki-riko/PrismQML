@@ -9,6 +9,7 @@
 - WindowType.BAR (1): 紧凑侧边导航（默认）
 - WindowType.SPLIT (0): 展开式侧边导航
 - WindowType.FILLED (2): 填充式分割窗口
+- WindowType.LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left）
 
 懒加载机制：
 - 懒加载完全由Python侧管理，QML侧只负责动画和UI渲染
@@ -53,11 +54,13 @@ class WindowType(IntEnum):
     - SPLIT (0): 展开式侧边导航
     - BAR (1): 紧凑侧边导航（默认）
     - FILLED (2): 填充式分割窗口
+    - LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left 模式）
     """
 
     SPLIT = 0  # type_fluent - 展开式侧边导航
     BAR = 1  # type_ms - 紧凑侧边导航（默认）
     FILLED = 2  # type_filled_split - 填充式分割窗口
+    LEFT_NAVIGATION = 3  # type_left_navigation - 左侧常驻展开导航（WinUI Left）
 
 
 # 类型名称映射（用于QML）— IntEnum 不允许非成员类属性
@@ -65,6 +68,7 @@ _WINDOW_TYPE_QML_NAMES = {
     WindowType.SPLIT: "WindowsSplit",  # _internal/WindowsSplit.qml
     WindowType.BAR: "WindowsBar",  # _internal/WindowsBar.qml (default)
     WindowType.FILLED: "WindowsFilled",  # _internal/WindowsFilled.qml
+    WindowType.LEFT_NAVIGATION: "WindowsLeftNavigation",  # _internal/WindowsLeftNavigation.qml
 }
 
 

@@ -115,6 +115,8 @@ QtObject {
                 return msWindowComponent
             case Fluent.Enums.windowType.type_filled_split:
                 return filledSplitWindowComponent
+            case Fluent.Enums.windowType.type_left_navigation:
+                return leftNavigationWindowComponent
             default:
                 return msWindowComponent
         }
@@ -218,5 +220,33 @@ QtObject {
             onCaptionActionTriggered: root.handleCaptionAction()
         }
     }
-    
+
+    property Component leftNavigationWindowComponent: Component {
+        FluentInternal.WindowsLeftNavigation {
+            width: root.windowWidth; height: root.windowHeight
+            visible: false
+            splashEnabled: false
+            windowTitle: root.windowTitle
+            windowIcon: root.windowIcon
+            windowIconColored: root.windowIconColored
+            captionActionVisible: root.captionActionVisible
+            captionActionIcon: root.captionActionIcon
+            captionActionToolTip: root.captionActionToolTip
+            captionActionEnabled: root.captionActionEnabled
+            shadowMode: root.shadowMode
+            micaEnabled: root.micaEnabled
+            lazyLoading: root.lazyLoading
+            lazyLoadingStyle: root.lazyLoadingStyle
+            loadingText: root.loadingText
+            splashSubtitle: root.splashSubtitle
+            navigationItems: root.navItems
+            bottomNavigationItems: root.bottomNavItems
+            pageSources: root.pagePaths
+            onBottomItemClicked: (index) => {
+                if (index === 0) console.log("Avatar clicked")
+            }
+            onCaptionActionTriggered: root.handleCaptionAction()
+        }
+    }
+
 }

@@ -32,6 +32,7 @@ Item {
     // Animate group expand/collapse row movement and reveal
     // 分组的展开/收起是否有行位移与显形动画
     property bool groupAnimationEnabled: true
+    property bool neutralSelection: false // Neutral selection: themed surface, normal text (WinUI Left); default accent capsule 中性选中: 主题底色+常规文字 (WinUI Left); 默认强调胶囊
 
     // ==================== Internal Props 内部属性 ====================
     readonly property var _safeModel:
@@ -240,6 +241,7 @@ Item {
             id: slidingIndicator
             orientation: Qt.Vertical
             radius: Enums.radius.small
+            indicatorColor: control.neutralSelection ? Enums.stateColor.navSelected : Enums.accentColor
             visible: (control._safeModel.length + control._safeBottomItems.length) > 0
                 && control._indicatorVisible
             // Keep the capsule in lockstep with the item it marks 胶囊与所标记的项锁步渐隐

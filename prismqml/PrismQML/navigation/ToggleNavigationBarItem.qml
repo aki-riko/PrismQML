@@ -19,12 +19,20 @@ Item {
     // Grouping support 分组支持
     property bool hasChildren: false  // Row owns child rows 该行拥有子行
     property bool expanded: false  // Children are currently shown 子行当前可见
+    // Keep normal text colour on a neutral selected surface; the default uses
+    // the accent foreground that pairs with the accent capsule.
+    // 中性选中底色上保持常规文字色; 默认使用与强调色胶囊配套的强调前景色。
+    property bool neutralSelection: false
     property int depth: 0  // Nesting depth, 0 for top-level rows 嵌套深度, 顶层为 0
     property int indentPerLevel: Enums.spacing.xl  // Indent per nesting level 每层缩进
 
     // ==================== Readonly State 只读状态 ====================
     readonly property bool hovered: hoverHandler.hovered
     readonly property bool pressed: tapHandler.pressed
+    // Selected content colour: accent on the accent capsule, normal text on a
+    // neutral selected surface. 选中内容色: 强调色胶囊上用强调前景, 中性选中底色上用常规文字。
+    readonly property color _selectedContentColor: control.neutralSelection
+        ? Enums.textColor.primary : Enums.accentForeground
     // Touch has no hover preview: on touch the hover treatment follows the press
     // 触摸没有 hover 预览: 触摸端 hover 视觉只在按压时生效, 避免松手后残留
     readonly property bool _touchActive: Touch.feedback(hovered, pressed)
@@ -62,7 +70,7 @@ Item {
         Icon {
             icon: control.icon
             iconSize: Enums.iconSize.m
-            color: control.selected ? Enums.accentForeground : Enums.textColor.primary
+            color: control.selected ? control._selectedContentColor : Enums.textColor.primary
             visible: control.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
         }
@@ -70,7 +78,7 @@ Item {
         Label {
             type: Enums.label.type_body
             text: control.text
-            color: control.selected ? Enums.accentForeground : Enums.textColor.primary
+            color: control.selected ? control._selectedContentColor : Enums.textColor.primary
             visible: control.text !== ""
             anchors.verticalCenter: parent.verticalCenter
         }
@@ -95,7 +103,7 @@ Item {
                 objectName: "toggleNavigationBarItemExpandChevron"
                 icon: Enums.icon.chevron_down
                 iconSize: Enums.iconSize.s
-                color: control.selected ? Enums.accentForeground : Enums.textColor.primary
+                color: control.selected ? control._selectedContentColor : Enums.textColor.primary
                 rotation: control.expanded ? 0 : -90
                 // Turns with the rows, as TreeMenuDelegate does 与行同步转动, 同 TreeMenuDelegate
                 Behavior on rotation {

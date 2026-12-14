@@ -316,6 +316,12 @@ QtObject {
  readonly property int titleIconSize: 18
  readonly property int captionIconSize: 10
  readonly property int titleIconGap: 8
+ // Back button in the left title bar (WinUI NavigationView Left layout)
+ // 左侧标题栏返回按钮尺寸 (WinUI NavigationView Left 布局)
+ readonly property int titleBarBackButtonSize: 32
+ // Centered title-bar search width; WinUI docs cap interactive title content at 600
+ // 标题栏居中搜索框宽度; WinUI 文档建议标题栏交互内容最大 600
+ readonly property int titleBarSearchWidth: 600
  readonly property int resizeEdge: 8
  readonly property int resizeCorner: 16
  readonly property int iconDeferredLoadDelayMs: 1 // Deferred window-icon source activation delay 窗口图标源延迟激活时间

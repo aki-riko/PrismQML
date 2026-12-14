@@ -72,7 +72,7 @@ private:
 };
 
 // WindowType - 窗口类型枚举 (值对齐 Python WindowType IntEnum)
-enum class WindowType { Split = 0, Bar = 1, Filled = 2 };
+enum class WindowType { Split = 0, Bar = 1, Filled = 2, LeftNavigation = 3 };
 
 // NavPosition - 导航项位置 (镜像 Python addPage position 参数)
 enum class NavPosition { Top, Bottom };

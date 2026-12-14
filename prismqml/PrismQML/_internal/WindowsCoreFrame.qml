@@ -187,12 +187,32 @@ Item {
                                 enableDoubleClickMaximize: true
                             }
 
+                            // Optional back control 可选返回按钮
+                            TitleBarActionButton {
+                                id: leftTitleBackButton
+
+                                objectName: "leftTitleBackButton"
+                                visible: control.titleBarBackButtonVisible
+                                targetWindow: control
+                                icon: Enums.icon.arrow_left
+                                actionEnabled: control.titleBarBackButtonEnabled
+                                buttonWidth: Enums.window.titleBarBackButtonSize
+                                buttonHeight: Enums.window.titleBarBackButtonSize
+                                buttonRadius: Enums.radius.small
+                                anchors.left: parent.left
+                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                onClicked: control.titleBarBackRequested()
+                            }
+
                             // Window icon 窗口图标
                             WindowIcon {
                                 id: leftTitleIcon
 
-                                anchors.left: parent.left
-                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.left: leftTitleBackButton.visible
+                                    ? leftTitleBackButton.right : parent.left
+                                anchors.leftMargin: leftTitleBackButton.visible
+                                    ? Enums.window.titleIconGap : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 source: control.windowIcon
                                 colored: control.windowIconColored
@@ -204,8 +224,11 @@ Item {
                                 id: leftTitleText
 
                                 anchors.left: leftTitleIcon.visible
-                                    ? leftTitleIcon.right : parent.left
+                                    ? leftTitleIcon.right
+                                    : (leftTitleBackButton.visible
+                                        ? leftTitleBackButton.right : parent.left)
                                 anchors.leftMargin: leftTitleIcon.visible
+                                    || leftTitleBackButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: control.windowTitle
@@ -239,6 +262,7 @@ Item {
             width: Enums.border.thin
             color: Enums.stateColor.divider
             visible: control._isLeftLayout && control._titleChromeReady
+                && control.panelDividerVisible
             z: Enums.zIndex.controls
         }
 
@@ -320,6 +344,33 @@ Item {
                             buttonRadius: control.isMaximized ? 0 : control.windowRadius
                             onClicked: control.requestClose()
                         }
+                    }
+
+                    // Centered interactive title content (left layout only). The
+                    // Windows Settings search box is this kind of title content.
+                    // 居中交互式标题内容(仅左侧布局); Windows 设置的搜索框即此类。
+                    Loader {
+                        id: titleBarCenterContentLoader
+
+                        readonly property int _paneWidth: Math.max(
+                            control.leftPanelWidth, Enums.window.navPanelMinWidth)
+                        readonly property real _maxWidth: Math.max(0,
+                            parent.width - _paneWidth - control._captionControlsWidth
+                            - Enums.spacing.xxl * 2)
+
+                        objectName: "titleBarCenterContentLoader"
+                        anchors.top: parent.top
+                        height: control.titleBarHeight
+                        width: Math.min(implicitWidth, _maxWidth)
+                        // Keep the natural window-centre position, clamped between
+                        // the left panel and the caption buttons.
+                        // 保持窗口水平中心的自然位置, 并夹在左栏与系统按钮之间。
+                        x: Math.max(_paneWidth + Enums.spacing.xxl,
+                            Math.min(parent.width / 2 - width / 2,
+                                parent.width - control._captionControlsWidth
+                                - Enums.spacing.xxl - width))
+                        active: control.titleBarCenterContent !== null
+                        sourceComponent: control.titleBarCenterContent
                     }
                 }
             }

@@ -217,6 +217,7 @@ def main():
         for prefix, window_type, component in (
             ("split", WindowType.SPLIT, "WindowsSplit"),
             ("filled", WindowType.FILLED, "WindowsFilled"),
+            ("left-navigation", WindowType.LEFT_NAVIGATION, "WindowsLeftNavigation"),
         ):
             window_class = _isolated_window_class(Window, temp_dir, prefix)
             _exercise_window_type(window_class(window_type), window_class, component)

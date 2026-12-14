@@ -22,6 +22,7 @@ class Window(WindowCore):
     - WindowType.SPLIT (0): 展开式侧边导航
     - WindowType.BAR (1): 紧凑侧边导航（默认）
     - WindowType.FILLED (2): 填充式分割窗口
+    - WindowType.LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left）
 
     Example:
         # 紧凑侧边导航（默认）
@@ -32,6 +33,9 @@ class Window(WindowCore):
 
         # 填充式分割窗口
         window = Window(window_type=WindowType.FILLED)
+
+        # 左侧常驻展开导航（Windows 设置同款布局）
+        window = Window(window_type=WindowType.LEFT_NAVIGATION)
     """
 
     def __init__(

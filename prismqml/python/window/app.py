@@ -574,6 +574,7 @@ class App(ApplicationFacadeMixin, ApplicationIconMixin):
                 - WindowType.SPLIT (0): 展开式侧边导航
                 - WindowType.BAR (1): 紧凑侧边导航（默认）
                 - WindowType.FILLED (2): 填充式分割窗口
+                - WindowType.LEFT_NAVIGATION (3): 左侧常驻展开导航（WinUI NavigationView Left）
 
         Returns:
             Window 实例
