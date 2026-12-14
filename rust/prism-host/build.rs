@@ -51,6 +51,7 @@ fn main() {
     // The heavy self-check is only compiled when the `selfcheck` feature is on.
     // 仅在 `selfcheck` feature 开启时编译重型自检代码。
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
+    let is_windows = target_os == "windows";
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID");
@@ -165,6 +166,30 @@ fn main() {
             .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
+        // Linux/macOS desktop: the CI Qt comes from jurplel/install-qt-action,
+        // so there is no "MSVC SDK root" to point at; use the kit root.
+        // Linux/macOS 桌面：CI 的 Qt 来自 jurplel/install-qt-action，不存在
+        // “MSVC SDK 根目录”，直接使用套件根目录。
+        println!("cargo:rerun-if-env-changed=QT_QMAKE");
+        println!("cargo:rerun-if-env-changed=CMAKE_GENERATOR");
+        println!("cargo:rerun-if-env-changed=PRISM_CC_LAUNCHER");
+    }
+
+    // The non-Windows desktop path is validated only on CI (ubuntu/macos):
+    // pin Ninja instead of the default Makefiles, and accept a CI-provided
+    // compiler launcher so MSVC-style flags stay behind `flag_if_supported`.
+    // 非 Windows 桌面路径只在 CI（ubuntu/macos）验证：固定 Ninja 而非默认的
+    // Makefile；接受 CI 提供的编译器包装脚本，使 MSVC 风格旗标由
+    // `flag_if_supported` 决定是否生效。
+    let mut cc_launcher = None;
+    if !is_windows {
+        cmake_config.generator("Ninja");
+        if let Ok(generator) = env::var("CMAKE_GENERATOR") {
+            cmake_config.generator(&generator);
+        }
+        if let Ok(launcher) = env::var("PRISM_CC_LAUNCHER") {
+            cc_launcher = Some(launcher);
+        }
     }
 
     let prism_dst = cmake_config.build_target("prism").build();
@@ -211,6 +236,17 @@ fn main() {
             cc.include(&prism_include);
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
+            // The non-Windows branch is CI-only (ubuntu/macos) and has never
+            // been validated on a real local toolchain, so route its
+            // compilation through PRISM_CC_LAUNCHER to expose the first real
+            // failure instead of guessing. The Windows path stays untouched.
+            // 非 Windows 分支只在 CI（ubuntu/macos）验证、从未在真实本地
+            // 工具链上跑过，经 PRISM_CC_LAUNCHER 走一次编译器包装脚本，把
+            // 第一个真实错误暴露出来；Windows 路径保持不动。
+            if let Some(launcher) = &cc_launcher {
+                cc.define("CC", launcher);
+                cc.define("CXX", launcher);
+            }
             cc.file("src/prism_host_shim.cpp");
             cc.file("src/shim_services.cpp");
             cc.file("src/shim_models.cpp");

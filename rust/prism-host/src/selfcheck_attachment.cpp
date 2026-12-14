@@ -200,6 +200,15 @@ QtObject {
     failures += check_reservation_reattach(host, overlay, expectedLeft, expectedTop);
 #else
     Q_UNUSED(host);
+    // The native-rect geometry and the follower-reservation reattach below are
+    // Win32 only; state it explicitly instead of silently skipping them.
+    // 下方的原生矩形几何与附属占位重贴仅在 Win32 存在；显式声明跳过。
+    std::printf("CHECK %-40s SKIP Win32 only\n",
+                "window outside notification on right edge");
+    std::printf("CHECK %-40s SKIP Win32 only\n",
+                "window outside reservation reattach");
+    std::printf("CHECK %-40s SKIP Win32 only\n",
+                "window outside reservation release");
 #endif
 
     overlay->close();

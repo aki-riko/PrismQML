@@ -43,7 +43,6 @@
 #  endif
 #  include <windows.h>
 #endif
-
 // ==================== R1 self-check R1 自检 ====================
 
 namespace {
@@ -414,35 +413,6 @@ void pinProbeTopmost(QQuickWindow *window) {
 #endif
 }
 
-// Hit-test the window center in physical pixels (Qt geometry is logical).
-// 按物理像素命中测试窗口中心（Qt 的 geometry 是逻辑坐标）。
-bool probeWindowOwnsCenter(QQuickWindow *window, QString *detail) {
-#if defined(Q_OS_WIN)
-    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    RECT rect{};
-    if (!::GetWindowRect(hwnd, &rect)) {
-        *detail = QStringLiteral("GetWindowRect failed");
-        return false;
-    }
-    const POINT center{(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
-    const HWND hit = ::WindowFromPoint(center);
-    const HWND root = hit ? ::GetAncestor(hit, GA_ROOT) : nullptr;
-    wchar_t title[128] = {};
-    if (root && root != hwnd)
-        ::GetWindowTextW(root, title, int(std::size(title)));
-    *detail = QStringLiteral("physical center=%1,%2 hitIsProbe=%3%4")
-                  .arg(center.x).arg(center.y).arg(root == hwnd)
-                  .arg(root == hwnd ? QString()
-                                    : QStringLiteral(" coveredBy=\"%1\"")
-                                          .arg(QString::fromWCharArray(title)));
-    return root == hwnd;
-#else
-    Q_UNUSED(window);
-    *detail = QStringLiteral("unsupported platform");
-    return false;
-#endif
-}
-
 bool inheritsQmlType(const QObject *object, const char *typeName) {
     const QByteArray prefix = QByteArray(typeName) + "_QML";
     for (const QMetaObject *meta = object ? object->metaObject() : nullptr; meta;
@@ -474,13 +444,23 @@ void checkWiring(ProbeState &state) {
         state.context->contextProperty(QStringLiteral("PrismQmlAsynchronousPageLoaderEnabled"));
     check(state, "async page loader flag", asyncFlag.toBool() == expectedAsync,
           QStringLiteral("value=%1 expected=%2 qt=%3")
-              .arg(asyncFlag.toBool()).arg(expectedAsync).arg(QLatin1String(qVersion())));
+              .arg(asyncFlag.toBool()).arg(expectedAsync)
+              .arg(QLatin1String(qVersion())).arg(QSysInfo::productType()));
 
     QSGRendererInterface *renderer = state.window->rendererInterface();
-    const bool d3d11 = renderer &&
-        renderer->graphicsApi() == QSGRendererInterface::Direct3D11;
-    check(state, "graphics api Direct3D11", d3d11,
-          QStringLiteral("api=%1").arg(renderer ? int(renderer->graphicsApi()) : -1));
+    const int graphicsApi = renderer ? int(renderer->graphicsApi()) : -1;
+#ifdef Q_OS_WIN
+    check(state, "graphics api Direct3D11",
+          graphicsApi == int(QSGRendererInterface::Direct3D11),
+          QStringLiteral("api=%1").arg(graphicsApi));
+#else
+    // Other platforms use the Qt default backend (cpp/src/App.cpp).
+    // 其他平台使用 Qt 默认后端（cpp/src/App.cpp）。
+    const char *const apiName = renderer
+        ? QSGRendererInterface::GraphicsApiName(renderer->graphicsApi()) : "none";
+    std::printf("CHECK %-28s INFO  api=%d %s (platform default)\n",
+                "graphics backend (informational)", graphicsApi, apiName);
+#endif
 
     check(state, "root is WindowsCore", inheritsQmlType(state.window, "WindowsCore"),
           QString::fromLatin1(state.window->metaObject()->className()));
@@ -513,10 +493,11 @@ void checkFinalFrame(ProbeState &state) {
           second ? QStringLiteral("visible=%1").arg(second->isVisible())
                  : QStringLiteral("page missing"));
 
-    // Scene readback proves the D3D11 frame itself is not blank.
-    // 场景回读证明 D3D11 帧本身不是空白。
+    // Scene readback proves the rendered frame itself is not blank.
+    // 场景回读证明渲染出的帧不是空白。
     const QImage scene = state.window->grabWindow();
-    const QString scenePath = QDir(state.artifactDir).filePath(QStringLiteral("scene.png"));
+    const QString scenePath =
+        QDir(state.artifactDir).filePath(QStringLiteral("scene.png"));
     const bool sceneSaved = !scene.isNull() && scene.save(scenePath);
     const int sceneColors = sceneSaved ? distinctColors(scene) : 0;
     check(state, "scene grab non-blank", sceneSaved && sceneColors >= kMinDistinctColors,
@@ -526,32 +507,52 @@ void checkFinalFrame(ProbeState &state) {
     // screen-pixel based and can be opted out without weakening the rest.
     // CI runner 可能没有可靠的前台桌面；这两项基于屏幕像素，可单独跳过而不削弱其余检查。
     if (qEnvironmentVariableIsSet("PRISM_HOST_SELFCHECK_SKIP_PIXELS")) {
-        std::printf("CHECK window on top at center      SKIP  "
-                    "PRISM_HOST_SELFCHECK_SKIP_PIXELS\n");
-        std::printf("CHECK screen grab non-blank        SKIP  "
-                    "PRISM_HOST_SELFCHECK_SKIP_PIXELS\n");
+        for (const char *name : {"window on top at center", "screen grab non-blank"})
+            std::printf("CHECK %-28s SKIP  PRISM_HOST_SELFCHECK_SKIP_PIXELS\n", name);
         return;
     }
 
     // A screen grab only counts when the probe window really owns those pixels.
     // 只有探针窗口确实占据那片屏幕像素时，屏幕抓图才算数。
+#ifdef Q_OS_WIN
+    // Hit-test the center in physical pixels; Qt geometry is logical.
+    // 按物理像素命中测试窗口中心；Qt geometry 为逻辑坐标。
     const QRect windowRect = state.window->geometry();
+    const HWND hwnd = reinterpret_cast<HWND>(state.window->winId());
     QString hitDetail;
-    const bool onTop = probeWindowOwnsCenter(state.window, &hitDetail);
+    bool onTop = false;
+    RECT rect{};
+    if (::GetWindowRect(hwnd, &rect)) {
+        const POINT center{(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
+        const HWND hit = ::WindowFromPoint(center);
+        const HWND root = hit ? ::GetAncestor(hit, GA_ROOT) : nullptr;
+        wchar_t title[128] = {};
+        if (root && root != hwnd)
+            ::GetWindowTextW(root, title, int(std::size(title)));
+        onTop = root == hwnd;
+        hitDetail = QStringLiteral("physical center=%1,%2 hitIsProbe=%3%4")
+                        .arg(center.x).arg(center.y).arg(onTop)
+                        .arg(onTop ? QString() :
+                            QStringLiteral(" coveredBy=\"%1\"")
+                                .arg(QString::fromWCharArray(title)));
+    } else {
+        hitDetail = QStringLiteral("GetWindowRect failed");
+    }
     check(state, "window on top at center", onTop, hitDetail);
-
     QScreen *screen = state.window->screen();
     const QRect screenRect = screen ? screen->geometry() : QRect();
     const QPixmap shot = (screen && onTop)
         ? screen->grabWindow(0, windowRect.x() - screenRect.x(), windowRect.y() - screenRect.y(),
                              windowRect.width(), windowRect.height())
         : QPixmap();
-    const QString shotPath = QDir(state.artifactDir).filePath(QStringLiteral("screen.png"));
+    const QString shotPath =
+        QDir(state.artifactDir).filePath(QStringLiteral("screen.png"));
     const bool saved = !shot.isNull() && shot.save(shotPath);
     const int colors = saved ? distinctColors(shot.toImage()) : 0;
     check(state, "screen grab non-blank", saved && colors >= kMinDistinctColors,
           onTop ? QStringLiteral("colors=%1 file=%2").arg(colors).arg(shotPath)
                 : QStringLiteral("skipped: another window covers the probe"));
+#endif
 }
 
 }  // namespace
@@ -619,6 +620,9 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                 // 窗口外通知依赖原生附着, 仅 Windows 宿主覆盖。
                 state.failures += run_window_outside_notification_checks(
                     state.window, state.artifactDir);
+#else
+                std::printf("CHECK %-28s SKIP  native attachment is Win32 only\n",
+                            "window outside notification");
 #endif
                 // Programmatic navigation must reach the host callback exactly
                 // once, like Python's setCurrentIndex() -> currentIndexChanged,

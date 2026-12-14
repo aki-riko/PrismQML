@@ -1,0 +1,148 @@
+name: Rust host desktop (Linux/macOS)
+
+# Rust 宿主桌面平台门禁：Linux（ubuntu-latest）与 macOS（macos-26）的编译、
+# cargo test 与真实窗口自检。Windows 的同款门禁仍由 build-all.yml 的 rust_host
+# 与 rust-host-selfcheck.yml 承担，本文件不改动它们。
+# Rust host desktop gate: build, cargo test and the real-window selfcheck on
+# Linux (ubuntu-latest) and macOS (macos-26). Windows stays in build-all.yml
+# (rust_host) and rust-host-selfcheck.yml; this file does not touch them.
+on:
+  push:
+    paths:
+      - "rust/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-desktop.yml"
+  workflow_dispatch:
+
+jobs:
+  rust_host_desktop:
+    name: Rust host desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin the macOS image like the desktop job in build-all.yml.
+        # 与 build-all.yml 的 desktop job 一样固定 macOS 镜像。
+        os: [ubuntu-latest, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-desktop-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-desktop-
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            ninja-build xvfb libegl1 mesa-utils
+      - name: Export Rust host toolchain variables
+        shell: bash
+        run: |
+          # The Qt module layout (moc/uic/rcc location) must match what CMake's
+          # Qt package config finds, so QMAKE must point at the kit's qmake.
+          # Qt 模块布局（moc/uic/rcc 位置）必须与 CMake 的 Qt 包配置一致，
+          # 因此 QMAKE 指向套件自带的 qmake。
+          if [ -x "$QT_ROOT_DIR/bin/qmake6" ]; then
+            QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          else
+            QMAKE="$QT_ROOT_DIR/bin/qmake"
+          fi
+          test -x "$QMAKE"
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+      - name: Write compiler launcher wrapper
+        shell: bash
+        run: |
+          # The non-Windows branch of build.rs has never run on a real local
+          # toolchain; route cc/cxx through one wrapper so the first failure
+          # is visible verbatim (env + argv) before any fix is attempted.
+          # build.rs 的非 Windows 分支从未在真实本地工具链上跑过；把 cc/cxx
+          # 经一个包装脚本过一遍，让第一个失败（环境变量 + argv）原样可见，
+          # 再决定怎么修。
+          cat > "$RUNNER_TEMP/cc-launcher.sh" <<'EOF'
+          #!/usr/bin/env bash
+          if [ "${PRISM_CC_TRACE:-0}" = "1" ]; then
+            { echo "== $(date -u +%FT%TZ) $(basename "$0") $(pwd)"; env; printf 'argv:'; printf ' %q' "$@"; echo; } >> "$PRISM_CC_TRACE"
+          fi
+          exec "${PRISM_CC_LAUNCHER_REAL:-cc}" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/cc-launcher.sh"
+          echo "PRISM_CC_LAUNCHER=$RUNNER_TEMP/cc-launcher.sh" >> "$GITHUB_ENV"
+          echo "PRISM_CC_LAUNCHER_REAL=$(command -v cc)" >> "$GITHUB_ENV"
+      - name: Build prism-host (release, zero warnings)
+        run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
+      - name: Test prism-host (release, incl. doctests and mock integration tests)
+        run: cargo test --manifest-path rust/prism-host/Cargo.toml --release
+      - name: Test selfcheck model probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test models
+      - name: Test selfcheck router probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test router
+      - name: Test ConfigManager persistence probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test config
+      - name: Test updater runtime probe
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test updater_runtime
+      - name: Compile selfcheck example
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example basic --features selfcheck
+      - name: Run real-window selfcheck (with compiler trace)
+        shell: bash
+        run: |
+          # Same opt-outs as the Windows gate: tray/models need services a
+          # headless runner may lack, and the screen-pixel checks need a
+          # reliable foreground desktop. Everything else runs.
+          # 与 Windows 门禁相同的跳过项：托盘/模型依赖 runner 可能缺失的服务，
+          # 屏幕像素依赖可靠前台；其余检查照常运行。
+          export PRISM_HOST_SELFCHECK_SKIP="tray,models"
+          export PRISM_HOST_SELFCHECK_SKIP_PIXELS=1
+          export PRISM_CC_TRACE="$RUNNER_TEMP/cc-trace.log"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Xvfb provides the X server; the EGL/OpenGL drivers above let the
+            # default Qt Quick backend open a real window there.
+            # Xvfb 提供 X 服务器；上方安装的 EGL/OpenGL 驱动让 Qt Quick 默认
+            # 后端能在其中打开真实窗口。
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/basic
+          else
+            # macOS runners have no display at all; the default backend then
+            # falls back to offscreen, which is a real window surface. Record
+            # the fallback so the log states it instead of hiding it.
+            # macOS runner 完全没有显示；默认后端随后回退到 offscreen，它也是
+            # 真实窗口表面。记录回退原因，让日志写明而不是隐去。
+            .artifacts/rust/target/release/examples/basic
+          fi
+      - name: Upload selfcheck logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-desktop-selfcheck-${{ runner.os }}
+          path: |
+            .artifacts/rust/prism-host/**
+            ${{ runner.temp }}/cc-trace.log
+          if-no-files-found: warn

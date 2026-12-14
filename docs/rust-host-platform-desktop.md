@@ -1,0 +1,50 @@
+# Rust 宿主桌面平台（Linux/macOS）验证记录
+
+> 平台矩阵中 Linux/macOS 的 Rust 宿主门禁记录。Windows 的记录仍看
+> `rust-host-selfcheck.yml` 与 `build-all.yml` 的 `rust_host` job；
+> 总体计划见 `docs/rust-host-plan.md`。
+
+## 工作流
+
+- `.github/workflows/rust-host-desktop.yml`：矩阵 `ubuntu-latest` / `macos-26`，
+  覆盖编译（release 零警告）、默认 `cargo test`、四个 selfcheck 探针测试
+  （models/router/config/updater_runtime）、自检示例编译，以及真实窗口自检。
+- 触发：`workflow_dispatch` + push paths（`rust/**`、`cpp/**`、
+  `prismqml/PrismQML/**`、本文件）。
+- 工具链与 `build-all.yml` 桌面 job 一致：jurplel/install-qt-action 6.10.3 +
+  qtshadertools，`QT_HOST_PATH`/`QMAKE` 指向套件根，产物走 `.artifacts/rust/`。
+
+## build.rs 非 Windows 分支
+
+- Linux/macOS 的 `QT_HOST_PATH` 直接用 CI 套件根目录（不存在 MSVC SDK 根目录）。
+- `CC`/`CXX` 经 `PRISM_CC_LAUNCHER` 包装脚本过一遍：包装脚本在
+  `PRISM_CC_TRACE` 开启时把环境变量与 argv 原样记录到
+  `.artifacts` 同级的 `cc-trace.log`，再 exec 真实编译器；第一个 CI run 先
+  记录后修，不做盲猜。
+- `/utf-8` 继续走 `flag_if_supported`；Ninja 生成器只在非 Windows 分支固定。
+- Windows 路径（`QT_HOST_PATH` MSVC SDK、`PRISM_SYSTEM_LIBS` 链接、
+  `/utf-8`）一字未动。
+
+## 自检的平台跳过项（非 Windows，显式输出，不静默）
+
+| 检查 | 非 Windows 输出 | 原因 |
+|------|-----------------|------|
+| 图形后端 | `CHECK graphics backend (informational) INFO api=… <名> (platform default)` | `QQuickWindow::setGraphicsApi(Direct3D11)` 仅 Windows（cpp/src/App.cpp），其他平台用 Qt 默认后端，只作信息输出 |
+| 异步页面加载标志 | detail 追加 `platform=…` | 期望值公式本就按平台分支（Windows+6.11.1 才异步），日志写明平台便于归因 |
+| window on top at center / screen grab non-blank | `SKIP hit test requires Win32`（仅当未设 `PRISM_HOST_SELFCHECK_SKIP_PIXELS` 时才会走到） | WindowFromPoint 命中测试与前台语义仅 Win32；Linux 自检同时设 `PRISM_HOST_SELFCHECK_SKIP_PIXELS=1`，此两项实际由 env 跳过 |
+| window outside notification on right edge / reservation reattach / release | `SKIP Win32 only` | GetWindowRect 原生矩形几何，仅 Win32 |
+| MICA_HWND / MICA_ATTR ×4 | `SKIPPED platform=non_windows` | DWM 属性仅 Win32 |
+
+与 Windows 门禁相同的跳过项（非平台原因）：`PRISM_HOST_SELFCHECK_SKIP=tray,models`
+（runner 可能缺失托盘/模型服务）、`PRISM_HOST_SELFCHECK_SKIP_PIXELS=1`（无可靠前台桌面）。
+
+## macOS 说明
+
+- macOS runner 没有任何显示；Qt Quick 默认后端会回退到 offscreen 平台插件，
+  它同样是真实窗口表面，自检其余检查照常运行。
+- `updater_runtime` 的安装包用例在 macOS 走 `Updater.cpp` 的
+  `Q_OS_MACOS` 分支（`/usr/bin/open`），与 Windows 的直启路径不同。
+
+## CI run
+
+- 待补：首个 run 的链接、run id 与结论（由协调会话推送后回填）。

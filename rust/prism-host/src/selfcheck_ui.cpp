@@ -348,6 +348,18 @@ void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
     }
 #endif
 
+#ifndef Q_OS_WIN
+    // DWM attributes, the HWND readback and the foreground check above are
+    // Win32 only; state it explicitly instead of silently skipping them.
+    // DWM 属性、HWND 读回与上方的前台检查仅在 Win32 存在；显式声明跳过，
+    // 不做静默跳过。
+    std::printf("MICA_HWND SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR backdrop SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR dark SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR corner SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR border SKIPPED platform=non_windows\n");
+#endif
+
     QScreen *screen = window->screen();
     const QRect windowRect = window->geometry();
     const QRect screenRect = screen ? screen->geometry() : QRect();
