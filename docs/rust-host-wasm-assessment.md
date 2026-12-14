@@ -9,7 +9,7 @@
 > （`isAvailable()==false`），但 `showMenu()` 打开的 PrismQML 菜单已由用户
 > 真实输入验证：Esc 可关闭、鼠标移动后点击外部可关闭；已知限制为点在
 > 透明阴影边距上有时不关闭。点击菜单项后关闭期间文本左移 28px 的根因已查明
-> （勾选槽随点击收起，桌面同样存在，非 wasm 专属），修复待用户 wasm 手测复验。
+> （勾选槽随点击收起，桌面同样存在，非 wasm 专属），已修复并经用户 wasm 手测确认。
 > Particles 已确认未链入最终 wasm。本阶段只做探针与评估，不实施裁剪。
 > 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码，以及真实 CI 探针
 > （编译 48977019714 / 26c1a253；链接 48979193985 / e860c1ee；运行时复验
@@ -181,8 +181,9 @@
   ea5d194c 的钉住属性（`platformOs/mce/area/open/close`）、按键行
   `areaEnabled/areaSize/areaContains` 与 `tray_text_frame` 打点保留，
   以后接着查时可直接使用；
-- **点击菜单项后，关闭期间文本左移 28px：根因已查明并已修复，待用户 wasm
-  手测复验**（非 wasm 专属，修复前所有平台同样存在）。探针托盘项本身
+- **点击菜单项后，关闭期间文本左移 28px：已修复并经用户 wasm 手测确认**
+  （run 49280640698：点 Probe 项后菜单消失全过程文字不动；非 wasm 专属，
+  修复前所有平台同样存在）。探针托盘项本身
   `checkable=true` 且被 `setActionChecked(..., true)`（`main.cpp:265,280`）；
   点击走 `ActionLogic.js:43-44` 把 `checked` 取反，勾选图标变不可见，Row
   按 Qt 规则不再布局不可见子项，于是 `spacing.xl` 16 + `spacing.l` 12
@@ -410,7 +411,7 @@
   8.82 MB。托盘不可用，但 `showMenu()` 打开的 PrismQML 菜单已由用户真实输入
   验证（Esc 关闭、鼠标移动后点击外部关闭）；已知限制为点在透明阴影边距上
   有时不关闭、另有 1 次首载异常态；点击菜单项后文本左移 28px 的根因已查明
-  并修复（勾选槽常驻），待用户 wasm 手测复验；
+  并修复（勾选槽常驻，用户 wasm 手测确认，run 49280640698）；
   Particles 已确认未链入。
   在这些项完成前，不应对外宣称“Rust 宿主支持 WASM”；运行时验证方式
   （Claude Browser + 本地 server）也不进入 CI。
