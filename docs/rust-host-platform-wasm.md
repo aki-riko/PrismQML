@@ -1,28 +1,31 @@
 # Rust 宿主 WASM 平台文档（prism-host 编译到浏览器）
 
-> 结论先行：`rust/prism-host` crate 自身（含 cxx-qt 桥接与 `prism` C++ 静态库）
-> 已能编译出浏览器可运行的示例：Rust 侧全程用类型化门面 API 创建 `prism::App`、
+> 结论先行：`rust/prism-host` crate（含 cxx-qt 桥接与 `prism` C++ 静态库）已能
+> 编译出浏览器可运行的示例：Rust 侧全程用类型化门面 API 创建 `prism::App`、
 > 设置主题、创建 `Bar` 窗口、注册两个页面并 `navigate_to`，控制台输出
-> `RUST_HOST_WASM check=... result=OK`。示例以 staticlib 编译，最终链接由
+> `RUST_HOST_WASM check=... result=OK`。Rust 侧是独立 wasm-only staticlib crate
+> `rust/prism-host/wasm/`（`prism_host_wasm_demo`），最终链接由
 > `examples/wasm-demo/` CMake 工程经 `qt-cmake` 完成（路线 (b)，见第一节）。
-> 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码、探针评估文档
-> `docs/rust-host-wasm-assessment.md`，以及工作流
-> `.github/workflows/rust-host-wasm.yml`（CI run 号占位，见第六节）。
+> 依据：仓库源码、cxx-qt/qt-build-utils 0.10.0 源码、Corrosion v0.5.2 源码、
+> 探针评估文档 `docs/rust-host-wasm-assessment.md`，以及工作流
+> `.github/workflows/rust-host-wasm.yml`（CI run 号见第六节）。
 
-## 一、路线选择与理由（staticlib + CMake 终链，路线 (b)）
+## 一、路线选择与理由（wasm-only crate + CMake 终链，路线 (b)）
 
-两条候选路线：
+候选路线（前两条已定案）：
 
 1. **路线 (a)**：`rust/prism-host/build.rs` 增加 emscripten CMake 分支，
    `cargo build --target wasm32-unknown-emscripten --example wasm_demo`
    由 cargo+emcc 直接终链。
 2. **路线 (b)（已定案）**：仿探针 `rust/prism-wasm-probe/prism-link/`——
-   Rust 示例只编成 **staticlib**（`examples/wasm_demo` 注册
-   `crate-type = ["staticlib"]`），最终链接交给
+   Rust 示例只编成 **staticlib**，最终链接交给
    `rust/prism-host/examples/wasm-demo/CMakeLists.txt`：`qt-cmake` 配置 +
    `add_subdirectory(cpp)` + `cxx_qt_import_crate`（Corrosion）+
    `qt_add_executable` + `qt_import_qml_plugins`/`qt_import_plugins` +
    `prism_wasm_drop_unused_controls_styles`。
+3. **(b) 内的载体（已定案）**：staticlib 由独立 crate `rust/prism-host/wasm/`
+   承载（`[lib] crate-type = ["staticlib"]`），不用 prism-host 的
+   `[[example]]`——Corrosion v0.5.2 的 kind 筛选见下文。
 
 (a) → (b) 的转折（CI run 49380649807 实测）：cargo 直调 emcc 终链时，Qt wasm
 静态库所需的 emscripten 链接选项（`emscripten_longjmp`、`_emval_call_method`、
@@ -41,53 +44,98 @@ undefined——这些选项来自 Qt CMake 包的 `INTERFACE_LINK_OPTIONS`，只
   `-DRUST_CXX_NO_EXCEPTIONS`）；
 - Corrosion 命名规则：`CRATES` 按包名匹配、导入的 CMake 目标按 lib target
   名命名（`rust/prism-wasm-probe/cxxqt-min/rust/Cargo.toml` 头注释）；
-  wasm_demo 是示例 staticlib，故 `CRATES prism-host wasm_demo`，链接目标为
-  `prism-host_wasm_demo`；
+  故示例 crate 包名与 lib 名都用下划线形式 `prism_host_wasm_demo`，
+  `CRATES prism_host_wasm_demo`，链接目标同名；
 - `prism` 目标的 `INTERFACE --pre-js=wasm/prism_idbfs_pre.js -lidbfs.js`
   （`cpp/CMakeLists.txt`）随 `add_subdirectory` 传播到 `wasm_demo`。
 
-build.rs 的 emscripten CMake 分支（cpp/ 构建）保留：Corrosion 导入示例时
-仍运行 build.rs，由它经 `cmake` crate（自动 emcmake/emmake）构建 cpp/、编译
-shim 与 qrc；Qt/Emscripten 版本组合继续复用探针工作流固化的 6.10.3 + 4.0.7。
+**为什么载体必须是独立 crate（Corrosion v0.5.2 源码核实，CI run 49401196068
+实测互证）**：
 
-staticlib 只落在示例 target 上：`[[example]] wasm_demo` 注册
-`crate-type = ["staticlib"]`（默认 exe crate-type 产出二进制，Corrosion 无法
-链接）。crate 不设 `[lib]` 段——wasm 需要的是示例归档，lib 维持默认 rlib，
-build-all.yml Android/iOS 的 `libprism_host.rlib` artifact 与
-`cargo rustc --lib --crate-type staticlib` 叠加构建行为不变。
+- cxx-qt-cmake 0.10.0 锁定 Corrosion `GIT_TAG v0.5.2`
+  （`/tmp/cxxqt-cmake-010/CMakeLists.txt`）；
+- v0.5.2 的导入筛选（`CorrosionGenerator.cmake`/native generator 双路径一致）
+  按 `cargo metadata` 的 target kind 过滤：kind 含 staticlib/cdylib → 库目标、
+  含 bin → 可执行、**else 忽略**——example 与 rlib lib 都被丢弃。CI 只导入
+  7 个 bin、`corrosion_set_env_vars(prism-host ...)` 报无此 TARGET，即此规则；
+- `OVERRIDE_CRATE_TYPE` 是 v0.6.0+ 才有的（`git log -S` 引入于 9628947/bc5cbb2，
+  v0.5.2 全仓 grep 零命中），不能靠 CMake 侧把 example 改成 staticlib；
+- v0.5.2 的 `_add_cargo_build` 对 staticlib/cdylib 只跑 `cargo rustc --lib`，
+  **不传 `--crate-type`**（v0.6.1 才在 Rust≥1.64 传）——crate type 完全由
+  manifest 决定，所以新 crate 必须自带 `[lib] crate-type = ["staticlib"]`
+  （cxxqt-min 正是如此，prism-link 才能跑通）。
+
+prism-host 生成物进终链的机制（cxx-qt-build 0.10 依赖机制）：
+
+- prism-host 设 `[package] links = "prism_host"`，build.rs 以
+  `builder.build().export()` 导出 Interface（manifest.json 写入 Corrosion 的
+  cargo target 目录 `<target>/cxxqt/crates/prism-host/`，并打印
+  `CXX_QT_MANIFEST_PATH=`）；
+- 示例 crate 的 build.rs 经 `Dependency::find_all()` 收集
+  `DEP_PRISM_HOST_CXX_QT_MANIFEST_PATH`，把 prism-host 的 qrc/moc/bridge
+  初始化器编进**自己的**归档并以 `+whole-archive` 链接
+  （`cxx-qt-call-init-crate_prism_host`）；
+- prism-host build.rs 的 `rustc-link-lib=static=prism` 指令随
+  `DEP_PRISM_HOST` 传播给示例 crate 的 cxx-qt-build cc_builder，终链由此
+  拉入 libprism.a；`--pre-js`/`-lidbfs.js` 走 CMake `prism` 目标
+  INTERFACE（cpp/ 子工程）。
+- 「下游依赖的 build-script 静态库不进本 crate 归档」是本设计的核心事实：
+  示例 crate 的 staticlib 只包含**它自己** build.rs 编译的对象，因此 demo 页
+  qrc 必须放在示例 crate 的 build.rs 里（原先放 prism-host 时 Corrosion 根本没
+  导入 prism-host，qrc 无人消费）。
+
+Qt/Emscripten 版本组合继续复用探针工作流固化的 6.10.3 + 4.0.7。
+
+prism-host 自身不设 `[lib]` 段：wasm 归档由独立 crate 产出，prism-host 的
+lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artifact
+与 `cargo rustc --lib --crate-type staticlib` 叠加构建行为不变
+（`links` 键只作 cxx-qt-build 导出用，不改变其他平台行为）。
 
 ## 二、示例构成
 
-- `rust/prism-host/examples/wasm-demo/CMakeLists.txt`：wasm 终链工程
-  （路线 (b)，见第一节）：cpp/ 子工程、`cxx_qt_import_crate` 导入
-  `prism-host wasm_demo` staticlib、`qt_add_executable(wasm_demo)`、双扫描根
-  QML 插件导入、sqldrivers 强制导入、Controls 样式裁剪、
-  `-DRUST_CXX_NO_EXCEPTIONS`。工作流以 `qt-cmake -S
-  rust/prism-host/examples/wasm-demo -B .artifacts/wasm-demo/build
-  -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=$QT_HOST
-  -DPRISM_WASM_QMAKE=$QT_WASM/bin/qmake` 配置后 `cmake --build`。
-- `rust/prism-host/examples/wasm_demo.rs`：示例主体。全程只用 `prism_host`
-  类型化门面（`App`/`Window`/`Theme`/`Skin`/`NavPosition`/`WindowType`）与
-  crate 自带 shim（`pump_events`/`find_item`/`root_object`/`object_name`），
-  不定义下游 QObject。检查顺序：App 构造（ConfigManager，MEMFS/IDBFS 持久化
-  配置路径 `/home/web_user/rust_host_wasm.json`）、主题 API、`add_page` 索引、
-  `show()` 后 `navigate_to(second)` 恰一次 `on_current_page_changed` 回调
-  （C++ 内同步分发），该回调同时承载 exec 后的报告：`pump_events` 轮询两页
-  懒加载完成、`mainWindow` 根对象名、`demo_ready`，汇总行
-  `RUST_HOST_WASM check=overall result=OK`。随后 main 经泄漏 App 指针调
-  `exec()` 收尾：wasm 上 exec() 经 `QEventDispatcherWasm::
-  handleNonAsyncifyErrorCases` 的 `emscripten_set_main_loop(simulateInfiniteLoop=true)`
-  抛 JS 异常交还浏览器，把 main 的调用栈从 exec 处截断（qtbase v6.10.3
-  `qeventdispatcher_wasm.cpp:365-378`），**exec 之后不放任何检查**；桌面宿主
-  上 exec() 返回，报告已由回调分发运行完毕。
+- `rust/prism-host/wasm/`：wasm-only staticlib crate（`prism_host_wasm_demo`）。
+  - `Cargo.toml`：包名=lib 名=下划线形式、`[lib] crate-type = ["staticlib"]`、
+    path 依赖 `prism-host = { path = ".." }`、build-deps
+    cxx-qt-build 0.10 + qt-build-utils 0.10；
+  - `build.rs`：把 demo 页经 cxx-qt-build 的 `qrc_resources` 以显式 alias
+    `qt/qml/PrismQML/wasm_demo/qml/pages/*.qml` 打进本 crate 的 qrc，再
+    `CxxQtBuilder::new().qrc_resources(qrc).build()`（无自有 bridge，prism-host
+    初始化器经依赖机制并入）；
+  - `src/lib.rs`：示例主体。全程只用 `prism_host` 类型化门面
+    （`App`/`Window`/`Theme`/`Skin`/`NavPosition`/`WindowType`）与 prism-host
+    自带 shim（`pump_events`/`find_item`/`root_object`/`object_name`），不定义
+    下游 QObject。检查顺序：App 构造（ConfigManager，MEMFS/IDBFS 持久化配置
+    路径 `/home/web_user/rust_host_wasm.json`）、主题 API、`add_page` 索引、
+    `show()` 后 `navigate_to(second)` 恰一次 `on_current_page_changed` 回调
+    （C++ 内同步分发），该回调同时承载 exec 后的报告：`pump_events` 轮询两页
+    懒加载完成、`mainWindow` 根对象名、`demo_ready`，汇总行
+    `RUST_HOST_WASM check=overall result=OK`。入口是
+    `#[no_mangle] pub extern "C" fn wasm_demo_main()`：setup 后经泄漏 App 指针
+    调 `exec()` 收尾——wasm 上 exec() 经 `QEventDispatcherWasm::
+    handleNonAsyncifyErrorCases` 的 `emscripten_set_main_loop(simulateInfiniteLoop=true)`
+    抛 JS 异常交还浏览器，把 main 的调用栈从 exec 处截断（qtbase v6.10.3
+    `qeventdispatcher_wasm.cpp:365-378`），**exec 之后不放任何检查**；桌面宿主
+    上 exec() 返回，报告已由回调分发运行完毕。
+- `rust/prism-host/examples/wasm-demo/`：wasm 终链工程（路线 (b)，见第一节）：
+  - `cpp/main.cpp`：C++ 入口（staticlib 无 main），只调
+    `extern "C" void wasm_demo_main()`；
+  - `CMakeLists.txt`：cpp/ 子工程、`cxx_qt_import_crate` 导入
+    `../../wasm/Cargo.toml`（`CRATES prism_host_wasm_demo`）、
+    `qt_add_executable(wasm_demo cpp/main.cpp)`、双扫描根（demo QML 根明确
+    拼写为 `../../qml/wasm_demo/qml`，曾用 `../qml` 解析到 examples/qml）、
+    sqldrivers 强制导入、Controls 样式裁剪、
+    `-DRUST_CXX_NO_EXCEPTIONS`。工作流以 `qt-cmake -S
+    rust/prism-host/examples/wasm-demo -B .artifacts/wasm-demo/build
+    -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=$QT_HOST
+    -DPRISM_WASM_QMAKE=$QT_WASM/bin/qmake` 配置后 `cmake --build`。
 - `rust/prism-host/qml/wasm_demo/qml/pages/RustHostWasm{Home,Second}.qml`：
   两个示例页面（含 `objectName` 与标记 Text）。它们位于 `rust/prism-host/qml/`，
   在 cpp qrc glob（`cpp/CMakeLists.txt` 只打包 `prismqml/PrismQML/**`）之外，
-  因此由 `build.rs` 经 cxx-qt-build 的 `qrc_resources` 以显式 alias
-  `qt/qml/PrismQML/wasm_demo/qml/pages/*.qml` 打进 crate 自己的 qrc。
+  由示例 crate 的 `build.rs` 打进它的 qrc。
 - `rust/prism-host/build.rs`：emscripten CMake 分支（cpp/ 构建，Corrosion
-  导入示例时仍运行）+ 始终注册示例源（无 feature 门禁）+ demo 页 qrc 注入；
-  `rerun-if-changed` 覆盖示例与页面。
+  导入示例 crate 时随 path 依赖运行）+ shim/moc 编译 +
+  `builder.build().export()`（配合 `[package] links` 导出 Interface）；
+  demo 页 qrc 与 `[[example]] wasm_demo` 注册已随迁移移除。
 
 ## 三、验证边界（已验证 / 未验证）
 
@@ -96,6 +144,12 @@ build-all.yml Android/iOS 的 `libprism_host.rlib` artifact 与
 - cxx-qt 0.10 / qt-build-utils 0.10 API：`qrc_resources` 需要
   `QResource`/`QResourceFile`（`qt-build-utils::qrc.rs`），`QMAKE` 环境变量
   优先于 `Qt::qmake`；
+- Corrosion v0.5.2（锁定版本）导入规则全链路核实：kind 筛选（staticlib/
+  cdylib/bin 导入，example/rlib 忽略）、`CRATES` 按包名匹配、staticlib 构建
+  只跑 `cargo rustc --lib`（crate type 来自 manifest）、`OVERRIDE_CRATE_TYPE`
+  不存在（0.6.0+ 才有）；cxx-qt-build 0.10 依赖机制（`[package] links` +
+  `Interface::export()` + `DEP_*_CXX_QT_MANIFEST_PATH` + `+whole-archive`）
+  与 CxxQt.cmake 0.10 的导出目录/透传规则逐条核源码；
 - prism 行为：`show()` 即时建页 0；编程式 `navigate_to` 经
   `handleCurrentPageChanged` 对未建页走 16 ms 懒加载并恰分发一次宿主回调；
   `mainWindow` 是 QQuickWindow 根自身（`Window.cpp` build()）；
@@ -110,14 +164,14 @@ build-all.yml Android/iOS 的 `libprism_host.rlib` artifact 与
   Windows selfcheck 的全部调用点（`selfcheck.cpp:151-176` 用 `prism::getTheme`
   等 C++ 全局函数、`selfcheck_icons.rs:54-59` 用 `app.get_theme()`）走的是
   同一条 `ThemeManager::instance()` 路径，回退后无需同步；
-- 本机 `cargo check --example wasm_demo`（Windows，`QMAKE`/`QT_HOST_PATH`
-  指向本机 Qt 6.10.3 msvc2022_64）通过；`cargo check --lib --example basic
-  --features selfcheck --bins --tests` 同样通过（`[lib]` 显式化与
-  wasm_demo 报告重构不回归桌面目标）；
-- 合同测试 `tests/tooling/test_rust_host_wasm_contract.py`（含新增的
-  CMake 工程模式断言）与 `test_rust_host_line_limits.py`、
+- 本机 `cargo check`（Windows，`QMAKE`/`QT_HOST_PATH` 指向本机 Qt 6.10.3
+  msvc2022_64）：`rust/prism-host/wasm/`（含 prism-host path 依赖与 build.rs
+  的 qrc/依赖发现）通过；`rust/prism-host` 回退后 `--lib --features selfcheck`
+  通过（`links` 键与 export 不回归桌面目标）；
+- 合同测试 `tests/tooling/test_rust_host_wasm_contract.py`（9 项，含新增的
+  示例 crate staticlib/入口断言）与 `test_rust_host_line_limits.py`、
   `test_rust_host_link_contract.py`、`test_rust_host_ci_contract.py`、
-  `test_rust_host_selfcheck_contract.py` 通过。
+  `test_rust_host_selfcheck_contract.py`、长函数清单四文件通过。
 
 未验证（留给 CI 与用户手测）：
 
@@ -128,9 +182,10 @@ build-all.yml Android/iOS 的 `libprism_host.rlib` artifact 与
   main 的调用栈从 exec 处截断），示例的 exec 后检查已挪进
   `on_current_page_changed` 回调；回调分发在浏览器内的真实时序（含 16 ms
   懒加载定时器）由 CI 手测判定；
-- Corrosion 对示例 staticlib 的导入名 `prism-host_wasm_demo` 与
-  `corrosion_set_env_vars` 按包名 `prism-host` 的匹配（探针只验证过 lib
-  target 名场景），以 CI 首跑为准；
+- Corrosion 对示例 crate 的导入名 `prism_host_wasm_demo` 与
+  `corrosion_set_env_vars(prism_host_wasm_demo ...)` 的匹配（同 cxxqt-min
+  已验证形态，但 prism-host 作为其依赖的导出/重编链路未经 Corrosion 实测），
+  以 CI 首跑为准；
 - 浏览器内渲染与 `RUST_HOST_WASM check=... result=OK` 控制台输出。
 
 ## 四、CI
@@ -165,8 +220,10 @@ CI run 号占位：首次运行后回填（见第六节）。
    页面内应显示首页 `RUST_HOST_WASM home page` 文本，点导航第二项后显示
    `RUST_HOST_WASM second page`。
 
-## 六、CI run 记录（占位）
+## 六、CI run 记录
 
 | 提交 | run 号 | 结果 |
 |------|--------|------|
-| （待首次运行回填） | （占位） | （占位） |
+| f919f49b 起系列 | 49380649807 | FAIL：cargo 直链丢 emscripten 符号（→ 路线 (b)） |
+| a5b1910c / fbba8150 | 49401196068 | FAIL：Corrosion 只导入 bin（example 被忽略）+ QML 扫描根 `../qml` 解析错 |
+| （本次 wasm-only crate 迁移） | （待回填） | （待回填） |

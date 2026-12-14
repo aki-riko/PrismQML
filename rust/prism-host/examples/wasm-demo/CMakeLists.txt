@@ -5,17 +5,17 @@
 cmake_minimum_required(VERSION 3.24)
 project(prism_host_wasm_demo LANGUAGES CXX)
 
-# Final wasm link for the browser demo. The Rust example is imported as a
-# staticlib by Corrosion below (`cxx_qt_import_crate` runs
-# `cargo rustc --lib --crate-type=staticlib`); this project owns the final
-# emcc link, because the Qt wasm packages' INTERFACE_LINK_OPTIONS
-# (longjmp/embind/fetch symbols) only travel through the CMake path. Mirrors
-# rust/prism-wasm-probe/prism-link/CMakeLists.txt.
-# 浏览器示例的 wasm 终链工程。Rust 示例由下方 Corrosion 以 staticlib 导入
-# （`cxx_qt_import_crate` 执行
-# `cargo rustc --lib --crate-type=staticlib`）；终链归本工程，因为 Qt wasm
+# Final wasm link for the browser demo. The wasm-only staticlib crate
+# (rust/prism-host/wasm) is imported by Corrosion below (`cxx_qt_import_crate`
+# runs `cargo rustc --lib`; the staticlib crate-type comes from that crate's
+# Cargo.toml); this project owns the final emcc link, because the Qt wasm
+# packages' INTERFACE_LINK_OPTIONS (longjmp/embind/fetch symbols) only travel
+# through the CMake path. Mirrors rust/prism-wasm-probe/prism-link.
+# 浏览器示例的 wasm 终链工程。wasm-only staticlib crate（rust/prism-host/wasm）
+# 由下方 Corrosion 导入（`cxx_qt_import_crate` 执行 `cargo rustc --lib`；
+# staticlib crate-type 来自该 crate 的 Cargo.toml）；终链归本工程，因为 Qt wasm
 # 包的 INTERFACE_LINK_OPTIONS（longjmp/embind/fetch 符号）只经 CMake 路径
-# 传播。仿 rust/prism-wasm-probe/prism-link/CMakeLists.txt。
+# 传播。仿 rust/prism-wasm-probe/prism-link。
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -62,20 +62,22 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(CxxQt)
 
-# Corrosion imports the example crate; the staticlib crate-type comes from
-# Cargo.toml ([[example]] crate-type = ["staticlib"]), so Corrosion runs
-# `cargo rustc --lib --crate-type=staticlib` itself and the crate's build.rs
-# produces the cxx-qt glue objects and the shim inside that step. The wasm Qt
-# packages must be on CMAKE_PREFIX_PATH (qt-cmake does this) so the archive's
-# Qt references resolve at final link.
-# Corrosion 导入示例 crate；staticlib crate-type 来自 Cargo.toml
-# （[[example]] crate-type = ["staticlib"]），Corrosion 自行执行
-# `cargo rustc --lib --crate-type=staticlib`，crate 的 build.rs 在该步内产出
-# cxx-qt 胶水对象与 shim。wasm Qt 包必须在 CMAKE_PREFIX_PATH（qt-cmake 已
-# 设置），归档内的 Qt 引用才能在终链时解析。
+# Corrosion imports the wasm demo crate. Corrosion 0.5.x (pinned by
+# cxx-qt-cmake 0.10.0) only imports targets whose cargo metadata kind is
+# staticlib/cdylib/bin, and `cxx_qt_import_crate`'s CRATES matches the package
+# name; that is why prism-host's example staticlib was never imported
+# (run 49401196068) and why this crate carries `[lib] crate-type =
+# ["staticlib"]` itself. The wasm Qt packages must be on CMAKE_PREFIX_PATH
+# (qt-cmake does this) so the archive's Qt references resolve at final link.
+# Corrosion 导入 wasm 示例 crate。Corrosion 0.5.x（cxx-qt-cmake 0.10.0 锁定）
+# 只导入 cargo metadata kind 为 staticlib/cdylib/bin 的 target，且
+# `cxx_qt_import_crate` 的 CRATES 按包名匹配；prism-host 的示例 staticlib
+# 因此从未被导入（run 49401196068），本 crate 必须自带
+# `[lib] crate-type = ["staticlib"]`。wasm Qt 包必须在 CMAKE_PREFIX_PATH
+# （qt-cmake 已设置），归档内的 Qt 引用才能在终链时解析。
 cxx_qt_import_crate(
-    MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../Cargo.toml"
-    CRATES prism-host wasm_demo
+    MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../wasm/Cargo.toml"
+    CRATES prism_host_wasm_demo
     QMAKE "${PRISM_WASM_QMAKE}"
     LOCKED
     QT_MODULES
@@ -84,20 +86,27 @@ cxx_qt_import_crate(
         Qt::QuickLayouts Qt::QuickEffects
 )
 
-qt_add_executable(wasm_demo)
+# Entry lives in C++ (staticlibs have no main); everything else runs from the
+# typed Rust facade inside `wasm_demo_main`.
+# 入口在 C++（staticlib 无 main）; 其余全部经 staticlib 内 `wasm_demo_main`
+# 的类型化 Rust 门面运行。
+qt_add_executable(wasm_demo cpp/main.cpp)
 
-# The example staticlib carries the demo entry (setup/exec/report) and links
-# the cxx-qt glue plus the generated shim C++ through its own build.rs.
-# 示例 staticlib 承载示例入口（setup/exec/报告），并经自身 build.rs 链接
-# cxx-qt 胶水与生成的 shim C++。
-target_link_libraries(wasm_demo PRIVATE prism-host_wasm_demo)
+# The demo staticlib carries the entry and the demo qrc; its prism-host
+# dependency links the `prism` archive and the cxx-qt glue through its own
+# build.rs (cxx-qt-build dependency mechanism: prism-host `[package] links` +
+# export, see rust/prism-host/build.rs).
+# 示例 staticlib 承载入口与 demo qrc; 其 prism-host 依赖经自身 build.rs
+# （cxx-qt-build 依赖机制: prism-host `[package] links` + export，见
+# rust/prism-host/build.rs）链接 `prism` 归档与 cxx-qt 胶水。
+target_link_libraries(wasm_demo PRIVATE prism_host_wasm_demo)
 
 # WASM does not support exceptions; upstream disables them for Rust-generated
 # C++ (same as the cxxqt-min probe).
 # WASM 不支持异常; 上游对 Rust 生成的 C++ 关闭异常（同 cxxqt-min 探针）。
 set(EMSCRIPTEN_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 list(APPEND EMSCRIPTEN_CXX_FLAGS "-DRUST_CXX_NO_EXCEPTIONS")
-corrosion_set_env_vars(prism-host "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
+corrosion_set_env_vars(prism_host_wasm_demo "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
 
 # Static Qt: import QML plugins from the QML files, and force the SQL driver
 # plugin into the link (same coverage rule as prism-link).
@@ -105,15 +114,15 @@ corrosion_set_env_vars(prism-host "CXXFLAGS=${EMSCRIPTEN_CXX_FLAGS}")
 # （与 prism-link 相同的覆盖规则）。
 #
 # qt_import_qml_plugins only scans the target's SOURCE_DIR by default. The
-# demo pages ship as a qrc (build.rs qrc_resources), so add the demo QML root
-# plus the PrismQML component root; otherwise the QtQuick plugin set is never
-# imported.
+# demo pages ship as a qrc (wasm/build.rs qrc_resources), so add the demo QML
+# root plus the PrismQML component root; otherwise the QtQuick plugin set is
+# never imported.
 # qt_import_qml_plugins 默认只扫描目标 SOURCE_DIR; demo 页面经 qrc 打包
-# （build.rs qrc_resources），因此加上 demo QML 根与 PrismQML 组件根，否则
-# QtQuick 插件集不会被导入。
+# （wasm/build.rs qrc_resources），因此加上 demo QML 根与 PrismQML 组件根，
+# 否则 QtQuick 插件集不会被导入。
 set_target_properties(wasm_demo PROPERTIES
     QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../qml;${CMAKE_CURRENT_SOURCE_DIR}/../../../../prismqml/PrismQML"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../qml/wasm_demo/qml;${CMAKE_CURRENT_SOURCE_DIR}/../../../../prismqml/PrismQML"
 )
 qt_import_qml_plugins(wasm_demo)
 qt_import_plugins(wasm_demo INCLUDE_BY_TYPE sqldrivers)

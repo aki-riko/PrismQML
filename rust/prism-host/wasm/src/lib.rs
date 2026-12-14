@@ -6,23 +6,29 @@
 //! WASM browser demo: run the full host stack from typed Rust only.
 //! WASM 浏览器示例：全程只经类型化 Rust API 驱动宿主栈。
 //!
-//! Like `basic.rs`, this example drives `prism::App` / `prism::Window`
+//! Like the basic example, this demo drives `prism::App` / `prism::Window`
 //! entirely through the `prism_host` facade and the crate's own shim; it adds
 //! no downstream QObject. The QML pages are plain resources resolved by
 //! `QQmlComponent` (page 0 is built eagerly, the other lazily 16 ms after it
 //! becomes current), and every check runs from Rust.
-//! 与 `basic.rs` 一样，本示例完全经 `prism_host` 门面与 crate 自带 shim 驱动
+//! 与 basic 示例一样，本示例完全经 `prism_host` 门面与 crate 自带 shim 驱动
 //! `prism::App` / `prism::Window`，不额外定义下游 QObject。QML 页面是普通
 //! 资源，由 `QQmlComponent` 解析（页 0 随 build 即时创建，另一页在其成为当前页
 //! 后 16 ms 懒加载），全部检查在 Rust 侧发起。
 //!
-//! The example is compiled into the browser by `build.rs`, which packs
-//! `qml/wasm_demo/qml/pages/*.qml` into the crate's qrc under the
+//! The crate is a wasm-only staticlib crate (Cargo.toml
+//! `crate-type = ["staticlib"]`): Corrosion 0.5.x only imports targets whose
+//! manifest declares staticlib/cdylib/bin kinds, so prism-host's example
+//! staticlib was never imported by CI. This crate's build.rs packs
+//! `../qml/wasm_demo/qml/pages/*.qml` into its own qrc under the
 //! `qt/qml/PrismQML/wasm_demo/...` prefix; the host checks below are the
 //! Rust-side half of the same run.
-//! 本示例由 `build.rs` 编译进浏览器：它把 `qml/wasm_demo/qml/pages/*.qml` 打进
-//! crate 的 qrc，前缀为 `qt/qml/PrismQML/wasm_demo/...`；下面这些宿主检查是同
-//! 一次运行的 Rust 侧一半。
+//! 本 crate 是 wasm-only 的 staticlib crate（Cargo.toml
+//! `crate-type = ["staticlib"]`）：Corrosion 0.5.x 只导入 manifest 声明
+//! staticlib/cdylib/bin 的 target，prism-host 的示例 staticlib 因此从未被 CI
+//! 导入。本 crate 的 build.rs 把 `../qml/wasm_demo/qml/pages/*.qml` 打进自己
+//! 的 qrc，前缀 `qt/qml/PrismQML/wasm_demo/...`；下面这些宿主检查是同一次
+//! 运行的 Rust 侧一半。
 //!
 //! Check order: App construction (ConfigManager, IDBFS-persisted config), the
 //! theme API, then a `Bar` window with two pages. `show()` builds the window
@@ -41,16 +47,15 @@
 //! 两页都创建并带有标记文本，最后打印汇总行
 //! `RUST_HOST_WASM check=overall result=OK`。
 
-// The example registers `crate-type = ["staticlib"]` in Cargo.toml so
-// Corrosion's import produces an archive for the CMake final link; with that
-// crate type cargo builds the example with no main() consumer, so dead-code
-// analysis reports every item unused. The wasm final link always runs the
-// entry chain (setup/exec/report), so the lint is scoped away here. Inner
-// attributes must precede every item.
-// 示例在 Cargo.toml 注册 `crate-type = ["staticlib"]` 供 Corrosion 导入产出
-// 归档给 CMake 终链；该 crate 类型下 cargo 以无 main() 消费者的方式编译示例，
-// dead-code 分析会把全部 item 报为未使用。wasm 终链必然运行入口链
-// （setup/exec/report），故在此关掉该门禁。内部属性必须位于所有 item 之前。
+// The staticlib has no main() consumer: cargo compiles this crate with no
+// entry point of its own, so dead-code analysis reports every item unused.
+// The C++ main (examples/wasm-demo/cpp/main.cpp) calls `wasm_demo_main` from
+// the final binary, so the entry chain always runs; the lint is scoped away
+// here. Inner attributes must precede every item.
+// staticlib 没有 main() 消费者：cargo 以自带无入口的方式编译本 crate，
+// dead-code 分析会把全部 item 报为未使用。C++ main
+// （examples/wasm-demo/cpp/main.cpp）在终链二进制里调用 `wasm_demo_main`，
+// 入口链必然运行，故在此关掉该门禁。内部属性必须位于所有 item 之前。
 #![allow(dead_code)]
 
 use std::cell::Cell;
@@ -241,21 +246,21 @@ fn setup() {
     // 页 1 保持未建状态，真正走通懒加载路径（handleCurrentPageChanged 的 16ms 定时器）。
     window.navigate_to(second);
 
-    // Leak the App so the window handle borrows a 'static App and main() can
-    // run the event loop through it, then read the pages back afterwards. The
-    // Window is leaked next to it: navigate_to registered the callback above,
-    // and main() must not drop the handle while the loop still dispatches into
-    // it.
-    // 泄漏 App，让窗口句柄借用 'static App；main() 经它进入事件循环，事后再读回
-    // 页面。Window 随之泄漏：上面已向它注册回调，main() 不得在事件循环仍向其中
+    // Leak the App so the window handle borrows a 'static App and the entry
+    // can run the event loop through it, then read the pages back afterwards.
+    // The Window is leaked next to it: navigate_to registered the callback
+    // above, and the entry must not drop the handle while the loop still
+    // dispatches into it.
+    // 泄漏 App，让窗口句柄借用 'static App；入口经它进入事件循环，事后再读回
+    // 页面。Window 随之泄漏：上面已向它注册回调，入口不得在事件循环仍向其中
     // 分发时释放该句柄。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
-    // The report state owns the only pointer copy. main()'s exec() recovers
+    // The report state owns the only pointer copy. The entry's exec() recovers
     // it through leaked_app_for_exec(): on wasm exec()'s JS exception
     // truncates main's stack, and on desktop exec() returns before the
     // callback dispatch runs the report, so the two never hold the App at the
     // same time.
-    // 报告状态持有唯一的指针副本。main() 的 exec() 经 leaked_app_for_exec()
+    // 报告状态持有唯一的指针副本。入口的 exec() 经 leaked_app_for_exec()
     // 取回：wasm 上 exec() 的 JS 异常截断 main 调用栈，桌面宿主上 exec() 在
     // 回调分发运行报告之前已返回，二者不会同时持有 App。
     leak_report_app(leaked, home, second);
@@ -264,13 +269,13 @@ fn setup() {
     let _ = leaked_window;
 }
 
-/// Recover the leaked App for main()'s exec(); setup() must have run first.
+/// Recover the leaked App for the entry's exec(); setup() must have run first.
 /// The report owns the only pointer copy, stored raw (the `&mut` is not
 /// Copy); exec() revives it through the raw pointer. On wasm exec()'s JS
 /// exception truncates main's stack and the report never runs; on desktop
 /// exec() returns before the callback dispatch runs the report, so the two
 /// never hold the App at the same time.
-/// 取回泄漏 App 供 main() 的 exec() 使用；setup() 必须已先行运行。报告持有
+/// 取回泄漏 App 供入口的 exec() 使用；setup() 必须已先行运行。报告持有
 /// 唯一指针副本（存裸指针，`&mut` 非 Copy），exec() 经裸指针复活它。wasm 上
 /// exec() 的 JS 异常截断 main 调用栈、报告不再运行；桌面宿主上 exec() 在回调
 /// 分发运行报告之前已返回，二者不会同时持有 App。
@@ -297,10 +302,10 @@ struct Report {
 }
 
 /// Hand the leaked App to the report state. Stored in a thread-local because
-/// the example module is also compiled into the lib (wasm final link), where
-/// a `RefCell` static would need `Sync`.
-/// 把泄漏 App 交给报告状态。存于线程局部，因为示例模块也会编进 lib（wasm
-/// 终链），`RefCell` 静态会要求 `Sync`。
+/// the demo module is compiled as a lib, where a `RefCell` static would need
+/// `Sync`.
+/// 把泄漏 App 交给报告状态。存于线程局部，因为示例模块以 lib 编译，
+/// `RefCell` 静态会要求 `Sync`。
 fn leak_report_app(app: &'static mut App, home: i32, second: i32) {
     REPORT.with(|cell| {
         *cell.borrow_mut() = Some(Report {
@@ -363,19 +368,22 @@ fn run_report() {
     log(&format!("{PREFIX} check=overall result={overall}"));
 }
 
-fn main() {
-    // setup() registers the single current-page callback (which runs the
-    // report) and leaks the App through it; exec() then enters the wasm main
-    // loop (QEventDispatcherWasm -> emscripten_set_main_loop with
-    // simulateInfiniteLoop). On wasm the loop throws a JS exception that
-    // truncates main's stack at exec(), so no check follows it here. On
-    // desktop hosts exec() returns and the report has already run from the
-    // callback dispatch.
-    // setup() 注册唯一的当前页回调（运行报告）并经它泄漏 App；exec() 随后进入
-    // wasm 主循环（QEventDispatcherWasm -> emscripten_set_main_loop，
-    // simulateInfiniteLoop）。wasm 上循环抛 JS 异常把 main 的调用栈从 exec 处
-    // 截断，因此这里 exec() 之后不放任何检查。桌面宿主上 exec() 返回，报告
-    // 已由回调分发运行完毕。
+/// The demo entry, called by `main()` in examples/wasm-demo/cpp/main.cpp.
+/// setup() registers the single current-page callback (which runs the
+/// report) and leaks the App through it; exec() then enters the wasm main
+/// loop (QEventDispatcherWasm -> emscripten_set_main_loop with
+/// simulateInfiniteLoop). On wasm the loop throws a JS exception that
+/// truncates main's stack at exec(), so no check follows it here. On
+/// desktop hosts exec() returns and the report has already run from the
+/// callback dispatch.
+/// 示例入口，由 examples/wasm-demo/cpp/main.cpp 的 `main()` 调用。
+/// setup() 注册唯一的当前页回调（运行报告）并经它泄漏 App；exec() 随后进入
+/// wasm 主循环（QEventDispatcherWasm -> emscripten_set_main_loop，
+/// simulateInfiniteLoop）。wasm 上循环抛 JS 异常把 main 的调用栈从 exec 处
+/// 截断，因此这里 exec() 之后不放任何检查。桌面宿主上 exec() 返回，报告
+/// 已由回调分发运行完毕。
+#[no_mangle]
+pub extern "C" fn wasm_demo_main() {
     setup();
     let _ = App::exec(leaked_app_for_exec());
 }

@@ -104,13 +104,16 @@ jobs:
           # Final link goes through qt-cmake: the Qt wasm packages'
           # INTERFACE_LINK_OPTIONS (longjmp/embind/fetch) only travel via the
           # CMake path; a direct cargo+emcc final link drops them (run
-          # 49380649807). The Rust side builds as a staticlib through
-          # Corrosion inside the same CMake project. Mirrors
-          # rust/prism-wasm-probe/prism-link.
+          # 49380649807). The Rust side is the wasm-only staticlib crate
+          # rust/prism-host/wasm, imported through Corrosion inside the same
+          # CMake project (Corrosion 0.5.x only imports staticlib/cdylib/bin
+          # targets, run 49401196068). Mirrors rust/prism-wasm-probe/prism-link.
           # 终链走 qt-cmake: Qt wasm 包的 INTERFACE_LINK_OPTIONS
           # (longjmp/embind/fetch) 只经 CMake 路径传播; cargo+emcc 直链会丢
-          # (run 49380649807)。Rust 侧在同一 CMake 工程内经 Corrosion 编成
-          # staticlib。仿 rust/prism-wasm-probe/prism-link。
+          # (run 49380649807)。Rust 侧是 wasm-only staticlib crate
+          # rust/prism-host/wasm, 在同一 CMake 工程内经 Corrosion 导入
+          # (Corrosion 0.5.x 只导入 staticlib/cdylib/bin target, run
+          # 49401196068)。仿 rust/prism-wasm-probe/prism-link。
           set +e
           timeout 3000 "$QT_WASM/bin/qt-cmake" -S rust/prism-host/examples/wasm-demo \
             -B "$BUILD_DIR" \

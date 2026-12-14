@@ -17,6 +17,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "rust-host-wasm.yml"
 CRATE = PROJECT_ROOT / "rust" / "prism-host"
+DEMO_CRATE = CRATE / "wasm"
+DEMO_PROJECT = CRATE / "examples" / "wasm-demo"
 
 
 def _step_blocks(workflow: str) -> list[str]:
@@ -78,19 +80,58 @@ def test_workflow_builds_the_demo_example_and_uploads_artifacts():
     assert "build.log" in paths
 
 
+def test_demo_crate_is_a_staticlib_wasm_crate():
+    """The demo crate must carry `[lib] crate-type = ["staticlib"]` itself:
+    Corrosion 0.5.x (pinned by cxx-qt-cmake 0.10.0) runs plain
+    `cargo rustc --lib` and only imports targets whose manifest declares
+    staticlib/cdylib/bin kinds, so neither an example staticlib nor an
+    OVERRIDE_CRATE_TYPE (0.6.0+) can work. Package and lib names must both be
+    the underscore form (CRATES matches the package name, the CMake target
+    takes the lib name).
+    示例 crate 必须自带 `[lib] crate-type = ["staticlib"]`：Corrosion 0.5.x
+    （cxx-qt-cmake 0.10.0 锁定）只跑 `cargo rustc --lib`，且只导入 manifest
+    声明 staticlib/cdylib/bin 的 target，示例 staticlib 与 OVERRIDE_CRATE_TYPE
+    （0.6.0+）都不可用。包名与 lib 名都必须是下划线形式（CRATES 按包名匹配，
+    CMake 目标按 lib 名命名）。"""
+    cargo = (DEMO_CRATE / "Cargo.toml").read_text(encoding="utf-8")
+    assert 'name = "prism_host_wasm_demo"' in cargo
+    assert 'crate-type = ["staticlib"]' in cargo
+    # Path dependency on the host crate: its build.rs compiles the shims and
+    # the prism archive, and the links key exports the cxx-qt initializers.
+    # path 依赖宿主 crate：其 build.rs 编译 shim 与 prism 归档，links 键导出
+    # cxx-qt 初始化器。
+    assert 'prism-host = { path = ".." }' in cargo
+    build = (DEMO_CRATE / "build.rs").read_text(encoding="utf-8")
+    assert "CxxQtBuilder" in build
+    assert "qrc_resources" in build
+
+
+def test_host_crate_exports_its_interface_for_the_demo_crate():
+    """prism-host must keep `[package] links` and export its Interface, so the
+    demo crate discovers its initializers through DEP_*_CXX_QT_MANIFEST_PATH
+    and compiles them with +whole-archive.
+    prism-host 必须保留 `[package] links` 并导出 Interface，示例 crate 才能经
+    DEP_*_CXX_QT_MANIFEST_PATH 发现其初始化器并以 +whole-archive 编译。"""
+    cargo = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
+    assert 'links = "prism_host"' in cargo
+    build = (CRATE / "build.rs").read_text(encoding="utf-8")
+    assert "builder.build().export();" in build
+
+
 def test_demo_cmake_project_follows_the_link_probe_pattern():
     """The demo CMake project mirrors prism-link: cpp/ as a subproject, the
-    staticlib example imported through cxx_qt_import_crate, QML plugins
-    imported with both scanner roots, and the SQL driver forced in.
+    staticlib demo crate imported through cxx_qt_import_crate, a C++ entry
+    linked in, QML plugins imported with both scanner roots, and the SQL
+    driver forced in.
     示例 CMake 工程仿 prism-link：cpp/ 作子工程、经 cxx_qt_import_crate 导入
-    staticlib 示例、双扫描根导入 QML 插件、强制拉入 SQL 驱动插件。"""
-    cmake = (CRATE / "examples" / "wasm-demo" / "CMakeLists.txt").read_text(
-        encoding="utf-8"
-    )
+    staticlib 示例 crate、链接 C++ 入口、双扫描根导入 QML 插件、强制拉入 SQL
+    驱动插件。"""
+    cmake = (DEMO_PROJECT / "CMakeLists.txt").read_text(encoding="utf-8")
     assert "add_subdirectory" in cmake
     assert "../../../../cpp" in cmake
     assert "cxx_qt_import_crate" in cmake
-    assert "CRATES prism-host wasm_demo" in cmake
+    assert '../../wasm/Cargo.toml' in cmake
+    assert "CRATES prism_host_wasm_demo" in cmake
     assert "LOCKED" in cmake
     for module in (
         "Qt::Core", "Qt::Gui", "Qt::Qml", "Qt::Quick", "Qt::Svg",
@@ -98,53 +139,55 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
         "Qt::QuickControls2", "Qt::QuickLayouts", "Qt::QuickEffects",
     ):
         assert module in cmake, module
-    assert "qt_add_executable(wasm_demo)" in cmake
-    assert "target_link_libraries(wasm_demo PRIVATE prism-host_wasm_demo)" in cmake
+    # Staticlibs have no main: the entry is C++ and calls wasm_demo_main.
+    # staticlib 无 main：入口是 C++，调用 wasm_demo_main。
+    assert "qt_add_executable(wasm_demo cpp/main.cpp)" in cmake
+    assert "target_link_libraries(wasm_demo PRIVATE prism_host_wasm_demo)" in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
+    # The demo QML root must be spelled out explicitly: `../qml` used to
+    # resolve to examples/qml (run 49401196068).
+    # demo QML 根必须明确拼写：`../qml` 曾解析到 examples/qml（run 49401196068）。
+    assert "../../qml/wasm_demo/qml" in cmake
     assert "../../../../prismqml/PrismQML" in cmake
     assert "qt_import_qml_plugins(wasm_demo)" in cmake
     assert "qt_import_plugins(wasm_demo INCLUDE_BY_TYPE sqldrivers)" in cmake
     assert "prism_wasm_drop_unused_controls_styles(wasm_demo)" in cmake
     assert "-DRUST_CXX_NO_EXCEPTIONS" in cmake
+    # corrosion_set_env_vars addresses imported targets by name.
+    # corrosion_set_env_vars 按名寻址导入目标。
+    assert "corrosion_set_env_vars(prism_host_wasm_demo" in cmake
 
 
-def test_demo_pages_are_packed_into_crate_qrc():
-    """The demo page QML lives outside the cpp qrc glob, so build.rs must pack
-    it into the crate's own qrc with the alias the example resolves.
-    demo 页面 QML 在 cpp qrc glob 之外，build.rs 必须把它打进 crate 自己的 qrc，
-    并使用示例解析的 alias。"""
-    build = (CRATE / "build.rs").read_text(encoding="utf-8")
+def test_demo_entry_calls_the_rust_export():
+    """The C++ entry must exist and call the staticlib's exported
+    `wasm_demo_main`.
+    C++ 入口必须存在并调用 staticlib 导出的 `wasm_demo_main`。"""
+    main = (DEMO_PROJECT / "cpp" / "main.cpp").read_text(encoding="utf-8")
+    assert 'extern "C" void wasm_demo_main();' in main
+    assert "wasm_demo_main();" in main
+    lib = (DEMO_CRATE / "src" / "lib.rs").read_text(encoding="utf-8")
+    assert "pub extern \"C\" fn wasm_demo_main()" in lib
+    assert "#[no_mangle]" in lib
+
+
+def test_demo_pages_are_packed_into_demo_crate_qrc():
+    """The demo page QML lives outside the cpp qrc glob, so the demo crate's
+    build.rs must pack it into its own qrc with the alias the demo resolves.
+    demo 页面 QML 在 cpp qrc glob 之外，示例 crate 的 build.rs 必须把它打进
+    自己的 qrc，并使用示例解析的 alias。"""
+    build = (DEMO_CRATE / "build.rs").read_text(encoding="utf-8")
     assert "qrc_resources" in build
     assert "RustHostWasmHome.qml" in build
     assert "RustHostWasmSecond.qml" in build
     assert "qt/qml/PrismQML/wasm_demo/qml/pages/" in build
 
 
-def test_example_is_registered_without_feature_gate():
-    """The example has no feature gate: it is a plain Rust example registered
-    only in Cargo.toml (build.rs tracks its sources for rebuilds but never
-    registers it into a cxx-qt bridge), and it builds as a staticlib so the
-    CMake final link can consume it.
-    示例无 feature 门禁：它是纯 Rust 示例，只在 Cargo.toml 注册（build.rs 仅
-    追踪其源用于重建，不注册进 cxx-qt bridge），且以 staticlib 构建供 CMake
-    终链消费。"""
+def test_host_crate_no_longer_carries_demo_artifacts():
+    """The demo moved out of prism-host: no example registration, no qrc
+    packing and no rerun tracking for the demo sources remain there.
+    示例已迁出 prism-host：那里不再残留示例注册、qrc 打包与示例源的重建追踪。"""
     cargo = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
-    # Blocks run to the start of the *next* section header, so filter on the
-    # header lines themselves and include the body up to the next header.
-    # 块按「下一个节头起始」切分，因此用节头行过滤并取到下一节头之前的正文。
-    # Split on section headers, keeping each chunk up to the next header.
-    # A lookahead keeps the `[` of the next header in the current chunk, so
-    # the chunk body excludes it without the bracket eating array values.
-    # 按节头切分，每块保留到下一节头之前。前瞻把下一节头的 `[` 留在当前块
-    # 内，块体即可不含该括号，也不会把数组值里的 `[` 当节头。
-    chunks = re.findall(r"(?ms)^\[[^\]]+\](?:(?!^\[).)*", cargo)
-    demo_blocks = [
-        chunk for chunk in chunks
-        if chunk.startswith("[[example]]") and 'name = "wasm_demo"' in chunk
-    ]
-    assert len(demo_blocks) == 1, demo_blocks
-    assert "required-features" not in demo_blocks[0]
-    assert 'crate-type = ["staticlib"]' in demo_blocks[0]
+    assert 'name = "wasm_demo"' not in cargo
     build = (CRATE / "build.rs").read_text(encoding="utf-8")
-    assert 'rerun-if-changed=examples/wasm_demo.rs' in build
-    assert '.file("examples/wasm_demo.rs")' not in build
+    assert "wasm_demo" not in build
+    assert "qrc_resources" not in build

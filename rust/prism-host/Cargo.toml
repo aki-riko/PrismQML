@@ -3,6 +3,13 @@ name = "prism-host"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# Required by cxx-qt-build's Interface::export() (the wasm demo crate
+# discovers this crate's initializers through DEP_*_CXX_QT_MANIFEST_PATH);
+# links keys only, so it changes no build behavior elsewhere.
+# cxx-qt-build 的 Interface::export() 必需（wasm 示例 crate 经
+# DEP_*_CXX_QT_MANIFEST_PATH 发现本 crate 的初始化器）；只作 links 键，
+# 不改变其他平台的构建行为。
+links = "prism_host"
 
 [dependencies]
 cxx = "1.0"
@@ -11,11 +18,6 @@ cxx-qt-lib = { version = "0.10", features = ["qt_qml", "qt_gui"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"
-# cxx-qt-build 0.10 only re-exports QResource/QResources; the demo qrc injection
-# in build.rs needs QResourceFile directly from qt-build-utils.
-# cxx-qt-build 0.10 只再导出 QResource/QResources；build.rs 的 demo qrc 注入
-# 需要直接用 qt-build-utils 的 QResourceFile。
-qt-build-utils = "0.10"
 cmake = "0.1"
 
 [features]
@@ -34,25 +36,6 @@ warnings = "deny"
 [[example]]
 name = "basic"
 required-features = ["selfcheck"]
-
-# The browser demo drives the whole host stack through the typed facade; the
-# rust-host-wasm workflow imports it through Corrosion (`cxx_qt_import_crate`,
-# which runs `cargo rustc --lib --crate-type=staticlib`) and final-links it in
-# the demo's CMake project (examples/wasm-demo, mirroring the
-# prism-wasm-probe/prism-link pattern). Plain Rust, no cxx-qt bridge module,
-# no feature gate.
-# 浏览器示例经类型化门面驱动整个宿主栈；rust-host-wasm 工作流经 Corrosion
-# 导入（`cxx_qt_import_crate`，内部执行
-# `cargo rustc --lib --crate-type=staticlib`），再由示例的 CMake 工程
-# （examples/wasm-demo，仿 prism-wasm-probe/prism-link 模式）终链。纯 Rust，
-# 无 cxx-qt bridge 模块，无 feature 门禁。
-[[example]]
-name = "wasm_demo"
-# staticlib so Corrosion's import builds an archive for the CMake final link
-# (default exe crate-type produces a binary Corrosion cannot link).
-# staticlib 使 Corrosion 导入时产出供 CMake 终链的归档（默认 exe crate-type
-# 产出二进制，Corrosion 无法链接）。
-crate-type = ["staticlib"]
 
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。

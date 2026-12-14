@@ -1,0 +1,45 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+[package]
+# Package name and lib target name must both be underscore form: Corrosion's
+# CRATES parameter matches the package name, while the imported CMake target is
+# named after the lib target (same rule as prism-wasm-probe/cxxqt-min).
+# 包名与 lib target 名都必须是下划线形式: Corrosion 的 CRATES 参数按包名匹配,
+# 导入出的 CMake 目标按 lib target 命名（与 prism-wasm-probe/cxxqt-min 同规则）。
+name = "prism_host_wasm_demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "prism_host_wasm_demo"
+# staticlib so Corrosion's import builds an archive for the CMake final link;
+# cxx-qt-build 0.10 runs plain `cargo rustc --lib`, so the crate type must come
+# from this manifest (same as cxxqt-min).
+# staticlib 使 Corrosion 导入产出供 CMake 终链的归档; cxx-qt-build 0.10 只跑
+# `cargo rustc --lib`, crate type 必须来自本 manifest（同 cxxqt-min）。
+crate-type = ["staticlib"]
+
+[dependencies]
+# The typed host facade; its build.rs compiles the C++ shims and the prism
+# archive, and its `[package] links` + cxx-qt-build export hand the cxx-qt
+# initializers to this crate.
+# 类型化宿主门面; 其 build.rs 编译 C++ shim 与 prism 归档, 其 `[package] links`
+# 加 cxx-qt-build export 把 cxx-qt 初始化器交接给本 crate。
+prism-host = { path = ".." }
+
+[build-dependencies]
+cxx-qt-build = "0.10"
+# cxx-qt-build 0.10 only re-exports QResource/QResources; the demo qrc packing
+# in build.rs needs QResourceFile directly from qt-build-utils.
+# cxx-qt-build 0.10 只再导出 QResource/QResources; build.rs 的 demo qrc 打包
+# 需要直接用 qt-build-utils 的 QResourceFile。
+qt-build-utils = "0.10"
+
+# CI requires a warning-free Rust build; deny warnings for this package's
+# targets only, so third-party dependency warnings stay out of the policy.
+# CI 要求 Rust 构建零警告; 只对本包目标拒绝警告, 避免受第三方依赖警告影响。
+[lints.rust]
+warnings = "deny"
