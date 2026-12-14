@@ -190,6 +190,15 @@ jobs:
           QT_PLUGIN_PATH: ""
           QML2_IMPORT_PATH: ""
           QML_IMPORT_PATH: ""
+          # Diagnostic only: run the shard pytest without fd capture so a rare native
+          # abort keeps Qt's qFatal / CPython's Py_FatalError text in the shard log that
+          # is uploaded on failure. pytest's capsys/capfd fixtures and caplog still work
+          # under -s (the capture fixtures start their own capture). Remove this line
+          # once the abort message has been captured.
+          # 仅诊断: 让分片 pytest 不做 fd 捕获, 以便偶发原生中止时把 Qt qFatal /
+          # CPython Py_FatalError 原文留在失败时上传的分片日志里。-s 下
+          # capsys/capfd 夹具与 caplog 仍正常(捕获夹具会自行启动捕获)。取证后删除。
+          PYTEST_ADDOPTS: "-s"
         run: >-
           python scripts/test_process.py --qt-platform offscreen
           --timeout $PRISM_FULL_PYTEST_SUPERVISOR_TIMEOUT_SECONDS --
