@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
 #include <QSqlDatabase>
@@ -117,8 +118,25 @@ protected:
     }
 };
 
-QString trayEventName(QEvent::Type type) {
-    switch (type) {
+// Finds the first non-empty Label under the popup content; the close-animation
+// evidence samples its geometry so layout shift and rendering shift can differ.
+// 找到弹层内容里的第一个非空 Label; 关闭动画取证采样它的几何, 以区分布局位移与渲染位移。
+QQuickItem *findPopupTextItem(QQuickItem *item) {
+    if (!item)
+        return nullptr;
+    if (QString::fromLatin1(item->metaObject()->className())
+            .startsWith(QStringLiteral("Label"))
+        && !item->property("text").toString().isEmpty()) {
+        return item;
+    }
+    for (QQuickItem *child : item->childItems()) {
+        if (QQuickItem *found = findPopupTextItem(child))
+            return found;
+    }
+    return nullptr;
+}
+
+QString trayEventName(QEvent::Type type) {    switch (type) {
     case QEvent::MouseMove:
         return QStringLiteral("MouseMove");
     case QEvent::MouseButtonPress:
@@ -310,6 +328,10 @@ void runTrayCheck(QObject *root, prism::App &app) {
         QPointer<QWindow> window;
         QPointer<TrayEventFilter> filter;
         QPointer<QObject> marginArea;
+        QPointer<QObject> popupObject;
+        QPointer<QObject> surfaceObject;
+        QPointer<QQuickItem> textItem;
+        QString lastTextSignature;
         QStringList recentLines;
         qint64 lastMoveMs = -1;
         int lastOpen = -1;
@@ -331,6 +353,10 @@ void runTrayCheck(QObject *root, prism::App &app) {
     if (QObject *menuObject = tray->findChild<QObject *>(QStringLiteral("prismSystemTrayMenu"))) {
         QObject *popupObject = menuObject->property("_popupWindow").value<QObject *>();
         QObject *marginArea = popupObject ? popupObject->findChild<QObject *>(QStringLiteral("marginCloseArea")) : nullptr;
+        QQuickItem *popupContent = popupObject ? popupObject->property("contentItem").value<QQuickItem *>() : nullptr;
+        observation->popupObject = popupObject;
+        observation->surfaceObject = popupObject ? popupObject->findChild<QObject *>(QStringLiteral("_popupSurface")) : nullptr;
+        observation->textItem = findPopupTextItem(popupContent);
         const auto prop = [](QObject *o, const char *n) { return o ? o->property(n).toString() : QStringLiteral("<none>"); };
         emitRuntimeCheck(root, QStringLiteral("WASM_RUNTIME check=tray_menu_props platformOs=%1 marginCloseEnabled=%2 areaEnabled=%3 isOpen=%4 closeOutside=%5 panelOffset=%6 popupW=%7 popupH=%8 winW=%9 winH=%10")
             .arg(root->property("platformOs").toString()).arg(prop(popupObject, "marginCloseEnabled"))
@@ -440,48 +466,10 @@ void runTrayCheck(QObject *root, prism::App &app) {
                 });
         }
     }
-    auto emitSample = [root, observation](int ms) {
-        if (!observation->window) {
-            for (QWindow *window : QGuiApplication::topLevelWindows()) {
-                if (!observation->beforeWindows.contains(window)) {
-                    observation->window = window;
-                    break;
-                }
-            }
-        }
-        QWindow *focus = QGuiApplication::focusWindow();
-        QWindow *menuWindow = observation->window.data();
-        const bool open = observation->menu
-                              ? observation->menu->property("isOpen").toBool()
-                              : false;
-        emitRuntimeCheck(
-            root,
-            QStringLiteral(
-                "WASM_RUNTIME check=tray_menu_sample t_ms=%1 visible=%2 "
-                "focus_is_menu=%3 menu_active=%4 focus_obj=%5 focus_class=%6 "
-                "menu_obj=%7 menu_class=%8 isOpen=%9")
-                .arg(ms)
-                .arg(visibleTopLevelWindows())
-                .arg(focus && menuWindow && focus == menuWindow ? 1 : 0)
-                .arg(menuWindow && menuWindow->isActive() ? 1 : 0)
-                .arg(focus ? focus->objectName() : QStringLiteral("<none>"))
-                .arg(focus ? QString::fromLatin1(focus->metaObject()->className())
-                           : QStringLiteral("<none>"))
-                .arg(menuWindow ? menuWindow->objectName()
-                                : QStringLiteral("<none>"))
-                .arg(menuWindow
-                         ? QString::fromLatin1(
-                               menuWindow->metaObject()->className())
-                         : QStringLiteral("<none>"))
-                .arg(open ? 1 : 0));
-    };
-    for (int ms : {0, 100, 300, 600, 1000})
-        QTimer::singleShot(ms, root, [emitSample, ms]() { emitSample(ms); });
-
     QTimer *statePoll = new QTimer(root);
     statePoll->setInterval(25);
     QObject::connect(statePoll, &QTimer::timeout, root,
-                     [root, observation]() {
+                     [root, observation, pushLine]() {
                          if (observation->clock.elapsed() > 20000)
                              return;
                          const int open =
@@ -500,8 +488,7 @@ void runTrayCheck(QObject *root, prism::App &app) {
                                      .arg(observation->clock.elapsed())
                                      .arg(open));
                          }
-                         if (QObject *marginArea = observation->marginArea) {
-                             const int pressed =
+                         if (QObject *marginArea = observation->marginArea) {                             const int pressed =
                                  marginArea->property("pressed").toBool() ? 1
                                                                           : 0;
                              if (pressed != observation->lastMarginPressed) {
@@ -522,6 +509,26 @@ void runTrayCheck(QObject *root, prism::App &app) {
                                                   .toBool()
                                               ? 1
                                               : 0));
+                             }
+                         }
+                         QQuickItem *textItem = observation->textItem;
+                         QObject *popupObject = observation->popupObject;
+                         if (textItem && popupObject) {
+                             QQuickItem *popupContent = popupObject->property("contentItem").value<QQuickItem *>();
+                             if (popupContent) {
+                                 const QRectF rect = textItem->mapRectToItem(popupContent, textItem->boundingRect());
+                                 const QString body = QStringLiteral(
+                                     "check=tray_text_frame x=%1 y=%2 w=%3 h=%4 iw=%5 clip=%6 opacity=%7 isOpen=%8")
+                                     .arg(rect.x(), 0, 'f', 1).arg(rect.y(), 0, 'f', 1)
+                                     .arg(rect.width(), 0, 'f', 1).arg(rect.height(), 0, 'f', 1)
+                                     .arg(textItem->property("implicitWidth").toDouble(), 0, 'f', 1)
+                                     .arg(observation->menu ? observation->menu->property("_clipHeight").toDouble() : 0, 0, 'f', 1)
+                                     .arg(observation->surfaceObject ? observation->surfaceObject->property("opacity").toDouble() : 0, 0, 'f', 2)
+                                     .arg(observation->menu && observation->menu->property("isOpen").toBool() ? 1 : 0);
+                                 if (body != observation->lastTextSignature) {
+                                     observation->lastTextSignature = body;
+                                     pushLine(QStringLiteral("t_ms=%1 %2").arg(observation->clock.elapsed()).arg(body));
+                                 }
                              }
                          }
                      });
