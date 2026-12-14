@@ -114,17 +114,35 @@ target_link_libraries(wasm_demo PRIVATE
 )
 
 if(EMSCRIPTEN)
-    target_link_options(wasm_demo PRIVATE "-lc++")
-    # One-off diagnostics for the __cpp_exception undefined link (run
-    # 49414192538): -v prints the emcc command line and the system libraries
-    # it links, --trace-symbol shows every definition/reference of the tag.
-    # The final link is driven by em++ (qt_add_executable), not rustc, so the
-    # "rustc-driven link drops the stdlib" reading was wrong; this tells us
-    # whether the tag is referenced-but-never-defined (EH model mismatch).
-    # __cpp_exception undefined（run 49414192538）的一次性诊断：-v 打印 emcc
+    # The final link is driven by em++ (qt_add_executable), which picks the
+    # libc++/libc++abi variant from DISABLE_EXCEPTION_CATCHING: by default
+    # (-lc++-noexcept/-lc++abi-noexcept) neither defines the wasm EH tag
+    # __cpp_exception (run 49419741969 trace: referenced by prism-host and
+    # std CGUs, defined nowhere). -fwasm-exceptions makes emcc select the
+    # wasm-EH libc++/libc++abi variants, which define the tag, aligning with
+    # rustc's default emscripten_wasm_eh=true. emcc adds the stdlib itself,
+    # so no explicit -lc++ is needed. Qt is built without EH: this works as
+    # long as exceptions do not cross Qt stack frames (Rust callback panics
+    # are caught by catch_unwind before reaching C++); if one ever crosses a
+    # Qt frame it aborts.
+    # 终链由 em++（qt_add_executable）驱动，按 DISABLE_EXCEPTION_CATCHING 选
+    # libc++/libc++abi 变体：默认（-lc++-noexcept/-lc++abi-noexcept）都不定义
+    # wasm EH tag __cpp_exception（run 49419741969 trace：prism-host 与 std
+    # CGU 引用、无处定义）。-fwasm-exceptions 让 emcc 改选 wasm-EH 变体
+    # （定义 tag），与 rustc 默认 emscripten_wasm_eh=true 对齐。emcc 自带
+    # 标准库，无需显式 -lc++。Qt 以无 EH 方式编译：异常不穿过 Qt 栈帧即可
+    # 工作（Rust 回调 panic 在到达 C++ 前被 catch_unwind 截住）；若穿过 Qt
+    # 栈帧则直接 abort。
+    target_link_options(wasm_demo PRIVATE "-fwasm-exceptions")
+    # One-off diagnostics for the __cpp_exception link (run 49414192538):
+    # -v prints the emcc command line and the system libraries it links,
+    # --trace-symbol shows every definition/reference of the tag. Keep until
+    # a run shows `-lc++-wasm-eh`/`-lc++abi-wasm-eh` and
+    # `definition of __cpp_exception`, then remove.
+    # __cpp_exception 链接（run 49414192538）的一次性诊断：-v 打印 emcc
     # 命令行与其链接的 system libs，--trace-symbol 显示 tag 的每处定义/引用。
-    # 终链由 em++（qt_add_executable）驱动而非 rustc，「rustc 驱动丢标准库」
-    # 的解读不成立；据此判断 tag 是否只有引用没有定义（EH 模型不对齐）。
+    # 保留到某轮出现 `-lc++-wasm-eh`/`-lc++abi-wasm-eh` 与
+    # `definition of __cpp_exception` 后再删。
     target_link_options(wasm_demo PRIVATE "-v" "-Wl,--trace-symbol=__cpp_exception")
 endif()
 

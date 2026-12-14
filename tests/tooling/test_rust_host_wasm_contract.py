@@ -151,7 +151,12 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
     assert "target_link_libraries(wasm_demo PRIVATE" in cmake
     assert "prism\n" in cmake.replace("\r\n", "\n")
     assert "prism_host_wasm_demo\n)" in cmake.replace("\r\n", "\n")
-    assert 'target_link_options(wasm_demo PRIVATE "-lc++")' in cmake
+    # em++ drives the final link and picks the noexcept libc++ variant by
+    # default (no wasm EH tag definition); -fwasm-exceptions aligns it with
+    # rustc's emscripten_wasm_eh=true.
+    # em++ 驱动终链，默认选 noexcept libc++ 变体（无 wasm EH tag 定义）；
+    # -fwasm-exceptions 与 rustc 的 emscripten_wasm_eh=true 对齐。
+    assert 'target_link_options(wasm_demo PRIVATE "-fwasm-exceptions")' in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
     # The demo QML root must be spelled out explicitly: `../qml` used to
     # resolve to examples/qml (run 49401196068).
