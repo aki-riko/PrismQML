@@ -1,0 +1,149 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# Rust host WASM demo: build the prism-host crate itself for
+# wasm32-unknown-emscripten and ship the browser example. Not part of Build
+# All: failures here must not gate the existing platforms.
+# Rust 宿主 WASM 示例：把 prism-host crate 自身编译到
+# wasm32-unknown-emscripten 并产出浏览器示例。不挂进 Build All：这里的失败
+# 不得影响现有门禁平台。
+# 手动触发, 或推送 rust/prism-host/**、cpp/**、PrismQML 资源或本文件时运行。
+name: Rust host WASM demo
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-wasm.yml"
+
+jobs:
+  wasm-demo:
+    name: Rust host WASM demo (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.10.3"
+      # Qt 6.10.3 requires this exact Emscripten version:
+      # Qt 6.10.3 要求该 Emscripten 版本:
+      # https://doc.qt.io/qt-6.10/wasm.html ("Emscripten for 6.10.3 is Emscripten 4.0.7")
+      EMSDK_VERSION: "4.0.7"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (wasm32-unknown-emscripten)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Install Qt (Linux desktop host)
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Install Qt for WebAssembly
+        id: qt_wasm
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          # Qt 6.7+ publishes wasm archives under all_os, not linux_x64.
+          # Qt 6.7+ 的 wasm 归档位于 all_os 下, 不在 linux_x64。
+          host: all_os
+          target: wasm
+          arch: wasm_singlethread
+          setup-python: false
+
+      - name: Install Emscripten ${{ env.EMSDK_VERSION }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Export Qt and Emscripten environment
+        run: |
+          set -euo pipefail
+          {
+            echo "QT_HOST=${{ steps.qt_host.outputs.qt-root-dir }}"
+            echo "QT_WASM=${{ steps.qt_wasm.outputs.qt-root-dir }}"
+            echo "QT_HOST_PATH=${{ steps.qt_host.outputs.qt-root-dir }}"
+          } >> "$GITHUB_ENV"
+          mkdir -p .artifacts/wasm-demo
+
+      - name: Normalize wasm Qt tool permissions
+        run: |
+          set -uo pipefail
+          # The all_os wasm archive can lose exec bits when extracted; the first
+          # probe run failed with "qt-cmake: Permission denied". Restore them for
+          # host-built tools and print the directory for future diagnosis.
+          # all_os 的 wasm 归档解压后可能丢失执行位; 首次探针运行因
+          # "qt-cmake: Permission denied" 失败。这里恢复宿主工具执行位并打印目录。
+          for dir in "$QT_WASM/bin" "$QT_WASM/libexec"; do
+            if [ -d "$dir" ]; then
+              chmod +x "$dir"/* 2>/dev/null || true
+            fi
+          done
+          ls -l "$QT_WASM/bin" | head -20
+
+      - name: Build WASM demo example
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          # qt-build-utils 默认用 Qt::qmake(交叉编译时是宿主 Qt); prism-host
+          # 的 build.rs 经 qt-build-utils 读取 QMAKE, 必须显式指向 wasm qmake。
+          # qt-build-utils 默认使用 Qt::qmake(交叉编译时为宿主 Qt); prism-host
+          # 的 build.rs 经 qt-build-utils 读取 QMAKE, 必须显式指向 wasm qmake。
+          export QMAKE="$QT_WASM/bin/qmake"
+          cd rust/prism-host
+          LOG=../../.artifacts/wasm-demo/build.log
+          set +e
+          timeout 3000 cargo build --release \
+            --target wasm32-unknown-emscripten \
+            --example wasm_demo \
+            --target-dir ../../.artifacts/rust/target \
+            2>&1 | tee "$LOG"
+          brc=${PIPESTATUS[0]}
+          set -e
+          { grep -hE "error(\[|:)|undefined symbol|wasm-ld: error" "$LOG" 2>/dev/null || true; } \
+            | sort -u | head -60 > ../../.artifacts/wasm-demo/errors.txt || true
+          {
+            echo "### WASM demo build errors (first 60 unique)"
+            echo '```'
+            cat ../../.artifacts/wasm-demo/errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          OUT=../../.artifacts/rust/target/wasm32-unknown-emscripten/release/examples
+          if [ "$brc" -ne 0 ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=build build_exit=$brc"
+            exit 1
+          fi
+          if [ ! -f "$OUT/wasm_demo.js" ] || [ ! -f "$OUT/wasm_demo.wasm" ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=missing_outputs"
+            find ../../.artifacts/rust/target/wasm32-unknown-emscripten -maxdepth 4 -type f 2>/dev/null | head -20
+            exit 1
+          fi
+          echo "WASM_SIZE wasm raw=$(stat -c%s "$OUT/wasm_demo.wasm")"
+          echo "RUST_HOST_WASM result=OK build_exit=0"
+
+      - name: Upload WASM demo artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-wasm-demo
+          path: |
+            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.html
+            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.js
+            .artifacts/rust/target/wasm32-unknown-emscripten/release/examples/wasm_demo.wasm
+            .artifacts/wasm-demo/build.log
+            .artifacts/wasm-demo/errors.txt
+          if-no-files-found: warn

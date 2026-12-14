@@ -57,6 +57,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=QT_ANDROID");
     println!("cargo:rerun-if-env-changed=PRISM_QT_IOS");
     println!("cargo:rerun-if-env-changed=QT_IOS");
+    println!("cargo:rerun-if-env-changed=QT_WASM");
+    println!("cargo:rerun-if-env-changed=CXX_QT_AUTORCC_OPTIONS");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
     println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
     for input in PRISM_INPUTS {
@@ -85,6 +87,9 @@ fn main() {
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
+    println!("cargo:rerun-if-changed=examples/wasm_demo.rs");
+    println!("cargo:rerun-if-changed=qml/wasm_demo/qml/pages/RustHostWasmHome.qml");
+    println!("cargo:rerun-if-changed=qml/wasm_demo/qml/pages/RustHostWasmSecond.qml");
 
     // Release keeps prism on /MD on Windows, matching Rust's MSVC CRT and the
     // release Qt libs.  Android uses the NDK toolchain from the CI environment.
@@ -163,6 +168,27 @@ fn main() {
             .define("CMAKE_OSX_SYSROOT", "iphonesimulator")
             .define("CMAKE_OSX_ARCHITECTURES", "arm64")
             .define("QT_HOST_PATH", &qt_host_path);
+    } else if target_os == "emscripten" {
+        // The cmake crate wraps CMake in emcmake/emmake automatically for
+        // emscripten targets (cmake-0.1.58 src/lib.rs cmake_configure_command),
+        // so the wasm branch only has to point CMake at the wasm Qt package.
+        // cmake crate 对 emscripten 目标自动用 emcmake/emmake 包裹 CMake
+        // （cmake-0.1.58 src/lib.rs cmake_configure_command），因此本分支只需把
+        // CMake 指向 wasm Qt 包。
+        let qt_wasm = env::var("PRISM_QT_WASM")
+            .or_else(|_| env::var("QT_WASM"))
+            .expect("PRISM_QT_WASM or QT_WASM is required for emscripten builds");
+        cmake_config
+            .define("CMAKE_PREFIX_PATH", &qt_wasm)
+            .define(
+                "Qt6_DIR",
+                PathBuf::from(&qt_wasm)
+                    .join("lib")
+                    .join("cmake")
+                    .join("Qt6"),
+            )
+            .define("CMAKE_FIND_ROOT_PATH_MODE_PACKAGE", "BOTH")
+            .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
     }
@@ -200,6 +226,31 @@ fn main() {
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
+    // The demo pages live under rust/prism-host/qml/, outside the cpp qrc glob
+    // (cpp/CMakeLists.txt only packs prismqml/PrismQML/**). cxx-qt-build's
+    // qrc_resources() adds them with an explicit alias so the example's
+    // qrc:/qt/qml/PrismQML/wasm_demo/... URLs resolve; without a QmlModule the
+    // prefix must be written out in the alias.
+    // demo 页面位于 rust/prism-host/qml/，在 cpp 的 qrc glob（cpp/CMakeLists.txt
+    // 只打包 prismqml/PrismQML/**）之外。用 cxx-qt-build 的 qrc_resources() 加
+    // 显式 alias，示例的 qrc:/qt/qml/PrismQML/wasm_demo/... URL 才能解析；
+    // 无 QmlModule 时前缀必须写进 alias。
+    let mut wasm_demo_qrc = cxx_qt_build::QResources::new();
+    for page in ["RustHostWasmHome.qml", "RustHostWasmSecond.qml"] {
+        // cxx-qt-build 0.10 re-exports only QResource/QResources; QResourceFile
+        // comes from qt-build-utils 0.10 (a build-dependency of this crate).
+        // cxx-qt-build 0.10 只再导出 QResource/QResources；QResourceFile 来自
+        // 本 crate 构建依赖的 qt-build-utils 0.10。
+        wasm_demo_qrc = wasm_demo_qrc.resource(
+            cxx_qt_build::QResource::new().file(
+                qt_build_utils::QResourceFile::new(format!(
+                    "qml/wasm_demo/qml/pages/{page}"
+                ))
+                .alias(format!("qt/qml/PrismQML/wasm_demo/qml/pages/{page}")),
+            ),
+        );
+    }
+    builder = builder.qrc_resources(wasm_demo_qrc);
 
     let prism_include = cpp_dir.join("include");
     // The host shim is plain C++ (no Q_OBJECT), so it is compiled through cc.

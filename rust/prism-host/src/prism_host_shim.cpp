@@ -72,6 +72,81 @@ std::size_t prism_app_create_window(prism::App &app, int kind) {
 
 int prism_app_exec(prism::App &app) { return app.exec(); }
 
+void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs) {
+    // The wasm demo polls for lazily created pages between ticks; pumping here
+    // keeps that polling on the typed facade instead of a demo-local shim.
+    // wasm 示例要在 tick 之间轮询懒加载页面；把轮询放在类型化门面上，避免
+    // 示例私带 shim。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, timeoutMs);
+    // The App handle only keeps the singleton alive; pumping is global.
+    // App 句柄仅用于保住单例；泵送本身是进程级的。
+    Q_UNUSED(app);
+}
+
+namespace {
+
+// Recursively locate a QQuickItem by objectName below the window content root.
+// Mirrors the self-check helper so demo and checks share one search.
+// 在窗口 content 根之下按 objectName 递归查找 QQuickItem。
+// 与自检助手保持一致，使演示与检查共用同一套查找。
+QQuickItem *findItemByName(QQuickItem *root, const QString &name) {
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    const auto children = root->childItems();
+    for (QQuickItem *child : children) {
+        if (QQuickItem *hit = findItemByName(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+// Locate the engine's first QQuickWindow root, if any exists yet.
+// 定位引擎的首个 QQuickWindow 根对象（若已存在）。
+QQuickWindow *windowRootOf(const std::unique_ptr<prism::App> &app) {
+    if (auto *engine = app.get()->engine()) {
+        for (auto *root : engine->rootObjects()) {
+            if (auto *window = qobject_cast<QQuickWindow *>(root))
+                return window;
+        }
+    }
+    return nullptr;
+}
+
+std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QString &name) {
+    QQuickWindow *window = windowRootOf(app);
+    QQuickItem *item = window ? findItemByName(window->contentItem(), name)
+                              : nullptr;
+    return reinterpret_cast<std::size_t>(item);
+}
+
+bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::size_t item,
+                                  const QString &prop) {
+    QQuickItem *quickItem = reinterpret_cast<QQuickItem *>(item);
+    if (!quickItem)
+        return false;
+    return quickItem->property(prop.toUtf8().constData()).toBool();
+}
+
+// The QQuickWindow root of the engine's first window (0 when no window exists
+// yet), so Rust can read the root's objectName without a QObjectExt cast.
+// 引擎首个窗口的 QQuickWindow 根(尚无窗口时为 0), 供 Rust 侧不经 QObjectExt
+// 转型直接读取根对象名。
+std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app) {
+    QQuickWindow *window = windowRootOf(app);
+    return reinterpret_cast<std::size_t>(window);
+}
+
+QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object) {
+    Q_UNUSED(app);
+    auto *target = reinterpret_cast<QObject *>(object);
+    return target ? QString::fromUtf8(target->objectName().toUtf8())
+                  : QString();
+}
+
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object) {
     auto *engine = app.engine();
@@ -242,21 +317,37 @@ void prism_set_theme(int theme) {
     prism::setTheme(static_cast<prism::Theme>(theme));
 }
 
-int prism_get_theme() { return static_cast<int>(prism::getTheme()); }
+int prism_app_get_theme(const std::unique_ptr<prism::App> &app) {
+    // The App reference keeps the ThemeManager singleton alive: it is only
+    // constructed once a prism::App exists.
+    // App 引用保住 ThemeManager 单例：它只在 prism::App 存在后才构造。
+    Q_UNUSED(app);
+    return static_cast<int>(prism::getTheme());
+}
 
 void prism_set_skin(int skin) {
     prism::setSkin(static_cast<prism::Skin>(skin));
 }
 
-int prism_get_skin() { return static_cast<int>(prism::getSkin()); }
+int prism_app_get_skin(const std::unique_ptr<prism::App> &app) {
+    Q_UNUSED(app);
+    return static_cast<int>(prism::getSkin());
+}
 
-bool prism_is_dark() { return prism::isDark(); }
+bool prism_app_is_dark(const std::unique_ptr<prism::App> &app) {
+    Q_UNUSED(app);
+    return prism::isDark();
+}
 
-void prism_set_accent_color(const QString &color) {
+void prism_app_set_accent_color(const std::unique_ptr<prism::App> &app, const QString &color) {
+    Q_UNUSED(app);
     prism::setAccentColor(color);
 }
 
-QString prism_get_accent_color() { return prism::getAccentColor(); }
+QString prism_app_get_accent_color(const std::unique_ptr<prism::App> &app) {
+    Q_UNUSED(app);
+    return prism::getAccentColor();
+}
 
 void prism_set_reduce_motion(bool enabled) {
     prism::setReduceMotion(enabled);

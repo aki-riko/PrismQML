@@ -11,6 +11,11 @@ cxx-qt-lib = { version = "0.10", features = ["qt_qml", "qt_gui"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"
+# cxx-qt-build 0.10 only re-exports QResource/QResources; the demo qrc injection
+# in build.rs needs QResourceFile directly from qt-build-utils.
+# cxx-qt-build 0.10 只再导出 QResource/QResources；build.rs 的 demo qrc 注入
+# 需要直接用 qt-build-utils 的 QResourceFile。
+qt-build-utils = "0.10"
 cmake = "0.1"
 
 [features]
@@ -29,6 +34,14 @@ warnings = "deny"
 [[example]]
 name = "basic"
 required-features = ["selfcheck"]
+
+# The browser demo drives the whole host stack through the typed facade; it is
+# compiled for wasm32-unknown-emscripten by the rust-host-wasm workflow. It is
+# a plain Rust example (no cxx-qt bridge module) with no feature gate.
+# 浏览器示例经类型化门面驱动整个宿主栈；由 rust-host-wasm 工作流编译到
+# wasm32-unknown-emscripten。纯 Rust 示例（无 cxx-qt bridge 模块），无 feature 门禁。
+[[example]]
+name = "wasm_demo"
 
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。

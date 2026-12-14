@@ -56,6 +56,17 @@ impl<'a> Window<'a> {
             _not_send_sync: PhantomData,
         }
     }
+
+    /// The App handle this window borrows, as a mutable reference to the
+    /// stored reference so the caller can re-borrow `'static` through it.
+    /// Crate-internal: the wasm demo leaks the App through the window so
+    /// `main()` can drive the event loop after `setup()` returns. The lib-only
+    /// targets (basic example, selfcheck) never call it; the wasm demo does.
+    /// `main()` 在 `setup()` 返回后继续驱动事件循环。lib 单独编译的目标
+    /// （basic 示例、自检）不会调用它；wasm 示例会调用。
+    pub fn app_mut(&mut self) -> &mut &'a mut App {
+        &mut self.app
+    }
 }
 
 impl Window<'_> {
