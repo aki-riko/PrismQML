@@ -54,15 +54,23 @@ find_package(Qt6 REQUIRED COMPONENTS
     Core Gui Qml Quick Svg Widgets Network Sql Concurrent
     QuickControls2 QuickLayouts QuickEffects)
 
-# ==================== 定位 cpp ====================
-# Locate cpp.
+# ==================== 定位 cpp / Qt 半边 ====================
+# Locate cpp / the Qt half.
+# 目录层级（CI 证据：../../.. 只到 rust/，main.cpp 路径多一层 rust/）：
+# cmake/ios -> ../.. = rust/prism-host，../../../.. = 仓库根。
 # PRISM_CPP_DIR: cpp/ 源码树（add_subdirectory 构建 prism；与 build.rs 收到
 # 的同一路径，保证两棵 prism 构建树一致）。
-get_filename_component(_probe_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+# PRISM_RUST_DIR: rust/prism-host 目录（ios_probe/main.cpp 所在）。
+get_filename_component(_probe_root "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+get_filename_component(_prism_host_dir "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 if(NOT DEFINED PRISM_CPP_DIR)
     set(PRISM_CPP_DIR "${_probe_root}/cpp")
 endif()
+if(NOT DEFINED PRISM_RUST_DIR)
+    set(PRISM_RUST_DIR "${_prism_host_dir}")
+endif()
 message(STATUS "prism cpp dir: ${PRISM_CPP_DIR}")
+message(STATUS "prism rust dir: ${PRISM_RUST_DIR}")
 
 # ==================== prism 子工程 ====================
 # 选项与 build.rs 的 cmake crate 一致（wasm 探针同款 FORCE 写法）。
@@ -95,7 +103,7 @@ endif()
 message(STATUS "prism-host static library: ${PRISM_HOST_LIBRARY}")
 
 # ==================== iOS .app ====================
-qt_add_executable(prism_ios_probe "${_probe_root}/rust/prism-host/ios_probe/main.cpp")
+qt_add_executable(prism_ios_probe "${PRISM_RUST_DIR}/ios_probe/main.cpp")
 target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
 # iOS: 可执行需为 app bundle + bundle identifier(否则 Xcode 无法生成 .app)，
 # 与 cpp/CMakeLists.txt 的 prism_demo 同一约定。

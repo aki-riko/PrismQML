@@ -132,6 +132,57 @@ def test_workflow_builds_and_launches_the_ios_probe():
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
 
 
+def test_ios_cmake_relative_paths_resolve(tmp_path):
+    """The CMakeLists' relative root computations must resolve to real files
+    in this checkout (CI evidence: ../../.. landed on rust/, adding a bogus
+    rust/ level to main.cpp's path).
+    CMakeLists 的相对根路径计算必须解析到本检出中真实存在的文件
+    （CI 证据：../../.. 落在 rust/，给 main.cpp 路径多拼了一层 rust/）。"""
+    cmake = (PRISM_HOST / "cmake" / "ios" / "CMakeLists.txt").read_text(
+        encoding="utf-8"
+    ).replace("\r\n", "\n")
+    # CMake 的 ${CMAKE_CURRENT_LIST_DIR} = 本 CMakeLists 所在目录。
+    # CMake's ${CMAKE_CURRENT_LIST_DIR} = this CMakeLists' directory.
+    list_dir = (PRISM_HOST / "cmake" / "ios").resolve()
+    roots: dict[str, Path] = {}
+    for name, pattern in re.findall(
+        r'get_filename_component\((\w+) "([^"]+)" ABSOLUTE\)', cmake
+    ):
+        # 剥掉 ${CMAKE_CURRENT_LIST_DIR} 占位：它经 / 拼接会多出一段目录名，
+        # 真实语义是「以本目录为基准解析后续 ..」（前导 / 一并剥掉，
+        # 否则 lstrip 后首个 .. 被当成相对路径片段计数）。
+        # Strip the ${CMAKE_CURRENT_LIST_DIR} placeholder: joined via "/" it
+        # adds a spurious path segment; its real meaning is "resolve the
+        # following .. from this directory" (the leading "/" goes too —
+        # otherwise the first .. after lstrip is miscounted).
+        # Windows 上 / 拼接会把占位符当目录段、把 .. 多算一级，
+        # 故把 /.. 归一成反斜杠形式再解析。
+        # On Windows "/" joining treats the placeholder as a directory
+        # segment and over-counts ".."; normalize /.. to backslashes.
+        relative = pattern.replace("${CMAKE_CURRENT_LIST_DIR}", "")
+        relative = relative.replace("/..", "\\..").lstrip("\\")
+        roots[name] = (list_dir / relative).resolve()
+    assert roots, "CMakeLists must compute its roots via get_filename_component"
+    # 仓库根：cpp/CMakeLists.txt 必须存在。/ Repo root: cpp/CMakeLists.txt.
+    repo_root = next(
+        (root for root in roots.values() if (root / "cpp" / "CMakeLists.txt").is_file()),
+        None,
+    )
+    assert repo_root is not None, roots
+    # prism-host 目录：ios_probe/main.cpp 必须存在（CMake 语义 = 从本目录
+    # 上两级；测试按变量名精确断言，避免 dict 顺序掩盖层级错误）。
+    # prism-host dir: ios_probe/main.cpp must exist (CMake semantics = two
+    # levels up from this directory; assert per variable name so dict order
+    # cannot mask a level mistake).
+    host_dir = roots["_prism_host_dir"]
+    assert (host_dir / "ios_probe" / "main.cpp").is_file(), roots
+    assert host_dir == PRISM_HOST.resolve(), roots
+    # CMakeLists 引用的两个路径变量都必须解析到上述真实文件。
+    # Both path variables the CMakeLists uses must resolve to those files.
+    assert '"${_probe_root}/cpp"' in cmake
+    assert '"${PRISM_RUST_DIR}/ios_probe/main.cpp"' in cmake
+
+
 def test_ios_workflow_carries_qtbug_145239_fix():
     """Qt 6.10.3 needs the upstream qyieldcpu.h fix on macOS 26.4+ SDKs; the
     guard must test the first branch only (same rule as the build-all gate).
