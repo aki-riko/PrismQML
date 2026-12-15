@@ -49,6 +49,30 @@
 get_filename_component(_prism_rust_host_cmake_dir
     "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
+# PRISM_ANDROID_ABI parameterizes the whole flow: arm64-v8a (real device)
+# or x86_64 (emulator; the API 34 default image has no ARM translation -
+# CI run 49535064130: ro.product.cpu.abilist=x86_64,
+# ro.dalvik.vm.native.bridge=0). The rust triple, the NDK clang prefix and
+# the archive path all derive from it; there is no second copy of this
+# module.
+# PRISM_ANDROID_ABI 参数化整条流程：arm64-v8a（真机）或 x86_64（模拟器；
+# API 34 default 镜像无 ARM 翻译——CI run 49535064130：
+# ro.product.cpu.abilist=x86_64、ro.dalvik.vm.native.bridge=0）。rust
+# triple、NDK clang 前缀与归档路径全部由它推出；本模块没有第二份拷贝。
+if(NOT DEFINED PRISM_ANDROID_ABI)
+    set(PRISM_ANDROID_ABI "arm64-v8a")
+endif()
+if(PRISM_ANDROID_ABI STREQUAL "arm64-v8a")
+    set(_prism_android_rust_triple "aarch64-linux-android")
+    set(_prism_android_ndk_clang_prefix "aarch64-linux-android28")
+elseif(PRISM_ANDROID_ABI STREQUAL "x86_64")
+    set(_prism_android_rust_triple "x86_64-linux-android")
+    set(_prism_android_ndk_clang_prefix "x86_64-linux-android28")
+else()
+    message(FATAL_ERROR
+        "PrismRustAndroid: unsupported PRISM_ANDROID_ABI '${PRISM_ANDROID_ABI}'")
+endif()
+
 # Build the Rust host staticlib with cargo. The NDK clang is provided by the
 # CMake Android toolchain. CARGO_TARGET_DIR pins OUT_DIR to a stable directory
 # so the archive path is known to the final link.
@@ -95,16 +119,17 @@ set(_prism_rust_cargo_cmd
     "PRISM_QT_ANDROID=${QT6_INSTALL_PREFIX}"
     "ANDROID_NDK_ROOT=${ANDROID_NDK}"
     "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
-    "CC_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang"
-    "CXX_aarch64-linux-android=${_prism_ndk_llvm_bin}/aarch64-linux-android28-clang++"
-    "AR_aarch64-linux-android=${_prism_ndk_llvm_bin}/llvm-ar"
+    "CC_${_prism_android_rust_triple}=${_prism_ndk_llvm_bin}/${_prism_android_ndk_clang_prefix}-clang"
+    "CXX_${_prism_android_rust_triple}=${_prism_ndk_llvm_bin}/${_prism_android_ndk_clang_prefix}-clang++"
+    "AR_${_prism_android_rust_triple}=${_prism_ndk_llvm_bin}/llvm-ar"
     cargo rustc --manifest-path "${_prism_rust_host_cmake_dir}/Cargo.toml"
-    --release --target aarch64-linux-android --lib --crate-type staticlib)
+    --release --target ${_prism_android_rust_triple} --lib --crate-type staticlib)
 
 add_custom_target(prism_host_android_rust ALL
     COMMAND ${_prism_rust_cargo_cmd}
     WORKING_DIRECTORY "${_prism_rust_host_cmake_dir}"
-    BYPRODUCTS "${_prism_rust_target_dir}/aarch64-linux-android/release/libprism_host.a"
+    BYPRODUCTS
+        "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprism_host.a"
     DEPENDS "${_prism_rust_host_cmake_dir}/build.rs"
             "${_prism_rust_host_cmake_dir}/src/bridge.rs"
             "${_prism_rust_host_cmake_dir}/examples/basic.rs"
@@ -160,6 +185,6 @@ add_subdirectory(
 # configure 的 build.ninja 里没有 -llog，Qt 的 Android 部署通常会自动加上
 # ——在 CI Linux runner 上核实而不是假设（CI run 49521972076 暴露了缺符号）。
 target_link_libraries(prism_host_android PRIVATE
-    "${_prism_rust_target_dir}/aarch64-linux-android/release/libprism_host.a"
+    "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprism_host.a"
     prism
     log)
