@@ -19,6 +19,7 @@
 #include <QtGlobal>
 
 #include <cstdio>
+#include <cstddef>
 
 std::atomic<int> g_warningCount = 0;
 std::atomic<int> g_deviceLostCount = 0;
@@ -129,7 +130,14 @@ void prism_host_dump_warning_log(const QString &artifactDir, int expectedCount) 
     QTextStream in(&file);
     int printed = 0;
     while (!in.atEnd()) {
-        std::printf("WARNING_LOG %s\n", in.readLine().toUtf8().constData());
+        // Print the whole record with its byte length so a runner-side
+        // truncation stays visible instead of silently cutting the message.
+        // 打印整条记录及其字节长度, 让 runner 侧的截断可见而不是悄悄切掉消息。
+        const QString line = in.readLine();
+        const QByteArray utf8 = line.toUtf8();
+        std::printf("WARNING_LOG len=%zu %s\n",
+                    static_cast<std::size_t>(utf8.size()),
+                    utf8.constData());
         ++printed;
     }
     std::printf("WARNING_LOG_DUMP count=%d printed=%d\n", expectedCount, printed);

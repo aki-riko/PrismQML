@@ -58,6 +58,19 @@
   不转发参数也不直接执行安装包，`installerMarker`/`Cleanup` 在 macOS 为
   `SKIP reason=macos_open_handler_forwards_no_args`；Linux/Windows 断言不变。
 
+## macOS 字体告警取证（本轮只取证，不改产品）
+
+- 告警原文（`qt.qpa.fonts`，macOS 冷启动约 200ms）来自产品字体 fallback 链
+  `cpp/src/ThemeManager.cpp:25-31` 的 `kFontFamily`（Python 侧 theme.py、QML 侧
+  Enums.qml:121 镜像同一条链）。本轮**不改产品代码、不进白名单**：改字体列表
+  属产品行为改动，需维护者同意。
+- 取证输出（只打印，不参与判定）：`FONT_FAMILY_CHAIN` / `FONT_FAMILY_RESOLVED`
+  打印该链在本平台实际解析到的字体；`WARNING_LOG len=N …` 带整条记录字节长度，
+  runner 侧截断可见。
+- qrcode provider 的"非纯色"阈值单独降为 `colors >= 2`：QR 码只有黑白两色，
+  整数设备像素比（macOS）下缩放不产生灰色边缘像素；svg/acrylic 仍为 4。
+  这是测试判据修正，不涉及产品行为。
+
 ## CI run
 
 - 待补：首个 run 的链接、run id 与结论（由协调会话推送后回填）。
