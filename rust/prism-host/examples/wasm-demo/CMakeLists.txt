@@ -122,25 +122,22 @@ if(EMSCRIPTEN)
     # unsupported with EH enabled, which this demo's exec()-terminated entry
     # needs). So the link stays on the default JS-SjLj Emscripten EH model —
     # no `-fwasm-exceptions`, which would switch emcc to the wasm-SjLj variant
-    # and drop `emscripten_longjmp` (run 49424890891). The Rust side uses
-    # panic=abort (wasm/Cargo.toml profiles) so its CGUs do not reference the
-    # wasm EH `__cpp_exception` tag either.
+    # (SUPPORT_LONGJMP=wasm) and drop `emscripten_longjmp` (run 49424890891);
+    # emcc.py also rejects `-sSUPPORT_LONGJMP=emscripten` together with
+    # `-fwasm-exceptions` (emcc.py:866-867). The Rust side uses panic=abort
+    # (wasm/Cargo.toml profiles) so its CGUs do not reference the wasm EH
+    # `__cpp_exception` tag either; the C++ side keeps the noexcept libc++
+    # variant that emcc picks by default.
     # 终链由 em++（qt_add_executable）驱动。Qt wasm binary 包的 C 库
     # （freetype/libpng/libjpeg）引用 Emscripten JS-SjLj 变体的
     # `emscripten_longjmp`，且 Qt 默认无异常支持（doc.qt.io/qt-6.10/wasm.html：
     # binary 包不含 Wasm exceptions；开 EH 时 QApplication::exec() 不支持，而
     # 本示例入口以 exec() 收尾）。故链接保持默认 JS-SjLj Emscripten EH 模型——
-    # 不加 `-fwasm-exceptions`（它会让 emcc 切 wasm-SjLj 变体、丢掉
-    # `emscripten_longjmp`，run 49424890891）。Rust 侧用 panic=abort
-    # （wasm/Cargo.toml profiles）让 CGU 也不引用 wasm EH 的 `__cpp_exception`。
-    # One-off diagnostics for the __cpp_exception link (run 49414192538):
-    # -v prints the emcc command line and the system libraries it links,
-    # --trace-symbol shows every definition/reference of the tag. Keep until
-    # a run shows the JS-SjLj link is clean, then remove.
-    # __cpp_exception 链接（run 49414192538）的一次性诊断：-v 打印 emcc
-    # 命令行与其链接的 system libs，--trace-symbol 显示 tag 的每处定义/引用。
-    # 保留到某轮确认 JS-SjLj 链接干净后再删。
-    target_link_options(wasm_demo PRIVATE "-v" "-Wl,--trace-symbol=__cpp_exception")
+    # 不加 `-fwasm-exceptions`（它会让 emcc 把 SUPPORT_LONGJMP 归一到 wasm
+    # 变体、丢掉 `emscripten_longjmp`，run 49424890891；emcc.py:866-867 也拒绝
+    # `-sSUPPORT_LONGJMP=emscripten` 与 `-fwasm-exceptions` 组合）。Rust 侧用
+    # panic=abort（wasm/Cargo.toml profiles）让 CGU 也不引用 wasm EH 的
+    # `__cpp_exception` tag；C++ 侧继续用 emcc 默认选的 noexcept 版 libc++。
 endif()
 
 # WASM does not support exceptions; upstream disables them for Rust-generated

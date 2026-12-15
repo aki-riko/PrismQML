@@ -154,19 +154,28 @@ symbol: emscripten_longjmp`——Qt wasm binary 包的 C 库按 Emscripten JS-Sj
   让 Rust CGU 不引用 tag——std 与 prism-host 都 abort、SjLj 保持 emscripten
   变体供 Qt C 库。
 
-**定案（协调层，用户授权拍技术方案）**：**去掉 `-fwasm-exceptions`，Rust 侧在
+**最终方案（run 49428256708 通过）**：**去掉 `-fwasm-exceptions`，Rust 侧在
 wasm 上改用 panic=abort**。在 `rust/prism-host/wasm/Cargo.toml` 写
 `[profile.dev]`/`[profile.release] panic = "abort"`（本 crate 是独立 workspace
 根、有自己的 Cargo.lock，profile 只对它生效，prism-host 的
 Windows/Linux/Android/iOS 构建仍 panic=unwind）；不用 RUSTFLAGS（会作用整个
 依赖图与构建脚本）。`catch_unwind` 在 wasm 上不再拦截 panic——回调 panic 直接
 中止页面、不再被 `callbacks.rs` 截住记日志；其他平台行为不变。
-**风险**：stable 链接的预编译 std 本身是 unwind 版，profile 设 abort 不会重编
-std；上一轮 trace 里那个 std CGU 若仍被链入，仍会引用 tag。本轮看两件事：
-① `-lc++abi-noexcept` 回来、`emscripten_longjmp` 报错消失；② `__cpp_exception`
-还有没有被引用。若只剩 std CGU 引用，下一轮先确认引用来自 std 的哪个符号
-（加 `-Wl,--why-extract` 或 `--trace-symbol` 看哪个对象拉进该 CGU），不接着试
-参数。诊断参数（`-v`/`--trace-symbol`/`EMCC_DEBUG=1`）本轮继续保留。
+C++ 侧继续用 emcc 默认选的 **noexcept 版 libc++/libc++abi**：Qt 的 C 库
+（freetype/libpng/libjpeg）依赖 Emscripten JS-SjLj 的 `emscripten_longjmp`，
+而 `-fwasm-exceptions` 会强制 `SUPPORT_LONGJMP=wasm`（`emcc.py:892-898`），
+`emcc.py:866-867` 又拒绝 `-sSUPPORT_LONGJMP=emscripten` 与
+`-fwasm-exceptions` 组合，故只能让 Rust 侧退让（panic=abort 不引用 wasm EH
+tag）、链接保持 JS-SjLj 模型。run 49428256708：链接改用
+`-lc++-noexcept`/`-lc++abi-noexcept`、`emscripten_longjmp` 不再报错、
+`RUST_HOST_WASM result=OK`、wasm 原始大小 37805392 字节。
+
+**tag 导入检查（workflow 步骤）**：链接通过只说明 `__cpp_exception` 被 GC 掉
+或解析成导入项，不证明页面能实例化。构建步骤后用 emsdk 自带 node 读产物：
+`WebAssembly.Module.imports/exports`，打印 kind 为 tag 的导入、名字含
+`cpp_exception` 的导入、以及 tag 导出；有 tag/cpp_exception 导入就让该步失败
+（`RUST_HOST_WASM tag_imports=fail`），没有则打印 `tag_imports=0`。一次性诊断
+（CMake `-v`/`--trace-symbol`、workflow `EMCC_DEBUG=1`）随本方案删除。
 
 prism-host 自身不设 `[lib]` 段：wasm 归档由独立 crate 产出，prism-host 的
 lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artifact
@@ -317,4 +326,5 @@ CI run 号占位：首次运行后回填（见第六节）。
 | db9d93cc | 49414192538 | FAIL（末段链接）：qt-cmake 配置过、Corrosion 导入新 crate；`undefined symbol: __cpp_exception`（→ 显式链 prism + `-lc++`） |
 | b97f61de / 99afb875 | 49419741969 | FAIL（同链接）：诊断证实 em++ 选 `-lc++-noexcept`/`-lc++abi-noexcept`（无 tag 定义），`__cpp_exception` 被 prism-host 与 std CGU 引用（→ `-fwasm-exceptions`） |
 | effa3cb8 | 49424890891 | FAIL（第二层链接）：`-fwasm-exceptions` 生效（tag 已定义），但 Qt wasm C 库的 `emscripten_longjmp` undefined（SjLj 切 wasm 变体）；Build All/Windows 自检过（→ 去 `-fwasm-exceptions` + wasm panic=abort） |
+| d65719a2 | 49428256708 | PASS：链接用 `-lc++-noexcept`/`-lc++abi-noexcept`、`emscripten_longjmp` 不报错、`RUST_HOST_WASM result=OK`、wasm 37805392 字节；但 `--trace-symbol` 显示 std CGU 仍 reference `__cpp_exception`（→ 加 tag 导入检查步 + 删诊断） |
 | （本次） | （待回填） | （待回填） |

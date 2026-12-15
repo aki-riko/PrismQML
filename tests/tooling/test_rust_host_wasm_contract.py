@@ -172,13 +172,20 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
     # `emscripten_longjmp`，且 Qt 默认无 EH（开 EH 时 exec() 不支持），故链接
     # 保持默认 JS-SjLj 模型——不加 `-fwasm-exceptions`（run 49424890891）。
     # Rust 侧用 panic=abort（wasm/Cargo.toml）让 CGU 也不引用 wasm EH tag。
-    # The final link carries no `-fwasm-exceptions` flag (comments may mention it).
-    # 终链不带 `-fwasm-exceptions`（注释可能提及）。
-    link_lines = [line for line in cmake.splitlines() if "target_link_options" in line]
-    assert link_lines, "no target_link_options for wasm_demo"
-    assert all("-fwasm-exceptions" not in line for line in link_lines)
-    assert 'target_link_options(wasm_demo PRIVATE "-v"' in cmake
-    assert "--trace-symbol=__cpp_exception" in cmake
+    # The final link carries no `-fwasm-exceptions` flag and no one-off
+    # diagnostics (the JS-SjLj link is confirmed clean by the tag-import check
+    # step in the workflow). Comments may mention `-fwasm-exceptions`, so filter
+    # on non-comment lines.
+    # 终链不带 `-fwasm-exceptions`，也不带一次性诊断（JS-SjLj 链接由 workflow
+    # 的 tag 导入检查步确认干净）。注释可能提及 `-fwasm-exceptions`，按非注释
+    # 行过滤。
+    code_lines = [
+        line for line in cmake.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert all("-fwasm-exceptions" not in line for line in code_lines)
+    assert "--trace-symbol=__cpp_exception" not in cmake
+    assert 'target_link_options(wasm_demo' not in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
     # The demo QML root must be spelled out explicitly: `../qml` used to
     # resolve to examples/qml (run 49401196068).

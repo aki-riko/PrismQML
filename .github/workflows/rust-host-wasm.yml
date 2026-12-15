@@ -115,11 +115,6 @@ jobs:
           # (Corrosion 0.5.x 只导入 staticlib/cdylib/bin target, run
           # 49401196068)。仿 rust/prism-wasm-probe/prism-link。
           set +e
-          # One-off diagnostics for the __cpp_exception link (run 49414192538):
-          # EMCC_DEBUG=1 prints the system libraries em++ links into the log.
-          # __cpp_exception 链接（run 49414192538）的一次性诊断：EMCC_DEBUG=1
-          # 把 em++ 链接的 system libs 打进日志。
-          export EMCC_DEBUG=1
           timeout 3000 "$QT_WASM/bin/qt-cmake" -S rust/prism-host/examples/wasm-demo \
             -B "$BUILD_DIR" \
             -DCMAKE_BUILD_TYPE=Release \
@@ -153,6 +148,45 @@ jobs:
           fi
           echo "WASM_SIZE wasm raw=$(stat -c%s "$OUT/wasm_demo.wasm")"
           echo "RUST_HOST_WASM result=OK build_exit=0"
+
+      - name: Check wasm tag imports
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          WASM=.artifacts/wasm-demo/build/wasm_demo.wasm
+          # The panic=abort link keeps the Emscripten JS-SjLj EH model for Qt's
+          # C libraries; a leftover wasm EH `__cpp_exception` tag import would
+          # mean a Rust/std CGU still references it. A tag that is only
+          # GC'd or resolved as an import does not prove the page instantiates,
+          # so read the module's import/export tag entries directly. The
+          # emsdk-bundled node (on PATH after emsdk_env.sh) reads the binary.
+          # panic=abort 链接保持 Emscripten JS-SjLj EH 模型供 Qt C 库；残留的
+          # wasm EH `__cpp_exception` tag 导入意味着 Rust/std CGU 仍引用它。
+          # 只被 GC 或解析成导入的 tag 不能证明页面能实例化，故直接用模块的
+          # import/export tag 条目。emsdk 自带 node（emsdk_env.sh 后进 PATH）
+          # 读取二进制。
+          NODE_BIN="$(command -v node || true)"
+          if [ -z "$NODE_BIN" ]; then
+            echo "RUST_HOST_WASM tag_imports=check_fail reason=no_node"
+            exit 1
+          fi
+          "$NODE_BIN" -e '
+            const fs = require("fs");
+            const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+            const imports = WebAssembly.Module.imports(mod);
+            const exports = WebAssembly.Module.exports(mod);
+            const tagImports = imports.filter((i) => i.kind === "tag");
+            const cppImports = imports.filter((i) => i.module.includes("cpp_exception") || i.name.includes("cpp_exception"));
+            const tagExports = exports.filter((e) => e.kind === "tag");
+            console.log("RUST_HOST_WASM wasm_tag_imports=" + JSON.stringify(tagImports));
+            console.log("RUST_HOST_WASM wasm_cpp_exception_imports=" + JSON.stringify(cppImports));
+            console.log("RUST_HOST_WASM wasm_tag_exports=" + JSON.stringify(tagExports));
+            if (tagImports.length > 0 || cppImports.length > 0) {
+              console.log("RUST_HOST_WASM tag_imports=fail tag=" + tagImports.length + " cpp=" + cppImports.length);
+              process.exit(1);
+            }
+            console.log("RUST_HOST_WASM tag_imports=0");
+          ' "$WASM"
 
       - name: Upload WASM demo artifacts
         if: always()
