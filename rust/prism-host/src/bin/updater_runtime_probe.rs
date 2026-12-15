@@ -16,8 +16,11 @@
 //!       updater_runtime_probe installer <安装包 exe> <标记文件路径> [参数...]
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
+use std::path::Path;
 use std::rc::Rc;
+#[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 use prism_host::{selfcheck, App, Updater};
@@ -232,16 +235,15 @@ fn run_installer_mode(
     let marker_outcome: bool = {
         println!("CHECK updater installerMarker SKIP reason=macos_open_handler_forwards_no_args");
         println!("CHECK updater installerMarkerCleanup SKIP reason=macos_open_handler_forwards_no_args");
+        // The macOS branch never touches the marker (Updater.cpp:598-607 opens
+        // it with /usr/bin/open); silence the unused parameters explicitly.
+        // macOS 分支不触碰标记(Updater.cpp:598-607 用 /usr/bin/open 打开);
+        // 显式忽略未使用参数。
+        let _ = (marker_path, expected_marker_args);
         true
     };
     #[cfg(not(target_os = "macos"))]
     let marker_outcome = wait_for_installer_marker(marker_path, expected_marker_args);
-    #[cfg(target_os = "macos")]
-    // The macOS branch never touches the marker (Updater.cpp:598-607 opens
-    // it with /usr/bin/open); silence the unused parameters explicitly.
-    // macOS 分支不触碰标记(Updater.cpp:598-607 用 /usr/bin/open 打开);
-    // 显式忽略未使用参数。
-    let (marker_outcome, _) = (true, (marker_path, expected_marker_args));
 
     if launched.get() && marker_outcome && code == 0 {
         println!("UPDATER_RUNTIME_PROBE_OK mode=installer");
