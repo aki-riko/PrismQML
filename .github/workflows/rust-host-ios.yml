@@ -245,7 +245,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP="$(find .artifacts/cpp/ci-ios-rust -name "PrismHostIosProbe.app" -type d | head -n 1)"
+          # .app 目录名取自目标名（prism_ios_probe），不是
+          # MACOSX_BUNDLE_BUNDLE_NAME（那只进 Info.plist 的 CFBundleName）；
+          # CI 证据（run 49535064307）：实际产物是 prism_ios_probe.app/。
+          # The .app directory name comes from the target name
+          # (prism_ios_probe), not MACOSX_BUNDLE_BUNDLE_NAME (which only
+          # lands in Info.plist CFBundleName); CI evidence (run
+          # 49535064307): the actual artifact is prism_ios_probe.app/.
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
           test -n "$APP"
           # 选一台可用的 iPhone 模拟器（无设备时 python 报错退出）。
           # Pick an available iPhone simulator (python fails without one).
