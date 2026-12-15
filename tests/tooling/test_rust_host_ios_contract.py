@@ -73,21 +73,25 @@ def test_workflow_builds_and_launches_the_ios_probe():
     # 与 build-all.yml 相同：iOS 模拟器目标 + 静态库 + Xcode .app。
     # Same as build-all.yml: iOS simulator target + static library + Xcode .app.
     for command in (
-        "aarch64-apple-ios-sim",
+        "x86_64-apple-ios",
         "--lib --crate-type staticlib",
         "qt-cmake",
         "-S rust/prism-host/cmake/ios",
         "-DPRISM_HOST_LIBRARY=",
         "xcodebuild",
-        "IPHONEOS_DEPLOYMENT_TARGET=14.0",
+        "IPHONEOS_DEPLOYMENT_TARGET=17.0",
         "CODE_SIGNING_ALLOWED=NO",
-        # 架构一致性：configure 与 xcodebuild 都锁定 arm64（CI 证据：
-        # 模拟器 Release 默认双架构，ld 只找到 arm64 切片）。
-        # Architecture alignment: both configure and xcodebuild pin arm64
-        # (CI evidence: simulator Release defaults to dual arch while only
-        # arm64 slices exist).
-        "-DCMAKE_OSX_ARCHITECTURES=arm64",
-        "ARCHS=arm64 ONLY_ACTIVE_ARCH=YES",
+        # 架构一致性：configure 与 xcodebuild 都锁定 x86_64（取证证据
+        # run 49521970954：Qt 6.10.3 iOS 包 arm64=真机、x86_64=模拟器）。
+        # Architecture alignment: both configure and xcodebuild pin x86_64
+        # (evidence run 49521970954: the Qt 6.10.3 iOS package has arm64 =
+        # device and x86_64 = simulator).
+        "-DCMAKE_OSX_ARCHITECTURES=x86_64",
+        "ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO",
+        # Rosetta 证据行（arm64 runner 上 x86_64 模拟器经 Rosetta 运行）。
+        # Rosetta evidence line (x86_64 simulators run under Rosetta on
+        # arm64 runners).
+        "pgrep -q oahd",
         "simctl boot",
         "simctl install",
         "simctl launch",

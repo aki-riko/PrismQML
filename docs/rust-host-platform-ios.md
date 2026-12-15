@@ -10,7 +10,7 @@
 ## 一、路线与理由
 
 1. **Rust → staticlib**。`build.rs` 的 ios 分支（`PRISM_QT_IOS`/`QT_IOS` 环境变量 +
-   `qt.toolchain.cmake` + `CMAKE_OSX_SYSROOT=iphonesimulator` + arm64）已经能把
+   `qt.toolchain.cmake` + `CMAKE_OSX_SYSROOT=iphonesimulator` + x86_64）已经能把
    `prism` 静态库与 cxx-qt 绑定编成 iOS 模拟器目标产物；`build-all.yml` 的 ios job
    长期只编出 `libprism_host.rlib`，证明该路线在 CI 可用。
 2. **最终链接与打包交给 Qt 的 CMake iOS 流程**。`rust/prism-host/cmake/ios/CMakeLists.txt`

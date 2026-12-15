@@ -165,11 +165,20 @@ fn main() {
             "iOS Qt toolchain not found: {}",
             toolchain.display()
         );
+        // 取证（run 49521970954 的 otool）：Qt 6.10.3 iOS 包是 fat 包，
+        // arm64 = 真机、x86_64 = 模拟器（无 arm64 模拟器切片），故模拟器
+        // 构建取 x86_64；本分支只在 target_os == "ios" 时生效，桌面
+        // （else 分支）与 Android 不受影响。
+        // Evidence (otool from run 49521970954): the Qt 6.10.3 iOS package
+        // is a fat package with arm64 = device and x86_64 = simulator (no
+        // arm64 simulator slice), so simulator builds use x86_64. This
+        // branch only runs when target_os == "ios"; desktop (else branch)
+        // and Android are unaffected.
         cmake_config
             .define("CMAKE_TOOLCHAIN_FILE", &toolchain)
             .define("CMAKE_PREFIX_PATH", &qt_ios)
             .define("CMAKE_OSX_SYSROOT", "iphonesimulator")
-            .define("CMAKE_OSX_ARCHITECTURES", "arm64")
+            .define("CMAKE_OSX_ARCHITECTURES", "x86_64")
             .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);

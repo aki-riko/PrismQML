@@ -42,7 +42,7 @@ jobs:
       - name: Install Rust (iOS simulator target)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: x86_64-apple-ios
 
       - name: Install Qt (macOS desktop host)
         uses: jurplel/install-qt-action@v4
@@ -153,10 +153,10 @@ jobs:
           # rustc must not link the iOS executable directly — that picks the
           # Qt package's device slice and ld reports iOS vs iOS-simulator).
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
-            --target aarch64-apple-ios-sim --lib
+            --target x86_64-apple-ios --lib
           cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
-            --target aarch64-apple-ios-sim --lib --crate-type staticlib
-          test -f .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a
+            --target x86_64-apple-ios --lib --crate-type staticlib
+          test -f .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
 
       # 取证：Qt iOS 包的切片究竟为哪种模拟器编（CI 证据：ld 报
       # QSQLiteDriverPlugin_init.cpp.o built for 'iOS'）。lipo -info 看
@@ -195,44 +195,48 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 架构与 Rust（aarch64-apple-ios-sim）、prism（build.rs 的
-          # CMAKE_OSX_ARCHITECTURES=arm64）保持一致：xcodebuild 的模拟器
-          # Release 默认双架构（arm64+x86_64），而 ld 只找到 arm64 切片
-          # （CI 证据：Undefined symbols for architecture x86_64 +
-          # ignoring file libprism_host.a: found 'arm64', required
-          # 'x86_64'）。macos-26 runner 是 Apple Silicon，模拟器原生
-          # arm64，无需 x86_64 切片。
-          # Keep architectures aligned with Rust (aarch64-apple-ios-sim) and
-          # prism (build.rs's CMAKE_OSX_ARCHITECTURES=arm64): Xcode's
-          # simulator Release defaults to arm64+x86_64 while only arm64
-          # slices exist (CI evidence: Undefined symbols for x86_64 +
-          # ignoring libprism_host.a). The macos-26 runner is Apple
-          # Silicon; the simulator runs arm64 natively.
+          # 架构取证（run 49521970954 的 otool）：Qt 6.10.3 iOS 包是 fat
+          # 包，arm64 = 真机、x86_64 = 模拟器（246 个成员各出现一次
+          # platform 2 与一次 platform 7；无 arm64 模拟器切片）。故
+          # configure/xcodebuild 与 Rust（x86_64-apple-ios）、prism
+          # （build.rs 的 CMAKE_OSX_ARCHITECTURES=x86_64）统一取
+          # x86_64；arm64 runner 上模拟器经 Rosetta 运行。
+          # Evidence (otool from run 49521970954): the Qt 6.10.3 iOS package
+          # is fat with arm64 = device and x86_64 = simulator (246 members
+          # each carrying one platform 2 and one platform 7; no arm64
+          # simulator slice). So configure/xcodebuild align with Rust
+          # (x86_64-apple-ios) and prism (build.rs's
+          # CMAKE_OSX_ARCHITECTURES=x86_64); the simulator runs under
+          # Rosetta on arm64 runners.
           "$QT_IOS/bin/qt-cmake" -S rust/prism-host/cmake/ios -B .artifacts/cpp/ci-ios-rust \
             -G Xcode \
             -DCMAKE_BUILD_TYPE=Release \
             -DQT_HOST_PATH="$QT_HOST" \
             -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
-            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a" \
+            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a" \
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
-            -DCMAKE_OSX_ARCHITECTURES=arm64
+            -DCMAKE_OSX_ARCHITECTURES=x86_64
           cd .artifacts/cpp/ci-ios-rust
           # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj
           # 不用 | tail(pipefail下会吞 xcodebuild 失败码 → 假成功)。
-          # IPHONEOS_DEPLOYMENT_TARGET 与 rustc iOS target 的最低版本
-          # （14.0）及 Qt 6.10.3 iOS 包要求一致，消除 26.5 vs 14.0 警告。
-          # IPHONEOS_DEPLOYMENT_TARGET matches the rustc iOS target minimum
-          # (14.0) and Qt 6.10.3's iOS package requirement, removing the
-          # 26.5-vs-14.0 warnings.
-          # ARCHS/ONLY_ACTIVE_ARCH 与上方 configure 的
-          # CMAKE_OSX_ARCHITECTURES=arm64 一致（同一 CI 证据）。
-          # ARCHS/ONLY_ACTIVE_ARCH match the configure's
-          # CMAKE_OSX_ARCHITECTURES=arm64 (same CI evidence).
+          # ARCHS/ONLY_ACTIVE_ARCH=NO 与上方 configure 的
+          # CMAKE_OSX_ARCHITECTURES=x86_64 一致（同一取证证据）：模拟器
+          # 只有 x86_64 切片，ONLY_ACTIVE_ARCH=YES 在 arm64 runner 上会
+          # 选中 arm64 真机切片。
+          # ARCHS/ONLY_ACTIVE_ARCH=NO match the configure's
+          # CMAKE_OSX_ARCHITECTURES=x86_64 (same evidence): the simulator
+          # only has an x86_64 slice, and ONLY_ACTIVE_ARCH=YES on an arm64
+          # runner would pick the arm64 device slice.
+          # deployment target 17.0：取证 run 的 otool 输出 minos 17.0 /
+          # sdk 17.4——Qt 对象按最低 iOS 17.0 编（run 49521970954）。
+          # deployment target 17.0: the evidence run's otool output shows
+          # minos 17.0 / sdk 17.4 — Qt objects were built for iOS 17.0 at
+          # minimum (run 49521970954).
           xcodebuild -project prism_host_ios_probe.xcodeproj \
             -scheme prism_ios_probe \
             -configuration Release -sdk iphonesimulator \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           echo "=== 产物 .app ==="
           find . -name "*.app" -type d
@@ -265,6 +269,11 @@ jobs:
           SHEOF
           UDID="$(bash "$RUNNER_TEMP/pick_udid.sh")"
           echo "UDID=$UDID  APP=$APP"
+          # Rosetta 证据：arm64 runner 上 x86_64 模拟器经 Rosetta 运行；
+          # 没有安装时只报告，不擅自安装。
+          # Rosetta evidence: x86_64 simulators run under Rosetta on arm64
+          # runners; report only when absent (never install unasked).
+          /usr/bin/pgrep -q oahd && echo rosetta=1 || echo rosetta=0
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
@@ -291,7 +300,7 @@ jobs:
         with:
           name: rust-host-ios-simulator-probe
           path: |
-            .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.rlib
-            .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a
+            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.rlib
+            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
             .artifacts/cpp/ci-ios-rust/**/*.app
           if-no-files-found: error

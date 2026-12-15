@@ -118,10 +118,11 @@ if(IOS)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
         MACOSX_BUNDLE_BUNDLE_VERSION "1"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"  # iPhone+iPad
-        # 与 rustc iOS target 最低版本（14.0）及 Qt 6.10.3 iOS 包要求一致，
-        # 消除 26.5 vs 14.0 的 deployment target 警告。
-        # Matches the rustc iOS target minimum (14.0) and Qt 6.10.3's iOS
-        # package requirement, removing the 26.5-vs-14.0 warnings.
-        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "14.0"
+        # 取证 run 49521970954 的 otool 输出 minos 17.0 / sdk 17.4：
+        # Qt 对象按最低 iOS 17.0 编，统一取 17.0 消除版本警告。
+        # The evidence run's (49521970954) otool output shows minos 17.0 /
+        # sdk 17.4: Qt objects were built for iOS 17.0 at minimum, so use
+        # 17.0 to remove the version warnings.
+        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "17.0"
     )
 endif()
