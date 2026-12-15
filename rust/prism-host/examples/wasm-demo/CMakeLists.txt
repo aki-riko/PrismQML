@@ -114,35 +114,32 @@ target_link_libraries(wasm_demo PRIVATE
 )
 
 if(EMSCRIPTEN)
-    # The final link is driven by em++ (qt_add_executable), which picks the
-    # libc++/libc++abi variant from DISABLE_EXCEPTION_CATCHING: by default
-    # (-lc++-noexcept/-lc++abi-noexcept) neither defines the wasm EH tag
-    # __cpp_exception (run 49419741969 trace: referenced by prism-host and
-    # std CGUs, defined nowhere). -fwasm-exceptions makes emcc select the
-    # wasm-EH libc++/libc++abi variants, which define the tag, aligning with
-    # rustc's default emscripten_wasm_eh=true. emcc adds the stdlib itself,
-    # so no explicit -lc++ is needed. Qt is built without EH: this works as
-    # long as exceptions do not cross Qt stack frames (Rust callback panics
-    # are caught by catch_unwind before reaching C++); if one ever crosses a
-    # Qt frame it aborts.
-    # 终链由 em++（qt_add_executable）驱动，按 DISABLE_EXCEPTION_CATCHING 选
-    # libc++/libc++abi 变体：默认（-lc++-noexcept/-lc++abi-noexcept）都不定义
-    # wasm EH tag __cpp_exception（run 49419741969 trace：prism-host 与 std
-    # CGU 引用、无处定义）。-fwasm-exceptions 让 emcc 改选 wasm-EH 变体
-    # （定义 tag），与 rustc 默认 emscripten_wasm_eh=true 对齐。emcc 自带
-    # 标准库，无需显式 -lc++。Qt 以无 EH 方式编译：异常不穿过 Qt 栈帧即可
-    # 工作（Rust 回调 panic 在到达 C++ 前被 catch_unwind 截住）；若穿过 Qt
-    # 栈帧则直接 abort。
-    target_link_options(wasm_demo PRIVATE "-fwasm-exceptions")
+    # The final link is driven by em++ (qt_add_executable). Qt's wasm binary
+    # packages' C libraries (freetype/libpng/libjpeg) reference
+    # `emscripten_longjmp` from the Emscripten JS-SjLj variant, and Qt is
+    # built without exception support by default (doc.qt.io/qt-6.10/wasm.html:
+    # Wasm exceptions are not in the binary builds; QApplication::exec() is
+    # unsupported with EH enabled, which this demo's exec()-terminated entry
+    # needs). So the link stays on the default JS-SjLj Emscripten EH model —
+    # no `-fwasm-exceptions`, which would switch emcc to the wasm-SjLj variant
+    # and drop `emscripten_longjmp` (run 49424890891). The Rust side uses
+    # panic=abort (wasm/Cargo.toml profiles) so its CGUs do not reference the
+    # wasm EH `__cpp_exception` tag either.
+    # 终链由 em++（qt_add_executable）驱动。Qt wasm binary 包的 C 库
+    # （freetype/libpng/libjpeg）引用 Emscripten JS-SjLj 变体的
+    # `emscripten_longjmp`，且 Qt 默认无异常支持（doc.qt.io/qt-6.10/wasm.html：
+    # binary 包不含 Wasm exceptions；开 EH 时 QApplication::exec() 不支持，而
+    # 本示例入口以 exec() 收尾）。故链接保持默认 JS-SjLj Emscripten EH 模型——
+    # 不加 `-fwasm-exceptions`（它会让 emcc 切 wasm-SjLj 变体、丢掉
+    # `emscripten_longjmp`，run 49424890891）。Rust 侧用 panic=abort
+    # （wasm/Cargo.toml profiles）让 CGU 也不引用 wasm EH 的 `__cpp_exception`。
     # One-off diagnostics for the __cpp_exception link (run 49414192538):
     # -v prints the emcc command line and the system libraries it links,
     # --trace-symbol shows every definition/reference of the tag. Keep until
-    # a run shows `-lc++-wasm-eh`/`-lc++abi-wasm-eh` and
-    # `definition of __cpp_exception`, then remove.
+    # a run shows the JS-SjLj link is clean, then remove.
     # __cpp_exception 链接（run 49414192538）的一次性诊断：-v 打印 emcc
     # 命令行与其链接的 system libs，--trace-symbol 显示 tag 的每处定义/引用。
-    # 保留到某轮出现 `-lc++-wasm-eh`/`-lc++abi-wasm-eh` 与
-    # `definition of __cpp_exception` 后再删。
+    # 保留到某轮确认 JS-SjLj 链接干净后再删。
     target_link_options(wasm_demo PRIVATE "-v" "-Wl,--trace-symbol=__cpp_exception")
 endif()
 

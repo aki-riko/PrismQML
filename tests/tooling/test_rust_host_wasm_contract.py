@@ -101,6 +101,17 @@ def test_demo_crate_is_a_staticlib_wasm_crate():
     # path 依赖宿主 crate：其 build.rs 编译 shim 与 prism 归档，links 键导出
     # cxx-qt 初始化器。
     assert 'prism-host = { path = ".." }' in cargo
+    # panic=abort in this workspace root's profiles: the wasm link stays on
+    # the Emscripten JS-SjLj EH model (Qt's C libraries need
+    # `emscripten_longjmp`), so the Rust CGUs must not reference the wasm EH
+    # `__cpp_exception` tag. Profiles live here only, so prism-host's other
+    # platforms keep panic=unwind.
+    # 本 workspace 根的 profile 设 panic=abort：wasm 链接保持 Emscripten
+    # JS-SjLj EH 模型（Qt C 库需 `emscripten_longjmp`），Rust CGU 不得引用
+    # wasm EH 的 `__cpp_exception` tag。profile 只在此处，prism-host 其他
+    # 平台仍 panic=unwind。
+    assert '[profile.release]' in cargo
+    assert 'panic = "abort"' in cargo
     build = (DEMO_CRATE / "build.rs").read_text(encoding="utf-8")
     assert "CxxQtBuilder" in build
     assert "qrc_resources" in build
@@ -151,12 +162,23 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
     assert "target_link_libraries(wasm_demo PRIVATE" in cmake
     assert "prism\n" in cmake.replace("\r\n", "\n")
     assert "prism_host_wasm_demo\n)" in cmake.replace("\r\n", "\n")
-    # em++ drives the final link and picks the noexcept libc++ variant by
-    # default (no wasm EH tag definition); -fwasm-exceptions aligns it with
-    # rustc's emscripten_wasm_eh=true.
-    # em++ 驱动终链，默认选 noexcept libc++ 变体（无 wasm EH tag 定义）；
-    # -fwasm-exceptions 与 rustc 的 emscripten_wasm_eh=true 对齐。
-    assert 'target_link_options(wasm_demo PRIVATE "-fwasm-exceptions")' in cmake
+    # em++ drives the final link. Qt's wasm binary C libraries need the
+    # Emscripten JS-SjLj `emscripten_longjmp`, and Qt is built without EH
+    # (QApplication::exec() unsupported with EH on), so the link stays on the
+    # default JS-SjLj model — no `-fwasm-exceptions` (run 49424890891). The
+    # Rust side uses panic=abort (wasm/Cargo.toml) so its CGUs do not
+    # reference the wasm EH tag either.
+    # em++ 驱动终链。Qt wasm binary 包的 C 库需要 Emscripten JS-SjLj 的
+    # `emscripten_longjmp`，且 Qt 默认无 EH（开 EH 时 exec() 不支持），故链接
+    # 保持默认 JS-SjLj 模型——不加 `-fwasm-exceptions`（run 49424890891）。
+    # Rust 侧用 panic=abort（wasm/Cargo.toml）让 CGU 也不引用 wasm EH tag。
+    # The final link carries no `-fwasm-exceptions` flag (comments may mention it).
+    # 终链不带 `-fwasm-exceptions`（注释可能提及）。
+    link_lines = [line for line in cmake.splitlines() if "target_link_options" in line]
+    assert link_lines, "no target_link_options for wasm_demo"
+    assert all("-fwasm-exceptions" not in line for line in link_lines)
+    assert 'target_link_options(wasm_demo PRIVATE "-v"' in cmake
+    assert "--trace-symbol=__cpp_exception" in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
     # The demo QML root must be spelled out explicitly: `../qml` used to
     # resolve to examples/qml (run 49401196068).

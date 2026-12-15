@@ -128,30 +128,45 @@ prism-link 当时能链过去：它的 Rust 侧（cxxqt-min）只有一个 `#[cx
 诊断提交（99afb875）加 `-v` + `-Wl,--trace-symbol=__cpp_exception` +
 `EMCC_DEBUG=1`，让同一轮 CI 直接给出证据。
 
-**诊断结果与定案（run 49419741969）**：链接参数原文末尾是
+**诊断结果与定案（run 49419741969 → 49424890891）**：链接参数原文末尾是
 `'-lc++-noexcept', '-lc++abi-noexcept'`——emcc 按默认 `DISABLE_EXCEPTION_CATCHING`
 选了 noexcept 版本的 libc++ 与 libc++abi，两者都不定义 tag；trace 显示
 `__cpp_exception` 有两处引用：`prism_host-...-cgu.2.rcgu.o` 与
-**`std-...-cgu.0.rcgu.o`**。std 自身也引用，所以「只把 prism-host 改成
-panic=abort」不一定能消掉（预编译 std 是 unwind 版本），该路排除。
-定案（协调层）：**只给 wasm_demo 目标的最终链接加 `-fwasm-exceptions`**
-（`examples/wasm-demo/CMakeLists.txt` 的 EMSCRIPTEN 块），让 emcc 改选
-wasm-EH 版本的 libc++/libc++abi，由它们定义 tag，与 Rust 默认
-`emscripten_wasm_eh=true` 对齐；`catch_unwind` 语义不变、回调 panic 仍被拦截、
-用户可感知行为不变。显式 `-lc++` 去掉（emcc 本来就会带标准库），prism 目标
-显式链接保留。诊断参数（`-v`/`--trace-symbol`/`EMCC_DEBUG=1`）本轮保留，
-下一轮日志应出现 `-lc++-wasm-eh`/`-lc++abi-wasm-eh`（或同类名）与
-`definition of __cpp_exception`，看到后再追加提交删除诊断。
+**`std-...-cgu.0.rcgu.o`**。先定案给 wasm_demo 终链加 `-fwasm-exceptions`
+（run 49424890891 证实：链接改选 `-lc++-legacyexcept`/`-lc++abi-legacyexcept`，
+trace 出现 `libc++-legacyexcept.a(directory_entry.o): definition of
+__cpp_exception`，tag 已定义）。但随即暴露第二层：
+`wasm-ld: error: libQt6BundledFreetype.a/libQt6Gui.a/libqjpeg.a: undefined
+symbol: emscripten_longjmp`——Qt wasm binary 包的 C 库按 Emscripten JS-SjLj
+编，引用 JS SjLj 的 `emscripten_longjmp`，而 `-fwasm-exceptions` 让 emcc 把
+`SUPPORT_LONGJMP` 归一到 'wasm' 变体（`emcc.py:892-898`）、丢掉 JS SjLj 运行时。
 
-**EH 与 Qt 混用的依据**：Qt 6.10.3 wasm 包以不带 EH 的方式编译，和 wasm EH
-的 libc++ 链接在一起时，只要异常不穿过 Qt 的栈帧就能正常工作。Rust 的回调
-panic 会在 `catch_unwind`（`prism-host/src/callbacks.rs:153`）里被截住、不
-穿过 Qt 栈帧，正是现在的设计。**前提**：panic 不穿过 C++ 栈帧；若某次 panic
-穿过了 Qt 栈帧，就会直接 abort（noexcept Qt 帧无 landing pad 可接）。
+**(a)/(b)/(c) 排查**（emscripten 4.0.7 / Qt 6.10 / rustc 1.96 源码与文档）：
+- (a) `-sSUPPORT_LONGJMP=emscripten`：被 `emcc.py:866-867`
+  `exit_with_error('SUPPORT_LONGJMP=emscripten is not compatible with
+  -fwasm-exceptions')` 直接拦下，排除。
+- (b) Qt wasm EH 变体：Qt 6.10/6.12 官方文档「Wasm exceptions are not
+  supported by the binary builds」，源码构建才有 `-feature-wasm-exceptions`；
+  aqt 装的 wasm_singlethread/multithread 都是 binary 包、不带 EH；且开 EH 时
+  `QApplication::exec()` 不支持，与本示例以 `exec()` 收尾冲突。排除。
+- (c) rustc stable 改 JS EH / panic=abort：`-Zemscripten-wasm-eh=false` 是
+  unstable（需 nightly，排除）；整体 `-Cpanic=abort`（RUSTFLAGS，stable 可用）
+  让 Rust CGU 不引用 tag——std 与 prism-host 都 abort、SjLj 保持 emscripten
+  变体供 Qt C 库。
 
-**浏览器要求**：wasm exception handling 需要 Chrome 95+、Firefox 100+、
-Safari 15.2+（webassembly.org roadmap 的 feature 表；该表为 JS 动态加载，
-本次抓取未独立核实到数字，按协调层给的版本写入，待人工复核）。
+**定案（协调层，用户授权拍技术方案）**：**去掉 `-fwasm-exceptions`，Rust 侧在
+wasm 上改用 panic=abort**。在 `rust/prism-host/wasm/Cargo.toml` 写
+`[profile.dev]`/`[profile.release] panic = "abort"`（本 crate 是独立 workspace
+根、有自己的 Cargo.lock，profile 只对它生效，prism-host 的
+Windows/Linux/Android/iOS 构建仍 panic=unwind）；不用 RUSTFLAGS（会作用整个
+依赖图与构建脚本）。`catch_unwind` 在 wasm 上不再拦截 panic——回调 panic 直接
+中止页面、不再被 `callbacks.rs` 截住记日志；其他平台行为不变。
+**风险**：stable 链接的预编译 std 本身是 unwind 版，profile 设 abort 不会重编
+std；上一轮 trace 里那个 std CGU 若仍被链入，仍会引用 tag。本轮看两件事：
+① `-lc++abi-noexcept` 回来、`emscripten_longjmp` 报错消失；② `__cpp_exception`
+还有没有被引用。若只剩 std CGU 引用，下一轮先确认引用来自 std 的哪个符号
+（加 `-Wl,--why-extract` 或 `--trace-symbol` 看哪个对象拉进该 CGU），不接着试
+参数。诊断参数（`-v`/`--trace-symbol`/`EMCC_DEBUG=1`）本轮继续保留。
 
 prism-host 自身不设 `[lib]` 段：wasm 归档由独立 crate 产出，prism-host 的
 lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artifact
@@ -190,12 +205,12 @@ lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artif
     `../../wasm/Cargo.toml`（`CRATES prism_host_wasm_demo`）、
     `qt_add_executable(wasm_demo cpp/main.cpp)`、
     `target_link_libraries(wasm_demo PRIVATE prism prism_host_wasm_demo)` +
-    emscripten 下 `target_link_options(wasm_demo PRIVATE "-fwasm-exceptions")`
-    （run 49419741969：em++ 默认选 `-lc++-noexcept`/`-lc++abi-noexcept`，
-    不定义 wasm EH tag `__cpp_exception`；`-fwasm-exceptions` 改选 wasm-EH
-    变体定义 tag，与 rustc `emscripten_wasm_eh=true` 对齐；显式 `-lc++` 已
-    去掉，emcc 自带标准库）、双扫描根（demo QML 根明确拼写为
-    `../../qml/wasm_demo/qml`，曾用 `../qml` 解析到 examples/qml）、
+    emscripten 下诊断 `target_link_options(wasm_demo PRIVATE "-v"
+    "-Wl,--trace-symbol=__cpp_exception")`（run 49424890891 后定案：链接保持
+    默认 Emscripten JS-SjLj EH 模型供 Qt C 库的 `emscripten_longjmp`，Rust 侧
+    用 panic=abort 不引用 wasm EH tag，故终链不加 `-fwasm-exceptions`；
+    诊断参数保留到确认 JS-SjLj 链接干净后再删）、双扫描根（demo QML 根明确
+    拼写为 `../../qml/wasm_demo/qml`，曾用 `../qml` 解析到 examples/qml）、
     sqldrivers 强制导入、Controls 样式裁剪、
     `-DRUST_CXX_NO_EXCEPTIONS`。工作流以 `qt-cmake -S
     rust/prism-host/examples/wasm-demo -B .artifacts/wasm-demo/build
@@ -301,4 +316,5 @@ CI run 号占位：首次运行后回填（见第六节）。
 | a5b1910c / fbba8150 | 49401196068 | FAIL：Corrosion 只导入 bin（example 被忽略）+ QML 扫描根 `../qml` 解析错 |
 | db9d93cc | 49414192538 | FAIL（末段链接）：qt-cmake 配置过、Corrosion 导入新 crate；`undefined symbol: __cpp_exception`（→ 显式链 prism + `-lc++`） |
 | b97f61de / 99afb875 | 49419741969 | FAIL（同链接）：诊断证实 em++ 选 `-lc++-noexcept`/`-lc++abi-noexcept`（无 tag 定义），`__cpp_exception` 被 prism-host 与 std CGU 引用（→ `-fwasm-exceptions`） |
+| effa3cb8 | 49424890891 | FAIL（第二层链接）：`-fwasm-exceptions` 生效（tag 已定义），但 Qt wasm C 库的 `emscripten_longjmp` undefined（SjLj 切 wasm 变体）；Build All/Windows 自检过（→ 去 `-fwasm-exceptions` + wasm panic=abort） |
 | （本次） | （待回填） | （待回填） |
