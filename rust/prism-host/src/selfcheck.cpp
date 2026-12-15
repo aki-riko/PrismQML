@@ -61,11 +61,6 @@ constexpr int kSettleAfterCloseMs = 800;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
 constexpr int kMinDistinctColors = 32;
-// Only the Windows branch reads this (see git log); clang warns otherwise.
-// 仅 Windows 分支读取(见提交说明); 其他平台 clang 会报 unused。
-#ifdef Q_OS_WIN
-constexpr int kExpectedNavRows = 5;
-#endif
 
 const char *const kProbeWindowIcon =
     "qrc:/qt/qml/PrismQML/controls/icons/fluent/Settings.svg";
@@ -493,7 +488,7 @@ void checkFinalFrame(ProbeState &state) {
           second ? QStringLiteral("visible=%1").arg(second->isVisible())
                  : QStringLiteral("page missing"));
 
-    // 场景回读证明渲染出的帧不是空白。Scene readback proves the frame is not blank.
+    // Scene readback proves the rendered frame is not blank. 场景回读证明渲染帧不是空白。
     const QImage scene = state.window->grabWindow();
     const QString scenePath =
         QDir(state.artifactDir).filePath(QStringLiteral("scene.png"));
@@ -614,6 +609,7 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
             QTimer::singleShot(kSettleAfterClickMs, &probeContext, [&]() {
                 checkInvokable(state);
 #ifdef Q_OS_WIN
+                // Window-outside notifications depend on native attachment.
                 // 窗口外通知依赖原生附着, 仅 Windows 宿主覆盖。
                 state.failures += run_window_outside_notification_checks(
                     state.window, state.artifactDir);
@@ -647,7 +643,8 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                     auto finishWindowChecks = [&]() {
                         check(state, "no device lost", g_deviceLostCount.load() == 0,
                               QStringLiteral("deviceLost=%1").arg(g_deviceLostCount.load()));
-                        // 关闭前检查告警；关闭后窗口销毁不在范围内。
+                        // Check warnings before closing; window destruction
+                        // after the close is out of scope. 关闭后窗口销毁不在范围内。
                         check(state, "no Qt/QML warnings", g_warningCount.load() == 0,
                               QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
@@ -655,7 +652,8 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
                                            [&, guarded]() {
                             checkClosingAfterAllow(state, guarded);
-                            // 阶段 0 归因：打印计数与告警原文。
+                            // Phase-0 attribution: final count + raw warning
+                            // text. 阶段 0 归因：打印计数与告警原文。
                             const int closingWarnings = g_warningCount.load();
                             check(state, "closing phase warnings", closingWarnings == 0,
                                   QStringLiteral("warnings=%1").arg(closingWarnings));
@@ -666,6 +664,9 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         });
                     };
                     if (modelIndex >= 0) {
+                        // 导航到模型页，等 QML 创建委托后再检查。
+                        // Navigate to the model page and let QML create its
+                        // delegates before checking them.
                         // 导航到模型页，等 QML 创建委托后再检查。
                         window.navigateTo(modelIndex);
                         QTimer::singleShot(kSettleAfterFirstFrameMs, &probeContext,
