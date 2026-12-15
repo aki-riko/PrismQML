@@ -57,6 +57,14 @@ def test_workflow_triggers_and_jobs():
     ):
         assert trigger_path in source
     assert "runs-on: ubuntu-latest" in source
+    # setup-java must pin temurin 17 like the build-all.yml android job
+    # (Gradle 8.14.3's Groovy rejects the runner default JDK 25:
+    # "Unsupported class file major version 69", CI run 49527045701).
+    # setup-java 必须与 build-all.yml android job 同样钉 temurin 17
+    # （Gradle 8.14.3 的 Groovy 拒绝 runner 默认 JDK 25）。
+    assert "actions/setup-java@v4" in source
+    assert 'distribution: temurin' in source
+    assert 'java-version: "17"' in source
     assert "targets: aarch64-linux-android" in source
     assert "reactivecircus/android-emulator-runner@v2" in source
     assert "api-level: 34" in source
