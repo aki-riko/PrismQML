@@ -225,7 +225,7 @@ extern "C" fn prism_ios_probe_exec() -> i32 {
     // shim_services.cpp:269 checks QCoreApplication::instance directly).
     // The &mut probe.app therefore still points at the same live App after
     // the borrow is dropped, making re-entrant exec safe.
-    let app_ptr: *mut App = with_probe(|probe| &mut probe.app as *mut App);
+    let app_ptr: *mut App = with_probe(|probe| probe.app as *mut App);
     unsafe { (*app_ptr).exec() }
 }
 
@@ -236,5 +236,5 @@ extern "C" fn prism_ios_probe_exec() -> i32 {
 /// it before App::new or after destruction is a no-op.
 #[no_mangle]
 extern "C" fn prism_ios_probe_quit() {
-    prism_host::quit();
+    crate::quit();
 }
