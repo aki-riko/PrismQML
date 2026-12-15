@@ -158,6 +158,39 @@ jobs:
             --target aarch64-apple-ios-sim --lib --crate-type staticlib
           test -f .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a
 
+      # 取证：Qt iOS 包的切片究竟为哪种模拟器编（CI 证据：ld 报
+      # QSQLiteDriverPlugin_init.cpp.o built for 'iOS'）。lipo -info 看
+      # 架构，otool -l 看 LC_BUILD_VERSION 的 platform 字段（IOS=真机，
+      # IOSSIMULATOR=模拟器）。放在 configure 之前，不影响后续步骤。
+      # Evidence: what simulator arch the Qt iOS package was built for (CI
+      # evidence: ld reports QSQLiteDriverPlugin_init.cpp.o built for
+      # 'iOS'). lipo -info shows architectures; otool -l shows the
+      # LC_BUILD_VERSION platform field (IOS=device, IOSSIMULATOR=
+      # simulator). Runs before configure so later steps are unaffected.
+      - name: Inspect Qt iOS package architectures
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "=== runner arch: $(uname -m) ==="
+          for target in \
+            "$QT_IOS/lib/libQt6Core.a" \
+            "$QT_IOS/lib/QtCore.framework/QtCore" \
+            "$QT_IOS/lib/libQt6Gui.a" \
+            "$QT_IOS/lib/QtGui.framework/QtGui" \
+            "$QT_IOS/plugins/sqldrivers/objects-Release/QSQLiteDriverPlugin_init/QSQLiteDriverPlugin_init.cpp.o"
+          do
+            echo "=== $target ==="
+            if [ ! -e "$target" ]; then
+              echo "MISSING"
+              continue
+            fi
+            lipo -info "$target" 2>&1 || true
+            otool -l "$target" 2>/dev/null | grep -A4 LC_BUILD_VERSION || true
+          done
+          echo "=== Qt iOS package layout ==="
+          find "$QT_IOS/lib" -maxdepth 1 -name "*.a" | head -20
+          ls "$QT_IOS/lib" | head -20
+
       - name: Configure & build iOS probe .app (simulator)
         shell: bash
         run: |
