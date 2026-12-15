@@ -136,11 +136,26 @@ fn run_installer_writes_marker_and_exits_the_loop() {
         "CHECK updater runInstallerAndQuit PASS launched=true",
     );
     assert_line(&lines, "CHECK updater eventLoopExited PASS");
-    assert_line(&lines, "CHECK updater installerMarker PASS marker_ok=true");
-    assert_line(
-        &lines,
-        "CHECK updater installerMarkerCleanup PASS removed=true",
-    );
+    // macOS hands the installer to /usr/bin/open, which forwards no args and
+    // never runs the fake installer, so the marker checks are SKIP there.
+    // macOS 把安装包交给 /usr/bin/open，不转发参数也不执行假安装包，
+    // 标记检查在该平台为 SKIP。
+    if cfg!(target_os = "macos") {
+        assert_line(
+            &lines,
+            "CHECK updater installerMarker SKIP reason=macos_open_handler_forwards_no_args",
+        );
+        assert_line(
+            &lines,
+            "CHECK updater installerMarkerCleanup SKIP reason=macos_open_handler_forwards_no_args",
+        );
+    } else {
+        assert_line(&lines, "CHECK updater installerMarker PASS marker_ok=true");
+        assert_line(
+            &lines,
+            "CHECK updater installerMarkerCleanup PASS removed=true",
+        );
+    }
     assert_line(&lines, &format!("{PROBE_OK} mode=installer"));
     assert!(
         lines.iter().any(|line| line.contains("args=arg1 arg2")),

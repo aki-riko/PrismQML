@@ -115,18 +115,43 @@ jobs:
           else
             cargo test --manifest-path rust/prism-host/Cargo.toml --release
           fi
+      # All probe tests spawn Qt children; keep them under xvfb-run on Linux
+      # like the main test step (xcb needs a display).
+      # 所有探针测试都拉起 Qt 子进程; Linux 上与主测试步骤一致套 xvfb-run
+      # (xcb 需要显示)。
       - name: Test selfcheck model probe
-        run: >-
-          cargo test --manifest-path rust/prism-host/Cargo.toml --release
-          --features selfcheck --test models
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test models
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test models
+          fi
       - name: Test selfcheck router probe
-        run: >-
-          cargo test --manifest-path rust/prism-host/Cargo.toml --release
-          --features selfcheck --test router
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test router
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test router
+          fi
       - name: Test ConfigManager persistence probe
-        run: >-
-          cargo test --manifest-path rust/prism-host/Cargo.toml --release
-          --features selfcheck --test config
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test config
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test config
+          fi
       - name: Test updater runtime probe
         shell: bash
         run: |

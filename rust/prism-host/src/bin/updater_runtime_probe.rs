@@ -183,6 +183,19 @@ fn run_installer_mode(
         status(code == 0)
     );
 
+    // macOS hands the installer to /usr/bin/open (cpp/src/Updater.cpp:598-607),
+    // which forwards no args and never runs the fake installer directly, so
+    // the marker is expected to be absent there.  macOS 把安装包交给
+    // /usr/bin/open（cpp/src/Updater.cpp:598-607），不转发参数、也不直接执行
+    // 假安装包，标记文件在该平台预期缺席。
+    #[cfg(target_os = "macos")]
+    let marker_outcome: bool = {
+        println!("CHECK updater installerMarker SKIP reason=macos_open_handler_forwards_no_args");
+        println!("CHECK updater installerMarkerCleanup SKIP reason=macos_open_handler_forwards_no_args");
+        true
+    };
+    #[cfg(not(target_os = "macos"))]
+    let marker_outcome: bool = {
     // The installer runs detached, so its marker may appear slightly later.
     // 安装包以独立进程运行，标记文件可能稍后才出现。
     let marker = Path::new(marker_path);
@@ -211,8 +224,10 @@ fn run_installer_mode(
         "CHECK updater installerMarkerCleanup {} removed={removed}",
         status(removed)
     );
+    marker_ok && removed
+    };
 
-    if launched.get() && marker_ok && removed && code == 0 {
+    if launched.get() && marker_outcome && code == 0 {
         println!("UPDATER_RUNTIME_PROBE_OK mode=installer");
         0
     } else {

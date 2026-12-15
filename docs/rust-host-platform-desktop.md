@@ -54,6 +54,9 @@
   `pickDownloadUrl`（约 256 行）取第一个后缀命中的 asset。mock 只给 `.exe` 时
   Linux/macOS 返回空下载 URL，已补 `.dmg`/`.deb`。C++ 选择逻辑未动。
 - 探针 download 模式所有终态信号都退出事件循环（含非预期 `upToDate`）。
+- macOS 的 `runInstallerAndQuit` 走 `/usr/bin/open`（`Updater.cpp:598-607`），
+  不转发参数也不直接执行安装包，`installerMarker`/`Cleanup` 在 macOS 为
+  `SKIP reason=macos_open_handler_forwards_no_args`；Linux/Windows 断言不变。
 
 ## CI run
 
