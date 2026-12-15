@@ -81,6 +81,13 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "xcodebuild",
         "IPHONEOS_DEPLOYMENT_TARGET=14.0",
         "CODE_SIGNING_ALLOWED=NO",
+        # 架构一致性：configure 与 xcodebuild 都锁定 arm64（CI 证据：
+        # 模拟器 Release 默认双架构，ld 只找到 arm64 切片）。
+        # Architecture alignment: both configure and xcodebuild pin arm64
+        # (CI evidence: simulator Release defaults to dual arch while only
+        # arm64 slices exist).
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "ARCHS=arm64 ONLY_ACTIVE_ARCH=YES",
         "simctl boot",
         "simctl install",
         "simctl launch",

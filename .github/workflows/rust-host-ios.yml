@@ -162,13 +162,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # 架构与 Rust（aarch64-apple-ios-sim）、prism（build.rs 的
+          # CMAKE_OSX_ARCHITECTURES=arm64）保持一致：xcodebuild 的模拟器
+          # Release 默认双架构（arm64+x86_64），而 ld 只找到 arm64 切片
+          # （CI 证据：Undefined symbols for architecture x86_64 +
+          # ignoring file libprism_host.a: found 'arm64', required
+          # 'x86_64'）。macos-26 runner 是 Apple Silicon，模拟器原生
+          # arm64，无需 x86_64 切片。
+          # Keep architectures aligned with Rust (aarch64-apple-ios-sim) and
+          # prism (build.rs's CMAKE_OSX_ARCHITECTURES=arm64): Xcode's
+          # simulator Release defaults to arm64+x86_64 while only arm64
+          # slices exist (CI evidence: Undefined symbols for x86_64 +
+          # ignoring libprism_host.a). The macos-26 runner is Apple
+          # Silicon; the simulator runs arm64 natively.
           "$QT_IOS/bin/qt-cmake" -S rust/prism-host/cmake/ios -B .artifacts/cpp/ci-ios-rust \
             -G Xcode \
             -DCMAKE_BUILD_TYPE=Release \
             -DQT_HOST_PATH="$QT_HOST" \
             -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
             -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a" \
-            -DCMAKE_OSX_SYSROOT=iphonesimulator
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64
           cd .artifacts/cpp/ci-ios-rust
           # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj
           # 不用 | tail(pipefail下会吞 xcodebuild 失败码 → 假成功)。
@@ -177,9 +191,14 @@ jobs:
           # IPHONEOS_DEPLOYMENT_TARGET matches the rustc iOS target minimum
           # (14.0) and Qt 6.10.3's iOS package requirement, removing the
           # 26.5-vs-14.0 warnings.
+          # ARCHS/ONLY_ACTIVE_ARCH 与上方 configure 的
+          # CMAKE_OSX_ARCHITECTURES=arm64 一致（同一 CI 证据）。
+          # ARCHS/ONLY_ACTIVE_ARCH match the configure's
+          # CMAKE_OSX_ARCHITECTURES=arm64 (same CI evidence).
           xcodebuild -project prism_host_ios_probe.xcodeproj \
             -scheme prism_ios_probe \
             -configuration Release -sdk iphonesimulator \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             IPHONEOS_DEPLOYMENT_TARGET=14.0 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           echo "=== 产物 .app ==="
