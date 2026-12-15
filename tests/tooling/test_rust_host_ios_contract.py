@@ -141,6 +141,12 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "prism_ios_probe_root",
         "prism_ios_probe_frame",
         "prism_ios_probe_finish",
+        # exec/quit：main.cpp 旧版引用凭空的 prism_host::exec/quit
+        # （CI 证据：Undefined symbols），现经 #[no_mangle] 导出。
+        # exec/quit: main.cpp's old namespace references were invented
+        # symbols (CI evidence: Undefined symbols), now #[no_mangle] exports.
+        "prism_ios_probe_exec",
+        "prism_ios_probe_quit",
     ):
         assert symbol in probe_text, symbol
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")

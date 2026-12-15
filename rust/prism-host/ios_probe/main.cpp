@@ -23,21 +23,22 @@
 #include <cstdint>
 #include <cstdio>
 
-// prism-host crate 的 C ABI：quit / exec（cxx bridge 导出，链接静态库解析）。
-// prism-host crate's C ABI: quit / exec (cxx bridge exports, resolved by
-// linking the static library).
-namespace prism_host {
-void quit();
-int exec();
-} // namespace prism_host
-
-// C bridge exported by the prism-host static library (bin/ios_probe.rs).
-// prism-host 静态库导出的 C 桥（bin/ios_probe.rs）。
+// C bridge exported by the prism-host static library (src/ios_probe.rs)。
+// 旧版曾声明 namespace prism_host { quit/exec }，但 Rust 侧从未导出该
+// C++ 符号（CI 证据：Undefined symbols prism_host::exec/quit）——
+// 现全部经 #[no_mangle] extern "C" 导出，逐个对应。
+// C bridge exported by the prism-host static library (src/ios_probe.rs).
+// The old namespace prism_host { quit/exec } declaration named C++ symbols
+// the Rust side never exported (CI evidence: Undefined symbols
+// prism_host::exec/quit) — everything now crosses as #[no_mangle]
+// extern "C" symbols, one per line below.
 extern "C" bool prism_ios_probe_start();
 extern "C" bool prism_ios_probe_window();
 extern "C" std::size_t prism_ios_probe_root();
 extern "C" void prism_ios_probe_frame();
 extern "C" void prism_ios_probe_finish();
+extern "C" int prism_ios_probe_exec();
+extern "C" void prism_ios_probe_quit();
 
 int main(int argc, char *argv[]) {
     // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
@@ -88,21 +89,21 @@ int main(int argc, char *argv[]) {
 
     // 5) finish：固定延时后打印 summary 并退出事件循环。模拟器上首帧与
     // 加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环属
-    // Rust 侧探针的 prism::App（shim 内部持有），退出经 prism_host::quit。
+    // Rust 侧探针的 prism::App（shim 内部持有），退出经 prism_ios_probe_quit。
     // 5) finish: print the summary and quit the event loop after a fixed
     // delay. Loading and the first frame must finish within this window on
     // the simulator; the timeout path finalizes on failure too. The event
     // loop belongs to the Rust-side probe's prism::App (held by the shim);
-    // quitting goes through prism_host::quit.
+    // quitting goes through prism_ios_probe_quit.
     QTimer::singleShot(2500, [] {
         prism_ios_probe_finish();
-        prism_host::quit();
+        prism_ios_probe_quit();
     });
 
     // Rust 侧 App::exec 即 QApplication::exec；退出码经 C 桥回传。
     // The Rust-side App::exec IS QApplication::exec; the exit code crosses
     // the C bridge.
-    const int code = static_cast<int>(prism_host::exec());
+    const int code = static_cast<int>(prism_ios_probe_exec());
     std::fflush(stdout);
     return code;
 }

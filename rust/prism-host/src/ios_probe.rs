@@ -195,3 +195,25 @@ extern "C" fn prism_ios_probe_frame() {
 extern "C" fn prism_ios_probe_finish() {
     with_probe(|probe| probe.finish());
 }
+
+/// 进入探针 App 的事件循环（CI 证据：main.cpp 引用 prism_host::exec 未定义
+/// ——旧命名空间声明凭空写了 C++ 符号，Rust 侧从未导出）。exec 需要
+/// `&mut self`，经 with_probe 的可变借用进入。
+/// Enter the probe App's event loop (CI evidence: main.cpp referenced
+/// prism_host::exec, which was never defined — the old namespace declaration
+/// invented C++ symbols the Rust side never exported). exec needs
+/// `&mut self`; with_probe's mutable borrow provides it.
+#[no_mangle]
+extern "C" fn prism_ios_probe_exec() -> i32 {
+    with_probe(|probe| probe.app.exec())
+}
+
+/// 退出事件循环：自由函数 prism_host::quit（app.rs:330，无 &mut），
+/// C++ 侧先检查应用实例，App::new 前/销毁后调用是空操作。
+/// Leave the event loop: the free function prism_host::quit (app.rs:330,
+/// no &mut); the C++ side checks the application instance first, so calling
+/// it before App::new or after destruction is a no-op.
+#[no_mangle]
+extern "C" fn prism_ios_probe_quit() {
+    prism_host::quit();
+}
