@@ -211,6 +211,95 @@ jobs:
             console.log("RUST_HOST_WASM tag_imports=0");
           ' "$WASM"
 
+      - name: Run WASM demo in headless Chrome (CDP)
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          BUILD_DIR=.artifacts/wasm-demo/build
+          CONSOLE_LOG=.artifacts/wasm-demo/browser-console.log
+          PORT=8731
+          # The browser run gate (coordinator issue 3): serve the build dir on
+          # a fixed localhost port, open wasm_demo.html in the runner's Chrome
+          # via puppeteer-core + CDP, and collect every console/pageerror line
+          # until `check=overall` appears or 180 s elapse. Only
+          # `check=overall result=OK` passes.
+          # 浏览器运行门禁（协调者问题 3）：build 目录以固定端口起本地静态
+          # 服务，用 runner 自带 Chrome 经 puppeteer-core + CDP 打开
+          # wasm_demo.html，收集全部 console/pageerror 行直到出现
+          # check=overall 或 180 秒超时。仅 check=overall result=OK 算通过。
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=no_chrome"
+            exit 1
+          fi
+          python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$BUILD_DIR" \
+            > "$RUNNER_TEMP/http-server.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          npm --prefix "$RUNNER_TEMP" install --no-fund --no-audit puppeteer-core@23.11.1 \
+            > "$RUNNER_TEMP/npm-install.log" 2>&1 || {
+            cat "$RUNNER_TEMP/npm-install.log"
+            echo "RUST_HOST_WASM result=FAIL reason=npm_install"
+            exit 1
+          }
+          cat > "$RUNNER_TEMP/browser-run.cjs" <<'EOF'
+          const puppeteer = require(
+            process.env.RUNNER_TEMP + "/node_modules/puppeteer-core");
+          const fs = require("fs");
+          const logPath = process.argv[2];
+          const out = fs.createWriteStream(logPath);
+          const write = (line) => {
+            out.write(line + "\n");
+            process.stdout.write(line + "\n");
+          };
+          (async () => {
+            const browser = await puppeteer.launch({
+              executablePath: process.env.CHROME_BIN,
+              headless: "new",
+              args: ["--no-sandbox", "--disable-dev-shm-usage"],
+            });
+            const page = await browser.newPage();
+            page.on("console", (msg) => write("CONSOLE " + msg.text()));
+            page.on("pageerror", (err) => write("PAGEERROR " + err.message));
+            let done = false;
+            const checkLine = (text) => {
+              if (done || !text.includes("check=overall")) return;
+              done = true;
+              browser.close().then(() => process.exit(0), () => process.exit(0));
+            };
+            page.on("console", (msg) => checkLine(msg.text()));
+            await page.goto("http://127.0.0.1:" + process.env.PORT +
+              "/wasm_demo.html", { waitUntil: "domcontentloaded", timeout: 30000 });
+            const deadline = Date.now() + 180000;
+            while (!done && Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+            if (!done) write("TIMEOUT no check=overall within 180s");
+            try { await browser.close(); } catch {}
+            process.exit(done ? 0 : 1);
+          })().catch((err) => {
+            write("BROWSER_ERROR " + err.message);
+            process.exit(1);
+          });
+          EOF
+          CHROME_BIN="$CHROME_BIN" PORT="$PORT" RUNNER_TEMP="$RUNNER_TEMP" \
+            node "$RUNNER_TEMP/browser-run.cjs" "$CONSOLE_LOG"
+          run_rc=$?
+          { echo "### WASM demo browser run (RUST_HOST_WASM lines)"
+            echo '```'
+            grep "RUST_HOST_WASM" "$CONSOLE_LOG" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$run_rc" -ne 0 ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=browser_run exit=$run_rc"
+            exit 1
+          fi
+          if ! grep -q "check=overall result=OK" "$CONSOLE_LOG"; then
+            echo "RUST_HOST_WASM result=FAIL reason=no_overall_ok"
+            exit 1
+          fi
+          echo "RUST_HOST_WASM result=OK browser_overall_ok=1"
+
       - name: Upload WASM demo artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -229,4 +318,5 @@ jobs:
             .artifacts/wasm-demo/build/qtlogo.svg
             .artifacts/wasm-demo/build.log
             .artifacts/wasm-demo/errors.txt
+            .artifacts/wasm-demo/browser-console.log
           if-no-files-found: warn
