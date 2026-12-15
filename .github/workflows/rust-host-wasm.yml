@@ -263,9 +263,16 @@ jobs:
           const fs = require("fs");
           const logPath = process.argv[2];
           const shotPath = process.argv[3];
-          const out = fs.createWriteStream(logPath);
+          // Synchronous append: process.exit() does not wait for a write
+          // stream to flush, so the last lines (GATE_FAIL, LIVENESS,
+          // Aborted ...) would be lost from browser-console.log and the
+          // shell-side grep double-check would silently pass (coordinator
+          // gap fix item 1).
+          // 同步追加：process.exit 不等写流刷完，最后几行（GATE_FAIL、
+          // LIVENESS、Aborted 等）会丢出 browser-console.log，shell 侧的
+          // grep 双重检查随之静默通过（协调者漏洞修复第 1 点）。
           const write = (line) => {
-            out.write(line + "\n");
+            fs.appendFileSync(logPath, line + "\n");
             process.stdout.write(line + "\n");
           };
           // Failure keywords scanned across the whole run, including the
@@ -329,13 +336,23 @@ jobs:
             // （WaitForMoreEvents qFatal -> Aborted）都发生在这段（第 1 点）。
             await new Promise((r) => setTimeout(r, 10000));
             // Liveness: wasm_shell.html's qt.onExit sets
-            // status.innerHTML = 'Application exit' (on #qtstatus) and re-shows
-            // #qtspinner -- either means the app already left exec.
+            // status.innerHTML = 'Application exit' (on #qtstatus) and calls
+            // showUi(spinner) again -- showUi hides BOTH #qtspinner and
+            // #screen first ("[spinner, screen].forEach(element =>
+            // element.style.display = 'none')" then "ui.style.display =
+            // 'block'"), so on the normal onLoaded path (showUi(screen)) the
+            // spinner stays hidden and a visible spinner only happens on exit
+            // or before load. Either marker alone fails (coordinator gap fix
+            // item 2: spinnerVisible must participate in the verdict).
             // 存活判断：wasm_shell.html 的 qt.onExit 把 'Application exit'
-            // 写进 #qtstatus 并重新显示 #qtspinner——任一出现即说明应用已
-            // 离开 exec（第 3 点）。
+            // 写进 #qtstatus 并再次 showUi(spinner)——showUi 先把 #qtspinner
+            // 与 #screen 都置 display:none 再显示目标（原文见上），因此正常
+            // onLoaded 路径（showUi(screen)）上 spinner 保持隐藏，spinner
+            // 可见只会发生在退出时或加载前。任一标记出现即失败（协调者漏洞
+            // 修复第 2 点：spinnerVisible 必须参与判定）。
             let statusText = "";
             let spinnerVisible = false;
+            let livenessError = false;
             try {
               const state = await page.evaluate(() => {
                 const status = document.querySelector("#qtstatus");
@@ -351,6 +368,7 @@ jobs:
               spinnerVisible = state.spinnerVisible;
             } catch (err) {
               write("LIVENESS_ERROR " + err.message);
+              livenessError = true;
             }
             write("LIVENESS qtstatus=" + JSON.stringify(statusText) +
               " qtspinner_visible=" + spinnerVisible);
@@ -366,8 +384,11 @@ jobs:
               rc = 1;
             } else if (failReason) {
               rc = 1;
-            } else if (statusText.includes("Application exit")) {
-              write("GATE_FAIL page exited during stability window");
+            } else if (livenessError || statusText.includes("Application exit") ||
+              spinnerVisible) {
+              write("GATE_FAIL page not alive after stability window: " +
+                "qtstatus=" + JSON.stringify(statusText) +
+                " qtspinner_visible=" + spinnerVisible);
               rc = 1;
             }
             process.exit(rc);

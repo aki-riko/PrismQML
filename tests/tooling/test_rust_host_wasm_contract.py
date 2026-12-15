@@ -292,6 +292,26 @@ def test_browser_gate_waits_after_overall_and_fails_on_keywords():
     # ⑤ 只有一处收尾：不得再有 close().then(process.exit) 与主循环竞争。
     assert "browser.close().then" not in gate
     assert gate.count("await browser.close()") == 1
+    # (6) Log writes are synchronous: process.exit() does not flush a write
+    # stream, so a createWriteStream would lose the trailing GATE_FAIL /
+    # LIVENESS lines and the shell-side grep double-check would pass on an
+    # incomplete log.
+    # ⑥ 日志写入必须同步：process.exit 不刷写流，createWriteStream 会丢掉
+    # 尾部 GATE_FAIL / LIVENESS 行，shell 侧 grep 双重检查会在不完整日志上
+    # 静默通过。
+    assert "appendFileSync" in gate
+    assert "createWriteStream" not in gate
+    # (7) The liveness verdict must actually use spinnerVisible, not just
+    # print it: the rc decision references it (wasm_shell.html's showUi hides
+    # the spinner on the normal onLoaded path, so a visible spinner only
+    # happens on exit).
+    # ⑦ 存活判定必须真正使用 spinnerVisible 而非只打印：rc 判定引用它
+    # （wasm_shell.html 的 showUi 在正常 onLoaded 路径上隐藏 spinner，
+    # spinner 可见只会发生在退出时）。
+    assert "spinnerVisible" in gate
+    verdict = gate[gate.index("let rc = 0"):]
+    assert "spinnerVisible" in verdict
+    assert "livenessError" in verdict
     # The artifact step ships the console log and the screenshot.
     # artifact 步骤上传控制台日志与截图。
     artifact_blocks = [b for b in blocks if "upload-artifact" in b]
