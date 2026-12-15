@@ -68,6 +68,11 @@ def test_workflow_triggers_and_jobs():
     assert "targets: aarch64-linux-android" in source
     assert "reactivecircus/android-emulator-runner@v2" in source
     assert "api-level: 34" in source
+    # arch must be pinned: API 34 has no x86 system image (CI run
+    # 49531385892), the runner is x86_64 with KVM.
+    # arch 必须钉住：API 34 无 x86 系统镜像（CI run 49531385892），
+    # runner 是带 KVM 的 x86_64。
+    assert "arch: x86_64" in source
     # The APK is launched through adb, and the gate reads the check lines.
     # APK 经 adb 启动，门禁判读检查行。
     assert "adb install" in source

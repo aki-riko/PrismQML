@@ -154,13 +154,30 @@ jobs:
         with:
           api-level: 34
           target: default
+          # API 34 has no x86 system image (CI run 49531385892:
+          # "Failed to find package 'system-images;android-34;default;x86'");
+          # the ubuntu runner is x86_64 with KVM.
+          # API 34 无 x86 系统镜像（CI run 49531385892）；ubuntu runner 是
+          # 带 KVM 的 x86_64 主机。
+          arch: x86_64
           disable-animations: true
           script: |
             set -e
+            # Evidence first: the APK is arm64-v8a; whether an x86_64 image
+            # can run it depends on its ARM translation (native bridge),
+            # which is NOT assumed here.
+            # 先取证据：APK 是 arm64-v8a；x86_64 镜像能否运行它取决于 ARM
+            # 指令翻译（native bridge），这里不做假设。
+            adb shell getprop ro.product.cpu.abilist
+            adb shell getprop ro.dalvik.vm.native.bridge
             APK=$(find .artifacts/rust/android-apk -name "*.apk" | head -1)
             PKG=$(sed -n 's/.*package="\([^"]*\)".*/\1/p' \
               .artifacts/rust/android-apk/app/src/main/AndroidManifest.xml | head -1)
             test -n "$PKG"
+            # Keep the raw install output on failure (e.g.
+            # INSTALL_FAILED_NO_MATCHING_ABIS); no "|| true" swallowing.
+            # 失败时保留 install 原文输出（如 INSTALL_FAILED_NO_MATCHING_ABIS），
+            # 不被 "|| true" 吞掉。
             adb install -r -g "$APK"
             adb logcat -c
             adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
