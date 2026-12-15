@@ -14,6 +14,19 @@ name: Rust host Android APK
 # Android Rust-host APK gate: packages the Rust application APK, launches it
 # in the emulator and reads the RUST_HOST_ANDROID check=... lines from logcat.
 # Route choice and verification scope: docs/rust-host-platform-android.md.
+#
+# Two matrix legs (chosen over two separate jobs: one shared step set keeps
+# the configure/build logic single-sourced, and only the x86_64 leg pays
+# for the emulator):
+# - arm64-v8a: the real-device artifact, built only (no emulator run);
+# - x86_64: the emulator artifact - the API 34 default image has no ARM
+#   translation (CI run 49535064130: ro.product.cpu.abilist=x86_64,
+#   ro.dalvik.vm.native.bridge=0), so an arm64 APK cannot run on it.
+# 两个 matrix 分支（相比两个独立 job：共享同一套步骤，configure/build 逻辑
+# 单源；只有 x86_64 分支承担模拟器开销）：
+# - arm64-v8a：真机产物，只构建不运行；
+# - x86_64：模拟器产物——API 34 default 镜像无 ARM 翻译（CI run
+#   49535064130），arm64 APK 在其上跑不了。
 
 on:
   push:
@@ -29,9 +42,21 @@ env:
 
 jobs:
   android-apk:
-    name: Android arm64-v8a Rust APK + emulator
+    name: Android ${{ matrix.abi }} Rust APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust-target: aarch64-linux-android
+            qt-arch: android_arm64_v8a
+            run-on-emulator: false
+          - abi: x86_64
+            rust-target: x86_64-linux-android
+            qt-arch: android_x86_64
+            run-on-emulator: true
     steps:
       - uses: actions/checkout@v4
       # Same as the build-all.yml android job (build-all.yml:407-410). The
@@ -46,10 +71,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install Rust (Android arm64-v8a target)
+      - name: Install Rust (${{ matrix.rust-target }} target)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.rust-target }}
       - name: Cache Rust host build
         uses: actions/cache@v4
         with:
@@ -57,9 +82,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .artifacts/rust/target
-          key: ${{ runner.os }}-prism-host-android-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          key: ${{ runner.os }}-prism-host-android-${{ matrix.abi }}-${{ hashFiles('rust/prism-host/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-prism-host-android-
+            ${{ runner.os }}-prism-host-android-${{ matrix.abi }}-
       - name: Install Qt (desktop host)
         uses: jurplel/install-qt-action@v4
         with:
@@ -70,12 +95,13 @@ jobs:
         with:
           version: "${{ env.QT_VERSION }}"
           # Qt 6.8+ 的移动端归档在 all_os host；不指定时 action 按 runner OS
-          # 推断成 linux_x64。见 cpp/ANDROID.md。
+          # 推断成 linux_x64。见 cpp/ANDROID.md 与 cpp/ANDROID.md:192
+          # （x86_64 验证须补装 Qt android_x86_64）。
           # The Qt 6.8+ mobile archive lives on the all_os host; without it the
-          # action guesses linux_x64. See cpp/ANDROID.md.
+          # action guesses linux_x64. See cpp/ANDROID.md and cpp/ANDROID.md:192.
           host: all_os
           target: android
-          arch: android_arm64_v8a
+          arch: ${{ matrix.qt-arch }}
           modules: qtshadertools
       - name: Configure the Rust host CMake tree
         shell: bash
@@ -85,7 +111,7 @@ jobs:
           # After two install-qt steps QT_ROOT_DIR points at the android kit, so
           # use the fixed path layout (same as the build-all.yml android job).
           QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
-          QT_ANDROID="$QT_BASE/android_arm64_v8a"
+          QT_ANDROID="$QT_BASE/${{ matrix.qt-arch }}"
           QT_HOST="$QT_BASE/gcc_64"
           test -x "$QT_HOST/bin/qmake6"
           test -d "$QT_ANDROID/lib/cmake/Qt6"
@@ -94,7 +120,8 @@ jobs:
             -DQT_HOST_PATH="$QT_HOST" \
             -DANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:?}" \
             -DANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:?}" \
-            -DQT_ANDROID_ABIS=arm64-v8a
+            -DQT_ANDROID_ABIS=${{ matrix.abi }} \
+            -DPRISM_ANDROID_ABI=${{ matrix.abi }}
           test -f .artifacts/rust/android-apk/build.ninja
           grep -q "prism_host_android_rust" .artifacts/rust/android-apk/build.ninja
       - name: Build the Rust host APK
@@ -107,7 +134,7 @@ jobs:
           # bin/qmake is a build-machine wrapper; give cargo a host qmake plus
           # an absolute-path qt.conf (host moc/rcc). Same as build-all.yml.
           QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
-          QT_ANDROID="$QT_BASE/android_arm64_v8a"
+          QT_ANDROID="$QT_BASE/${{ matrix.qt-arch }}"
           QT_HOST="$QT_BASE/gcc_64"
           mkdir -p "$RUNNER_TEMP/qt-android"
           cat > "$RUNNER_TEMP/qt-android/qt.conf" <<EOF
@@ -141,15 +168,61 @@ jobs:
       - name: Upload Rust host Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: rust-host-android-rust-apk
+          name: rust-host-android-rust-apk-${{ matrix.abi }}
           path: .artifacts/rust/android-apk/**/*.apk
           if-no-files-found: warn
+      - name: Write the emulator probe script
+        if: matrix.run-on-emulator
+        shell: bash
+        run: |
+          # android-emulator-runner splits the script line by line and runs
+          # each line through `sh -c` (CI run 49535064130: the multi-line
+          # PKG=$(sed ...) broke with "Syntax error: end of file unexpected"),
+          # so everything lives in one file and `set -e` covers the whole
+          # script.
+          # android-emulator-runner 把 script 按行拆开、每行单独交给 sh -c
+          # （CI run 49535064130：多行 PKG=$(sed ...) 报
+          # "Syntax error: end of file unexpected"），故全部内容放进一个文件，
+          # set -e 覆盖整个脚本。
+          cat > "$RUNNER_TEMP/run_probe.sh" <<'PROBE_EOF'
+          #!/bin/bash
+          set -e
+          # Evidence first: which ABI does the image support, and is there an
+          # ARM translation (native bridge)? Not assumed.
+          # 先取证据：镜像支持哪些 ABI、有无 ARM 翻译（native bridge）？不假设。
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          APK=$(find .artifacts/rust/android-apk -name "*.apk" | head -1)
+          PKG=$(sed -n 's/.*package="\([^"]*\)".*/\1/p' .artifacts/rust/android-apk/app/src/main/AndroidManifest.xml | head -1)
+          test -n "$PKG"
+          # Keep the raw install output on failure (e.g.
+          # INSTALL_FAILED_NO_MATCHING_ABIS); no "|| true" swallowing.
+          # 失败时保留 install 原文输出（如 INSTALL_FAILED_NO_MATCHING_ABIS），
+          # 不被 "|| true" 吞掉。
+          adb install -r -g "$APK"
+          adb logcat -c
+          adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+          for _ in $(seq 1 60); do
+            if adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary"; then
+              break
+            fi
+            sleep 2
+          done
+          adb logcat -d -s RUST_HOST_ANDROID
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=window result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=3 passed=3"
+          PROBE_EOF
+          chmod +x "$RUNNER_TEMP/run_probe.sh"
       - name: Enable KVM
+        if: matrix.run-on-emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Launch the APK in the emulator and read the check lines
+        if: matrix.run-on-emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -161,34 +234,4 @@ jobs:
           # 带 KVM 的 x86_64 主机。
           arch: x86_64
           disable-animations: true
-          script: |
-            set -e
-            # Evidence first: the APK is arm64-v8a; whether an x86_64 image
-            # can run it depends on its ARM translation (native bridge),
-            # which is NOT assumed here.
-            # 先取证据：APK 是 arm64-v8a；x86_64 镜像能否运行它取决于 ARM
-            # 指令翻译（native bridge），这里不做假设。
-            adb shell getprop ro.product.cpu.abilist
-            adb shell getprop ro.dalvik.vm.native.bridge
-            APK=$(find .artifacts/rust/android-apk -name "*.apk" | head -1)
-            PKG=$(sed -n 's/.*package="\([^"]*\)".*/\1/p' \
-              .artifacts/rust/android-apk/app/src/main/AndroidManifest.xml | head -1)
-            test -n "$PKG"
-            # Keep the raw install output on failure (e.g.
-            # INSTALL_FAILED_NO_MATCHING_ABIS); no "|| true" swallowing.
-            # 失败时保留 install 原文输出（如 INSTALL_FAILED_NO_MATCHING_ABIS），
-            # 不被 "|| true" 吞掉。
-            adb install -r -g "$APK"
-            adb logcat -c
-            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
-            for _ in $(seq 1 60); do
-              if adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary"; then
-                break
-              fi
-              sleep 2
-            done
-            adb logcat -d -s RUST_HOST_ANDROID
-            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
-            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"
-            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=window result=OK"
-            adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=3 passed=3"
+          script: bash "$RUNNER_TEMP/run_probe.sh"

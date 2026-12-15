@@ -65,17 +65,28 @@ def test_workflow_triggers_and_jobs():
     assert "actions/setup-java@v4" in source
     assert 'distribution: temurin' in source
     assert 'java-version: "17"' in source
-    assert "targets: aarch64-linux-android" in source
+    assert "targets: ${{ matrix.rust-target }}" in source
     assert "reactivecircus/android-emulator-runner@v2" in source
     assert "api-level: 34" in source
+    # The matrix runs the emulator only on the x86_64 leg; arm64-v8a is the
+    # real-device artifact (built only).
+    # matrix 只在 x86_64 分支跑模拟器；arm64-v8a 是真机产物（只构建）。
+    assert "run-on-emulator: true" in source
+    assert "run-on-emulator: false" in source
+    assert 'if: matrix.run-on-emulator' in source
     # arch must be pinned: API 34 has no x86 system image (CI run
     # 49531385892), the runner is x86_64 with KVM.
     # arch 必须钉住：API 34 无 x86 系统镜像（CI run 49531385892），
     # runner 是带 KVM 的 x86_64。
     assert "arch: x86_64" in source
     # The APK is launched through adb, and the gate reads the check lines.
-    # APK 经 adb 启动，门禁判读检查行。
+    # The emulator script lives in one file because the action splits the
+    # inline script line by line (CI run 49535064130).
+    # APK 经 adb 启动，门禁判读检查行。模拟器脚本放进单文件：action 把内联
+    # script 按行拆开（CI run 49535064130）。
     assert "adb install" in source
+    assert 'script: bash "$RUNNER_TEMP/run_probe.sh"' in source
+    assert "run_probe.sh" in source
     assert "check=app result=OK" in source
     assert "check=qml result=OK" in source
     assert "check=window result=OK" in source
@@ -97,9 +108,12 @@ def test_qt_and_sdk_environment_are_wired():
     assert 'version: "${{ env.QT_VERSION }}"' in source
     assert "host: all_os" in source
     assert "target: android" in source
-    assert "arch: android_arm64_v8a" in source
+    assert "arch: ${{ matrix.qt-arch }}" in source
+    assert "qt-arch: android_arm64_v8a" in source
+    assert "qt-arch: android_x86_64" in source
     assert "-S rust/prism-host/cmake/android" in source
-    assert 'QT_ANDROID_ABIS=arm64-v8a' in source
+    assert "-DPRISM_ANDROID_ABI=" in source
+    assert "QT_ANDROID_ABIS=${{ matrix.abi }}" in source
     assert "--target prism_host_android_make_apk" in source
 
 
@@ -143,7 +157,12 @@ def test_cmake_module_links_rust_staticlib():
     source = _read(CMAKE_MODULE)
     assert "cargo rustc" in source
     assert "--crate-type staticlib" in source
-    assert "--target aarch64-linux-android" in source
+    # The target triple is derived from PRISM_ANDROID_ABI (parameterized).
+    # 目标 triple 由 PRISM_ANDROID_ABI 推出（参数化）。
+    assert "--target ${_prism_android_rust_triple}" in source
+    assert 'set(_prism_android_rust_triple "aarch64-linux-android")' in source
+    assert 'set(_prism_android_rust_triple "x86_64-linux-android")' in source
+    assert "PRISM_ANDROID_ABI" in source
     assert "qt_add_executable(prism_host_android" in source
     assert "prism_host_android_main.cpp" in source
     assert "libprism_host.a" in source
