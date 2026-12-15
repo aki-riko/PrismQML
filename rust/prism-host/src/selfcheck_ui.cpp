@@ -389,17 +389,36 @@ void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
 // alias population emits. 仅取证(不参与判定): 产品字体 fallback 链在本平台
 // 实际解析到的字体, 以及别名填充发出的 Qt 字体告警。
 void reportFontFamilyResolution() {
-    const QFont probe(QStringLiteral("Segoe UI Variable, Segoe UI, "
-                                    "-apple-system, PingFang SC, "
-                                    "Roboto, Noto Sans CJK SC, "
-                                    "Microsoft YaHei UI, sans-serif"));
-    const QFontInfo resolved(probe);
-    std::printf("FONT_FAMILY_CHAIN requested=%s\n",
-                probe.family().toUtf8().constData());
-    std::printf("FONT_FAMILY_RESOLVED family=%s style=%s pixelSize=%d\n",
-                resolved.family().toUtf8().constData(),
-                resolved.styleName().toUtf8().constData(),
-                resolved.pixelSize());
+    // The chain matches cpp/src/ThemeManager.cpp kFontFamily. 链与
+    // cpp/src/ThemeManager.cpp 的 kFontFamily 一致。
+    const QString chain(QStringLiteral("Segoe UI Variable, Segoe UI, "
+                                       "-apple-system, PingFang SC, "
+                                       "Roboto, Noto Sans CJK SC, "
+                                       "Microsoft YaHei UI, sans-serif"));
+    // Path A — what QML actually takes: `font.family: <chain>` goes through
+    // QQuickFontValueType::setFamily -> QFont::setFamily -> setFamilies, which
+    // treats the WHOLE string as ONE family name (qfont.cpp:848).
+    // 路径 A —— QML 实际走的路径: font.family 经 setFamily/setFamilies
+    // (qfont.cpp:848), 整串被当成一个字体族名。
+    QFont qmlPath;
+    qmlPath.setFamily(chain);
+    const QFontInfo qmlResolved(qmlPath);
+    std::printf("FONT_FAMILY_QML_PATH setFamily whole-string=%s\n",
+                qmlPath.family().toUtf8().constData());
+    std::printf("FONT_FAMILY_QML_RESOLVED family=%s style=%s\n",
+                qmlResolved.family().toUtf8().constData(),
+                qmlResolved.styleName().toUtf8().constData());
+    // Path B — comparison only: QFont(const QString&) splits on commas
+    // (qfont.cpp:745 splitIntoFamilies), a path QML never takes.
+    // 路径 B —— 仅对照: QFont(QString) 按逗号拆分(qfont.cpp:745),
+    // QML 不走这条路径。
+    const QFont splitPath(chain);
+    const QFontInfo splitResolved(splitPath);
+    std::printf("FONT_FAMILY_SPLIT_PATH requested=%s\n",
+                splitPath.family().toUtf8().constData());
+    std::printf("FONT_FAMILY_SPLIT_RESOLVED family=%s style=%s\n",
+                splitResolved.family().toUtf8().constData(),
+                splitResolved.styleName().toUtf8().constData());
     std::fflush(stdout);
 }
 

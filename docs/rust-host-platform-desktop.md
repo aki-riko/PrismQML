@@ -64,9 +64,22 @@
   `cpp/src/ThemeManager.cpp:25-31` 的 `kFontFamily`（Python 侧 theme.py、QML 侧
   Enums.qml:121 镜像同一条链）。本轮**不改产品代码、不进白名单**：改字体列表
   属产品行为改动，需维护者同意。
-- 取证输出（只打印，不参与判定）：`FONT_FAMILY_CHAIN` / `FONT_FAMILY_RESOLVED`
-  打印该链在本平台实际解析到的字体；`WARNING_LOG len=N …` 带整条记录字节长度，
-  runner 侧截断可见。
+- 取证输出（只打印，不参与判定）：
+  - `FONT_FAMILY_QML_PATH` / `FONT_FAMILY_QML_RESOLVED`：QML 实际路径
+    （`QFont::setFamily` 整串当族名）解析到的字体；
+  - `FONT_FAMILY_SPLIT_PATH` / `FONT_FAMILY_SPLIT_RESOLVED`：仅对照的拆分路径；
+  - `WARNING_LOG len=N …` 带整条记录字节长度，runner 侧截断可见。
+- 源码证据链（qtbase/qtdeclarative v6.10.3 GitHub 原文；**各平台视觉未实机验证**）：
+  - `qquickvaluetypes.cpp:1080-1083` `QQuickFontValueType::setFamily`
+    → `qfont.cpp:848-851` `QFont::setFamily` → `setFamilies(QStringList(family))`：
+    整串按**一个**字体族名处理，不按逗号拆分；
+  - `qfont.cpp:745` 只有 `QFont(const QString&, …)` 构造函数走
+    `splitIntoFamilies` 拆分；
+  - `qfontdatabase.cpp:2700-2707`：首次 match 且 `score > 0`（无精确命中）时
+    调用平台 `populateFamilyAliases(family_name)`；
+  - `qcoretextfontdatabase.mm:232-278`：仅 `Q_OS_MACOS` 有实现，枚举全部字体
+    并反查本地化名称，每进程一次（`m_hasPopulatedAliases`），随后发出该
+    warning；Linux 无此实现，故不报。
 - qrcode provider 的"非纯色"阈值单独降为 `colors >= 2`：QR 码只有黑白两色，
   整数设备像素比（macOS）下缩放不产生灰色边缘像素；svg/acrylic 仍为 4。
   这是测试判据修正，不涉及产品行为。
