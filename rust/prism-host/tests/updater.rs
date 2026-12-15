@@ -115,7 +115,14 @@ fn respond(mut stream: TcpStream, status: &str, content_type: &str, body: &[u8])
 fn release_body(port: u16, tag: &str, digest: Option<&str>) -> String {
     let assets = match digest {
         Some(digest) => format!(
-            "[{{\"name\":\"ProbeSetup.exe\",\"browser_download_url\":\"http://127.0.0.1:{port}/download/ok\",\"digest\":\"{digest}\"}}]"
+            // cpp/src/Updater.cpp installerSuffixes(): Windows .exe, macOS
+            // .dmg/.pkg, Linux .appimage/.run/.deb; pickDownloadUrl takes the
+            // first asset whose name ends with a platform suffix. Without a
+            // match the probe finds no download URL on Linux/macOS.
+            // cpp/src/Updater.cpp installerSuffixes(): Windows .exe、macOS
+            // .dmg/.pkg、Linux .appimage/.run/.deb; pickDownloadUrl 取第一个
+            // 平台后缀命中的 asset; 无命中时 Linux/macOS 探针找不到下载 URL。
+            "[{{\"name\":\"ProbeSetup.exe\",\"browser_download_url\":\"http://127.0.0.1:{port}/download/ok\",\"digest\":\"{digest}\"}},{{\"name\":\"ProbeSetup.dmg\",\"browser_download_url\":\"http://127.0.0.1:{port}/download/ok\",\"digest\":\"{digest}\"}},{{\"name\":\"ProbeSetup.deb\",\"browser_download_url\":\"http://127.0.0.1:{port}/download/ok\",\"digest\":\"{digest}\"}}]"
         ),
         None => "[]".to_owned(),
     };
