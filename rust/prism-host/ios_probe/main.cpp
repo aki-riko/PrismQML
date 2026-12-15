@@ -20,6 +20,7 @@
 #include <QTimer>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 
 // prism-host crate 的 C ABI：quit / exec（cxx bridge 导出，链接静态库解析）。
@@ -79,7 +80,7 @@ int main(int argc, char *argv[]) {
     // 4) frame: forward frameSwapped of the root window (the root object is
     // the window itself) as Rust frame ticks; the first one records frame.
     if (auto *win = qobject_cast<QQuickWindow *>(
-            root != 0 ? reinterpret_cast<QObject *>(static_cast<void *>(root))
+            root != 0 ? reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root))
                       : nullptr)) {
         QObject::connect(win, &QQuickWindow::frameSwapped,
                          [] { prism_ios_probe_frame(); });

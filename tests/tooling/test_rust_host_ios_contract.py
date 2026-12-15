@@ -10,6 +10,9 @@ CI 没有 PyYAML：只做纯文本解析。
 
 from __future__ import annotations
 
+import os
+import pathlib
+import posixpath
 import re
 import subprocess
 from pathlib import Path
@@ -159,9 +162,17 @@ def test_ios_cmake_relative_paths_resolve(tmp_path):
         # 故把 /.. 归一成反斜杠形式再解析。
         # On Windows "/" joining treats the placeholder as a directory
         # segment and over-counts ".."; normalize /.. to backslashes.
-        relative = pattern.replace("${CMAKE_CURRENT_LIST_DIR}", "")
-        relative = relative.replace("/..", "\\..").lstrip("\\")
-        roots[name] = (list_dir / relative).resolve()
+        # 先把 ${CMAKE_CURRENT_LIST_DIR} 替换成目录绝对路径，再 normpath
+        # 规整：Windows 与 POSIX 都成立（CI 证据：反斜杠归一在 POSIX 上
+        # 把 ..\..\..\.. 整段当成文件名）。
+        # Replace ${CMAKE_CURRENT_LIST_DIR} with the absolute directory
+        # first, then normpath: holds on Windows and POSIX alike (CI
+        # evidence: the backslash normalization turned one long string
+        # into a single filename on POSIX).
+        relative = os.path.normpath(
+            pattern.replace("${CMAKE_CURRENT_LIST_DIR}", str(list_dir))
+        )
+        roots[name] = pathlib.Path(relative).resolve()
     assert roots, "CMakeLists must compute its roots via get_filename_component"
     # 仓库根：cpp/CMakeLists.txt 必须存在。/ Repo root: cpp/CMakeLists.txt.
     repo_root = next(
@@ -177,6 +188,20 @@ def test_ios_cmake_relative_paths_resolve(tmp_path):
     host_dir = roots["_prism_host_dir"]
     assert (host_dir / "ios_probe" / "main.cpp").is_file(), roots
     assert host_dir == PRISM_HOST.resolve(), roots
+    # POSIX 语义在 Windows 本机也要覆盖：posixpath.normpath 规整同一
+    # 相对串必须落在同一目录（CI 证据：Linux 上反斜杠归一曾整段失效）。
+    # Cover POSIX semantics on Windows too: posixpath.normpath on the
+    # same relative string must land on the same directory (CI
+    # evidence: the backslash normalization failed wholesale on Linux).
+    # 相对串用正斜杠拼接（Windows 路径含反斜杠时 posixpath 不识别）。
+    # Join with forward slashes (posixpath ignores backslashes in Windows
+    # paths).
+    posix_root = posixpath.normpath(
+        "${CMAKE_CURRENT_LIST_DIR}/../..".replace(
+            "${CMAKE_CURRENT_LIST_DIR}", list_dir.as_posix()
+        )
+    )
+    assert pathlib.Path(posix_root).resolve() == PRISM_HOST.resolve()
     # CMakeLists 引用的两个路径变量都必须解析到上述真实文件。
     # Both path variables the CMakeLists uses must resolve to those files.
     assert '"${_probe_root}/cpp"' in cmake
