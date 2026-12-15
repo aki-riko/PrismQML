@@ -189,17 +189,26 @@ fn setup() {
     window.resize(1100, 760);
     window.set_splash(false, "", "", "");
 
-    // Page indices start at 0: navigation rows 0/1 are the two pages.
-    // 页面索引从 0 起：导航行 0/1 即两个页面。
+    // Page indices start at 0: navigation rows 0/1 are the two pages. The
+    // second add_page_simple argument is the icon NAME (window.rs): a bare
+    // name resolves to controls/icons/fluent/<name>.svg (cpp/src/Window.cpp),
+    // so it must be a Fluent icon name -- the old code passed the page object
+    // name, which 404'd as fluent/RustHostWasmHome.svg (issue C, run
+    // 49502999368). Home.svg and Settings.svg both exist.
+    // 页面索引从 0 起：导航行 0/1 即两个页面。add_page_simple 第二参是图标
+    // 名（window.rs）：裸名解析为 controls/icons/fluent/<name>.svg
+    // （cpp/src/Window.cpp），必须是 Fluent 图标名——旧代码传了页面对象名，
+    // 解析成 fluent/RustHostWasmHome.svg 而 404（问题 C，run
+    // 49502999368）。Home.svg 与 Settings.svg 均存在。
     let home = window.add_page_simple(
         &format!("qrc:/qt/qml/PrismQML/wasm_demo/qml/pages/{HOME_OBJECT}.qml"),
-        HOME_OBJECT,
+        "Home",
         "Home",
         NavPosition::Top,
     );
     let second = window.add_page_simple(
         &format!("qrc:/qt/qml/PrismQML/wasm_demo/qml/pages/{SECOND_OBJECT}.qml"),
-        SECOND_OBJECT,
+        "Settings",
         "Settings",
         NavPosition::Top,
     );
@@ -251,14 +260,18 @@ fn setup() {
     // 运行报告——报告状态必须在回调触发前就位。旧顺序在 navigate_to 之后才
     // 泄漏，导致报告丢失（97a93e1f 的浏览器运行：report state missing）。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
-    // The report state owns the only pointer copy. The entry's exec() recovers
-    // it through leaked_app_for_exec(): on wasm exec()'s JS exception
-    // truncates main's stack, and on desktop exec() returns before the
-    // callback dispatch runs the report, so the two never hold the App at the
-    // same time.
-    // 报告状态持有唯一的指针副本。入口的 exec() 经 leaked_app_for_exec()
-    // 取回：wasm 上 exec() 的 JS 异常截断 main 调用栈，桌面宿主上 exec() 在
-    // 回调分发运行报告之前已返回，二者不会同时持有 App。
+    // The exec handle owns the only pointer copy of the App; the report
+    // state borrows it (raw copy) for its checks. The old design kept a
+    // single copy in the report and had run_report() `take` it -- but the
+    // callback runs synchronously BEFORE exec() on wasm too (issue A, run
+    // 49502999368), so leaked_app_for_exec() then found an empty state and
+    // panicked ("setup() leaked the App before exec" -> Aborted).
+    // exec 句柄持有 App 的唯一指针副本；报告状态借用它（裸副本）做检查。
+    // 旧设计只在报告里存一份且 run_report 用 take 拿走——但回调在 wasm 上
+    // 同样同步运行于 exec 之前（问题 A，run 49502999368），
+    // leaked_app_for_exec 因此拿到空状态并 panic（"setup() leaked the App
+    // before exec" -> Aborted）。
+    leak_exec_app(leaked);
     leak_report_app(leaked, home, second);
 
     // navigate_to(second): show() builds page 0 eagerly, so navigating to the
@@ -280,42 +293,56 @@ fn setup() {
 }
 
 /// Recover the leaked App for the entry's exec(); setup() must have run first.
-/// The report owns the only pointer copy, stored raw (the `&mut` is not
-/// Copy); exec() revives it through the raw pointer. On wasm exec()'s JS
-/// exception truncates main's stack and the report never runs; on desktop
-/// exec() returns before the callback dispatch runs the report, so the two
-/// never hold the App at the same time.
-/// 取回泄漏 App 供入口的 exec() 使用；setup() 必须已先行运行。报告持有
-/// 唯一指针副本（存裸指针，`&mut` 非 Copy），exec() 经裸指针复活它。wasm 上
-/// exec() 的 JS 异常截断 main 调用栈、报告不再运行；桌面宿主上 exec() 在回调
-/// 分发运行报告之前已返回，二者不会同时持有 App。
+/// The exec handle owns the only pointer copy (stored raw; the `&mut` is not
+/// Copy) and exec() revives it through the raw pointer. run_report() only
+/// reads the report state and never takes the App, so this always succeeds
+/// regardless of whether the callback already ran (it does, synchronously,
+/// before exec on wasm too -- issue A).
+/// 取回泄漏 App 供入口的 exec() 使用；setup() 必须已先行运行。exec 句柄持有
+/// 唯一指针副本（存裸指针，`&mut` 非 Copy），exec() 经裸指针复活它。
+/// run_report() 只读报告状态、从不取走 App，因此无论回调是否已运行（wasm 上
+/// 它在 exec 前同步运行——问题 A），这里都必然成功。
 fn leaked_app_for_exec() -> &'static mut App {
-    REPORT.with(|cell| {
-        let guard = cell.borrow();
-        let report = guard.as_ref().expect("setup() leaked the App before exec");
-        match report.app {
-            Some(ptr) => unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) },
-            None => unreachable!("setup() leaked the App before exec"),
-        }
+    EXEC_APP.with(|cell| {
+        let ptr = cell.get().expect("setup() leaked the App before exec");
+        unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) }
     })
 }
 
+thread_local! {
+    /// The App pointer the entry's exec() runs through. Set once by setup()
+    /// and never cleared: the report borrows the same App, so a take-on-read
+    /// design would empty it before exec (issue A).
+    /// 入口 exec() 使用的 App 指针。setup() 设置一次且永不清空：报告借用同一
+    /// App，take-on-read 设计会在 exec 前把它清空（问题 A）。
+    static EXEC_APP: Cell<Option<*mut App>> = const { Cell::new(None) };
+}
+
+fn leak_exec_app(app: &'static mut App) {
+    EXEC_APP.with(|cell| {
+        cell.set(Some(unsafe { mem::transmute::<&'static mut App, *mut App>(app) }));
+    });
+}
+
 /// State the single current-page callback dispatch needs to run the report.
-/// 单次当前页回调分发运行报告所需的状态。
+/// The App pointer is a borrowed copy; the exec handle (EXEC_APP) owns the
+/// only authoritative copy and is never taken.
+/// 单次当前页回调分发运行报告所需的状态。App 指针是借用副本；exec 句柄
+/// （EXEC_APP）持有唯一权威副本且永不被取走。
 struct Report {
-    /// Leaked 'static App, handed over by setup() before exec.
-    /// setup() 在 exec 前交接的泄漏 'static App。
+    /// Borrowed 'static App pointer, also held by the exec handle.
+    /// 借用 'static App 指针，exec 句柄同样持有。
     app: Option<*mut App>,
     home: i32,
     second: i32,
     config_path: String,
 }
 
-/// Hand the leaked App to the report state. Stored in a thread-local because
-/// the demo module is compiled as a lib, where a `RefCell` static would need
-/// `Sync`.
-/// 把泄漏 App 交给报告状态。存于线程局部，因为示例模块以 lib 编译，
-/// `RefCell` 静态会要求 `Sync`。
+/// Hand the leaked App (as a borrowed raw copy) to the report state. Stored in
+/// a thread-local because the demo module is compiled as a lib, where a
+/// `RefCell` static would need `Sync`.
+/// 把泄漏 App（裸借用副本）交给报告状态。存于线程局部，因为示例模块以 lib
+/// 编译，`RefCell` 静态会要求 `Sync`。
 fn leak_report_app(app: &'static mut App, home: i32, second: i32) {
     REPORT.with(|cell| {
         *cell.borrow_mut() = Some(Report {

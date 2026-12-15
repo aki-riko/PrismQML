@@ -84,6 +84,11 @@ public:
     QQmlApplicationEngine *engine() const { return m_engine.get(); }
     QApplication *qapp() const { return m_app.get(); }
 
+    // 已创建窗口的只读列表。宿主门面(shim)经它遍历 Window::rootObject():
+    // 引擎 rootObjects() 只含 load() 加载的对象, 而 Window 用
+    // QQmlComponent::create() 建根, 不进那个列表。
+    const std::vector<std::unique_ptr<Window>> &windows() const { return m_windows; }
+
     static App *instance() { return s_instance; }
 
 private:

@@ -280,11 +280,21 @@ impl App {
         ffi::prism_app_item_property_bool(&self.inner, item, &QString::from(prop))
     }
 
-    /// Raw handle of the engine's first QQuickWindow root, or 0 when no window
-    /// has been shown yet. The wasm demo uses it to prove the window exists by
-    /// reading the root's object name (`mainWindow`).
-    /// 引擎首个 QQuickWindow 根的裸句柄；尚未 show 窗口时为 0。wasm 示例用它
-    /// 读取根对象名（`mainWindow`）以证明窗口存在。
+    /// Raw handle of the first created window's root object, or 0 when no
+    /// window has been built yet. The engine's `rootObjects()` cannot serve
+    /// this: QQmlApplicationEngine documents it as "only contain objects
+    /// loaded via load() or a convenience constructor", while prism::Window
+    /// builds its root with QQmlComponent::create(), which never enters that
+    /// list (issue B, run 49502999368: root_object was always 0). The shim
+    /// walks `App::instance()->windows()` and reads `Window::rootObject()`
+    /// instead. The wasm demo uses this to prove the window exists by reading
+    /// the root's object name (`mainWindow`).
+    /// 首个已创建窗口根对象的裸句柄；尚未建窗时为 0。引擎 rootObjects()
+    /// 不能用于此处：QQmlApplicationEngine 文档契约是「只包含经 load() 或
+    /// 便捷构造器加载的对象」，而 prism::Window 用 QQmlComponent::create()
+    /// 建根，从不进那个列表（问题 B，run 49502999368：root_object 恒为
+    /// 0）。shim 改走 App::instance()->windows() 并读 Window::rootObject()。
+    /// wasm 示例用它读取根对象名（`mainWindow`）以证明窗口存在。
     pub fn root_object(&self) -> usize {
         ffi::prism_app_root_object(&self.inner)
     }

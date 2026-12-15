@@ -104,14 +104,31 @@ QQuickItem *findItemByName(QQuickItem *root, const QString &name) {
 
 } // namespace
 
-// Locate the engine's first QQuickWindow root, if any exists yet.
-// 定位引擎的首个 QQuickWindow 根对象（若已存在）。
+// Locate the first created window's QML root, cast to QQuickWindow when it is
+// one. The engine's rootObjects() is useless here: QQmlApplicationEngine's
+// documented contract (qtdeclarative v6.10.3 qqmlapplicationengine.cpp doc
+// comment) is "This will only contain objects loaded via load() or a
+// convenience constructor", while prism::Window builds its root with
+// QQmlComponent::create() (cpp/src/Window.cpp), which never enters that list.
+// Window::rootObject() (cpp/include/prism/Window.h) is the documented accessor.
+// The new App::windows() accessor (cpp/include/prism/App.h) hands out the
+// window list without touching the private m_windows.
+// 定位首个已创建窗口的 QML 根对象，是 QQuickWindow 时转型。引擎 rootObjects()
+// 在这里无用：QQmlApplicationEngine 的文档契约（qtdeclarative v6.10.3
+// qqmlapplicationengine.cpp 注释原文）是「只包含经 load() 或便捷构造器加载的
+// 对象」，而 prism::Window 用 QQmlComponent::create() 建根（cpp/src/Window.cpp），
+// 从不进那个列表。Window::rootObject()（cpp/include/prism/Window.h）是文档化的
+// 访问器。新增的 App::windows() 访问器（cpp/include/prism/App.h）提供窗口列表
+// 而不触碰私有的 m_windows。
 QQuickWindow *windowRootOf(const std::unique_ptr<prism::App> &app) {
-    if (auto *engine = app.get()->engine()) {
-        for (auto *root : engine->rootObjects()) {
-            if (auto *window = qobject_cast<QQuickWindow *>(root))
-                return window;
-        }
+    Q_UNUSED(app);
+    prism::App *instance = prism::App::instance();
+    if (!instance)
+        return nullptr;
+    for (const auto &window : instance->windows()) {
+        QObject *root = window ? window->rootObject() : nullptr;
+        if (auto *quickWindow = qobject_cast<QQuickWindow *>(root))
+            return quickWindow;
     }
     return nullptr;
 }
