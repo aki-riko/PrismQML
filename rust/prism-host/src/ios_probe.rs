@@ -197,15 +197,36 @@ extern "C" fn prism_ios_probe_finish() {
 }
 
 /// 进入探针 App 的事件循环（CI 证据：main.cpp 引用 prism_host::exec 未定义
-/// ——旧命名空间声明凭空写了 C++ 符号，Rust 侧从未导出）。exec 需要
-/// `&mut self`，经 with_probe 的可变借用进入。
+/// ——旧命名空间声明凭空写了 C++ 符号，Rust 侧从未导出）。
 /// Enter the probe App's event loop (CI evidence: main.cpp referenced
 /// prism_host::exec, which was never defined — the old namespace declaration
-/// invented C++ symbols the Rust side never exported). exec needs
-/// `&mut self`; with_probe's mutable borrow provides it.
+/// invented C++ symbols the Rust side never exported).
+///
+/// exec 期间不能持有 RefCell 借用：frameSwapped/finish/quit 回调会重入
+/// with_probe → borrow_mut，持借用即 BorrowMutError panic。故先取出 App
+/// 裸指针并释放借用，再在借用之外 exec。
+/// exec must not hold the RefCell borrow: frameSwapped/finish/quit callbacks
+/// re-enter with_probe → borrow_mut, so holding the borrow panics with
+/// BorrowMutError. Take the App raw pointer, drop the borrow, then exec
+/// outside it.
 #[no_mangle]
 extern "C" fn prism_ios_probe_exec() -> i32 {
-    with_probe(|probe| probe.app.exec())
+    // Safety: Probe 存放在 thread_local 的 RefCell 里；exec 期间回调只经
+    // with_probe 修改 Probe 的其他字段（checks/finished/root），不替换或
+    // drop 整个 Probe，也不对 probe.app 取 &mut（on_frame/finish 只读
+    // checks，quit 走自由函数 prism_host::quit，不经过 PROBE——
+    // shim_services.cpp:269 直接查 QCoreApplication::instance）。因此
+    // &mut probe.app 在借用释放后仍指向同一存活 App，exec 的重入安全。
+    // Safety: the Probe lives in a thread_local RefCell; during exec the
+    // callbacks only modify the Probe's other fields (checks/finished/root)
+    // through with_probe — they never replace or drop the Probe, nor take
+    // &mut probe.app (on_frame/finish only read checks, and quit goes
+    // through the free function prism_host::quit, bypassing PROBE —
+    // shim_services.cpp:269 checks QCoreApplication::instance directly).
+    // The &mut probe.app therefore still points at the same live App after
+    // the borrow is dropped, making re-entrant exec safe.
+    let app_ptr: *mut App = with_probe(|probe| &mut probe.app as *mut App);
+    unsafe { (*app_ptr).exec() }
 }
 
 /// 退出事件循环：自由函数 prism_host::quit（app.rs:330，无 &mut），
