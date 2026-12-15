@@ -260,19 +260,25 @@ fn setup() {
     // 运行报告——报告状态必须在回调触发前就位。旧顺序在 navigate_to 之后才
     // 泄漏，导致报告丢失（97a93e1f 的浏览器运行：report state missing）。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
-    // The exec handle owns the only pointer copy of the App; the report
-    // state borrows it (raw copy) for its checks. The old design kept a
-    // single copy in the report and had run_report() `take` it -- but the
-    // callback runs synchronously BEFORE exec() on wasm too (issue A, run
-    // 49502999368), so leaked_app_for_exec() then found an empty state and
-    // panicked ("setup() leaked the App before exec" -> Aborted).
-    // exec 句柄持有 App 的唯一指针副本；报告状态借用它（裸副本）做检查。
-    // 旧设计只在报告里存一份且 run_report 用 take 拿走——但回调在 wasm 上
-    // 同样同步运行于 exec 之前（问题 A，run 49502999368），
-    // leaked_app_for_exec 因此拿到空状态并 panic（"setup() leaked the App
-    // before exec" -> Aborted）。
-    leak_exec_app(leaked);
-    leak_report_app(leaked, home, second);
+    // Convert to a raw pointer ONCE: handing the `&'static mut` to two
+    // functions would create two mutable aliases of the same App (UB), and
+    // the borrow checker already rejects that (E0499, run 49519142493).
+    // The exec handle and the report both store the raw pointer and
+    // dereference it at their single use site (see the SAFETY notes there).
+    // The old design kept a single copy in the report and had run_report()
+    // `take` it -- but the callback runs synchronously BEFORE exec() on wasm
+    // too (issue A, run 49502999368), so leaked_app_for_exec() then found an
+    // empty state and panicked ("setup() leaked the App before exec" ->
+    // Aborted); the exec handle now owns the authoritative copy.
+    // 一次性转成裸指针：把 &'static mut 交给两个函数会为同一 App 造出两个
+    // 可变别名（UB），借用检查器也已经拒绝（E0499，run 49519142493）。
+    // exec 句柄与报告都存裸指针，只在各自唯一使用点解引用（见那里 SAFETY
+    // 注释）。旧设计只在报告里存一份且 run_report 用 take 拿走——但回调在
+    // wasm 上同样同步运行于 exec 之前（问题 A，run 49502999368），
+    // leaked_app_for_exec 因此拿到空状态并 panic；exec 句柄现在持有权威副本。
+    let app_ptr: *mut App = leaked as *mut App;
+    leak_exec_app(app_ptr);
+    leak_report_app(app_ptr, home, second);
 
     // navigate_to(second): show() builds page 0 eagerly, so navigating to the
     // *second* page is the one that leaves page 1 un-built and proves the
@@ -305,6 +311,15 @@ fn setup() {
 fn leaked_app_for_exec() -> &'static mut App {
     EXEC_APP.with(|cell| {
         let ptr = cell.get().expect("setup() leaked the App before exec");
+        // SAFETY: setup() leaks the App (never freed for the process
+        // lifetime), and this is the entry's single call after setup() --
+        // no other `&mut App` alias exists at this point (the report only
+        // stores the raw pointer and run_report() dereferences it later,
+        // after exec has truncated main's stack on wasm).
+        // 安全性：setup() 泄漏 App（进程期内永不释放），且这是 setup() 后
+        // 入口的唯一一次调用——此刻不存在其他 &mut App 别名（报告只存裸
+        // 指针，run_report 之后才解引用它，而 wasm 上 exec 已截断 main 的
+        // 调用栈）。
         unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) }
     })
 }
@@ -318,9 +333,9 @@ thread_local! {
     static EXEC_APP: Cell<Option<*mut App>> = const { Cell::new(None) };
 }
 
-fn leak_exec_app(app: &'static mut App) {
+fn leak_exec_app(app: *mut App) {
     EXEC_APP.with(|cell| {
-        cell.set(Some(unsafe { mem::transmute::<&'static mut App, *mut App>(app) }));
+        cell.set(Some(app));
     });
 }
 
@@ -343,12 +358,10 @@ struct Report {
 /// `RefCell` static would need `Sync`.
 /// 把泄漏 App（裸借用副本）交给报告状态。存于线程局部，因为示例模块以 lib
 /// 编译，`RefCell` 静态会要求 `Sync`。
-fn leak_report_app(app: &'static mut App, home: i32, second: i32) {
+fn leak_report_app(app: *mut App, home: i32, second: i32) {
     REPORT.with(|cell| {
         *cell.borrow_mut() = Some(Report {
-            app: Some(unsafe {
-                mem::transmute::<&'static mut App, *mut App>(app)
-            }),
+            app: Some(app),
             home,
             second,
             config_path: CONFIG_PATH.to_owned(),
@@ -374,7 +387,22 @@ fn run_report() {
         }
     };
     let app: &mut App = match guard.app {
-        Some(ptr) => unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) },
+        Some(ptr) => {
+            // SAFETY: the App is leaked (never freed), so the raw pointer
+            // stays valid. The exec handle holds the same raw pointer, but
+            // on wasm this runs synchronously inside setup() -- before
+            // exec() -- and on desktop hosts the report runs before the
+            // entry's exec() too; the two dereferences never overlap in
+            // time because nothing between them creates a second live
+            // `&mut App` over the same memory (run_report uses it only for
+            // pump/find/object_name calls on this thread).
+            // 安全性：App 已泄漏（永不释放），裸指针持续有效。exec 句柄
+            // 持有同一裸指针，但 wasm 上本函数在 setup() 内同步运行——先于
+            // exec()；桌面宿主上报告同样先于入口的 exec()。二者解引用在
+            // 时间上不重叠：其间没有任何代码在同一内存上造出第二个活的
+            // &mut App（run_report 只在本线程用它做 pump/find/object_name）。
+            unsafe { mem::transmute::<*mut App, &'static mut App>(ptr) }
+        }
         None => {
             check("report", "FAIL", "app handle missing");
             return;
