@@ -452,11 +452,10 @@ void checkWiring(ProbeState &state) {
           graphicsApi == int(QSGRendererInterface::Direct3D11),
           QStringLiteral("api=%1").arg(graphicsApi));
 #else
-    // Other platforms use the Qt default backend (cpp/src/App.cpp).
-    const char *const apiName = renderer
-        ? QSGRendererInterface::GraphicsApiName(renderer->graphicsApi()) : "none";
-    std::printf("CHECK %-28s INFO  api=%d %s (platform default)\n",
-                "graphics backend (informational)", graphicsApi, apiName);
+    // Other platforms use the Qt default backend (cpp/src/App.cpp); the
+    // helper prints the informational line. 其他平台用 Qt 默认后端
+    // (cpp/src/App.cpp), 信息行由 helper 打印。
+    prism_host_print_graphics_backend_info(graphicsApi);
 #endif
 
     check(state, "root is WindowsCore", inheritsQmlType(state.window, "WindowsCore"),

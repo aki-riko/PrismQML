@@ -225,3 +225,18 @@ int prism_host_callback_count(int kind) {
 }
 
 int prism_host_warning_count() { return g_warningCount.load(); }
+
+void prism_host_print_graphics_backend_info(int graphicsApi) {
+    // Enum values per Qt 6.10.3 qsgrendererinterface.h:16 (that header has no
+    // GraphicsApiName; mapped locally). 枚举值对照 Qt 6.10.3
+    // qsgrendererinterface.h:16（无 GraphicsApiName，本地映射）。
+    static const char *const kGraphicsApiNames[] = {
+        "unknown", "software", "openvg", "opengl", "direct3d11", "vulkan",
+        "metal", "null", "direct3d12"};
+    std::printf("CHECK %-28s INFO  api=%d %s (platform default)\n",
+                "graphics backend (informational)", graphicsApi,
+                graphicsApi >= 0 && graphicsApi <= 8
+                    ? kGraphicsApiNames[graphicsApi]
+                    : "other");
+    std::fflush(stdout);
+}

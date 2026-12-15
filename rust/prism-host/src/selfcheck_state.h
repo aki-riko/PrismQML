@@ -45,3 +45,8 @@ void prism_host_set_warning_phase(int phase);
 // 让 CI 日志直接可见是哪项检查产生的告警。Phase-0 attribution: print the raw
 // warning log lines to stdout so CI shows which check produced them.
 void prism_host_dump_warning_log(const QString &artifactDir, int expectedCount);
+
+// 非 Windows 平台的图形后端信息行（Qt 默认后端，不作断言）。非 Windows 桌面用
+// Qt 默认后端（cpp/src/App.cpp），只打印不断言。Informational graphics-backend
+// line for non-Windows platforms (Qt default backend; no assertion).
+void prism_host_print_graphics_backend_info(int graphicsApi);
