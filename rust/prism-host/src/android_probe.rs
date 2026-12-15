@@ -61,14 +61,25 @@ fn log_line(line: &str) {
     let tag = std::ffi::CString::new(LOG_TAG).expect("static tag contains no NUL");
     let message = std::ffi::CString::new(line)
         .unwrap_or_else(|error| panic!("log line contains NUL: {error}"));
-    unsafe { android_log_print(ANDROID_LOG_INFO, tag.as_ptr(), message.as_ptr()) };
+    // __android_log_write (android/log.h:102: int __android_log_write(int
+    // prio, const char* tag, const char* text)) takes the text verbatim, so
+    // a '%' in the message is never parsed as a format specifier (the
+    // variadic __android_log_print would be).
+    // __android_log_write（android/log.h:102）按原样接收文本，消息里的 '%'
+    // 不会被当成格式说明符（不定参数的 __android_log_print 会）。
+    unsafe { __android_log_write(ANDROID_LOG_INFO, tag.as_ptr(), message.as_ptr()) };
 }
 
 const ANDROID_LOG_INFO: i32 = 4;
 
-#[link(name = "android")]
+// liblog provides __android_log_write; the "android" library does not
+// (CI run 49521972076: undefined android_log_print - the symbol name was
+// wrong AND the library was wrong).
+// __android_log_write 由 liblog 提供；"android" 库不提供（CI
+// run 49521972076：undefined android_log_print——符号名与库都错了）。
+#[link(name = "log")]
 extern "C" {
-    fn android_log_print(priority: i32, tag: *const c_char, fmt: *const c_char) -> i32;
+    fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
 }
 
 /// Test-only: the check names behind the summary line.

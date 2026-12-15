@@ -152,6 +152,14 @@ add_subdirectory(
 # 内已定义），故 staticlib 在前、子工程 prism 目标（同时携带 prism 的传递
 # Qt 模块）在后解析。只链 prism 会让 prism_app_main 未定义（CI
 # run 49517197470）。
+# log: the probe's __android_log_write lives in liblog (android/log.h);
+# the local Windows configure shows no -llog in build.ninja, and Qt's
+# Android deployment normally adds it - verify on the CI Linux runner
+# instead of assuming (CI run 49521972076 surfaced the missing symbol).
+# log：探针的 __android_log_write 在 liblog（android/log.h）；本机 Windows
+# configure 的 build.ninja 里没有 -llog，Qt 的 Android 部署通常会自动加上
+# ——在 CI Linux runner 上核实而不是假设（CI run 49521972076 暴露了缺符号）。
 target_link_libraries(prism_host_android PRIVATE
     "${_prism_rust_target_dir}/aarch64-linux-android/release/libprism_host.a"
-    prism)
+    prism
+    log)
