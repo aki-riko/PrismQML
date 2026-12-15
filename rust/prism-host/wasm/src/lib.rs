@@ -239,21 +239,17 @@ fn setup() {
     });
 
     window.show();
-    // navigate_to(second): show() builds page 0 eagerly, so navigating to the
-    // *second* page is the one that leaves page 1 un-built and proves the
-    // lazy path (handleCurrentPageChanged's 16 ms timer) at all.
-    // navigate_to(second)：show() 已即时建好页 0，因此导航到「第二页」才会让
-    // 页 1 保持未建状态，真正走通懒加载路径（handleCurrentPageChanged 的 16ms 定时器）。
-    window.navigate_to(second);
 
-    // Leak the App so the window handle borrows a 'static App and the entry
-    // can run the event loop through it, then read the pages back afterwards.
-    // The Window is leaked next to it: navigate_to registered the callback
-    // above, and the entry must not drop the handle while the loop still
-    // dispatches into it.
-    // 泄漏 App，让窗口句柄借用 'static App；入口经它进入事件循环，事后再读回
-    // 页面。Window 随之泄漏：上面已向它注册回调，入口不得在事件循环仍向其中
-    // 分发时释放该句柄。
+    // Leak the App and hand it to the report state BEFORE navigating:
+    // navigate_to(second) dispatches the current-page callback synchronously
+    // from C++ (Window::navigateTo -> dispatchCurrentPageChanged), and that
+    // callback runs the report -- so the report state must already exist when
+    // the callback fires. The old order leaked after navigate_to and lost the
+    // report ("report state missing", browser run of 97a93e1f).
+    // 在导航前就把 App 交给报告状态：navigate_to(second) 由 C++ 同步分发
+    // 当前页回调（Window::navigateTo -> dispatchCurrentPageChanged），回调内
+    // 运行报告——报告状态必须在回调触发前就位。旧顺序在 navigate_to 之后才
+    // 泄漏，导致报告丢失（97a93e1f 的浏览器运行：report state missing）。
     let leaked: &'static mut App = unsafe { mem::transmute::<&mut App, &'static mut App>(window.app_mut()) };
     // The report state owns the only pointer copy. The entry's exec() recovers
     // it through leaked_app_for_exec(): on wasm exec()'s JS exception
@@ -264,6 +260,20 @@ fn setup() {
     // 取回：wasm 上 exec() 的 JS 异常截断 main 调用栈，桌面宿主上 exec() 在
     // 回调分发运行报告之前已返回，二者不会同时持有 App。
     leak_report_app(leaked, home, second);
+
+    // navigate_to(second): show() builds page 0 eagerly, so navigating to the
+    // *second* page is the one that leaves page 1 un-built and proves the
+    // lazy path (handleCurrentPageChanged's 16 ms timer) at all. The report
+    // inside the callback pumps the event loop itself until page 1 exists.
+    // navigate_to(second)：show() 已即时建好页 0，因此导航到「第二页」才会让
+    // 页 1 保持未建状态，真正走通懒加载路径（handleCurrentPageChanged 的 16ms
+    // 定时器）。回调内的报告自行泵送事件循环直到页 1 建好。
+    window.navigate_to(second);
+
+    // The Window is leaked after navigate_to: the entry must not drop the
+    // handle while the event loop still dispatches into it.
+    // Window 在 navigate_to 之后泄漏：事件循环仍会向句柄分发，入口不得提前
+    // 释放它。
     let leaked_window: Window<'static> =
         unsafe { mem::transmute::<Window<'_>, Window<'static>>(window) };
     let _ = leaked_window;

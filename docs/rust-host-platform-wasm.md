@@ -298,7 +298,40 @@ lib 维持默认 rlib，build-all.yml Android/iOS 的 `libprism_host.rlib` artif
   `cmake --build --parallel 2`（终链路线 (b)，见第一节），日志与首 60 条唯一
   错误进 step summary；
 - 产物：`.artifacts/wasm-demo/build/` 下 `wasm_demo.html/.js/.wasm` +
-  `build.log` + `errors.txt`（artifact `rust-host-wasm-demo`）。
+  `qtloader.js`/`qtlogo.svg`（Qt 6.6+ 在构建时写入 build 目录；缺失时页面
+  因 qtlogo.svg 404 卡死——协调者问题 2）+ `build.log` + `errors.txt`
+  （artifact `rust-host-wasm-demo`）。
+
+### 浏览器实测三问题（协调者审查 97a93e1f 产物，2026-12-15）
+
+协调者在浏览器打开 97a93e1f 的产物：页面不起、只显示 "Application exit
+()"；控制台到 `check=report result=FAIL detail=report state missing`，随后
+`QEventLoop::WaitForMoreEvents is not supported on the main thread without
+asyncify` → `Aborted()`。
+
+**问题 1（report state missing，已修）**：时序链——
+`window.navigate_to(second)`（lib.rs）→ C++ `Window::navigateTo`
+（cpp/src/WindowNavigation.cpp）末尾 `dispatchCurrentPageChanged(index)`
+**同步**分发 → Rust 回调内 `run_report()` → `REPORT` take 为 None →
+`report state missing`；而 `leak_report_app` 旧顺序在 `navigate_to` 之后才
+执行。修法选 (A)「leak 提前到 navigate_to 之前」而非 (B)「标志位推迟到事件
+循环」：wasm 上 `App::exec` 经 `emscripten_set_main_loop` 的 JS 异常截断
+main 栈、exec 之后无载体运行报告；且回调内 `run_report` 自带
+`pump_until_pages_found` 泵循环（`QCoreApplication::processEvents`），能驱动
+页 1 的 16ms 懒加载定时器，无死锁。回调注册在 `show()` 之后、
+`navigate_to` 之前不变。
+
+**问题 2（WaitForMoreEvents/Aborted，取证中）**：
+- `qFatal` 出处已核实：qtbase v6.10.3
+  `src/corelib/kernel/qeventdispatcher_wasm.cpp` `processEventsWait()` 内
+  `else if (flags & QEventLoop::WaitForMoreEvents) { qFatal("QEventLoop::WaitForMoreEvents is not supported on the main thread without asyncify"); }`
+  （`qFatal` 即 abort → `Aborted()`）。`QCoreApplication::processEvents(AllEvents)`
+  自身不含该 flag；实际触发者（`App::exec` 的 `m_app->exec()` 路径、
+  `ConfigManager::waitForPersistence` 的 `QEventLoop::exec`、或 SqlListModel
+  的 `q.exec()`）**未定位**——CMakeLists EMSCRIPTEN 块加了
+  `target_link_options(wasm_demo PRIVATE "--profiling-funcs")` 诊断（注释
+  标注定位后删），Aborted 回溯即可给出触发帧。
+- artifact 补 `qtloader.js`/`qtlogo.svg`（上节）。
 
 CI run 号占位：首次运行后回填（见第六节）。
 
@@ -327,4 +360,5 @@ CI run 号占位：首次运行后回填（见第六节）。
 | b97f61de / 99afb875 | 49419741969 | FAIL（同链接）：诊断证实 em++ 选 `-lc++-noexcept`/`-lc++abi-noexcept`（无 tag 定义），`__cpp_exception` 被 prism-host 与 std CGU 引用（→ `-fwasm-exceptions`） |
 | effa3cb8 | 49424890891 | FAIL（第二层链接）：`-fwasm-exceptions` 生效（tag 已定义），但 Qt wasm C 库的 `emscripten_longjmp` undefined（SjLj 切 wasm 变体）；Build All/Windows 自检过（→ 去 `-fwasm-exceptions` + wasm panic=abort） |
 | d65719a2 | 49428256708 | PASS：链接用 `-lc++-noexcept`/`-lc++abi-noexcept`、`emscripten_longjmp` 不报错、`RUST_HOST_WASM result=OK`、wasm 37805392 字节；但 `--trace-symbol` 显示 std CGU 仍 reference `__cpp_exception`（→ 加 tag 导入检查步 + 删诊断） |
+| 97a93e1f | 49430786868 | PASS：tag_imports=0；但浏览器实测页面不起——`report state missing` + `WaitForMoreEvents`/`Aborted()`（→ 本轮三问题修复） |
 | （本次） | （待回填） | （待回填） |

@@ -185,7 +185,12 @@ def test_demo_cmake_project_follows_the_link_probe_pattern():
     ]
     assert all("-fwasm-exceptions" not in line for line in code_lines)
     assert "--trace-symbol=__cpp_exception" not in cmake
-    assert 'target_link_options(wasm_demo' not in cmake
+    # Diagnostic-only --profiling-funcs link option (coordinator issue 2);
+    # it must not regress to EH/diagnostic linker flags from the old rounds.
+    # 仅诊断用 --profiling-funcs 链接项（协调者问题 2）；不得回流旧轮次的
+    # EH/诊断链接旗标。
+    assert 'target_link_options(wasm_demo PRIVATE "--profiling-funcs")' in cmake
+    assert "--trace-symbol" not in cmake
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in cmake
     # The demo QML root must be spelled out explicitly: `../qml` used to
     # resolve to examples/qml (run 49401196068).

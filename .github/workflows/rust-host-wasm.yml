@@ -146,6 +146,18 @@ jobs:
             find "$BUILD_DIR" -maxdepth 4 -type f 2>/dev/null | head -20
             exit 1
           fi
+          # Diagnostic (coordinator issue 2): qtloader.js/qtlogo.svg must be in
+          # the build dir at build time (Qt 6.6+); a missing qtlogo.svg is what
+          # made the browser page stall on 97a93e1f.
+          # 诊断（协调者问题 2）：qtloader.js/qtlogo.svg 应由 Qt 6.6+ 在构建时
+          # 写入 build 目录；97a93e1f 的浏览器页面卡死即因 qtlogo.svg 缺失。
+          for f in qtloader.js qtlogo.svg; do
+            if [ -f "$OUT/$f" ]; then
+              echo "WASM_HELPER $f present"
+            else
+              echo "WASM_HELPER $f MISSING"
+            fi
+          done
           echo "WASM_SIZE wasm raw=$(stat -c%s "$OUT/wasm_demo.wasm")"
           echo "RUST_HOST_WASM result=OK build_exit=0"
 
@@ -197,6 +209,13 @@ jobs:
             .artifacts/wasm-demo/build/wasm_demo.html
             .artifacts/wasm-demo/build/wasm_demo.js
             .artifacts/wasm-demo/build/wasm_demo.wasm
+            # Qt 6.6+ loader/loader logo are copied into the build dir at build
+            # time; without them the page 404s on qtlogo.svg and the demo
+            # stalls (coordinator issue 2).
+            # Qt 6.6+ 的加载器与 logo 在构建时复制到 build 目录；缺失时页面
+            # 因 qtlogo.svg 404 卡住（协调者问题 2）。
+            .artifacts/wasm-demo/build/qtloader.js
+            .artifacts/wasm-demo/build/qtlogo.svg
             .artifacts/wasm-demo/build.log
             .artifacts/wasm-demo/errors.txt
           if-no-files-found: warn

@@ -138,6 +138,12 @@ if(EMSCRIPTEN)
     # `-sSUPPORT_LONGJMP=emscripten` 与 `-fwasm-exceptions` 组合）。Rust 侧用
     # panic=abort（wasm/Cargo.toml profiles）让 CGU 也不引用 wasm EH 的
     # `__cpp_exception` tag；C++ 侧继续用 emcc 默认选的 noexcept 版 libc++。
+
+    # Diagnostic-only: named symbols in Aborted() backtraces. Remove once the
+    # WaitForMoreEvents/Aborted path is pinned down (coordinator issue 2).
+    # 仅诊断用：Aborted() 回溯带函数名。定位 WaitForMoreEvents/Aborted 路径
+    # 后删除（协调者问题 2）。
+    target_link_options(wasm_demo PRIVATE "--profiling-funcs")
 endif()
 
 # WASM does not support exceptions; upstream disables them for Rust-generated
