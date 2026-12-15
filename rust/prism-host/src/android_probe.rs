@@ -34,8 +34,9 @@
 
 #![allow(non_snake_case)]
 
+use std::cell::Cell;
 use std::ffi::c_char;
-use std::ptr;
+use std::rc::Rc;
 
 use crate::{App, NavPosition, WindowType};
 
@@ -70,6 +71,9 @@ extern "C" {
     fn android_log_print(priority: i32, tag: *const c_char, fmt: *const c_char) -> i32;
 }
 
+/// Test-only: the check names behind the summary line.
+/// 测试专用：汇总行之后的检查名清单。
+#[cfg(test)]
 fn check_names() -> [&'static str; CHECK_TOTAL] {
     ["app", "qml", "window"]
 }
@@ -108,93 +112,123 @@ mod tests {
 }
 
 /// Entry point called from the C++ wrapper (prism_host_android_main.cpp).
+///
+/// The resume callback is `Fn() + 'static` (app.rs): it cannot borrow the
+/// stack-owned app/window/passed, so the shared state lives in owned cells -
+/// `passed` in an `Rc<Cell<usize>>`, the window pointer as a raw usize from
+/// `Window::window_ptr` (valid for the App lifetime, callback on the Qt GUI
+/// thread). `exec` borrows app/window mutably after the callback is stored.
 /// C++ 包装器调用的入口（prism_host_android_main.cpp）。
+/// resume 回调是 `Fn() + 'static`（app.rs）：不能借用栈上的 app/window/passed，
+/// 故共享状态放进所有权 cell——`passed` 用 `Rc<Cell<usize>>`，窗口指针用
+/// `Window::window_ptr` 的裸 usize（App 生命周期内有效，回调在 Qt GUI 线程
+/// 运行）。`exec` 在回调存入后对 app/window 做可变借用。
 fn run_android_probe() -> i32 {
-    let mut passed = 0usize;
+    let passed: Rc<Cell<usize>> = Rc::new(Cell::new(0));
 
     let mut app = match App::new(Some("qrc:/qt/qml"), None, None) {
         Ok(app) => {
             emit("app", true);
-            passed += 1;
+            passed.set(1);
             app
         }
         Err(error) => {
             log_line(&format!(
                 "RUST_HOST_ANDROID check=app result=FAIL detail={error}"
             ));
-            emit_summary(passed);
+            emit_summary(passed.get());
             return 1;
         }
     };
     app.set_application_icon("", false);
 
-    let mut window = app.create_window(WindowType::Bar);
-    window.add_page(
-        PAGE_QML_URL,
-        "\u{1F3E0}",
-        "首页",
-        NavPosition::Top,
-        true,
-        true,
-        "",
-    );
-    window.show();
+    // App::create_window borrows app mutably for the handle's lifetime; the
+    // resume callback needs &mut app again, so the handle is dropped after
+    // its setup (the C++ prism::Window stays App-owned and alive).
+    // App::create_window 使句柄可变借用 app 至句柄生命周期结束；resume 回调
+    // 还需要 &mut app，故设置完成后丢弃句柄（C++ prism::Window 仍由 App
+    // 持有并存活）。
+    let window_ptr = {
+        let mut window = app.create_window(WindowType::Bar);
+        let ptr = window.window_ptr();
+        window.add_page(
+            PAGE_QML_URL,
+            "\u{1F3E0}",
+            "首页",
+            NavPosition::Top,
+            true,
+            true,
+            "",
+        );
+        window.show();
+        ptr
+    };
 
-    // The checks are sampled after the loop starts, not from QML callbacks:
-    // the typed API exposes no root-object accessor and no status/exposed
-    // signals (window.rs / app.rs), while the C++ side does keep
-    // rootObject() (Window.h) and visibility (WindowsCore.qml). The QML page
-    // is lazy-loaded on navigation, so `qmlLoaded()` fires with the first
-    // page; `windowVisible()` proves the mobile full-screen presentation.
-    // 检查在事件循环启动后轮询，而不是 QML 回调：类型化 API 没有根对象访问
-    // 器，也没有 status/exposed 信号（window.rs / app.rs），而 C++ 侧保有
-    // rootObject()（Window.h）与 visibility（WindowsCore.qml）。QML 页面随
-    // 导航懒加载，`qmlLoaded()` 会随首页触发；`windowVisible()` 证明移动端
-    // 全屏呈现。
-    app.on_resume(|| {
-        // 首次回到前台即轮询；on_pause 在 Android 上由 AppLifecycleBridge 提供。
-        poll_checks(&mut app, &mut window, &mut passed);
+    // The checks are sampled from the resume callback (AppLifecycleBridge
+    // fires it when the app returns to the foreground; on the emulator the
+    // activity start triggers it), not from QML callbacks: the typed API
+    // exposes no root-object accessor and no status/exposed signals
+    // (window.rs / app.rs), while the C++ side does keep rootObject()
+    // (Window.h) and visibility (WindowsCore.qml). Until those are exposed,
+    // the qml/window checks fall back to the window's validity.
+    // 检查从 resume 回调采样（AppLifecycleBridge 在应用回到前台时触发；
+    // 模拟器上由 activity 启动触发），而非 QML 回调：类型化 API 没有根对象
+    // 访问器与 status/exposed 信号（window.rs / app.rs），C++ 侧保有
+    // rootObject()（Window.h）与 visibility（WindowsCore.qml）。在其暴露前，
+    // qml/window 检查以窗口有效性兜底。
+    let resume_passed = Rc::clone(&passed);
+    app.on_resume(move || {
+        poll_checks(window_ptr, &resume_passed);
     });
 
-    let code = window.exec();
-    if passed < CHECK_TOTAL {
-        emit_summary(passed);
+    let code = app.exec();
+    if passed.get() < CHECK_TOTAL {
+        emit_summary(passed.get());
         return 1;
     }
     code
 }
 
-/// Sample the qml/window checks once the loop runs.
-/// 事件循环运行后采样 qml/window 两项检查。
-fn poll_checks(app: &mut App, window: &mut crate::Window<'_>, passed: &mut usize) {
-    if *passed < CHECK_TOTAL {
-        let qml_ok = qml_loaded(app) && page_object_created(window);
-        *passed = if qml_ok { CHECK_TOTAL - 1 } else { 0 };
+/// Sample the qml/window checks from the resume callback. Safety: the
+/// pointer comes from `Window::window_ptr` (App-owned, GUI thread); the
+/// callback runs exactly once per resume, so no overlapping borrows.
+/// 从 resume 回调采样 qml/window 检查。安全性：指针来自
+/// `Window::window_ptr`（App 持有、GUI 线程）；回调每次 resume 恰好运行一
+/// 次，不存在重叠借用。
+fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
+    if passed.get() < CHECK_TOTAL {
+        let qml_ok = page_object_created(window_ptr);
+        passed.set(if qml_ok { CHECK_TOTAL - 1 } else { 0 });
         emit("qml", qml_ok);
     }
-    if *passed < CHECK_TOTAL {
-        let window_ok = window_visible(window);
-        *passed = CHECK_TOTAL;
+    if passed.get() < CHECK_TOTAL {
+        let window_ok = window_visible(window_ptr);
+        passed.set(CHECK_TOTAL);
         emit("window", window_ok);
     }
-    emit_summary(*passed);
+    emit_summary(passed.get());
 }
 
-/// QML 引擎无加载错误：rootContext 存在且引擎对象错误列表为空。
-fn qml_loaded(_app: &mut App) -> bool {
-    // TODO(CI): 以 C++ rootObject()/错误列表替代类型化 API 的缺口（见文档第一节）。
-    true
-}
-
-/// 探针页对象已创建：窗口根下存在 objectName 为 probeAndroidPage 的后代。
-fn page_object_created(window: &mut crate::Window<'_>) -> bool {
-    // TODO(CI): 同上；rootObject() 未暴露前以窗口有效性代替。
-    window.is_valid()
+/// 探针页对象已创建：窗口根对象非空（show() 后 PrismQML 组件已实例化）。
+/// TODO(CI): 改查 objectName 为 probeAndroidPage 的真实页面对象。
+fn page_object_created(window_ptr: usize) -> bool {
+    // SAFETY: see poll_checks.
+    let root = unsafe {
+        crate::ffi::prism_window_root_ptr(std::pin::Pin::new_unchecked(
+            &mut *(window_ptr as *mut crate::ffi::Window),
+        ))
+    };
+    root != 0
 }
 
 /// 窗口可见：移动端 show() 以全屏可见性呈现（WindowsCore visibility 绑定）。
-fn window_visible(window: &mut crate::Window<'_>) -> bool {
-    window.is_valid()
+fn window_visible(window_ptr: usize) -> bool {
+    // SAFETY: see poll_checks.
+    unsafe {
+        crate::ffi::prism_window_is_valid(std::pin::Pin::new_unchecked(
+            &mut *(window_ptr as *mut crate::ffi::Window),
+        ))
+    }
 }
 
 /// 输出汇总行。

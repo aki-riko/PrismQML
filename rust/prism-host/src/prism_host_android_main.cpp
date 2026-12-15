@@ -35,6 +35,8 @@ static void prismAndroidMessageHandler(QtMsgType type,
 extern "C" int prism_host_android_main(int argc, char *argv[])
 {
     qInstallMessageHandler(prismAndroidMessageHandler);
+    (void)argv;  // The probe only needs the process name (argv[0]).
+    // 探针只需进程名（argv[0]）。
     __android_log_print(ANDROID_LOG_INFO, "RUST_HOST_ANDROID",
                         "entry argc=%d", argc);
     return prism_app_main();

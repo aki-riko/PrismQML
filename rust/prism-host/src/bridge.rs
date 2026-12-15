@@ -161,6 +161,16 @@ pub(crate) mod ffi {
         fn prism_window_has_previous_page(window: Pin<&mut Window>) -> bool;
         fn prism_window_is_valid(window: Pin<&mut Window>) -> bool;
 
+        // Android probe: raw root object pointer as usize (0 = nullptr,
+        // before show()); cxx does not carry raw pointers. The android
+        // cfg gate keeps non-android builds warning-free (the declaration
+        // is dead code there).
+        // Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；
+        // cxx 不支持裸指针。android cfg 门控使非 android 构建零警告
+        // （否则该声明在其上是 dead code）。
+        #[cfg(target_os = "android")]
+        fn prism_window_root_ptr(window: Pin<&mut Window>) -> usize;
+
         fn prism_app_create_system_tray(
             app: Pin<&mut App>,
             icon: &QString,

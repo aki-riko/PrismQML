@@ -243,6 +243,17 @@ impl Window<'_> {
         ffi::prism_window_is_valid(self.pin())
     }
 
+    /// The raw `prism::Window *` kept by this handle. The probe uses it to
+    /// build `&mut Window` references inside `Fn()` callbacks (which cannot
+    /// borrow the handle itself); the pointer stays valid for the App's
+    /// lifetime, and the callback runs on the Qt GUI thread.
+    /// 本句柄持有的裸 `prism::Window *`。探针在 `Fn()` 回调内用它构造
+    /// `&mut Window` 引用（回调无法可变借用句柄本身）；指针在 App 生命周期内
+    /// 有效，回调运行于 Qt GUI 线程。
+    pub fn window_ptr(&self) -> usize {
+        self.ptr
+    }
+
     /// Register the bottom navigation-item callback. The closure is owned by
     /// the prism Window and dropped when the Window is destroyed or replaced.
     /// 注册底部导航项回调；闭包由 prism Window 持有，Window 销毁或被替换时释放。

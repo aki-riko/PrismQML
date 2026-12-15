@@ -183,6 +183,10 @@ bool prism_window_has_previous_page(prism::Window &window) {
 
 bool prism_window_is_valid(prism::Window &window) { return window.isValid(); }
 
+std::size_t prism_window_root_ptr(prism::Window &window) {
+    return reinterpret_cast<std::size_t>(window.rootObject());
+}
+
 void prism_close_event_ignore(prism::WindowCloseEvent &event) {
     event.ignore();
 }

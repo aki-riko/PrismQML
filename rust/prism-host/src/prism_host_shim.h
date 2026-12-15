@@ -103,6 +103,12 @@ bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
 
+// Android probe: the raw root object pointer as usize (0 = nullptr,
+// before show()); the cxx bridge cannot carry raw pointers.
+// Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；cxx 桥
+// 不支持裸指针。
+std::size_t prism_window_root_ptr(prism::Window &window);
+
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);
 QString prism_config_path();

@@ -138,4 +138,11 @@ RUST_HOST_ANDROID check=summary result=OK total=3 passed=3
   run 49381062593（Windows bins 因 android_probe 编造方法红）、
   run 49381062981（`-S rust/prism-host` 无 CMakeLists.txt 红）——两处已修，
   第二轮待协调会话推送后跟踪。
+- **已验证（本机 Android target，2026-12-15）**：`cargo build --release --target
+  aarch64-linux-android --lib` 全链路通过（build.rs 经 cmake crate 构建
+  prism + cxx-qt 生成 + android_probe 编译，产出 libprism_host.rlib 32.7MB）。
+  本机 qmake 需 android kit qt.conf（DevicePaths 段在 Qt 6.10 的 qmake 下
+  不生效，只留 [Paths] 指向 android kit、Host* 指向 host kit）；链接器警告
+  "Neither mold, lld, nor gold" 为本机 Windows 现象，CI Linux 用 NDK lld。
+  Windows 侧 `--lib`/`--bins`/`test --lib` 与合同测试同轮零警告。
 - **未验证**：真机（模拟器以外）、x86_64 ABI、`armeabi-v7a`。
