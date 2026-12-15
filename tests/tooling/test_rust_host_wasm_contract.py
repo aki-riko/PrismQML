@@ -239,3 +239,62 @@ def test_host_crate_no_longer_carries_demo_artifacts():
     build = (CRATE / "build.rs").read_text(encoding="utf-8")
     assert "wasm_demo" not in build
     assert "qrc_resources" not in build
+
+
+def test_browser_gate_waits_after_overall_and_fails_on_keywords():
+    """The browser gate must not exit the moment `check=overall` appears:
+    run_report prints it from inside the navigate_to callback, before exec,
+    and both observed crashes (WaitForMoreEvents qFatal -> Aborted) happen
+    afterwards. The gate must (1) wait a stability window after overall,
+    (2) fail on any of Aborted/RuntimeError/panicked/PAGEERROR/
+    QEventLoop::WaitForMoreEvents for the whole run, (3) check page
+    liveness via the wasm_shell.html exit markers (#qtstatus text
+    'Application exit' / re-shown #qtspinner), (4) save a screenshot into
+    the artifact, and (5) close the browser in exactly one place.
+    浏览器门禁不得一见到 check=overall 就退出：run_report 在 navigate_to
+    回调内（exec 之前）打印它，两轮实测的崩溃（WaitForMoreEvents qFatal ->
+    Aborted）都发生在其后。门禁必须①overall 后等稳定期，②全程对
+    Aborted/RuntimeError/panicked/PAGEERROR/QEventLoop::WaitForMoreEvents
+    任一关键词判失败，③经 wasm_shell.html 退出标记（#qtstatus 写
+    'Application exit' / #qtspinner 重新显示）判断页面存活，④截图进
+    artifact，⑤收尾只在一处关浏览器。"""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    blocks = _step_blocks(workflow)
+    gate_blocks = [b for b in blocks if "browser-run.cjs" in b]
+    assert len(gate_blocks) == 1, gate_blocks
+    gate = gate_blocks[0]
+    # (1) Stability window after overall.
+    # ① overall 之后的稳定期。
+    assert "setTimeout(r, 10000)" in gate
+    # (2) The full failure keyword list, scanned across the whole run.
+    # ② 完整失败关键词清单，全程扫描。
+    for word in (
+        '"Aborted"',
+        '"RuntimeError"',
+        '"panicked"',
+        '"PAGEERROR"',
+        '"QEventLoop::WaitForMoreEvents"',
+    ):
+        assert word in gate, word
+    # (3) Liveness via the wasm_shell.html exit markers (not an invented
+    # selector): #qtstatus holds 'Application exit', #qtspinner is re-shown.
+    # ③ 用 wasm_shell.html 的真实退出标记判存活（非自造选择器）：
+    # #qtstatus 写 'Application exit'，#qtspinner 被重新显示。
+    assert '#qtstatus' in gate
+    assert "Application exit" in gate
+    assert "#qtspinner" in gate
+    # (4) Screenshot saved into the artifact.
+    # ④ 截图进 artifact。
+    assert "page.screenshot" in gate
+    assert "browser-final.png" in workflow
+    # (5) Exactly one browser.close() shutdown path: no close().then(
+    # process.exit) racing the main loop.
+    # ⑤ 只有一处收尾：不得再有 close().then(process.exit) 与主循环竞争。
+    assert "browser.close().then" not in gate
+    assert gate.count("await browser.close()") == 1
+    # The artifact step ships the console log and the screenshot.
+    # artifact 步骤上传控制台日志与截图。
+    artifact_blocks = [b for b in blocks if "upload-artifact" in b]
+    assert len(artifact_blocks) == 1, artifact_blocks
+    assert "browser-console.log" in artifact_blocks[0]
+    assert "browser-final.png" in artifact_blocks[0]
