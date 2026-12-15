@@ -141,8 +141,17 @@ add_subdirectory(
     "${_prism_cpp_dir}"
     "${CMAKE_CURRENT_BINARY_DIR}/prism")
 
-# The Rust cxx-qt archive references prism with default-lib semantics; the
-# subproject target provides the real prism archive and its Qt modules.
-# Rust cxx-qt 归档以 default-lib 语义引用 prism；子工程目标提供真实 prism
-# 归档及其 Qt 模块。
-target_link_libraries(prism_host_android PRIVATE prism)
+# Link order matters: the Rust cxx-qt archive references prism with
+# default-lib semantics (verified with llvm-nm on the local Android rlib:
+# prism symbols stay UNDEFINED inside the archive, prism_app_main is
+# defined), so the staticlib comes first and the subproject prism target -
+# which also carries prism's transitive Qt modules - resolves it. Linking
+# only prism left prism_app_main undefined (CI run 49517197470).
+# 链接顺序重要：Rust cxx-qt 归档以 default-lib 语义引用 prism（本机 Android
+# rlib 经 llvm-nm 验证：prism 符号在归档内保持未定义，prism_app_main 在归档
+# 内已定义），故 staticlib 在前、子工程 prism 目标（同时携带 prism 的传递
+# Qt 模块）在后解析。只链 prism 会让 prism_app_main 未定义（CI
+# run 49517197470）。
+target_link_libraries(prism_host_android PRIVATE
+    "${_prism_rust_target_dir}/aarch64-linux-android/release/libprism_host.a"
+    prism)

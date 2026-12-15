@@ -167,15 +167,14 @@ fn run_android_probe() -> i32 {
     // The checks are sampled from the resume callback (AppLifecycleBridge
     // fires it when the app returns to the foreground; on the emulator the
     // activity start triggers it), not from QML callbacks: the typed API
-    // exposes no root-object accessor and no status/exposed signals
-    // (window.rs / app.rs), while the C++ side does keep rootObject()
-    // (Window.h) and visibility (WindowsCore.qml). Until those are exposed,
-    // the qml/window checks fall back to the window's validity.
+    // exposes no status/exposed signals (window.rs / app.rs). The qml check
+    // reads the root object through prism_window_root_ptr (non-null after
+    // show()), the window check through prism_window_is_valid.
     // 检查从 resume 回调采样（AppLifecycleBridge 在应用回到前台时触发；
-    // 模拟器上由 activity 启动触发），而非 QML 回调：类型化 API 没有根对象
-    // 访问器与 status/exposed 信号（window.rs / app.rs），C++ 侧保有
-    // rootObject()（Window.h）与 visibility（WindowsCore.qml）。在其暴露前，
-    // qml/window 检查以窗口有效性兜底。
+    // 模拟器上由 activity 启动触发），而非 QML 回调：类型化 API 没有
+    // status/exposed 信号（window.rs / app.rs）。qml 检查经
+    // prism_window_root_ptr 读根对象（show() 后非空），window 检查经
+    // prism_window_is_valid。
     let resume_passed = Rc::clone(&passed);
     app.on_resume(move || {
         poll_checks(window_ptr, &resume_passed);

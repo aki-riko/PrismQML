@@ -197,6 +197,13 @@ fn main() {
         "cargo:rustc-link-search=native={}",
         prism_dst.join("build").display()
     );
+    // Default-lib (not +whole-archive): the archive keeps prism as an
+    // UNDEFINED reference, so the final link must provide prism itself -
+    // the CMake subproject target does (CI: undefined prism_app_main until
+    // the staticlib was linked at all).
+    // default-lib（非 +whole-archive）：归档里 prism 保持未定义引用，最终
+    // 链接必须自行提供 prism——由 CMake 子工程目标提供（CI：staticlib 根本
+    // 没被链接前报 undefined prism_app_main）。
     println!("cargo:rustc-link-lib=static=prism");
     // Win32 system libraries only apply to Windows targets; keeping the const
     // referenced preserves the link-contract gate and avoids dead-code warnings.
