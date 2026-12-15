@@ -119,9 +119,30 @@ qt_add_executable(prism_host_android
     "${_prism_rust_host_cmake_dir}/src/prism_host_android_main.cpp")
 add_dependencies(prism_host_android prism_host_android_rust)
 
-# Link the prism archive explicitly: the Rust cxx-qt archive references prism
-# with default-lib semantics, and the final link must resolve against the
-# complete archive set.
-# 显式链接 prism 归档：Rust cxx-qt 归档以 default-lib 语义引用 prism，最终
-# 链接必须按完整归档集合解析。
+# prism must be a REAL CMake target: a bare `prism` library name becomes
+# -lprism, and the archive build.rs produces lives in cargo's OUT_DIR, which
+# this project does not know (CI: ld.lld unable to find library -lprism).
+# Build cpp/ under the Android toolchain instead - the iOS probe route - so
+# link order and prism's transitive Qt dependencies are handled by CMake.
+# Options match build.rs's cmake crate (same FORCE style as the wasm probe).
+# prism 必须是真实 CMake 目标：裸库名 `prism` 变成 -lprism，而 build.rs 编出
+# 的归档在 cargo 的 OUT_DIR 里，本工程不知道路径（CI：ld.lld unable to find
+# library -lprism）。改为在 Android 工具链下 add_subdirectory cpp/（iOS 探针
+# 同款路线），链接顺序与 prism 的传递 Qt 依赖交给 CMake。选项与 build.rs 的
+# cmake crate 一致（wasm 探针同款 FORCE 写法）。
+get_filename_component(_prism_cpp_dir
+    "${_prism_rust_host_cmake_dir}/../../cpp" ABSOLUTE)
+message(STATUS "prism cpp dir: ${_prism_cpp_dir}")
+set(PRISM_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(PRISM_BUILD_GALLERY OFF CACHE BOOL "" FORCE)
+set(PRISM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PRISM_VERIFY_MOBILE OFF CACHE BOOL "" FORCE)
+add_subdirectory(
+    "${_prism_cpp_dir}"
+    "${CMAKE_CURRENT_BINARY_DIR}/prism")
+
+# The Rust cxx-qt archive references prism with default-lib semantics; the
+# subproject target provides the real prism archive and its Qt modules.
+# Rust cxx-qt 归档以 default-lib 语义引用 prism；子工程目标提供真实 prism
+# 归档及其 Qt 模块。
 target_link_libraries(prism_host_android PRIVATE prism)
