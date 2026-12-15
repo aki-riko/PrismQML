@@ -47,6 +47,14 @@
 - `updater_runtime` 的安装包用例在 macOS 走 `Updater.cpp` 的
   `Q_OS_MACOS` 分支（`/usr/bin/open`），与 Windows 的直启路径不同。
 
+## updater 探针的平台差异
+
+- `cpp/src/Updater.cpp` 的 `installerSuffixes()`（约 228-236 行）按平台挑安装包
+  后缀：Windows `.exe`、macOS `.dmg`/`.pkg`、Linux `.appimage`/`.run`/`.deb`；
+  `pickDownloadUrl`（约 256 行）取第一个后缀命中的 asset。mock 只给 `.exe` 时
+  Linux/macOS 返回空下载 URL，已补 `.dmg`/`.deb`。C++ 选择逻辑未动。
+- 探针 download 模式所有终态信号都退出事件循环（含非预期 `upToDate`）。
+
 ## CI run
 
 - 待补：首个 run 的链接、run id 与结论（由协调会话推送后回填）。
