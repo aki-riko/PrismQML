@@ -155,12 +155,14 @@ fn run_installer_writes_marker_and_exits_the_loop() {
             &lines,
             "CHECK updater installerMarkerCleanup PASS removed=true",
         );
+        // "args=" only appears on the non-macOS installerMarker line.
+        // args= 只出现在非 macOS 的 installerMarker 行上。
+        assert!(
+            lines.iter().any(|line| line.contains("args=arg1 arg2")),
+            "marker arguments mismatch, output={lines:?}"
+        );
     }
     assert_line(&lines, &format!("{PROBE_OK} mode=installer"));
-    assert!(
-        lines.iter().any(|line| line.contains("args=arg1 arg2")),
-        "marker arguments mismatch, output={lines:?}"
-    );
     // The probe removes the marker; the test also cleans any residue.
     assert!(
         !marker.exists(),
