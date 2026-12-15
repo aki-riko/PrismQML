@@ -27,7 +27,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # The Android kit ships its own Qt 6; the host Qt only provides moc/rcc etc.
 # Android kit 自带 Qt 6；宿主 Qt 只提供 moc/rcc 等主机工具。
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick)
+#
+# find_package(Qt6 ...) must precede add_subdirectory(cpp/) and
+# qt_add_executable: cpp/'s find_package imports directory-scoped targets, so
+# the top-level executable's deferred finalize cannot see the Sql/QuickControls2/
+# QuickLayouts plugin targets (CI: "$<TARGET_FILE:Qt6::QAndroidStylePlugin>
+# No target"). Component list matches cpp/CMakeLists.txt:12-13 and the iOS
+# probe fix 6dba8b7f.
+# find_package(Qt6 ...) 必须先于 add_subdirectory(cpp/) 与 qt_add_executable：
+# cpp/ 的 find_package 导入目录作用域 target，顶层可执行的 DEFERRED finalize
+# 看不到 Sql/QuickControls2/QuickLayouts 插件 target（CI：
+# "$<TARGET_FILE:Qt6::QAndroidStylePlugin> No target"）。组件清单与
+# cpp/CMakeLists.txt:12-13 及 iOS 探针修复 6dba8b7f 一致。
+find_package(Qt6 REQUIRED COMPONENTS
+    Core Gui Qml Quick Svg Widgets Network Sql Concurrent
+    QuickControls2 QuickLayouts QuickEffects)
 qt_standard_project_setup()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../PrismRustAndroid.cmake")
