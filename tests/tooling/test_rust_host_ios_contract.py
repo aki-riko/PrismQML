@@ -84,6 +84,19 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "life.9li.prism.host.ios.probe",
     ):
         assert command in text, command
+    # 探针 CMake 工程必须自带 find_package(Qt6 ...)（CI 证据：缺它时 Qt
+    # finalize 报 launch screen 路径为空）。
+    # The probe CMake project must carry its own find_package(Qt6 ...) (CI
+    # evidence: without it Qt's finalize stage reports an empty launch
+    # screen path).
+    ios_cmake = (PRISM_HOST / "cmake" / "ios" / "CMakeLists.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "find_package(Qt6 REQUIRED COMPONENTS" in ios_cmake
+    assert "qt_add_executable(prism_ios_probe" in ios_cmake
+    assert ios_cmake.index("find_package(Qt6 REQUIRED COMPONENTS") < ios_cmake.index(
+        "qt_add_executable(prism_ios_probe"
+    )
     # 四个检查 + summary 必须在断言里出现。
     # The four checks + summary must be asserted.
     for marker in (

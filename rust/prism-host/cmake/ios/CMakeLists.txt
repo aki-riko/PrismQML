@@ -39,6 +39,21 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
+# qt_add_executable 之前必须 find_package(Qt6 ...)：与 cpp/CMakeLists.txt、
+# wasm 探针 prism-link 相同。CI 证据：缺它时
+# __qt_internal_cmake_apple_support_files_path 为空，Qt finalize 阶段
+# 报 "Provided launch screen file does not exist: '/LaunchScreen.storyboard'"
+# （Qt6Config.cmake:91-99 依赖 find_package 时已加载的 Qt6 包前缀）。
+# find_package(Qt6 ...) must precede qt_add_executable: same as
+# cpp/CMakeLists.txt and the wasm probe's prism-link. CI evidence: without
+# it __qt_internal_cmake_apple_support_files_path stays empty and Qt's
+# finalize stage fails with "Provided launch screen file does not exist:
+# '/LaunchScreen.storyboard'" (Qt6Config.cmake:91-99 relies on the Qt6
+# package prefix loaded by find_package).
+find_package(Qt6 REQUIRED COMPONENTS
+    Core Gui Qml Quick Svg Widgets Network Sql Concurrent
+    QuickControls2 QuickLayouts QuickEffects)
+
 # ==================== 定位 cpp ====================
 # Locate cpp.
 # PRISM_CPP_DIR: cpp/ 源码树（add_subdirectory 构建 prism；与 build.rs 收到
