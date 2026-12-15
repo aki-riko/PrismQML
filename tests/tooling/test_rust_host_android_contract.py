@@ -28,9 +28,11 @@ CMAKE_ENTRY = (
 WRAPPER_CPP = (
     PROJECT_ROOT / "rust" / "prism-host" / "src" / "prism_host_android_main.cpp"
 )
-PROBE_RS = (
+PROBE_RS = PROJECT_ROOT / "rust" / "prism-host" / "src" / "android_probe.rs"
+PROBE_BIN_RS = (
     PROJECT_ROOT / "rust" / "prism-host" / "src" / "bin" / "android_probe.rs"
 )
+LIB_RS = PROJECT_ROOT / "rust" / "prism-host" / "src" / "lib.rs"
 PAGE_QML = (
     PROJECT_ROOT / "rust" / "prism-host" / "qml" / "AndroidProbePage.qml"
 )
