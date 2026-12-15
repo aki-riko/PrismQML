@@ -46,12 +46,9 @@ mod window;
 // Android probe state machine: exported through the cxx-qt staticlib as
 // prism_app_main (called by the C++ wrapper prism_host_android_main.cpp).
 // The module is not compiled off Android, so Windows linking never looks for
-// android.lib. `pub` so the thin bin (src/bin/android_probe.rs) can
-// type-check it: cargo builds bins from src/bin, never lib-only modules.
-// `pub` 使薄 bin（src/bin/android_probe.rs）能类型检查它：cargo 从 src/bin
-// 编 bin，不编 lib-only 模块。
+// android.lib.
 #[cfg(target_os = "android")]
-pub mod android_probe;
+mod android_probe;
 
 #[cfg(feature = "selfcheck")]
 mod selfcheck_icons;

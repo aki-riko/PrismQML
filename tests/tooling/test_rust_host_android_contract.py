@@ -33,6 +33,7 @@ PROBE_BIN_RS = (
     PROJECT_ROOT / "rust" / "prism-host" / "src" / "bin" / "android_probe.rs"
 )
 LIB_RS = PROJECT_ROOT / "rust" / "prism-host" / "src" / "lib.rs"
+HOST_CARGO = PROJECT_ROOT / "rust" / "prism-host" / "Cargo.toml"
 PAGE_QML = (
     PROJECT_ROOT / "rust" / "prism-host" / "qml" / "AndroidProbePage.qml"
 )
