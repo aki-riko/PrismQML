@@ -28,15 +28,17 @@ jobs:
     timeout-minutes: 90
     env:
       QT_VERSION: "6.10.3"
-      # Pin emsdk to the workspace root: Corrosion resolves CARGO_TARGET_DIR
-      # to `.artifacts/rust/target` relative to the crate, and with CARGO_HOME
-      # inside RUNNER_TEMP that path landed at rust/.artifacts (719M
-      # scattered). Absolute paths keep it repo-wide.
-      # 把 emsdk 钉到工作区根：Corrosion 按 crate 相对路径解析
-      # CARGO_TARGET_DIR，CARGO_HOME 在 RUNNER_TEMP 内时落到 rust/.artifacts
-      # （719M 散落）。绝对路径让产物统一进仓根 .artifacts。
+      # Corrosion runs `cargo rustc ... --manifest-path <wasm crate>/Cargo.toml`
+      # with WORKING_DIRECTORY set to the crate directory (Corrosion.cmake v0.5.2
+      # line 856), so the repo-root `.cargo/config.toml` `target-dir =
+      # ".artifacts/rust/target"` (a relative path) resolves against that crate
+      # directory and lands at rust/.artifacts. An absolute CARGO_TARGET_DIR
+      # takes precedence over the config file and keeps it repo-wide.
+      # Corrosion 以 crate 目录为 WORKING_DIRECTORY 跑 cargo（Corrosion.cmake
+      # v0.5.2 第 856 行），仓根 .cargo/config.toml 的相对 target-dir
+      # ".artifacts/rust/target" 因此相对 crate 目录解析、落到 rust/.artifacts。
+      # 绝对 CARGO_TARGET_DIR 优先于配置文件，产物统一进仓根。
       CARGO_TARGET_DIR: ${{ github.workspace }}/.artifacts/rust/target
-      EM_CONFIG: ${{ github.workspace }}/.emscripten
       # Qt 6.10.3 requires this exact Emscripten version:
       # Qt 6.10.3 要求该 Emscripten 版本:
       # https://doc.qt.io/qt-6.10/wasm.html ("Emscripten for 6.10.3 is Emscripten 4.0.7")

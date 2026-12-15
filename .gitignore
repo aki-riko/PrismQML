@@ -51,6 +51,3 @@ cpp/*.log
 cpp/build-android-apk/
 cpp/build-ios/
 cpp/build-*/
-
-# Emscripten config (EM_CONFIG pinned to workspace root by rust-host-wasm workflow)
-.emscripten
