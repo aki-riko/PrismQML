@@ -16,7 +16,8 @@
 #   find_package(prism CONFIG) 失败——build.rs 的 prism 构建在 cargo
 #   OUT_DIR，未安装，prismConfig.cmake 不存在。
 # - prism-host 静态库（cargo rustc --crate-type staticlib 产物
-#   libprism_host.a）以 find_library 定位并直接链接：build.rs 的
+#   libprism_host.a）由工作流传完整路径（-DPRISM_HOST_LIBRARY=）直接链接：
+#   build.rs 的
 #   rustc-link-lib=static=prism 只影响 rustc 自身链接（bin 路线，已废），
 #   staticlib 不内联依赖，prism 符号由本工程的 prism 目标提供，无重复。
 # - qt_add_executable 把 Qt 半边（ios_probe/main.cpp）+ prism + prism-host
@@ -26,8 +27,9 @@
 # demo/gallery/tests/mobile-verify all off; CI evidence: find_package(prism
 # CONFIG) failed because build.rs's prism build lives in cargo's OUT_DIR and
 # is never installed). The prism-host static library (libprism_host.a from
-# cargo rustc --crate-type staticlib) is located via find_library and linked
-# directly: build.rs's rustc-link-lib=static=prism only affected rustc's own
+# cargo rustc --crate-type staticlib) is linked directly via the workflow's
+# -DPRISM_HOST_LIBRARY=<full path>: build.rs's rustc-link-lib=static=prism
+# only affected rustc's own
 # linking (the retired bin route); a staticlib does not inline dependencies,
 # so prism symbols come from this project's prism target — no duplicates.
 cmake_minimum_required(VERSION 3.16)
@@ -37,20 +39,15 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-# ==================== 定位 cpp / prism-host ====================
-# Locate cpp / prism-host.
+# ==================== 定位 cpp ====================
+# Locate cpp.
 # PRISM_CPP_DIR: cpp/ 源码树（add_subdirectory 构建 prism；与 build.rs 收到
 # 的同一路径，保证两棵 prism 构建树一致）。
-# PRISM_RUST_DIR: rust/prism-host 目录（libprism_host.a 所在）。
 get_filename_component(_probe_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 if(NOT DEFINED PRISM_CPP_DIR)
     set(PRISM_CPP_DIR "${_probe_root}/cpp")
 endif()
-if(NOT DEFINED PRISM_RUST_DIR)
-    set(PRISM_RUST_DIR "${_probe_root}/rust/prism-host")
-endif()
 message(STATUS "prism cpp dir: ${PRISM_CPP_DIR}")
-message(STATUS "prism rust dir: ${PRISM_RUST_DIR}")
 
 # ==================== prism 子工程 ====================
 # 选项与 build.rs 的 cmake crate 一致（wasm 探针同款 FORCE 写法）。
@@ -64,15 +61,26 @@ add_subdirectory(
     "${CMAKE_CURRENT_BINARY_DIR}/prism")
 
 # ==================== prism-host 静态库 ====================
-# cargo rustc --crate-type staticlib 产物；find_library 只定位不链接第二份。
-# Produced by cargo rustc --crate-type staticlib; find_library only locates
-# it — prism is linked once, through the target above.
-find_library(PRISM_HOST_LIBRARY NAMES prism_host REQUIRED
-    HINTS "${PRISM_RUST_DIR}")
+# cargo rustc --crate-type staticlib 产物，完整路径由工作流传入
+# （-DPRISM_HOST_LIBRARY=...）。不用 find_library：库在 .artifacts 下，
+# 且 iOS 工具链的 CMAKE_FIND_ROOT_PATH_MODE_LIBRARY 常为 ONLY，会被重定位
+# 到 sysroot。prism 只经上方子工程目标链接一份。
+# Produced by cargo rustc --crate-type staticlib; the full path comes from
+# the workflow (-DPRISM_HOST_LIBRARY=...). No find_library: the library
+# lives under .artifacts, and the iOS toolchain's
+# CMAKE_FIND_ROOT_PATH_MODE_LIBRARY is usually ONLY, which would relocate
+# the search into the sysroot. prism is linked once, through the subproject
+# target above.
+if(NOT DEFINED PRISM_HOST_LIBRARY)
+    message(FATAL_ERROR "PRISM_HOST_LIBRARY is required (pass the full path to libprism_host.a)")
+endif()
+if(NOT EXISTS "${PRISM_HOST_LIBRARY}")
+    message(FATAL_ERROR "PRISM_HOST_LIBRARY does not exist: ${PRISM_HOST_LIBRARY}")
+endif()
 message(STATUS "prism-host static library: ${PRISM_HOST_LIBRARY}")
 
 # ==================== iOS .app ====================
-qt_add_executable(prism_ios_probe "${PRISM_RUST_DIR}/ios_probe/main.cpp")
+qt_add_executable(prism_ios_probe "${_probe_root}/rust/prism-host/ios_probe/main.cpp")
 target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
 # iOS: 可执行需为 app bundle + bundle identifier(否则 Xcode 无法生成 .app)，
 # 与 cpp/CMakeLists.txt 的 prism_demo 同一约定。

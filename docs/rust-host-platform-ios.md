@@ -16,8 +16,10 @@
 2. **最终链接与打包交给 Qt 的 CMake iOS 流程**。`rust/prism-host/cmake/ios/CMakeLists.txt`
    （与 wasm 探针 `prism-link/` 同一路线）用 `add_subdirectory(cpp/)` 以子工程构建
    `prism`（CI 证据：`find_package(prism CONFIG)` 失败——build.rs 的 prism 构建在
-   cargo OUT_DIR，未安装），`find_library(prism_host)` 定位 `libprism_host.a`
-   直接链接（staticlib 不内联依赖，prism 符号由子工程目标提供，无重复），
+   cargo OUT_DIR，未安装），`libprism_host.a` 由工作流传完整路径
+   `-DPRISM_HOST_LIBRARY=` 直接链接（CI 证据：`find_library` 失败——库在
+   `.artifacts` 下且 iOS 工具链 `CMAKE_FIND_ROOT_PATH_MODE_LIBRARY` 常为
+   ONLY；staticlib 不内联依赖，prism 符号由子工程目标提供，无重复），
    `qt_add_executable` + `-G Xcode` 生成器 +
    `xcodebuild CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=14.0` 完成链接、
    `.app` 打包与免签名——与 `cpp/CMakeLists.txt` 的 `prism_demo` 同一套约定

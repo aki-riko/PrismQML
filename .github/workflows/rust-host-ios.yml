@@ -167,7 +167,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DQT_HOST_PATH="$QT_HOST" \
             -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
-            -DPRISM_RUST_DIR="$GITHUB_WORKSPACE/rust/prism-host" \
+            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.a" \
             -DCMAKE_OSX_SYSROOT=iphonesimulator
           cd .artifacts/cpp/ci-ios-rust
           # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj

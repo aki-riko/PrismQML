@@ -74,6 +74,7 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "--lib --crate-type staticlib",
         "qt-cmake",
         "-S rust/prism-host/cmake/ios",
+        "-DPRISM_HOST_LIBRARY=",
         "xcodebuild",
         "IPHONEOS_DEPLOYMENT_TARGET=14.0",
         "CODE_SIGNING_ALLOWED=NO",
