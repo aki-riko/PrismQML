@@ -105,4 +105,11 @@
 
 ## CI run
 
-- 待补：首个 run 的链接、run id 与结论（由协调会话推送后回填）。
+| 提交 | 工作流 | run | 结论 |
+|------|--------|-----|------|
+| 98f5d8af | Rust host desktop (Linux/macOS) | 49751528599 | success |
+| 98f5d8af | Rust host real-window selfcheck (Windows) | 49751528639 | success |
+| 98f5d8af | Build All Platforms (C++ host) | 49751528605 | success |
+
+三个工作流在 98f5d8af 上全绿：Linux/macOS 桌面门禁、Windows 真实窗口自检、
+Build All 均通过。
