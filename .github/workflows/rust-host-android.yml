@@ -258,6 +258,23 @@ jobs:
             fi
             sleep 2
           done
+          # Forensics, always run (before the assertions, each line tolerant
+          # of failure): is the process alive, what is in the crash buffer,
+          # what did the runtime/linker/Qt log, and which activity is in the
+          # foreground? CI run 49760226323: no RUST_HOST_ANDROID line at all
+          # within 120 s - crash vs silent tag is NOT yet determined.
+          # 取证段，无论成败都运行（断言之前，每行容忍失败）：进程是否存活、
+          # crash 缓冲区内容、runtime/linker/Qt 日志、前台 Activity。
+          # CI run 49760226323：120 秒内无任何 RUST_HOST_ANDROID 行——
+          # 崩溃还是 tag 没打出来，尚未判定。
+          echo "FORENSICS pidof:"
+          adb shell pidof "$PKG" || true
+          echo "FORENSICS crash buffer:"
+          adb logcat -d -b crash || true
+          echo "FORENSICS runtime/linker/Qt log:"
+          adb logcat -d | grep -E "AndroidRuntime|DEBUG|libc|FATAL|linker|dlopen|prism|Qt|qt\.|RUST_HOST" | tail -200 || true
+          echo "FORENSICS foreground activity:"
+          adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
           adb logcat -d -s RUST_HOST_ANDROID
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"

@@ -97,6 +97,13 @@ def test_workflow_triggers_and_jobs():
     # 不再有对 manifest 路径的 sed（注释引用了旧失败路径，故断言命令而非字符串）。
     assert "sed -n 's/.*package=" not in source
     assert "pm list packages" in source
+    # Forensics run unconditionally before the assertions (CI run
+    # 49760226323: no RUST_HOST_ANDROID line within 120 s).
+    # 取证段在断言前无条件运行（CI run 49760226323：120 秒内无
+    # RUST_HOST_ANDROID 行）。
+    assert "pidof" in source
+    assert "-b crash" in source
+    assert "mResumedActivity|topResumedActivity" in source
     # The release APK is unsigned; the x86_64 emulator leg signs it with a
     # one-off debug keystore under RUNNER_TEMP (CI-only test key, never
     # committed or cached) and verifies the certificate.
