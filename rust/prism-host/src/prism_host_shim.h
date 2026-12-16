@@ -120,12 +120,15 @@ std::size_t prism_window_root_ptr(prism::Window &window);
 // childItems() 而非 children()。
 bool prism_window_has_item_named(prism::Window &window, const QString &name);
 
-// Android probe page diagnostics (CI run 49784815456: the page-load
-// failure reason never reached logcat). Checks the qrc resource path,
-// lists the qrc directory, and rebuilds the page component with the same
-// engine and URL, printing its status and every error. All output goes
-// through logcat directly (RUST_HOST_ANDROID tag), bypassing the Qt
-// message handler chain.
+// Android probe page diagnostics - FAILURE-TIME forensics only: the Rust
+// probe calls this from the page-FAIL branch (android_probe.rs
+// poll_checks), never on the success path. It checks the qrc resource
+// path, lists the qrc directory (plus every ProbePage entry in the qrc
+// tree), and rebuilds the page component with the same engine and URL,
+// printing its status and every error. All output goes through logcat
+// directly (RUST_HOST_ANDROID tag), bypassing the Qt message handler
+// chain. It located the qrc alias miss (CI run 49789353995) and stays in
+// the tree for future page-load failures.
 // Android 探针页诊断（CI run 49784815456：页面加载失败的原因始终没进
 // logcat）。检查 qrc 资源路径、列出 qrc 目录，并用同一 engine 与 URL 重建
 // 页面组件，打印其 status 与每条 error。全部经 logcat 直接输出

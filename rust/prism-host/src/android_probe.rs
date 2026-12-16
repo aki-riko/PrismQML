@@ -257,10 +257,13 @@ fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
         let page_ok = page_object_found(window_ptr);
         emit("page", page_ok);
         if !page_ok {
-            // Diagnostics bypass the Qt message handler chain (CI run
-            // 49784815456: the page-load reason never reached logcat).
-            // 诊断绕过 Qt 消息处理器链路（CI run 49784815456：页面加载
-            // 失败原因始终没进 logcat）。
+            // Failure-time forensics only: bypass the Qt message handler
+            // chain (CI run 49784815456: the page-load reason never
+            // reached logcat); this located the qrc alias miss (run
+            // 49789353995).
+            // 仅失败时取证：绕过 Qt 消息处理器链路（CI run 49784815456：
+            // 页面加载失败原因始终没进 logcat）；它定位了 qrc alias 未命中
+            // （run 49789353995）。
             android_probe_diag(window_ptr);
         }
         if page_ok {

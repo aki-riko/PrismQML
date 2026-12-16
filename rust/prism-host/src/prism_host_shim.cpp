@@ -218,10 +218,11 @@ static bool has_quick_item_named(QQuickItem *item, const QString &name) {
     return false;
 }
 
-// Android probe page diagnostics: bypass the Qt message handler chain and
-// write every line to logcat under the RUST_HOST_ANDROID tag (CI run
-// 49784815456: the page-load reason never appeared; the handler chain may
-// be dropping or reordering it).
+// Android probe page diagnostics - FAILURE-TIME forensics only (called
+// from the page-FAIL branch; see prism_host_shim.h). Bypasses the Qt
+// message handler chain and writes every line to logcat under the
+// RUST_HOST_ANDROID tag (CI run 49784815456: the page-load reason never
+// appeared through the handler chain).
 // Android 探针页诊断：绕过 Qt 消息处理器链路，每行直接以
 // RUST_HOST_ANDROID tag 写 logcat（CI run 49784815456：页面加载失败原因
 // 始终未出现；处理器链路可能丢弃或重排了它）。

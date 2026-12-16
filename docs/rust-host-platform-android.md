@@ -124,32 +124,43 @@ RUST_HOST_ANDROID check=summary result=OK total=3 passed=3
 
 ## 三、验证状态
 
-- **已验证（本机静态）**：
-  - Windows 侧 `cargo check --release --example basic --features selfcheck`
-    通过（build.rs 改动不回归 Windows/iOS 分支；`cargo check` 会完整执行
-    build.rs，含 prism CMake 构建）；
-  - 以 `CARGO_CFG_TARGET_OS=android CARGO_CFG_TARGET_ARCH=aarch64` 模拟
-    android 分支后 `cargo check --lib` 通过（android_probe 编译与 build.rs
-    android 分支语法/断言成立；链接期验证仍只能由 CI 完成）；
-  - 合同测试 12 项通过；
-  - qt-build-utils 0.10 源码证据（第一节）与 cxx-qt-build 0.10
-    whole-archive 证据。
-- **待 CI 验证**：APK 打包、模拟器启动与四条 check= 行。首轮 CI：
-  run 49381062593（Windows bins 因 android_probe 编造方法红）、
-  run 49381062981（`-S rust/prism-host` 无 CMakeLists.txt 红）——两处已修，
-  第二轮待协调会话推送后跟踪。
-- **已验证（本机 Android target，2026-12-15）**：`cargo build --release --target
-  aarch64-linux-android --lib` 全链路通过（build.rs 经 cmake crate 构建
-  prism + cxx-qt 生成 + android_probe 编译，产出 libprism_host.rlib 32.7MB）。
-  本机 qmake 需 android kit qt.conf（DevicePaths 段在 Qt 6.10 的 qmake 下
-  不生效，只留 [Paths] 指向 android kit、Host* 指向 host kit）；链接器警告
-  "Neither mold, lld, nor gold" 为本机 Windows 现象，CI Linux 用 NDK lld。
-  Windows 侧 `--lib`/`--bins`/`test --lib` 与合同测试同轮零警告。
-- **Android 运行时取证（CI run 49774462507 后修复，待下轮 CI 验证）**：
-  - Qt Android 插件 dlsym 字面 `main`（qtbase v6.10.3 androidjnimain.cpp:411/414）——包装器入口已改 `main`（758a3111），Qt 启动成功、`check=app` 过；
-  - androiddeployqt 的 qmlimportscanner 扫描根 = 目标源码目录 + `QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS`（Qt6QmlMacros.cmake:4584-4594 原文；审查建议的 `QT_QML_ROOT_PATH` 属性在 6.10.3 不存在，与 iOS 同一结论）——已指向 `cpp/demo` 复用 `_imports.qml`；
-  - build.rs 挂进 cargo staticlib 的 prism 归档到不了最终可执行（最终链接用 add_subdirectory 的 prism 目标）——探针页改由 `qt_add_resources` 挂到可执行目标（alias `qt/qml/AndroidProbePage.qml`）；
-  - summary 计数缺陷：window 检查 FAIL 也无条件置满——已改严格判定 + 单测；
-  - **Android 探针首次全绿（CI run 49780639019）**：app/qml/window/summary 全 OK。遗留两处已修待下轮验证：①"页面加载失败 page_ 0"无原因行——包装器消息处理器按 \n 拆行逐条写 logcat（多行消息曾被压成一条）；②无 page 检查——新增 check=page（shim `prism_window_has_item_named` 递归 childItems 查 probeAndroidPage，镜像 Window::findChildByName），total 改 4；
-  - **未验证**：`QML import could not be resolved in any of the import paths: PrismQML` 警告与页面失败的关系——要等拆行后的真实报错判断，不猜。页面资源挂载与 iOS 14700703 已验证写法不同（本仓用 PREFIX "/" + QT_RESOURCE_ALIAS，iOS 用 PREFIX "/qt/qml"），alias 拼出的资源路径以 CI 拆行报错为准。
-- **未验证**：真机（模拟器以外）、`armeabi-v7a`。
+### 3.1 最终状态（2026-12-16，CI run 49810449977 全绿）
+
+| 平台/形态 | 状态 | 证据 |
+|---|---|---|
+| x86_64 模拟器实跑 | ✅ 通过 | run 49810449977：`check=app/page/qml/window result=OK`、`summary result=OK total=4 passed=4`，job success |
+| arm64-v8a 构建 | ✅ 通过（只验证构建，未实跑） | 同 run 的 arm64 matrix 分支打出 APK 并上传 artifact |
+| 真机（模拟器以外） | 未验证 | — |
+| `armeabi-v7a` | 未验证 | — |
+
+### 3.2 这一路踩过的坑（现象 → 根因 → 证据）
+
+| 现象 | 根因 | 证据 |
+|---|---|---|
+| Windows `cargo build --bins` 报 LNK1181 android.lib | 未门控的 `#[link(name="android")]` 使链接器找 android.lib；`cargo check` 不做链接所以此前全绿 | CI run（Build All Windows）；本机 `cargo build --release --bins` 真链接复验 |
+| `undefined symbol: prism_app_main` | CMake 最终链接只链了 prism 子工程，Rust staticlib 只在 BYPRODUCTS | CI run 49521972076；llvm-nm 证实归档内符号状态 |
+| `undefined symbol: android_log_print` | 符号名错（NDK 真名 `__android_log_write`）且库错（liblog 而非 libandroid） | CI run 49521972076；android/log.h:102 原文 |
+| Gradle `Unsupported class file major version 69` | runner 默认 JDK 25，Gradle 8.14.3 的 Groovy 不认 | CI run 49527045701；对齐 build-all.yml 的 setup-java temurin 17 |
+| `Failed to find package system-images;android-34;default;x86` | API 34 无 x86 系统镜像 | CI run 49531385892；改 `arch: x86_64` |
+| arm64 APK 装不进 x86_64 模拟器 | API 34 default 镜像无 ARM 翻译 | CI run 49535064130：`ro.product.cpu.abilist=x86_64`、`ro.dalvik.vm.native.bridge=0` |
+| `INSTALL_PARSE_FAILED_NO_CERTIFICATES` | release APK 无签名 | CI run 49755235428；cpp/ANDROID.md:193-194 同款记录；一次性 debug keystore 签名 |
+| Qt main-loop 线程 SIGSEGV rip=0 | Qt Android 插件 dlsym 字面 `main`，包装器入口却叫 `prism_host_android_main` | CI run 49764969455；qtbase v6.10.3 androidjnimain.cpp:411/414/468 原文 |
+| `module "QtQuick.Window" is not installed` | androiddeployqt 的 qmlimportscanner 只扫目标源码目录（cmake/android 无 .qml） | CI run 49774462507；Qt6QmlMacros.cmake:4584-4594；`QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS` 指向 cpp/demo |
+| qml/window FAIL 但 summary passed=3 | `poll_checks` 里 window 检查 FAIL 也无条件置满 | CI run 49774462507；改严格判定 + 单测 |
+| `页面加载失败 page_ 0` 无原因行 | 多行消息被压成一条 logcat 条目；原因在 WindowNavigation.cpp:318-320 的独立 qWarning | CI run 49780639019/49784815456；消息处理器按 \n 拆行后原因行出现 |
+| `diag qrc exists=false`、`/qt/qml` 下只有 PrismQML | `set_source_files_properties` 设在绝对路径而 FILES 是相对路径，alias 没对上，资源落到相对路径对应的 qrc 路径 | CI run 49789353995；照 iOS 14700703 写法（PREFIX "/qt/qml" + 绝对 BASE/FILES）后 `rcc --list-mapping` 实测 `:/qt/qml/AndroidProbePage.qml`，run 49810449977 全绿 |
+
+### 3.3 历史验证记录（保留）
+
+- **本机静态**：Windows `cargo check --release --example basic --features selfcheck`
+  通过；`CARGO_CFG_TARGET_OS=android` 模拟下 `cargo check --lib` 通过；合同测试
+  通过；qt-build-utils 0.10 源码证据（第一节）与 cxx-qt-build 0.10
+  whole-archive 证据。
+- **本机 Android target（2026-12-15）**：`cargo build --release --target
+  aarch64-linux-android --lib` 全链路通过（libprism_host.rlib 32.7MB）。本机
+  qmake 需 android kit qt.conf（DevicePaths 段在 Qt 6.10 的 qmake 下不生效，
+  只留 [Paths] 指向 android kit、Host* 指向 host kit）；"Neither mold, lld,
+  nor gold" 警告为本机 Windows 现象，CI Linux 用 NDK lld。
+- **对照记录**：Android 上 WindowsSplit 的 50ms 启动定时器正常触发、页面已迁入
+  （run 49810449977）——iOS 侧卡在同类定时器问题时可作对照证据（协调会话记录，
+  本会话未做额外工作）。
