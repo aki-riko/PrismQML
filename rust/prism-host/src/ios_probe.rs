@@ -245,19 +245,32 @@ where
     with_probe(f)
 }
 
-/// 取证：线程身份与 render loop。frame 每帧触发，只在首次进入时打印
-/// 一次（run 49764970006 全绿后每帧刷屏太多）；start/window/root/finish
-/// 本来就只进一次，不受影响。
-/// Evidence: thread identity and the render loop. frame fires every frame
-/// and prints only on its first entry (run 49764970006: one line per frame
+/// 取证：线程身份与 render loop。每个入口只在首次进入时打印一次
+/// （frame 与 page 每帧触发——page 由 main.cpp 的 frameSwapped 回调复查，
+/// run 49764970006/49774462351 两次刷屏即此因）；start/window/root/
+/// finish 本来就只进一次，不受影响。
+/// Evidence: thread identity and the render loop. Each entry prints only on
+/// its first entry (frame and page fire every frame — page is re-checked
+/// from main.cpp's frameSwapped callback; runs 49764970006/49774462351
 /// flooded the log); start/window/root/finish are entered once anyway.
 fn trace_thread(entry: &'static str) {
-    static FRAME_TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if entry == "frame"
-        && FRAME_TRACED
+    static TRACED: [std::sync::atomic::AtomicBool; 8] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; 8];
+    let slot = match entry {
+        "start" => Some(0),
+        "window" => Some(1),
+        "root" => Some(2),
+        "page" => Some(3),
+        "frame" => Some(4),
+        "finish" => Some(5),
+        _ => None,
+    };
+    if let Some(index) = slot {
+        if TRACED[index]
             .swap(true, std::sync::atomic::Ordering::Relaxed)
-    {
-        return;
+        {
+            return;
+        }
     }
     let id = std::thread::current().id();
     println!(

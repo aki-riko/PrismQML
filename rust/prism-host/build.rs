@@ -30,20 +30,6 @@ const PRISM_QT_MODULES: &[&str] = &[
 // Win32 system libraries prism links publicly. prism 公开链接的 Win32 系统库。
 const PRISM_SYSTEM_LIBS: &[&str] = &["dwmapi", "user32", "shell32"];
 
-// The iOS probe page must ship inside prism's generated qrc, so its alias
-// (and therefore its `qrc:/qt/qml/...` URL) is pinned here; the contract
-// test reads both constants by name. Mirrors the Android probe's
-// ANDROID_PROBE_QML/ANDROID_PROBE_QRC_ALIAS pair (commit 39783db2, not yet
-// merged into this branch).
-// iOS 探针页必须随 prism 生成的 qrc 打包，alias（即 `qrc:/qt/qml/...` URL）
-// 在此钉死；合同测试按名字读取这两个常量。与 Android 探针的
-// ANDROID_PROBE_QML/ANDROID_PROBE_QRC_ALIAS 对镜像（39783db2，未合入本分支）。
-const IOS_PROBE_QML: &str = "qml/IosProbePage.qml";
-// Used by the ios branch only; keep it referenced so the zero-warning lint
-// passes on every target.
-// 仅 ios 分支使用；保留引用使零警告 lint 在所有目标上通过。
-const IOS_PROBE_QRC_ALIAS: &str = "qt/qml/IosProbePage.qml";
-
 // Inputs that change the embedded C++/QML runtime. 会改变内嵌 C++/QML 运行时的输入。
 const PRISM_INPUTS: &[&str] = &[
     "cpp/CMakeLists.txt",
@@ -107,16 +93,6 @@ fn main() {
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
-    if target_os == "ios" {
-        println!(
-            "cargo:rerun-if-changed={}",
-            manifest_dir.join(IOS_PROBE_QML).display()
-        );
-        // The alias is asserted by the contract test; reference it so the
-        // zero-warning lint passes on non-ios targets too.
-        // alias 由合同测试断言；引用它使零警告 lint 在非 ios 目标也通过。
-        println!("cargo:rerun-if-env-changed=PRISM_QT_IOS_ALIAS_{IOS_PROBE_QRC_ALIAS}");
-    }
 
     // Release keeps prism on /MD on Windows, matching Rust's MSVC CRT and the
     // release Qt libs.  Android uses the NDK toolchain from the CI environment.

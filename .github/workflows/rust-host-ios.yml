@@ -247,6 +247,22 @@ jobs:
           # means the file lacked that plugin).
           find . -name "*qml_imports*" -o -name "*qml_plugin_imports*" | head -5
           find . -name "*.cmake" -path "*qml_imports*" -exec grep -l "QtQuick" {} + || true
+          # 证据：最终可执行里的资源初始化符号。审查推断（未验证）：
+          # build.rs 的 cmake 构建树里的 prism qrc 与本工程
+          # add_subdirectory(cpp/) 的 prism 目标是两份产物，页面资源若只
+          # 进了前者就不会出现在最终 .app 里。列出 qInitResources 符号
+          # 供判读（run 49774462351 的 页面加载失败 即此疑点）。
+          # Evidence: the resource-initialization symbols inside the final
+          # executable. Review inference (unverified): build.rs's cmake
+          # tree and this project's add_subdirectory(cpp/) build two
+          # separate prism targets, so a page resource that only entered
+          # the former never reaches the final .app. List the
+          # qInitResources symbols for interpretation (run 49774462351's
+          # page-load failure is exactly this suspicion).
+          APP_EXE="$(find . -name "prism_ios_probe" -type f -perm -u+x | head -n 1)"
+          echo "APP_EXE=$APP_EXE"
+          test -n "$APP_EXE"
+          nm -m "$APP_EXE" 2>/dev/null | grep -i "qInitResources\|qCleanupResources" || true
 
       - name: Launch probe in simulator
         shell: bash

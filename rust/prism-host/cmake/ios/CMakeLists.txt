@@ -105,6 +105,29 @@ message(STATUS "prism-host static library: ${PRISM_HOST_LIBRARY}")
 # ==================== iOS .app ====================
 qt_add_executable(prism_ios_probe "${PRISM_RUST_DIR}/ios_probe/main.cpp")
 target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
+
+# 探针页资源直接挂到最终可执行目标：build.rs 的 cmake crate 自己构建的 prism
+# 与本工程的 add_subdirectory(cpp/) prism 目标是两份产物（default-lib 语义下
+# Rust staticlib 里的 prism 符号未定义，不打包 cargo 那条线的 prism qrc），
+# 页面若只进前者就落不进最终 .app（CI 证据 run 49774462351：
+# qrc:/qt/qml/IosProbePage.qml: No such file or directory）。
+# PREFIX "/qt/qml" + BASE ${PRISM_RUST_DIR}/qml 使 alias 恰为
+# qt/qml/IosProbePage.qml（Qt6CoreMacros.cmake:2412-2422 的 BASE →
+# QT_RESOURCE_ALIAS 相对路径 + :2367 起的 prefix 拼接，Qt 6.10.3 源码原文）。
+# Ship the probe page resource on the final executable target: build.rs's
+# cmake crate and this project's add_subdirectory(cpp/) build two separate
+# prism targets (under default-lib semantics the Rust staticlib's prism
+# symbols stay undefined, so the cargo-line prism qrc is never packaged),
+# and a page that only entered the former never reaches the final .app
+# (CI evidence run 49774462351: qrc:/qt/qml/IosProbePage.qml: No such file
+# or directory). PREFIX "/qt/qml" + BASE ${PRISM_RUST_DIR}/qml make the
+# alias exactly qt/qml/IosProbePage.qml (Qt6CoreMacros.cmake:2412-2422's
+# BASE -> QT_RESOURCE_ALIAS relative path + the prefix concatenation from
+# :2367 on; Qt 6.10.3 source).
+qt_add_resources(prism_ios_probe "ios_probe_page"
+    PREFIX "/qt/qml"
+    BASE "${PRISM_RUST_DIR}/qml"
+    FILES "${PRISM_RUST_DIR}/qml/IosProbePage.qml")
 # iOS: 可执行需为 app bundle + bundle identifier(否则 Xcode 无法生成 .app)，
 # 与 cpp/CMakeLists.txt 的 prism_demo 同一约定。
 # iOS: the executable must be an app bundle with a bundle identifier (or

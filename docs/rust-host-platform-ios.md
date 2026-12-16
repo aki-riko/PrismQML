@@ -63,6 +63,15 @@ workflow 的 `for` 头因此必须整体以 `; do` 结束。
 已知非阻塞项：`simctl bootstatus` 会打 "Data Migration Failed"（CI 证据
 run 49755235870），不影响 app 启动与断言，暂不处理。
 
+已知页面资源挂载事实（run 49774462351 的 check=page 失败证据）：
+build.rs 的 cmake crate 与 `cmake/ios` 的 `add_subdirectory(cpp/)` 构建
+**两份** prism 产物；Rust staticlib 以 default-lib 语义引用 prism，
+cargo 那条线的 prism qrc 不打包进最终 `.app`，探针页资源必须直接挂在
+最终可执行目标上（`qt_add_resources(prism_ios_probe ... PREFIX "/qt/qml"
+BASE .../qml)`，alias 恰为 `qt/qml/IosProbePage.qml`——rcc `--list-mapping`
+实测拼出 `:/qt/qml/IosProbePage.qml`）。build.rs 里曾按 Android 写法加的
+ios 分支 qrc 挂载是无效代码，已删。
+
 ## 三、结论
 
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +

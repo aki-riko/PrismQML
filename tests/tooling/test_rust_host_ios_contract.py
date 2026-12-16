@@ -158,16 +158,27 @@ def test_workflow_builds_and_launches_the_ios_probe():
     ):
         assert symbol in probe_text, symbol
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
-    # 探针页必须随 prism 生成的 qrc 打包（alias qt/qml/IosProbePage.qml，
-    # 与 Android 探针的 ANDROID_PROBE_QRC_ALIAS 写法对齐）；build.rs 钉死
-    # 常量，探针按 qrc URL 加载，页面对象经 objectName 检查。
-    # The probe page must ship inside prism's generated qrc (alias
-    # qt/qml/IosProbePage.qml, mirroring the Android probe's
-    # ANDROID_PROBE_QRC_ALIAS); build.rs pins the constants, the probe
-    # loads the qrc URL, and the page object is checked by objectName.
+    # 探针页资源必须直接挂在最终可执行目标上（alias 恰为
+    # qt/qml/IosProbePage.qml）：build.rs 的 cmake 构建树与本工程
+    # add_subdirectory(cpp/) 是两份 prism 产物，页面只进前者就落不进
+    # 最终 .app（CI 证据 run 49774462351 的 No such file or
+    # directory）；build.rs 里曾经的 ios 分支 qrc 挂载是无效代码，已删。
+    # The probe page resource must be attached to the final executable
+    # target (alias exactly qt/qml/IosProbePage.qml): build.rs's cmake
+    # tree and this project's add_subdirectory(cpp/) build two separate
+    # prism targets, and a page that only entered the former never
+    # reaches the final .app (CI evidence run 49774462351's No such file
+    # or directory); build.rs's former ios-branch qrc attachment was dead
+    # code and is gone.
+    assert (
+        'qt_add_resources(prism_ios_probe "ios_probe_page"' in ios_cmake
+    )
+    assert 'PREFIX "/qt/qml"' in ios_cmake
+    assert 'BASE "${PRISM_RUST_DIR}/qml"' in ios_cmake
+    assert 'FILES "${PRISM_RUST_DIR}/qml/IosProbePage.qml"' in ios_cmake
     build_rs = (PRISM_HOST / "build.rs").read_text(encoding="utf-8")
-    assert 'const IOS_PROBE_QML: &str = "qml/IosProbePage.qml";' in build_rs
-    assert 'const IOS_PROBE_QRC_ALIAS: &str = "qt/qml/IosProbePage.qml";' in build_rs
+    assert "IOS_PROBE_QRC_ALIAS" not in build_rs
+    assert "IOS_PROBE_QML" not in build_rs
     assert (
         'const PAGE_QML_URL: &str = "qrc:/qt/qml/IosProbePage.qml";' in probe_text
     )
@@ -175,6 +186,10 @@ def test_workflow_builds_and_launches_the_ios_probe():
     assert 'objectName: "probeIosPage"' in page_qml
     assert "import PrismQML as Fluent" in page_qml
     assert "probeIosPage" in probe_cpp.read_text(encoding="utf-8")
+    # 构建后取证：最终可执行里的资源初始化符号（审查推断的判据）。
+    # Post-build evidence: the resource-initialization symbols inside the
+    # final executable (the criterion for the review inference).
+    assert "qInitResources" in text
 
 
 def test_ios_cmake_relative_paths_resolve(tmp_path):
