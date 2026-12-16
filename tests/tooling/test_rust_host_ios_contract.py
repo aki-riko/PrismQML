@@ -300,15 +300,61 @@ def test_run_blocks_are_valid_bash(tmp_path):
     )
     py_end = next(i for i, line in enumerate(lines[py_start:], py_start) if line.strip() == "PYEOF")
     body = "\n".join(line[10:] for line in lines[py_start + 1 : py_end]) + "\n"
+    # 样本必须是 simctl 真实结构：devices 是 {runtime 标识: [设备...]}
+    # （CI 证据 run 49750261967：旧样本把值当单个设备，真实环境
+    # 'list' object has no attribute 'get'）。
+    # The sample must mirror the real simctl shape: devices maps a runtime
+    # id to a device list (CI evidence run 49750261967: the old sample
+    # treated values as single devices; the real run raised 'list' object
+    # has no attribute 'get').
     sample = (
-        '{"devices":{"U1":{"name":"iPhone 17","isAvailable":true,'
-        '"udid":"U1"},"U2":{"name":"iPad","isAvailable":true,"udid":"U2"}}}'
+        '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-18-2": '
+        '[{"udid": "U1", "name": "iPhone 16", "isAvailable": true, '
+        '"state": "Shutdown"}]}}'
     )
     completed = subprocess.run(
         [_python(), "-c", body], input=sample.encode("utf-8"), capture_output=True
     )
     assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")[:400]
     assert completed.stdout.decode("utf-8").strip() == "U1"
+    # 多 runtime：只取 iOS，版本最高的 runtime 优先；不可用设备被跳过。
+    # Multiple runtimes: iOS only, highest runtime version wins;
+    # unavailable devices are skipped.
+    multi = (
+        '{"devices": {'
+        '"com.apple.CoreSimulator.SimRuntime.iOS-17-0": '
+        '[{"udid": "U-OLD", "name": "iPhone 15", "isAvailable": true}], '
+        '"com.apple.CoreSimulator.SimRuntime.iOS-18-10": '
+        '[{"udid": "U-OFF", "name": "iPhone 16e", "isAvailable": false}, '
+        '{"udid": "U-NEW", "name": "iPhone 17", "isAvailable": true}], '
+        '"com.apple.CoreSimulator.SimRuntime.watchOS-11-0": '
+        '[{"udid": "W1", "name": "Apple Watch", "isAvailable": true}]}}'
+    )
+    completed = subprocess.run(
+        [_python(), "-c", body], input=multi.encode("utf-8"), capture_output=True
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")[:400]
+    assert completed.stdout.decode("utf-8").strip() == "U-NEW"
+    # 无设备：立即非零退出（workflow 的 test -n "$UDID" 之前的第一道闸）。
+    # No devices: exit non-zero immediately (the first gate before the
+    # workflow's test -n "$UDID").
+    completed = subprocess.run(
+        [_python(), "-c", body], input=b'{"devices": {}}', capture_output=True
+    )
+    assert completed.returncode != 0
+    # pick_udid.sh 必须带 set -euo pipefail（python 失败不被 echo 盖掉）。
+    # pick_udid.sh must carry set -euo pipefail (a python failure must not
+    # be masked by echo).
+    sh_start = next(
+        i
+        for i, line in enumerate(lines)
+        if "pick_udid.sh\" <<'SHEOF'" in line
+    )
+    sh_end = next(
+        i for i, line in enumerate(lines[sh_start:], sh_start) if line.strip() == "SHEOF"
+    )
+    sh_body = "\n".join(line[10:] for line in lines[sh_start + 1 : sh_end])
+    assert "set -euo pipefail" in sh_body
 
 
 def _strip_heredocs(block: str) -> str:

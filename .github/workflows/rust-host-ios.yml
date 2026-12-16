@@ -254,27 +254,64 @@ jobs:
           # 49535064307): the actual artifact is prism_ios_probe.app/.
           APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
           test -n "$APP"
-          # 选一台可用的 iPhone 模拟器（无设备时 python 报错退出）。
-          # Pick an available iPhone simulator (python fails without one).
+          # 证据：simctl JSON 的真实结构（devices 是 {runtime: [设备...]}，
+          # CI 证据 run 49750261967：'list' object has no attribute 'get'）。
+          # Evidence: the real simctl JSON shape (devices maps a runtime id
+          # to a device list; CI evidence run 49750261967: 'list' object
+          # has no attribute 'get').
+          xcrun simctl list devices available --json | head -c 1500 || true
+          echo
+          # 选一台可用的 iPhone 模拟器：两层遍历 {runtime: [设备]}，只取
+          # runtime 标识含 iOS 的；多个候选时按 runtime 标识里的版本号
+          # 数值元组降序（取最高版本），同版本按设备名排序保证确定性。
+          # Pick an available iPhone simulator: iterate the {runtime:
+          # [device]} mapping, keep only runtimes whose id contains iOS;
+          # among candidates sort by the numeric version tuple parsed from
+          # the runtime id (highest first), ties broken by device name for
+          # determinism.
           cat > "$RUNNER_TEMP/pick_udid.py" <<'PYEOF'
           import json
+          import re
           import sys
 
           devices = json.load(sys.stdin)["devices"]
-          for udid, info in devices.items():
-              if info.get("isAvailable") and info["name"].startswith("iPhone"):
-                  print(udid)
-                  break
-          else:
+          candidates = []
+          for runtime, device_list in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in device_list:
+                  if device.get("isAvailable") and device["name"].startswith(
+                      "iPhone"
+                  ):
+                      candidates.append((runtime, device))
+          if not candidates:
               sys.exit("no available iPhone simulator")
+
+          def version_key(runtime):
+              numbers = re.findall(r"[0-9]+", runtime)
+              return tuple(int(number) for number in numbers) or (0,)
+
+          candidates.sort(key=lambda pair: (version_key(pair[0]), pair[1]["name"]),
+                         reverse=True)
+          print(candidates[0][1]["udid"])
           PYEOF
           # 单独脚本：heredoc 与续行同块时 bash 解析互相干扰。
           # Separate script: heredocs and continuations clash in one block.
+          # set -euo pipefail：python 失败时退出码不被 echo 盖掉
+          # （CI 证据 run 49750261967：python 报错后脚本仍继续）。
+          # set -euo pipefail: a python failure must not be masked by echo
+          # (CI evidence run 49750261967: the script kept going after the
+          # python error).
           cat > "$RUNNER_TEMP/pick_udid.sh" <<'SHEOF'
+          set -euo pipefail
           UDID="$(xcrun simctl list devices available --json | python3 "$RUNNER_TEMP/pick_udid.py")"
           echo "$UDID"
           SHEOF
           UDID="$(bash "$RUNNER_TEMP/pick_udid.sh")"
+          # 选不到设备时立即失败（pipefail 下仍可能拿到空串）。
+          # Fail immediately without a device (pipefail alone can still
+          # yield an empty string).
+          test -n "$UDID"
           echo "UDID=$UDID  APP=$APP"
           # Rosetta 证据：arm64 runner 上 x86_64 模拟器经 Rosetta 运行；
           # 没有安装时只报告，不擅自安装。
@@ -286,10 +323,17 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
             | tee "$RUNNER_TEMP/ios-probe.log" || true
-          # 兜底: --console-pty 失败时用系统日志抓取。
+          # 兜底: --console-pty 失败时用系统日志抓取。processImagePath
+          # 匹配可执行文件名，取目标名 prism_ios_probe（find 那轮已证实
+          # 可执行名是 prism_ios_probe，PrismHostIosProbe 只是
+          # CFBundleName；run 49750261967 的 APP 路径为证）。
           # Fallback: capture via the system log if --console-pty fails.
+          # processImagePath matches the executable name, the target name
+          # prism_ios_probe (the find round proved the executable is
+          # prism_ios_probe; PrismHostIosProbe is only the CFBundleName;
+          # run 49750261967's APP path is the evidence).
           xcrun simctl spawn "$UDID" log show --predicate \
-            'processImagePath CONTAINS "PrismHostIosProbe"' --last 2m \
+            'processImagePath CONTAINS "prism_ios_probe"' --last 2m \
             > "$RUNNER_TEMP/ios-probe-syslog.log" 2>&1 || true
           # 断言: console-pty 输出或系统日志任一包含全部 OK 行。
           # Assert: console-pty output or the system log contains all OK lines.
