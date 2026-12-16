@@ -145,4 +145,9 @@ RUST_HOST_ANDROID check=summary result=OK total=3 passed=3
   不生效，只留 [Paths] 指向 android kit、Host* 指向 host kit）；链接器警告
   "Neither mold, lld, nor gold" 为本机 Windows 现象，CI Linux 用 NDK lld。
   Windows 侧 `--lib`/`--bins`/`test --lib` 与合同测试同轮零警告。
-- **未验证**：真机（模拟器以外）、x86_64 ABI、`armeabi-v7a`。
+- **Android 运行时取证（CI run 49774462507 后修复，待下轮 CI 验证）**：
+  - Qt Android 插件 dlsym 字面 `main`（qtbase v6.10.3 androidjnimain.cpp:411/414）——包装器入口已改 `main`（758a3111），Qt 启动成功、`check=app` 过；
+  - androiddeployqt 的 qmlimportscanner 扫描根 = 目标源码目录 + `QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS`（Qt6QmlMacros.cmake:4584-4594 原文；审查建议的 `QT_QML_ROOT_PATH` 属性在 6.10.3 不存在，与 iOS 同一结论）——已指向 `cpp/demo` 复用 `_imports.qml`；
+  - build.rs 挂进 cargo staticlib 的 prism 归档到不了最终可执行（最终链接用 add_subdirectory 的 prism 目标）——探针页改由 `qt_add_resources` 挂到可执行目标（alias `qt/qml/AndroidProbePage.qml`）；
+  - summary 计数缺陷：window 检查 FAIL 也无条件置满——已改严格判定 + 单测。
+- **未验证**：真机（模拟器以外）、`armeabi-v7a`。

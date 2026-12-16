@@ -10,11 +10,15 @@
 use std::env;
 use std::path::PathBuf;
 
-// The APK probe page must ship inside prism's generated qrc, so its alias
-// (and therefore its `qrc:/qt/qml/...` URL) is pinned here; the contract test
-// reads both constants by name.
-// APK 探针页必须随 prism 生成的 qrc 打包，alias（即 `qrc:/qt/qml/...` URL）
-// 在此钉死；合同测试按名字读取这两个常量。
+// The APK probe page URL is pinned here (the alias keeps the qt/qml/
+// prefix); the page itself is attached to the executable target by
+// PrismRustAndroid.cmake - the prism archive build.rs links into the cargo
+// staticlib never reaches the final executable, so a qrc mount there would
+// be dead code on Android (iOS proved the same).
+// APK 探针页 URL 在此钉死（alias 保留 qt/qml/ 前缀）；页面本体由
+// PrismRustAndroid.cmake 挂到可执行目标——build.rs 链接进 cargo staticlib
+// 的 prism 归档到不了最终可执行文件，挂 qrc 在那里对 Android 是死代码
+// （iOS 已证实同一点）。
 const ANDROID_PROBE_QML: &str = "qml/AndroidProbePage.qml";
 // Used by the android branch only; keep it referenced so the zero-warning
 // lint passes on every target.
