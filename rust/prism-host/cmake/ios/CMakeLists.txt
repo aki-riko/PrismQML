@@ -103,7 +103,13 @@ endif()
 message(STATUS "prism-host static library: ${PRISM_HOST_LIBRARY}")
 
 # ==================== iOS .app ====================
-qt_add_executable(prism_ios_probe "${PRISM_RUST_DIR}/ios_probe/main.cpp")
+# forensics.cpp 与 main.cpp 同属探针 Qt 半边（700 行硬上限拆分，见
+# forensics.cpp 文件头注释）。
+# forensics.cpp belongs to the probe's Qt half together with main.cpp (the
+# 700-line hard-limit split; see forensics.cpp's header comment).
+qt_add_executable(prism_ios_probe
+    "${PRISM_RUST_DIR}/ios_probe/main.cpp"
+    "${PRISM_RUST_DIR}/ios_probe/forensics.cpp")
 target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
 
 # 探针页资源直接挂到最终可执行目标：build.rs 的 cmake crate 自己构建的 prism

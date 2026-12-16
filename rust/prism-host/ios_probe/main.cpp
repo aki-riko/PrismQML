@@ -27,6 +27,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -61,7 +62,7 @@ extern "C" void prism_ios_probe_quit();
 // side walks the tree itself). childItems() and not children(): the page
 // root is a QQuickItem and children() also contains QObject siblings, which
 // would diverge from findChildByName's semantics.
-static bool has_quick_item_named(QQuickItem *item, const char *name) {
+bool has_quick_item_named(QQuickItem *item, const char *name) {
     if (!item)
         return false;
     if (item->objectName() == QLatin1String(name))
@@ -74,229 +75,6 @@ static bool has_quick_item_named(QQuickItem *item, const char *name) {
     return false;
 }
 
-// ==================== 取证（run 49780639035 的 page FAIL 判据） ====================
-// ==================== Forensics (verdict input for run 49780639035's page FAIL) =====
-//
-// 页面已创建（qDebug "页面已创建 page_ 0"）但 contentItem 子树找不到
-// probeIosPage。三种推测（时序 / 树不同 / 容器不在 childItems 链上）都
-// 未验证，finish 前（2500ms 后）按审查要求逐项打印：
-// The page was created (qDebug "页面已创建 page_ 0") yet probeIosPage is
-// missing from the contentItem subtree. Three conjectures (timing /
-// different tree / container off the childItems chain) are all unverified;
-// before finish (2500 ms in) print each item the review asked for:
-//   1) re-run has_quick_item_named for probeIosPage and page_0;
-//   2) QObject-tree findChild<QObject*>, then the found object's
-//      parentItem() chain (objectName + class name per level) up to the
-//      top, and whether its window() equals the root;
-//   3) dump the first 4 childItems levels from contentItem (max 60 lines).
-static void dump_tree_forensics(std::size_t root_address) {
-    if (root_address == 0) {
-        std::printf("RUST_HOST_IOS forensics=tree result=SKIP root=0\n");
-        std::fflush(stdout);
-        return;
-    }
-    auto *root_object =
-        reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root_address));
-    QQuickItem *start = nullptr;
-    QQuickWindow *window = nullptr;
-    if (auto *win = qobject_cast<QQuickWindow *>(root_object)) {
-        window = win;
-        start = win->contentItem();
-    } else {
-        start = qobject_cast<QQuickItem *>(root_object);
-    }
-
-    // 1) childItems 子树复查。/ Re-check over the childItems subtree.
-    std::printf("RUST_HOST_IOS forensics=childItems name=probeIosPage result=%s\n",
-                has_quick_item_named(start, "probeIosPage") ? "FOUND" : "MISSING");
-    std::fflush(stdout);
-    std::printf("RUST_HOST_IOS forensics=childItems name=page_0 result=%s\n",
-                has_quick_item_named(start, "page_0") ? "FOUND" : "MISSING");
-    std::fflush(stdout);
-
-    // 2) QObject 树查找 + parentItem 链。/ QObject-tree lookup + parentItem chain.
-    QObject *page_object = root_object->findChild<QObject *>(QStringLiteral("probeIosPage"));
-    std::printf("RUST_HOST_IOS forensics=findChild name=probeIosPage result=%s\n",
-                page_object ? "FOUND" : "MISSING");
-    std::fflush(stdout);
-    if (page_object) {
-        int depth = 0;
-        for (QObject *link = page_object; link && depth < 32; ++link = link->parent()) {
-            if (auto *item = qobject_cast<QQuickItem *>(link)) {
-                std::printf(
-                    "RUST_HOST_IOS forensics=parentChain depth=%d objectName=%s class=%s\n",
-                    depth, item->objectName().isEmpty() ? "<empty>"
-                                                        : item->objectName().toUtf8().constData(),
-                    item->metaObject()->className());
-            } else {
-                std::printf(
-                    "RUST_HOST_IOS forensics=parentChain depth=%d objectName=%s class=%s (not QQuickItem)\n",
-                    depth,
-                    link->objectName().isEmpty() ? "<empty>"
-                                                 : link->objectName().toUtf8().constData(),
-                    link->metaObject()->className());
-            }
-            std::fflush(stdout);
-            ++depth;
-        }
-        // QObject::window() 是 QWindow 的保护成员（qobject.h），QQuickItem
-        // 的公开 window() 才可用；页面根应为 QQuickItem，非 Item 时按
-        // QQuickWindow 的 window() 比对不可行，打印 UNSUPPORTED。
-        // QObject::window() is a protected member (qobject.h); only
-        // QQuickItem's public window() is usable. The page root should be
-        // a QQuickItem; for a non-item root the comparison against
-        // QQuickWindow's window() is not available — print UNSUPPORTED.
-        if (auto *page_item = qobject_cast<QQuickItem *>(page_object)) {
-            const bool same_window = window && page_item->window() == window;
-            std::printf("RUST_HOST_IOS forensics=windowMatch result=%s\n",
-                        same_window ? "MATCH" : "DIFFER");
-        } else {
-            std::printf("RUST_HOST_IOS forensics=windowMatch result=UNSUPPORTED (page is not a QQuickItem)\n");
-        }
-        std::fflush(stdout);
-    }
-
-    // 3) contentItem 起按 childItems 打印前 4 层（最多 60 行）。
-    // 3) dump the first 4 childItems levels from contentItem (max 60 lines).
-    int printed = 0;
-    // BFS 队列携带深度；(item, depth) 逐层展开。
-    // BFS queue carrying depth; expand (item, depth) level by level.
-    QQueue<QPair<QQuickItem *, int>> queue;
-    for (QQuickItem *child : start ? start->childItems() : QList<QQuickItem *>())
-        queue.enqueue(qMakePair(child, 1));
-    while (!queue.isEmpty() && printed < 60) {
-        const auto entry = queue.dequeue();
-        ++printed;
-        std::printf(
-            "RUST_HOST_IOS forensics=tree depth=%d objectName=%s class=%s\n",
-            entry.second,
-            entry.first->objectName().isEmpty()
-                ? "<empty>"
-                : entry.first->objectName().toUtf8().constData(),
-            entry.first->metaObject()->className());
-        if (entry.second < 4) {
-            for (QQuickItem *child : entry.first->childItems())
-                queue.enqueue(qMakePair(child, entry.second + 1));
-        }
-    }
-    std::printf("RUST_HOST_IOS forensics=tree lines=%d\n", printed);
-    std::fflush(stdout);
-
-    // 4) 迁移链运行时取值（run 49789354258 的第四种情况判据）。静态链
-    // （WindowsSplit.qml:57-79 / WindowsSplitStartupTimer.qml:11-20 /
-    // NavigationWindowCore.qml:363-386 原文）：
-    //   WindowsSplitStartupTimer(startupTimer, running: true,
-    //     interval: Enums.window.splitStartupDelayMs=50)
-    //     → onTriggered: coreLoader.active = true
-    //   coreLoader(windowsSplitCoreLoader, asynchronous: true,
-    //     sourceComponent: coreComponent)
-    //     → onLoaded: _moveDefaultPages(pages, stackedWidget.containerItem)
-    //       + _dismissSplashWhenReady(stackedWidget)
-    //   _splashLoader(windowSplashLoader, active: window.splashEnabled,
-    //     sourceComponent: window.splashComponent)
-    // 全部属性名按上述原文经 QObject::property() 读取；对象找不到打
-    // MISSING，不猜。
-    // 4) runtime values along the migration chain (the verdict input for
-    // run 49789354258's fourth case). Static chain (WindowsSplit.qml:57-79
-    // / WindowsSplitStartupTimer.qml:11-20 / NavigationWindowCore.qml:363-386):
-    //   WindowsSplitStartupTimer(startupTimer, running: true, interval:
-    //   Enums.window.splitStartupDelayMs=50) -> onTriggered:
-    //   coreLoader.active = true; coreLoader(windowsSplitCoreLoader,
-    //   asynchronous: true, sourceComponent: coreComponent) -> onLoaded:
-    //   _moveDefaultPages(pages, stackedWidget.containerItem) +
-    //   _dismissSplashWhenReady(stackedWidget); _splashLoader
-    //   (windowSplashLoader, active: window.splashEnabled, sourceComponent:
-    //   window.splashComponent). Every property name below comes from that
-    //   source via QObject::property(); a missing object prints MISSING —
-    //   nothing is guessed.
-    auto read_bool_prop = [](QObject *object, const char *name) -> QString {
-        if (!object)
-            return QStringLiteral("MISSING(object)");
-        const QVariant value = object->property(name);
-        if (!value.isValid())
-            return QStringLiteral("MISSING(property)");
-        return value.toString();
-    };
-    QObject *split_root = root_object;
-    QObject *core_loader = split_root->findChild<QObject *>(QStringLiteral("windowsSplitCoreLoader"));
-    QObject *startup_timer = split_root->findChild<QObject *>(QStringLiteral("windowsSplitStartupTimer"));
-    QObject *splash_loader = split_root->findChild<QObject *>(QStringLiteral("windowSplashLoader"));
-    std::printf("RUST_HOST_IOS forensics=migration coreLoader=%s startupTimer=%s splashLoader=%s\n",
-                core_loader ? "FOUND" : "MISSING",
-                startup_timer ? "FOUND" : "MISSING",
-                splash_loader ? "FOUND" : "MISSING");
-    std::printf("RUST_HOST_IOS forensics=prop name=coreLoader.active value=%s\n",
-                read_bool_prop(core_loader, "active").toUtf8().constData());
-    // Loader::status 与 item：Loader 的 status 是 QLoaderEngine 的枚举属性。
-    // Loader::status and item: status is the QLoaderEngine enum property.
-    if (core_loader) {
-        std::printf("RUST_HOST_IOS forensics=prop name=coreLoader.status value=%s\n",
-                    read_bool_prop(core_loader, "status").toUtf8().constData());
-        const QVariant item_value = core_loader->property("item");
-        QObject *item = item_value.value<QObject *>();
-        std::printf("RUST_HOST_IOS forensics=prop name=coreLoader.item value=%s\n",
-                    item ? item->metaObject()->className() : "null");
-    }
-    std::printf("RUST_HOST_IOS forensics=prop name=startupTimer.running value=%s\n",
-                read_bool_prop(startup_timer, "running").toUtf8().constData());
-    if (startup_timer) {
-        std::printf("RUST_HOST_IOS forensics=prop name=startupTimer.interval value=%s\n",
-                    read_bool_prop(startup_timer, "interval").toUtf8().constData());
-    }
-    std::printf("RUST_HOST_IOS forensics=prop name=splashLoader.active value=%s\n",
-                read_bool_prop(splash_loader, "active").toUtf8().constData());
-    // 条件属性（NavigationWindowCore.qml 原文行号）：splashEnabled:36、
-    // _fastSplashExternalCover:79、visible（QWindow 内建）。
-    // Condition properties (NavigationWindowCore.qml source line numbers):
-    // splashEnabled:36, _fastSplashExternalCover:79, visible (QWindow builtin).
-    std::printf("RUST_HOST_IOS forensics=prop name=splashEnabled value=%s\n",
-                read_bool_prop(split_root, "splashEnabled").toUtf8().constData());
-    std::printf("RUST_HOST_IOS forensics=prop name=_fastSplashExternalCover value=%s\n",
-                read_bool_prop(split_root, "_fastSplashExternalCover").toUtf8().constData());
-    if (auto *win = qobject_cast<QQuickWindow *>(split_root)) {
-        std::printf("RUST_HOST_IOS forensics=prop name=window.visible value=%s\n",
-                    win->isVisible() ? "true" : "false");
-        std::fflush(stdout);
-    }
-    // 外壳 pages 暂存列表长度（NavigationWindowCore 的 default pages）。
-    // Length of the shell's staged pages list (the default pages list).
-    {
-        QQmlListReference staged(split_root, "pages");
-        const int count = staged.isValid() ? staged.count() : -1;
-        std::printf("RUST_HOST_IOS forensics=prop name=pages.count value=%d\n", count);
-    }
-    // 迁移终点核对：staged page_0 是否已迁入内容栈。page_0 的 parentItem
-    // 非空即已被 _moveDefaultPage 挂进容器（WindowsSplit.qml:74-79 的
-    // onLoaded 路径）；parentItem 为空且仍在 pages 列表即滞留暂存
-    // （run 49789354258 的 parentChain 已示 page_0 的父是 mainWindow）。
-    // Migration-endpoint check: whether the staged page_0 moved into the
-    // content stack. A non-null parentItem means _moveDefaultPage already
-    // reparented it into the container (the onLoaded path of
-    // WindowsSplit.qml:74-79); a null parentItem while still listed under
-    // pages means it is still staged (run 49789354258's parentChain showed
-    // page_0's parent is mainWindow).
-    {
-        QObject *page_zero = split_root->findChild<QObject *>(QStringLiteral("page_0"));
-        if (page_zero) {
-            if (auto *page_item = qobject_cast<QQuickItem *>(page_zero)) {
-                QQuickItem *parent_item = page_item->parentItem();
-                std::printf(
-                    "RUST_HOST_IOS forensics=prop name=page_0.parentItem value=%s\n",
-                    parent_item
-                        ? (parent_item->objectName().isEmpty()
-                               ? "<empty>"
-                               : parent_item->objectName().toUtf8().constData())
-                        : "<null>");
-            } else {
-                std::printf(
-                    "RUST_HOST_IOS forensics=prop name=page_0.parentItem value=NOT_A_QQuickItem\n");
-            }
-        } else {
-            std::printf("RUST_HOST_IOS forensics=prop name=page_0.parentItem value=MISSING\n");
-        }
-    }
-    std::fflush(stdout);
-}
 
 // Qt 消息处理器：给每条经 qWarning/qDebug/qInfo 的消息（含
 // WindowNavigation.cpp:352 的"页面已创建 page_ N"行）加 elapsedMs
@@ -311,7 +89,29 @@ static void dump_tree_forensics(std::size_t root_address) {
 // already constructed it); prism's own installQtMessageHandler
 // (cpp/src/Logger.cpp:75) and this one last-write-wins — this one is
 // installed after App construction, so it takes effect.
+// 时间基准全局指针：QTimer 回调等 lambda 经它读 elapsed()，避免捕获栈
+// 对象的悬垂风险（probe_clock 是 main 的栈对象，singleShot 回调最晚在
+// 它析构前触发——exec 返回后才析构，故安全；全局指针只为少一层捕获）。
+// Time-base global pointer: QTimer callbacks read elapsed() through it
+// instead of capturing the stack object (probe_clock is main's stack
+// object; singleShot callbacks fire at latest before its destructor —
+// after exec returns — so this is safe; the global pointer only saves one
+// capture).
 static QElapsedTimer *g_probe_clock = nullptr;
+
+// 时刻取证（run 49799918429 的判读输入）：cppTimer 设定时刻、进入 exec
+// 时刻、首次 frameSwapped 时刻与累计帧数，用来区分"事件循环进得晚"与
+// "定时器被延后"。全部用原子计数，frameSwapped 回调可能在非 GUI 线程。
+// Timestamp forensics (run 49799918429's verdict input): the cppTimer
+// setup instant, the exec-entry instant, the first frameSwapped instant
+// and the cumulative frame count — telling "the event loop enters late"
+// apart from "the timer is delayed". All atomic: the frameSwapped
+// callback may run off the GUI thread.
+static std::atomic<qint64> g_cpp_timer_set_ms{-1};
+static std::atomic<qint64> g_cpp_timer_fired_ms{-1};
+static std::atomic<qint64> g_exec_enter_ms{-1};
+static std::atomic<qint64> g_first_frame_ms{-1};
+static std::atomic<int> g_frame_count{0};
 
 static void probe_message_handler(QtMsgType type, const QMessageLogContext &,
                                   const QString &message) {
@@ -338,6 +138,13 @@ static QObject *root_object_of(std::size_t root_address) {
         return nullptr;
     return reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root_address));
 }
+
+// 树/迁移链取证定义在 forensics.cpp（700 行硬上限拆分，见该文件头注释）；
+// g_probe_clock 定义在本文件，forensics.cpp 经 extern 引用。
+// The tree/migration-chain forensics are defined in forensics.cpp (the
+// 700-line hard-limit split; see that file's header). g_probe_clock is
+// defined here; forensics.cpp references it through extern.
+void dump_tree_forensics(std::size_t root_address);
 
 int main(int argc, char *argv[]) {
     // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
@@ -426,95 +233,131 @@ int main(int argc, char *argv[]) {
     };
     report_page(true);
 
-    // 3c) 时钟对照实验（run 49793541285 卡点=QML Timer 未触发的区分性
-    // 实验；Qt 文档 qml-qtqml-timer.html："The Timer type is synchronized
-    // with the animation timer."，动画时钟是否推进未验证）。三项对照 +
-    // 一项手动补触发，产品代码一律不动：
+    // 3c) 时钟对照实验（run 49793541285 卡点=QML Timer 未触发；run
+    // 49799918429 后 ②③ 改为属性读取，不再依赖 console.log 与
+    // createQmlObject）。Qt 文档 qml-qtqml-timer.html："The Timer type is
+    // synchronized with the animation timer."，动画时钟是否推进未验证。
+    // 三项对照 + 一项手动补触发，产品代码一律不动：
     //   ① cppTimer：QTimer::singleShot(50) —— 事件循环里的普通定时器；
-    //   ② qmlTimer：同引擎 QQmlComponent 创建 Timer{50} —— QML 动画时钟；
-    //   ③ 动画时钟：NumberAnimation 驱动 probeAnimValue，finish 前读值；
+    //   ② qmlTimer：同引擎 setData 创建 Timer{50}（onTriggered 写自身
+    //      fired 属性），1500ms 与 finish 时各读一次；
+    //   ③ 动画时钟：同款 setData 创建 Item + NumberAnimation on v，
+    //      1500ms 与 finish 时各读一次；
     //   ④ 手动补触发：finish 前 1 秒 setProperty("active", true) 置
     //      coreLoader，finish 时复查迁移三件套。
-    // 判读：①有②无③为0 → 动画时钟没推进；①也无 → 事件循环本身有问题；
-    // 三项都有而 startupTimer 仍不触发 → 问题在别处。④单独判读
-    // （区分"没触发"与"触发了但迁移失败"）。
+    // 判读：②fired=false、③v=0 而 ① 正常 → 动画时钟没推进（届时查
+    // Qt 6.10.3 iOS 动画驱动源码再定修法）；① 也无 → 事件循环本身有
+    // 问题；三项都有而 startupTimer 仍不触发 → 问题在别处。④单独判读
+    // （run 49799918429 已成立：迁移逻辑本身是好的）。
     // 3c) clock comparison experiment (run 49793541285's verdict input:
-    // the QML Timer never fired; Qt docs qml-qtqml-timer.html: "The Timer
-    // type is synchronized with the animation timer." — whether the
-    // animation clock advances is unverified). Three comparisons plus one
-    // manual re-trigger; no product code is touched:
+    // the QML Timer never fired; after run 49799918429, ②③ read QML
+    // properties instead of relying on console.log / createQmlObject).
+    // Qt docs qml-qtqml-timer.html: "The Timer type is synchronized with
+    // the animation timer." — whether the animation clock advances is
+    // unverified. Three comparisons plus one manual re-trigger; no
+    // product code is touched:
     //   ① cppTimer: QTimer::singleShot(50) — an ordinary event-loop timer;
-    //   ② qmlTimer: a Timer{50} created through the same engine — the QML
-    //   animation clock; ③ an animation clock: a NumberAnimation driving
-    //   probeAnimValue, read before finish; ④ manual re-trigger: set
-    //   coreLoader's active one second before finish, then re-check the
-    //   migration trio at finish.
-    // Verdict: ①yes②no③0 → the animation clock stalls; ①no too → the
-    // event loop itself is broken; all three yes while startupTimer still
-    // does not fire → the problem lies elsewhere. ④ is read separately
-    // (never fired vs fired-but-migration failed).
+    //   ② qmlTimer: a Timer{50} via setData on the same engine
+    //   (onTriggered writes its own fired property), read at 1500 ms and
+    //   at finish; ③ an animation clock: the same setData route creating
+    //   an Item + NumberAnimation on v, read at 1500 ms and at finish;
+    //   ④ manual re-trigger: set coreLoader's active one second before
+    //   finish, then re-check the migration trio at finish.
+    // Verdict: ②fired=false and ③v=0 while ① fires → the animation clock
+    // stalls (then consult the Qt 6.10.3 iOS animation-driver sources
+    // before fixing); ① missing too → the event loop itself is broken;
+    // all three present while startupTimer still does not fire → the
+    // problem lies elsewhere. ④ is read separately (run 49799918429
+    // already established the migration logic itself is sound).
     QQmlEngine *probe_engine = qmlEngine(root_object_of(root));
     if (probe_engine) {
         // ① cppTimer：50ms 与 WindowsSplitStartupTimer.interval 同值。
+        // 设定时刻记入原子取证（run 49799918429 的"进得晚还是延后"判据）。
         // ① cppTimer: 50 ms, matching WindowsSplitStartupTimer.interval.
-        QTimer::singleShot(50, [elapsed = probe_clock.elapsed()] {
+        // The setup instant goes into the atomic forensics (run
+        // 49799918429's "enters late vs delayed" verdict input).
+        g_cpp_timer_set_ms.store(probe_clock.elapsed());
+        QTimer::singleShot(50, [] {
+            if (g_probe_clock)
+                g_cpp_timer_fired_ms.store(g_probe_clock->elapsed());
             std::printf("RUST_HOST_IOS probe=cppTimer fired elapsedMs=%lld\n",
                         static_cast<long long>(
-                            g_probe_clock ? g_probe_clock->elapsed() : elapsed));
+                            g_probe_clock ? g_probe_clock->elapsed() : -1));
             std::fflush(stdout);
         });
 
         // ② qmlTimer：同引擎 setData 创建（父对象=根窗口，随窗口销毁）。
-        // 消息经探针的消息处理器输出（probe_message_handler）。
+        // run 49799918429：console.log 一行都没有——不依赖消息转发链路，
+        // 改为 onTriggered 直接给自身 property bool fired 赋值，1500ms
+        // 与 finish 时各用 property("fired") 读一次。setData 后的组件
+        // 打印 status() 与 errors()（isError/错误列表），create() 结果
+        // 非空与否也打印。
         // ② qmlTimer: created via setData on the same engine (parented to
-        // the root window, destroyed with it). Its console.log crosses the
-        // probe's message handler (probe_message_handler).
+        // the root window, destroyed with it). Run 49799918429: not one
+        // console.log line appeared — instead of relying on the message
+        // forwarding chain, onTriggered writes the object's own
+        // property bool fired; read it back with property("fired") at
+        // 1500 ms and at finish. After setData, print status() and
+        // errors() (isError/error list), and whether create() returned
+        // non-null.
         QQmlComponent qml_timer_component(probe_engine);
         qml_timer_component.setData(QByteArray(
             "import QtQuick\n"
-            "Timer { interval: 50; running: true; onTriggered: console.log("
-            "\"RUST_HOST_IOS probe=qmlTimer fired\") }\n"),
+            "Timer { objectName: \"probeQmlTimer\"\n"
+            "  property bool fired: false\n"
+            "  interval: 50; running: true\n"
+            "  onTriggered: fired = true }\n"),
             QUrl(QStringLiteral("inline")));
+        std::printf("RUST_HOST_IOS probe=qmlTimer isError=%d\n",
+                    qml_timer_component.isError() ? 1 : 0);
         if (qml_timer_component.isError()) {
-            std::printf("RUST_HOST_IOS probe=qmlTimer error=create\n");
-            std::fflush(stdout);
-        } else {
-            qml_timer_component.create();
+            const QList<QQmlError> errors = qml_timer_component.errors();
+            std::printf("RUST_HOST_IOS probe=qmlTimer errors=%d\n",
+                        static_cast<int>(errors.size()));
+            for (const QQmlError &error : errors)
+                std::printf("RUST_HOST_IOS probe=qmlTimer errorText=%s\n",
+                            error.toString().toUtf8().constData());
         }
+        std::fflush(stdout);
+        QObject *qml_timer_object = qml_timer_component.create();
+        std::printf("RUST_HOST_IOS probe=qmlTimer created=%s\n",
+                    qml_timer_object ? "OK" : "NULL");
+        std::fflush(stdout);
+        if (qml_timer_object)
+            qml_timer_object->setParent(root_object_of(root));
 
-        // ③ 动画时钟：createQmlObject 是 Qt builtin 的 Q_INVOKABLE 方法
-    // （qqmlbuiltinfunctions_p.h:152-153），不是 QQmlEngine 静态成员；
-    // 经 rootContext 取 Qt 对象调用。probeAnimHost（QtObject）带
-    // probeAnimValue 属性与 NumberAnimation，父对象=根窗口。
-    // ③ animation clock: createQmlObject is a Q_INVOKABLE method of the
-    // Qt builtin (qqmlbuiltinfunctions_p.h:152-153), not a QQmlEngine
-    // static; fetch the Qt object through rootContext and invoke it.
-    // probeAnimHost (a QtObject) carries probeAnimValue and a
-    // NumberAnimation, parented to the root window.
-        QObject *qt_builtin = probe_engine->rootContext()->contextProperty("Qt").value<QObject *>();
-        if (!qt_builtin) {
-            std::printf("RUST_HOST_IOS probe=animation error=no-qt-builtin\n");
-            std::fflush(stdout);
-        } else {
-            QObject *anim_host = nullptr;
-            QMetaObject::invokeMethod(
-                qt_builtin, "createQmlObject", Qt::DirectConnection,
-                Q_RETURN_ARG(QObject *, anim_host),
-                Q_ARG(QString, QStringLiteral(
-                    "import QtQuick\n"
-                    "QtObject { objectName: \"probeAnimHost\"\n"
-                    "  property real probeAnimValue: 0\n"
-                    "  property QtObject anim: NumberAnimation {\n"
-                    "    target: parent; property: \"probeAnimValue\"; running: true;\n"
-                    "    duration: 200; from: 0; to: 1 }\n"
-                    "}")),
-                Q_ARG(QObject *, root_object_of(root)),
-                Q_ARG(QUrl, QUrl(QStringLiteral("inline"))));
-            if (!anim_host) {
-                std::printf("RUST_HOST_IOS probe=animation error=create\n");
-                std::fflush(stdout);
-            }
+        // ③ 动画时钟：与 ② 同款 setData（createQmlObject 路径在 run
+        // 49799918429 报 no-qt-builtin，弃用）。Item 的 v 属性由
+        // NumberAnimation on v 驱动；1500ms 与 finish 时各读一次。
+        // ③ animation clock: the same setData route as ② (the
+        // createQmlObject path reported no-qt-builtin in run 49799918429
+        // and is dropped). The Item's v property is driven by
+        // NumberAnimation on v; read it at 1500 ms and at finish.
+        QQmlComponent anim_component(probe_engine);
+        anim_component.setData(QByteArray(
+            "import QtQuick\n"
+            "Item { objectName: \"probeAnimHost\"\n"
+            "  property real v: 0\n"
+            "  NumberAnimation on v { from: 0; to: 1; duration: 200; running: true }\n"
+            "}\n"),
+            QUrl(QStringLiteral("inline")));
+        std::printf("RUST_HOST_IOS probe=animation isError=%d\n",
+                    anim_component.isError() ? 1 : 0);
+        if (anim_component.isError()) {
+            const QList<QQmlError> errors = anim_component.errors();
+            std::printf("RUST_HOST_IOS probe=animation errors=%d\n",
+                        static_cast<int>(errors.size()));
+            for (const QQmlError &error : errors)
+                std::printf("RUST_HOST_IOS probe=animation errorText=%s\n",
+                            error.toString().toUtf8().constData());
         }
+        std::fflush(stdout);
+        QObject *anim_host = anim_component.create();
+        std::printf("RUST_HOST_IOS probe=animation created=%s\n",
+                    anim_host ? "OK" : "NULL");
+        std::fflush(stdout);
+        if (anim_host)
+            anim_host->setParent(root_object_of(root));
     } else {
         std::printf("RUST_HOST_IOS probe=engine result=MISSING\n");
         std::fflush(stdout);
@@ -542,6 +385,12 @@ int main(int argc, char *argv[]) {
         // auto-queues back to the GUI thread.
         QObject::connect(win, &QQuickWindow::frameSwapped, win,
                          [report_page] {
+                             // 首帧时刻与累计帧数（原子；finish 时打印）。
+                             // First-frame instant and cumulative frame
+                             // count (atomic; printed at finish).
+                             const int count = ++g_frame_count;
+                             if (count == 1 && g_probe_clock)
+                                 g_first_frame_ms.store(g_probe_clock->elapsed());
                              prism_ios_probe_frame();
                              // 首帧后在 GUI 线程复查页面：report_page 的
                              // 第二次调用只在仍未记录时生效（Rust 侧
@@ -555,34 +404,49 @@ int main(int argc, char *argv[]) {
                          });
     }
 
-    // 3d) finish 前 1 秒（1500ms 时）：读动画值（③ 后半）并手动补触发
-    // coreLoader（④）。补触发后给 900ms 让异步 component 与迁移完成，
-    // 2400ms 的 finish 取证再查迁移三件套。QML Timer 与动画时钟同源于
-    // 动画时钟（Qt 文档），startupTimer 若因动画时钟停摆而不触发，
-    // probeAnimValue 停在 0；若动画在跑而 startupTimer 仍不触发，问题
-    // 在别处。④ 的 setProperty 直接改 QML 属性（WindowsSplit.qml:66 的
-    // active: false 是初始值，非绑定，运行期赋值合法）。
-    // 3d) one second before finish (at 1500 ms): read the animation value
-    // (③'s second half) and manually re-trigger coreLoader (④). The
-    // re-trigger gets 900 ms for the asynchronous component and the
-    // migration to finish; the 2400-2500 ms forensics then re-check the
-    // migration trio. The QML Timer and the animation clock share the
-    // animation clock (Qt docs): if the clock stalls, probeAnimValue stays
-    // 0 and startupTimer never fires; if the animation runs while
-    // startupTimer still does not fire, the problem lies elsewhere. ④'s
-    // setProperty writes the QML property directly (WindowsSplit.qml:66's
-    // active: false is an initial value, not a binding, so a runtime write
-    // is legal).
+    // 3d) finish 前 1 秒（1500ms 时）：读 ② 的 fired 与 ③ 的 v 并手动
+    // 补触发 coreLoader（④）。补触发后给 900ms 让异步 component 与迁移
+    // 完成，2500ms 的 finish 取证再查迁移三件套。QML Timer 与动画时钟
+    // 同源于动画时钟（Qt 文档），startupTimer 若因动画时钟停摆而不触发，
+    // v 停在 0；若动画在跑而 startupTimer 仍不触发，问题在别处。④ 的
+    // setProperty 直接改 QML 属性（WindowsSplit.qml:66 的 active: false
+    // 是初始值，非绑定，运行期赋值合法）。
+    // 3d) one second before finish (at 1500 ms): read ②'s fired and ③'s
+    // v and manually re-trigger coreLoader (④). The re-trigger gets 900 ms
+    // for the asynchronous component and the migration to finish; the
+    // 2500 ms forensics then re-check the migration trio. The QML Timer
+    // and the animation clock share the animation clock (Qt docs): if the
+    // clock stalls, v stays 0 and startupTimer never fires; if the
+    // animation runs while startupTimer still does not fire, the problem
+    // lies elsewhere. ④'s setProperty writes the QML property directly
+    // (WindowsSplit.qml:66's active: false is an initial value, not a
+    // binding, so a runtime write is legal).
     QTimer::singleShot(1500, [root] {
         QObject *root_object = root_object_of(root);
         if (!root_object)
             return;
-        // ③ 动画值：findChild 按 objectName 取 probeAnimHost 再读属性。
-        // ③ animation value: findChild by objectName, then read the property.
+        // ② qmlTimer 的 fired 属性（run 49799918429 后改走属性读取，
+        // 不依赖 console.log 转发）。1500ms 与 finish 时各读一次。
+        // ② qmlTimer's fired property (run 49799918429 switched to a
+        // property read instead of console.log forwarding). Read at
+        // 1500 ms and again at finish.
+        QObject *qml_timer_object =
+            root_object->findChild<QObject *>(QStringLiteral("probeQmlTimer"));
+        if (qml_timer_object) {
+            const QVariant fired = qml_timer_object->property("fired");
+            std::printf(
+                "RUST_HOST_IOS probe=qmlTimer fired=%s elapsedMs=%lld\n",
+                fired.isValid() ? (fired.toBool() ? "true" : "false") : "INVALID",
+                static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
+        } else {
+            std::printf("RUST_HOST_IOS probe=qmlTimer fired=MISSING\n");
+        }
+        // ③ 动画值：findChild 按 objectName 取 probeAnimHost 再读 v。
+        // ③ animation value: findChild by objectName, then read v.
         QObject *anim_host =
             root_object->findChild<QObject *>(QStringLiteral("probeAnimHost"));
         if (anim_host) {
-            const QVariant value = anim_host->property("probeAnimValue");
+            const QVariant value = anim_host->property("v");
             std::printf(
                 "RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
                 value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
@@ -620,6 +484,54 @@ int main(int argc, char *argv[]) {
     // the three unverified conjectures (run 49780639035's page FAIL).
     QTimer::singleShot(2500, [root, &probe_clock] {
         dump_tree_forensics(root);
+        // 时刻汇总（run 49799918429 的判读输入）：cppTimer 设定/触发、
+        // exec 进入、首帧、累计帧数；② 的 fired 与 ③ 的 v 第二次读取；
+        // 窗口只读观测 isSceneGraphInitialized/isExposed。
+        // Timestamp summary (run 49799918429's verdict input): the
+        // cppTimer setup/fire instants, the exec-entry instant, the first
+        // frame and the cumulative frame count; a second read of ②'s fired
+        // and ③'s v; read-only window observations
+        // isSceneGraphInitialized/isExposed.
+        QObject *root_object = root_object_of(root);
+        if (root_object) {
+            QObject *qml_timer_object = root_object->findChild<QObject *>(
+                QStringLiteral("probeQmlTimer"));
+            if (qml_timer_object) {
+                const QVariant fired = qml_timer_object->property("fired");
+                std::printf(
+                    "RUST_HOST_IOS probe=qmlTimer fired=%s elapsedMs=%lld\n",
+                    fired.isValid() ? (fired.toBool() ? "true" : "false") : "INVALID",
+                    static_cast<long long>(probe_clock.elapsed()));
+            } else {
+                std::printf("RUST_HOST_IOS probe=qmlTimer fired=MISSING\n");
+            }
+            QObject *anim_host = root_object->findChild<QObject *>(
+                QStringLiteral("probeAnimHost"));
+            if (anim_host) {
+                const QVariant value = anim_host->property("v");
+                std::printf(
+                    "RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
+                    value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
+                    static_cast<long long>(probe_clock.elapsed()));
+            } else {
+                std::printf("RUST_HOST_IOS probe=animation value=MISSING\n");
+            }
+        }
+        if (auto *win = qobject_cast<QQuickWindow *>(root_object)) {
+            std::printf(
+                "RUST_HOST_IOS probe=window sceneGraphInitialized=%d exposed=%d\n",
+                win->isSceneGraphInitialized() ? 1 : 0,
+                win->isExposed() ? 1 : 0);
+        }
+        std::printf(
+            "RUST_HOST_IOS forensics=timestamps cppTimerSetMs=%lld "
+            "cppTimerFiredMs=%lld execEnterMs=%lld firstFrameMs=%lld "
+            "frameCount=%d\n",
+            static_cast<long long>(g_cpp_timer_set_ms.load()),
+            static_cast<long long>(g_cpp_timer_fired_ms.load()),
+            static_cast<long long>(g_exec_enter_ms.load()),
+            static_cast<long long>(g_first_frame_ms.load()),
+            g_frame_count.load());
         std::printf("RUST_HOST_IOS forensics=done elapsedMs=%lld\n",
                     static_cast<long long>(probe_clock.elapsed()));
         std::fflush(stdout);
@@ -628,8 +540,12 @@ int main(int argc, char *argv[]) {
     });
 
     // Rust 侧 App::exec 即 QApplication::exec；退出码经 C 桥回传。
+    // 进入 exec 前记录时刻（run 49799918429 的"进得晚还是延后"判据）。
     // The Rust-side App::exec IS QApplication::exec; the exit code crosses
-    // the C bridge.
+    // the C bridge. Record the exec-entry instant (run 49799918429's
+    // "enters late vs delayed" verdict input).
+    if (g_probe_clock)
+        g_exec_enter_ms.store(g_probe_clock->elapsed());
     const int code = static_cast<int>(prism_ios_probe_exec());
     std::fflush(stdout);
     return code;
