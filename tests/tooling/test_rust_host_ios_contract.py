@@ -190,6 +190,22 @@ def test_workflow_builds_and_launches_the_ios_probe():
     # Post-build evidence: the resource-initialization symbols inside the
     # final executable (the criterion for the review inference).
     assert "qInitResources" in text
+    # 观察窗口按条件结束（首帧后等 startupTimer 自发触发或满 8000ms），
+    # 固定 1500/2500ms 窗口在慢 runner 上会造成假失败（run 49834321391）。
+    # The observe window ends on a condition (after the first frame, wait
+    # for startupTimer to fire on its own or 8000 ms), replacing the fixed
+    # 1500/2500 ms window that produced false failures on a slow runner
+    # (run 49834321391).
+    assert "kObserveMaxMs = 8000" in probe_cpp.read_text(encoding="utf-8")
+    assert "observe reason=" in probe_cpp.read_text(encoding="utf-8")
+    # 诊断启动为 basic ×3 与 simple driver ×3 交替，末尾打汇总表。
+    # The diagnostic launches alternate basic x3 with simple driver x3 and
+    # end with a summary table.
+    assert "for round in 1 2 3" in text
+    assert "ios-probe-basic-$round.log" in text
+    assert "ios-probe-simple-$round.log" in text
+    assert "=== SUMMARY" in text
+    assert "SIMCTL_CHILD_QSG_USE_SIMPLE_ANIMATION_DRIVER=1" in text
 
 
 def test_ios_cmake_relative_paths_resolve(tmp_path):

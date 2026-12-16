@@ -28,6 +28,7 @@
 #include <QUrl>
 
 #include <atomic>
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -99,6 +100,31 @@ bool has_quick_item_named(QQuickItem *item, const char *name) {
 // capture).
 static QElapsedTimer *g_probe_clock = nullptr;
 
+// 观察窗口状态（原子）：首帧后开始计时，等到 startupTimer 自发触发
+// （running=false）或首帧后满 kObserveMaxMs，两者先到为准。固定 1500/
+// 2500ms 窗口在慢 runner 上会把混杂因素带进结果（run 49834321391 的
+// basic 假失败：首帧后只观察约 1.5s、3 帧就结束）。
+// Observe-window state (atomic): timing starts at the first frame and ends
+// at the first of startupTimer firing on its own (running=false) or
+// kObserveMaxMs after it. A fixed 1500/2500 ms window let a slow runner
+// pollute the results (run 49834321391's basic false failure: about 1.5 s
+// and 3 frames after the first frame, then the probe ended).
+static constexpr qint64 kObserveMaxMs = 8000;
+static std::atomic<bool> g_observe_scheduled{false};
+static std::atomic<bool> g_observe_done{false};
+static std::atomic<int> g_observe_reason{0};  // 0=none 1=fired 2=timeout
+// 首帧回调排程观察窗口；由 main 在连接 frameSwapped 前赋值。
+// The frame callback arms the observe window; main assigns it before
+// connecting frameSwapped.
+static std::function<void(void)> g_observe_arm;
+
+// 观察结束回调：打印 reason 行后进入取证与收尾。由首帧定时器或帧回调
+// 触发，只执行一次。
+// The observe-end callback: prints the reason line, then runs the forensics
+// and finalization. Triggered by the first-frame timer or the frame
+// callback; runs exactly once.
+static void finish_observe(std::size_t root_address, int reason);
+
 // 时刻取证（run 49799918429 的判读输入）：cppTimer 设定时刻、进入 exec
 // 时刻、首次 frameSwapped 时刻与累计帧数，用来区分"事件循环进得晚"与
 // "定时器被延后"。全部用原子计数，frameSwapped 回调可能在非 GUI 线程。
@@ -137,6 +163,135 @@ static QObject *root_object_of(std::size_t root_address) {
     if (root_address == 0)
         return nullptr;
     return reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root_address));
+}
+
+// startupTimer 是否已自发触发：WindowsSplitStartupTimer.qml 的
+// onTriggered 只置 targetLoader.active = true，自身 running 保持 true；
+// 但 QML Timer 非 repeat 时 onTriggered 后 running 自动转 false
+// （Qt 文档 qml-qtqml-timer.html："when a non-repeating Timer is
+// triggered ... running is set to false"）。故 running=false 且
+// coreLoader.active=true 即"自发触发过"。判据取 running=false 单独一条，
+// 与审查指定的判据一致。
+// Whether startupTimer fired on its own: WindowsSplitStartupTimer.qml's
+// onTriggered only sets targetLoader.active = true and leaves running true;
+// but a non-repeating QML Timer turns running false after triggering (Qt
+// docs qml-qtqml-timer.html: "when a non-repeating Timer is triggered ...
+// running is set to false"). Hence running=false together with
+// coreLoader.active=true means it fired. The criterion is running=false
+// alone, matching the criterion the review specified.
+static bool startup_timer_fired(QObject *root_object) {
+    if (!root_object)
+        return false;
+    QObject *startup_timer =
+        root_object->findChild<QObject *>(QStringLiteral("windowsSplitStartupTimer"));
+    if (!startup_timer)
+        return false;
+    const QVariant running = startup_timer->property("running");
+    return running.isValid() && !running.toBool();
+}
+
+// 读一次 ②/③ 的取值并按需手动补触发（④），返回是否已自发触发。
+// Read ②/③'s values once and apply the manual re-trigger (④) as needed;
+// returns whether startupTimer fired on its own.
+static bool read_probe_values_and_maybe_trigger(QObject *root_object, bool manual) {
+    if (!root_object)
+        return false;
+    const qint64 elapsed =
+        g_probe_clock ? static_cast<long long>(g_probe_clock->elapsed()) : -1;
+    QObject *qml_timer_object =
+        root_object->findChild<QObject *>(QStringLiteral("probeQmlTimer"));
+    if (qml_timer_object) {
+        const QVariant fired = qml_timer_object->property("fired");
+        std::printf("RUST_HOST_IOS probe=qmlTimer fired=%s elapsedMs=%lld\n",
+                    fired.isValid() ? (fired.toBool() ? "true" : "false") : "INVALID",
+                    elapsed);
+    } else {
+        std::printf("RUST_HOST_IOS probe=qmlTimer fired=MISSING\n");
+    }
+    QObject *anim_host =
+        root_object->findChild<QObject *>(QStringLiteral("probeAnimHost"));
+    if (anim_host) {
+        const QVariant value = anim_host->property("v");
+        std::printf("RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
+                    value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
+                    elapsed);
+    } else {
+        std::printf("RUST_HOST_IOS probe=animation value=MISSING\n");
+    }
+    const bool fired = startup_timer_fired(root_object);
+    if (manual) {
+        // ④ 手动补触发：与 startupTimer.onTriggered 的赋值同路径
+        // （WindowsSplit.qml:66 的 active: false 是初始值非绑定，运行期
+        // 赋值合法）。已自发触发时仍照打一行，供汇总对照。
+        // ④ manual re-trigger: the same write as startupTimer.onTriggered
+        // (WindowsSplit.qml:66's active: false is an initial value, not a
+        // binding, so a runtime write is legal). It still prints a line
+        // when startupTimer already fired, for the summary comparison.
+        QObject *core_loader = root_object->findChild<QObject *>(
+            QStringLiteral("windowsSplitCoreLoader"));
+        if (core_loader) {
+            core_loader->setProperty("active", true);
+            std::printf(
+                "RUST_HOST_IOS probe=manualTrigger result=SET elapsedMs=%lld "
+                "startupTimerFired=%s\n",
+                elapsed, fired ? "true" : "false");
+        } else {
+            std::printf("RUST_HOST_IOS probe=manualTrigger result=MISSING\n");
+        }
+    }
+    std::fflush(stdout);
+    return fired;
+}
+
+// 树/迁移链取证定义在 forensics.cpp（见下方声明处的说明）。
+// The tree/migration-chain forensics are defined in forensics.cpp (see the
+// declaration below).
+void dump_tree_forensics(std::size_t root_address);
+
+// 观察窗口结束：打印 observe 行（reason=fired|timeout、首帧与结束时刻、
+// 帧数），做手动补触发（④），再走树取证与 finish 收尾。只执行一次
+// （g_observe_done 已在调用点置位）。
+// The observe window ended: print the observe line (reason=fired|timeout,
+// the first-frame and end instants, the frame count), apply the manual
+// re-trigger (④), then run the tree forensics and the finish sequence.
+// Runs once (g_observe_done was set at the call site).
+static void finish_observe(std::size_t root_address, int reason) {
+    const qint64 end_ms = g_probe_clock ? g_probe_clock->elapsed() : -1;
+    std::printf(
+        "RUST_HOST_IOS observe reason=%s firstFrameMs=%lld endMs=%lld "
+        "frames=%d\n",
+        reason == 1 ? "fired" : "timeout",
+        static_cast<long long>(g_first_frame_ms.load()),
+        static_cast<long long>(end_ms), g_frame_count.load());
+    std::fflush(stdout);
+    QObject *root_object = root_object_of(root_address);
+    // 手动补触发后给 900ms 让异步 component 与迁移完成，再做取证与收尾。
+    // After the manual re-trigger, give 900 ms for the asynchronous
+    // component and the migration, then run the forensics and finalize.
+    QTimer::singleShot(900, [root_address, end_ms, reason, root_object](void) {
+        read_probe_values_and_maybe_trigger(root_object, true);
+        dump_tree_forensics(root_address);
+        if (auto *win = qobject_cast<QQuickWindow *>(root_object)) {
+            std::printf(
+                "RUST_HOST_IOS probe=window sceneGraphInitialized=%d exposed=%d\n",
+                win->isSceneGraphInitialized() ? 1 : 0,
+                win->isExposed() ? 1 : 0);
+        }
+        std::printf(
+            "RUST_HOST_IOS forensics=timestamps cppTimerSetMs=%lld "
+            "cppTimerFiredMs=%lld execEnterMs=%lld firstFrameMs=%lld "
+            "frameCount=%d observeReason=%s\n",
+            static_cast<long long>(g_cpp_timer_set_ms.load()),
+            static_cast<long long>(g_cpp_timer_fired_ms.load()),
+            static_cast<long long>(g_exec_enter_ms.load()),
+            static_cast<long long>(g_first_frame_ms.load()),
+            g_frame_count.load(), reason == 1 ? "fired" : "timeout");
+        std::printf("RUST_HOST_IOS forensics=done elapsedMs=%lld\n",
+                    static_cast<long long>(end_ms));
+        std::fflush(stdout);
+        prism_ios_probe_finish();
+        prism_ios_probe_quit();
+    });
 }
 
 // 树/迁移链取证定义在 forensics.cpp（700 行硬上限拆分，见该文件头注释）；
@@ -389,8 +544,15 @@ int main(int argc, char *argv[]) {
                              // First-frame instant and cumulative frame
                              // count (atomic; printed at finish).
                              const int count = ++g_frame_count;
-                             if (count == 1 && g_probe_clock)
-                                 g_first_frame_ms.store(g_probe_clock->elapsed());
+                             if (count == 1) {
+                                 if (g_probe_clock)
+                                     g_first_frame_ms.store(g_probe_clock->elapsed());
+                                 // 观察窗口从首帧起算（审查要求）。
+                                 // The observe window starts at the first
+                                 // frame (the review's requirement).
+                                 if (g_observe_arm)
+                                     g_observe_arm();
+                             }
                              prism_ios_probe_frame();
                              // 首帧后在 GUI 线程复查页面：report_page 的
                              // 第二次调用只在仍未记录时生效（Rust 侧
@@ -404,140 +566,53 @@ int main(int argc, char *argv[]) {
                          });
     }
 
-    // 3d) finish 前 1 秒（1500ms 时）：读 ② 的 fired 与 ③ 的 v 并手动
-    // 补触发 coreLoader（④）。补触发后给 900ms 让异步 component 与迁移
-    // 完成，2500ms 的 finish 取证再查迁移三件套。QML Timer 与动画时钟
-    // 同源于动画时钟（Qt 文档），startupTimer 若因动画时钟停摆而不触发，
-    // v 停在 0；若动画在跑而 startupTimer 仍不触发，问题在别处。④ 的
-    // setProperty 直接改 QML 属性（WindowsSplit.qml:66 的 active: false
-    // 是初始值，非绑定，运行期赋值合法）。
-    // 3d) one second before finish (at 1500 ms): read ②'s fired and ③'s
-    // v and manually re-trigger coreLoader (④). The re-trigger gets 900 ms
-    // for the asynchronous component and the migration to finish; the
-    // 2500 ms forensics then re-check the migration trio. The QML Timer
-    // and the animation clock share the animation clock (Qt docs): if the
-    // clock stalls, v stays 0 and startupTimer never fires; if the
-    // animation runs while startupTimer still does not fire, the problem
-    // lies elsewhere. ④'s setProperty writes the QML property directly
-    // (WindowsSplit.qml:66's active: false is an initial value, not a
-    // binding, so a runtime write is legal).
-    QTimer::singleShot(1500, [root] {
-        QObject *root_object = root_object_of(root);
-        if (!root_object)
+    // 3d/5) 观察窗口按条件结束（审查要求，run 49834321391 的混杂因素
+    // 修正）：从首帧开始算，等到 startupTimer 自发触发
+    // （windowsSplitStartupTimer 的 running 转 false）或首帧后满
+    // kObserveMaxMs(8000)，两者先到为准；随后做手动补触发（④）与
+    // finish 取证。固定 1500/2500ms 在慢 runner 上会让 basic 那类
+    // "首帧晚、观察短"的启动被误判为失败。
+    // 3d/5) the observe window ends on a condition (the review's request,
+    // the confound from run 49834321391): from the first frame, wait for
+    // startupTimer to fire on its own (windowsSplitStartupTimer's running
+    // turning false) or for kObserveMaxMs (8000) after the first frame,
+    // whichever comes first; then the manual re-trigger (④) and the finish
+    // forensics. A fixed 1500/2500 ms window made late-first-frame runs
+    // (the basic kind) look like failures on a slow runner.
+    // 首帧后 200ms 轮询 startupTimer 是否自发触发（每 200ms 一次），
+    // 并在首帧后 kObserveMaxMs 处兜底超时。两个排程都只在首帧后排一次。
+    // Poll whether startupTimer fired every 200 ms after the first frame,
+    // with a kObserveMaxMs backstop. Both schedules are armed once, from
+    // the first frame.
+    g_observe_arm = [root](void) {
+        if (g_observe_scheduled.exchange(true))
             return;
-        // ② qmlTimer 的 fired 属性（run 49799918429 后改走属性读取，
-        // 不依赖 console.log 转发）。1500ms 与 finish 时各读一次。
-        // ② qmlTimer's fired property (run 49799918429 switched to a
-        // property read instead of console.log forwarding). Read at
-        // 1500 ms and again at finish.
-        QObject *qml_timer_object =
-            root_object->findChild<QObject *>(QStringLiteral("probeQmlTimer"));
-        if (qml_timer_object) {
-            const QVariant fired = qml_timer_object->property("fired");
-            std::printf(
-                "RUST_HOST_IOS probe=qmlTimer fired=%s elapsedMs=%lld\n",
-                fired.isValid() ? (fired.toBool() ? "true" : "false") : "INVALID",
-                static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
-        } else {
-            std::printf("RUST_HOST_IOS probe=qmlTimer fired=MISSING\n");
-        }
-        // ③ 动画值：findChild 按 objectName 取 probeAnimHost 再读 v。
-        // ③ animation value: findChild by objectName, then read v.
-        QObject *anim_host =
-            root_object->findChild<QObject *>(QStringLiteral("probeAnimHost"));
-        if (anim_host) {
-            const QVariant value = anim_host->property("v");
-            std::printf(
-                "RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
-                value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
-                static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
-        } else {
-            std::printf("RUST_HOST_IOS probe=animation value=MISSING\n");
-        }
-        // ④ 手动补触发：与 startupTimer.onTriggered 的赋值同路径。
-        // ④ manual re-trigger: the same write as startupTimer.onTriggered.
-        QObject *core_loader = root_object->findChild<QObject *>(
-            QStringLiteral("windowsSplitCoreLoader"));
-        if (core_loader) {
-            core_loader->setProperty("active", true);
-            std::printf("RUST_HOST_IOS probe=manualTrigger result=SET elapsedMs=%lld\n",
-                        static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
-        } else {
-            std::printf("RUST_HOST_IOS probe=manualTrigger result=MISSING\n");
-        }
-        std::fflush(stdout);
-    });
-
-    // 5) finish：固定延时后打印树取证、summary 并退出事件循环。模拟器上
-    // 首帧与加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环
-    // 属 Rust 侧探针的 prism::App（shim 内部持有），退出经
-    // prism_ios_probe_quit。取证在 finish 之前：2500ms 后页面必已创建完，
-    // 此时的三项输出是"时序 / 树不同 / 容器不在 childItems 链上"三个
-    // 未验证推测的判据（run 49780639035 的 page FAIL）。
-    // 5) finish: after the fixed delay, print the tree forensics, the
-    // summary and quit the event loop. Loading and the first frame must
-    // finish within this window on the simulator; the timeout path
-    // finalizes on failure too. The event loop belongs to the Rust-side
-    // probe's prism::App (held by the shim); quitting goes through
-    // prism_ios_probe_quit. The forensics run before finish: 2500 ms in,
-    // the page must exist, and the three dumps are the verdict input for
-    // the three unverified conjectures (run 49780639035's page FAIL).
-    QTimer::singleShot(2500, [root, &probe_clock] {
-        dump_tree_forensics(root);
-        // 时刻汇总（run 49799918429 的判读输入）：cppTimer 设定/触发、
-        // exec 进入、首帧、累计帧数；② 的 fired 与 ③ 的 v 第二次读取；
-        // 窗口只读观测 isSceneGraphInitialized/isExposed。
-        // Timestamp summary (run 49799918429's verdict input): the
-        // cppTimer setup/fire instants, the exec-entry instant, the first
-        // frame and the cumulative frame count; a second read of ②'s fired
-        // and ③'s v; read-only window observations
-        // isSceneGraphInitialized/isExposed.
-        QObject *root_object = root_object_of(root);
-        if (root_object) {
-            QObject *qml_timer_object = root_object->findChild<QObject *>(
-                QStringLiteral("probeQmlTimer"));
-            if (qml_timer_object) {
-                const QVariant fired = qml_timer_object->property("fired");
-                std::printf(
-                    "RUST_HOST_IOS probe=qmlTimer fired=%s elapsedMs=%lld\n",
-                    fired.isValid() ? (fired.toBool() ? "true" : "false") : "INVALID",
-                    static_cast<long long>(probe_clock.elapsed()));
-            } else {
-                std::printf("RUST_HOST_IOS probe=qmlTimer fired=MISSING\n");
-            }
-            QObject *anim_host = root_object->findChild<QObject *>(
-                QStringLiteral("probeAnimHost"));
-            if (anim_host) {
-                const QVariant value = anim_host->property("v");
-                std::printf(
-                    "RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
-                    value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
-                    static_cast<long long>(probe_clock.elapsed()));
-            } else {
-                std::printf("RUST_HOST_IOS probe=animation value=MISSING\n");
-            }
-        }
-        if (auto *win = qobject_cast<QQuickWindow *>(root_object)) {
-            std::printf(
-                "RUST_HOST_IOS probe=window sceneGraphInitialized=%d exposed=%d\n",
-                win->isSceneGraphInitialized() ? 1 : 0,
-                win->isExposed() ? 1 : 0);
-        }
-        std::printf(
-            "RUST_HOST_IOS forensics=timestamps cppTimerSetMs=%lld "
-            "cppTimerFiredMs=%lld execEnterMs=%lld firstFrameMs=%lld "
-            "frameCount=%d\n",
-            static_cast<long long>(g_cpp_timer_set_ms.load()),
-            static_cast<long long>(g_cpp_timer_fired_ms.load()),
-            static_cast<long long>(g_exec_enter_ms.load()),
-            static_cast<long long>(g_first_frame_ms.load()),
-            g_frame_count.load());
-        std::printf("RUST_HOST_IOS forensics=done elapsedMs=%lld\n",
-                    static_cast<long long>(probe_clock.elapsed()));
-        std::fflush(stdout);
-        prism_ios_probe_finish();
-        prism_ios_probe_quit();
-    });
+        QTimer::singleShot(kObserveMaxMs, [root](void) {
+            if (g_observe_done.exchange(true))
+                return;
+            finish_observe(root, 2);
+        });
+        // 递归用 shared_ptr 自捕获：std::function 的自引用捕获在初始化
+        // 完成前不可见（g++ 实测 'poll' is not captured）。
+        // Recursion captures itself through a shared_ptr: a std::function
+        // capturing itself is not visible before initialization completes
+        // (g++ reports 'poll' is not captured).
+        auto poll = std::make_shared<std::function<void(int)>>();
+        *poll = [root, poll](int tick) {
+            QTimer::singleShot(200, [root, poll, tick](void) {
+                if (g_observe_done.load())
+                    return;
+                if (startup_timer_fired(root_object_of(root))) {
+                    if (g_observe_done.exchange(true))
+                        return;
+                    finish_observe(root, 1);
+                    return;
+                }
+                (*poll)(tick + 1);
+            });
+        };
+        (*poll)(0);
+    };
 
     // Rust 侧 App::exec 即 QApplication::exec；退出码经 C 桥回传。
     // 进入 exec 前记录时刻（run 49799918429 的"进得晚还是延后"判据）。
