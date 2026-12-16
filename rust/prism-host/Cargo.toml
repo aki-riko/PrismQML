@@ -63,6 +63,14 @@ required-features = ["selfcheck"]
 name = "updater_runtime_probe"
 required-features = ["selfcheck"]
 
+# iOS simulator launch probe. Its checks live in src/ios_probe.rs (a lib
+# module) so the staticlib produced by `cargo rustc --crate-type staticlib`
+# carries every probe symbol; the executable main lives in
+# ios_probe/main.cpp (the Qt half) and Xcode performs the final link.
+# iOS 模拟器启动探针。检查逻辑在 src/ios_probe.rs（库模块），staticlib
+# （cargo rustc --crate-type staticlib）产物即含全部探针符号；可执行体
+# main 在 ios_probe/main.cpp（Qt 半边），最终链接由 Xcode 完成。
+
 # Fake installer used by the runtime probe; it only writes a marker file.
 # 运行时探针使用的假安装包，只写一个标记文件。
 [[bin]]

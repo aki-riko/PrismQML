@@ -169,6 +169,9 @@ pub(crate) mod ffi {
         fn prism_window_can_go_back(window: Pin<&mut Window>) -> bool;
         fn prism_window_has_previous_page(window: Pin<&mut Window>) -> bool;
         fn prism_window_is_valid(window: Pin<&mut Window>) -> bool;
+        // usize (not QObject*): the iOS probe casts it back outside this crate.
+        // usize 而非 QObject*：iOS 探针在本 crate 之外把它转回根对象。
+        fn prism_window_root_object(window: Pin<&mut Window>) -> usize;
 
         // Android probe: raw root object pointer as usize (0 = nullptr,
         // before show()); cxx does not carry raw pointers. The android

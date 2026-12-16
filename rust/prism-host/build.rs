@@ -57,9 +57,15 @@ const PRISM_INPUTS: &[&str] = &[
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.join("..").join("..");
-    let cpp_dir = repo_root.join("cpp");
-    let qt_host_path =
-        env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
+    // PRISM_CPP_DIR overrides the cpp/ tree (the iOS probe CMake project passes
+    // the same absolute path so build.rs's prism build and the subproject's
+    // point at one tree). Default stays repo_root/cpp.
+    // PRISM_CPP_DIR 覆盖 cpp/ 源码树（iOS 探针 CMake 工程传同一路径，保证
+    // build.rs 的 prism 构建与子工程指向同一棵树）。默认 repo_root/cpp。
+    let cpp_dir = env::var("PRISM_CPP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| repo_root.join("cpp"));
+    let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
     // Build scripts see the compile target through CARGO_CFG_TARGET_*, not cfg!.
     // 构建脚本通过 CARGO_CFG_TARGET_* 读取目标平台，不能用 cfg!。
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -69,6 +75,7 @@ fn main() {
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
+    println!("cargo:rerun-if-env-changed=PRISM_CPP_DIR");
     println!("cargo:rerun-if-env-changed=PRISM_QT_ANDROID");
     println!("cargo:rerun-if-env-changed=QT_ANDROID");
     println!("cargo:rerun-if-env-changed=PRISM_QT_IOS");
@@ -187,11 +194,20 @@ fn main() {
             "iOS Qt toolchain not found: {}",
             toolchain.display()
         );
+        // 取证（run 49521970954 的 otool）：Qt 6.10.3 iOS 包是 fat 包，
+        // arm64 = 真机、x86_64 = 模拟器（无 arm64 模拟器切片），故模拟器
+        // 构建取 x86_64；本分支只在 target_os == "ios" 时生效，桌面
+        // （else 分支）与 Android 不受影响。
+        // Evidence (otool from run 49521970954): the Qt 6.10.3 iOS package
+        // is a fat package with arm64 = device and x86_64 = simulator (no
+        // arm64 simulator slice), so simulator builds use x86_64. This
+        // branch only runs when target_os == "ios"; desktop (else branch)
+        // and Android are unaffected.
         cmake_config
             .define("CMAKE_TOOLCHAIN_FILE", &toolchain)
             .define("CMAKE_PREFIX_PATH", &qt_ios)
             .define("CMAKE_OSX_SYSROOT", "iphonesimulator")
-            .define("CMAKE_OSX_ARCHITECTURES", "arm64")
+            .define("CMAKE_OSX_ARCHITECTURES", "x86_64")
             .define("QT_HOST_PATH", &qt_host_path);
     } else if target_os == "emscripten" {
         // The cmake crate wraps CMake in emcmake/emmake automatically for

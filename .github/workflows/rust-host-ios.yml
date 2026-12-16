@@ -1,0 +1,559 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# iOS 模拟器启动探针。不挂进 Build All: 这里的失败不得影响现有门禁平台。
+# iOS simulator launch probe. Not part of Build All: failures here must not
+# gate the existing platforms. 手动触发, 或推送探针源码/本文件时运行。
+name: Rust host iOS simulator probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-ios.yml"
+
+jobs:
+  ios-probe:
+    name: iOS simulator probe (macos)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.10.3"
+    steps:
+      - uses: actions/checkout@v4
+
+      # install-qt-action 内部用 python3 执行 pip install；macos-26 的
+      # Homebrew python3 受 PEP 668 保护（externally-managed-environment），
+      # 必须由 setup-python 提供可用解释器并让 action 跳过自装。照
+      # build-all.yml 的做法。
+      # install-qt-action runs pip install with python3; macOS-26's Homebrew
+      # python3 is PEP 668 protected, so setup-python must supply the
+      # interpreter and the action must skip its own. Same as build-all.yml.
+      - name: Set up Python (for install-qt-action pip)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust (iOS simulator target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-ios
+
+      - name: Install Qt (macOS desktop host)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Install Qt for iOS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: ios
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Cache Rust host build (iOS simulator)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-ios-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-ios-
+
+      - name: Export Qt paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          QT_BASE="$RUNNER_WORKSPACE/Qt/$QT_VERSION"
+          {
+            echo "QT_IOS=$QT_BASE/ios"
+            echo "QT_HOST=$QT_BASE/macos"
+          } >> "$GITHUB_ENV"
+
+      - name: Build prism-host static library for iOS simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QT_HOST_PATH="$QT_HOST"
+          export PRISM_QT_IOS="$QT_IOS"
+          export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          test -x "$QT_HOST/bin/qmake6"
+          mkdir -p "$RUNNER_TEMP/qt-ios"
+          cat > "$RUNNER_TEMP/qt-ios/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_IOS
+          [Paths]
+          Prefix=$QT_IOS
+          Documentation=$QT_IOS/doc
+          Headers=$QT_IOS/include
+          Libraries=$QT_IOS/lib
+          LibraryExecutables=$QT_IOS/libexec
+          Binaries=$QT_IOS/bin
+          Plugins=$QT_IOS/plugins
+          QmlImports=$QT_IOS/qml
+          ArchData=$QT_IOS
+          Data=$QT_IOS
+          Translations=$QT_IOS/translations
+          Settings=$QT_IOS/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-ios/qt.conf" > "$RUNNER_TEMP/qt-ios/qmake"
+          chmod +x "$RUNNER_TEMP/qt-ios/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-ios/qmake"
+          # Qt 6.10.3 ships the pre-QTBUG-145239 branch order in qyieldcpu.h:
+          # with the macOS 26.4+ SDK clang, __has_builtin(__yield) reports true
+          # while __yield() needs a declaration from <arm_acle.h>, so cc-rs
+          # compiling Qt headers for cxx-qt fails with "implicitly declaring
+          # library function '__yield'". Apply Qt's own upstream fix (commit
+          # a76004f, first released in 6.11.1) by checking the real intrinsic
+          # first, and fail loudly if the installed header no longer matches.
+          # The guard tests the FIRST branch only: the original header already
+          # contains the later "#elif __has_builtin(__builtin_arm_yield)" line.
+          # Qt 6.10.3 的 qyieldcpu.h 仍是 QTBUG-145239 修复前的分支顺序: macOS
+          # 26.4+ SDK 的 clang 会报告 __has_builtin(__yield) 为真, 但 __yield()
+          # 需要 <arm_acle.h> 的声明, cc-rs 为 cxx-qt 编译 Qt 头因此失败。这里
+          # 应用 Qt 官方修复(提交 a76004f, 6.11.1 起发布)优先使用真实内建, 并在
+          # 已安装头文件不再匹配时显式失败。守卫只判断第一个分支: 原始头文件里
+          # 本来就含有后面那条 "#elif __has_builtin(__builtin_arm_yield)"。
+          # BEGIN qyieldcpu-patch
+          QYIELD="${QYIELD:-$QT_IOS/lib/QtCore.framework/Headers/qyieldcpu.h}"
+          test -f "$QYIELD"
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+          test "$(grep -c '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
+          test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
+          # END qyieldcpu-patch
+          # 探针检查逻辑在 lib 模块 src/ios_probe.rs：先编 rlib（build-all
+          # ios job 同款，验证 lib 干净），再编 staticlib（最终链接交给
+          # qt-cmake + xcodebuild，rustc 不再直接链接 iOS 可执行文件——
+          # 直接链接会选进 Qt 包 device 切片，ld 报 iOS vs iOS-simulator）。
+          # The probe checks live in the lib module src/ios_probe.rs: build the
+          # rlib first (same as build-all's ios job, proving the lib is clean),
+          # then the staticlib (final linking goes to qt-cmake + xcodebuild;
+          # rustc must not link the iOS executable directly — that picks the
+          # Qt package's device slice and ld reports iOS vs iOS-simulator).
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release \
+            --target x86_64-apple-ios --lib
+          cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
+            --target x86_64-apple-ios --lib --crate-type staticlib
+          test -f .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
+
+      # 取证：Qt iOS 包的切片究竟为哪种模拟器编（CI 证据：ld 报
+      # QSQLiteDriverPlugin_init.cpp.o built for 'iOS'）。lipo -info 看
+      # 架构，otool -l 看 LC_BUILD_VERSION 的 platform 字段（IOS=真机，
+      # IOSSIMULATOR=模拟器）。放在 configure 之前，不影响后续步骤。
+      # Evidence: what simulator arch the Qt iOS package was built for (CI
+      # evidence: ld reports QSQLiteDriverPlugin_init.cpp.o built for
+      # 'iOS'). lipo -info shows architectures; otool -l shows the
+      # LC_BUILD_VERSION platform field (IOS=device, IOSSIMULATOR=
+      # simulator). Runs before configure so later steps are unaffected.
+      - name: Inspect Qt iOS package architectures
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "=== runner arch: $(uname -m) ==="
+          for target in \
+            "$QT_IOS/lib/libQt6Core.a" \
+            "$QT_IOS/lib/QtCore.framework/QtCore" \
+            "$QT_IOS/lib/libQt6Gui.a" \
+            "$QT_IOS/lib/QtGui.framework/QtGui" \
+            "$QT_IOS/plugins/sqldrivers/objects-Release/QSQLiteDriverPlugin_init/QSQLiteDriverPlugin_init.cpp.o"
+          do
+            echo "=== $target ==="
+            if [ ! -e "$target" ]; then
+              echo "MISSING"
+              continue
+            fi
+            lipo -info "$target" 2>&1 || true
+            otool -l "$target" 2>/dev/null | grep -A4 LC_BUILD_VERSION || true
+          done
+          echo "=== Qt iOS package layout ==="
+          find "$QT_IOS/lib" -maxdepth 1 -name "*.a" | head -20
+          ls "$QT_IOS/lib" | head -20
+
+      - name: Configure & build iOS probe .app (simulator)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 架构取证（run 49521970954 的 otool）：Qt 6.10.3 iOS 包是 fat
+          # 包，arm64 = 真机、x86_64 = 模拟器（246 个成员各出现一次
+          # platform 2 与一次 platform 7；无 arm64 模拟器切片）。故
+          # configure/xcodebuild 与 Rust（x86_64-apple-ios）、prism
+          # （build.rs 的 CMAKE_OSX_ARCHITECTURES=x86_64）统一取
+          # x86_64；arm64 runner 上模拟器经 Rosetta 运行。
+          # Evidence (otool from run 49521970954): the Qt 6.10.3 iOS package
+          # is fat with arm64 = device and x86_64 = simulator (246 members
+          # each carrying one platform 2 and one platform 7; no arm64
+          # simulator slice). So configure/xcodebuild align with Rust
+          # (x86_64-apple-ios) and prism (build.rs's
+          # CMAKE_OSX_ARCHITECTURES=x86_64); the simulator runs under
+          # Rosetta on arm64 runners.
+          "$QT_IOS/bin/qt-cmake" -S rust/prism-host/cmake/ios -B .artifacts/cpp/ci-ios-rust \
+            -G Xcode \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
+            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a" \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cd .artifacts/cpp/ci-ios-rust
+          # 工程名=顶层 project(prism_host_ios_probe) → prism_host_ios_probe.xcodeproj
+          # 不用 | tail(pipefail下会吞 xcodebuild 失败码 → 假成功)。
+          # ARCHS/ONLY_ACTIVE_ARCH=NO 与上方 configure 的
+          # CMAKE_OSX_ARCHITECTURES=x86_64 一致（同一取证证据）：模拟器
+          # 只有 x86_64 切片，ONLY_ACTIVE_ARCH=YES 在 arm64 runner 上会
+          # 选中 arm64 真机切片。
+          # ARCHS/ONLY_ACTIVE_ARCH=NO match the configure's
+          # CMAKE_OSX_ARCHITECTURES=x86_64 (same evidence): the simulator
+          # only has an x86_64 slice, and ONLY_ACTIVE_ARCH=YES on an arm64
+          # runner would pick the arm64 device slice.
+          # deployment target 17.0：取证 run 的 otool 输出 minos 17.0 /
+          # sdk 17.4——Qt 对象按最低 iOS 17.0 编（run 49521970954）。
+          # deployment target 17.0: the evidence run's otool output shows
+          # minos 17.0 / sdk 17.4 — Qt objects were built for iOS 17.0 at
+          # minimum (run 49521970954).
+          xcodebuild -project prism_host_ios_probe.xcodeproj \
+            -scheme prism_ios_probe \
+            -configuration Release -sdk iphonesimulator \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          echo "=== 产物 .app ==="
+          find . -name "*.app" -type d
+          # 证据：qmlimportscanner 生成的导入文件必须含 qtquick2plugin
+          # （run 49755235870 的 module not found 即此文件缺该插件）。
+          # Evidence: the qmlimportscanner-generated imports file must
+          # contain qtquick2plugin (run 49755235870's module-not-found
+          # means the file lacked that plugin).
+          find . -name "*qml_imports*" -o -name "*qml_plugin_imports*" | head -5
+          find . -name "*.cmake" -path "*qml_imports*" -exec grep -l "QtQuick" {} + || true
+          # 证据：最终可执行里的资源初始化符号。审查推断（未验证）：
+          # build.rs 的 cmake 构建树里的 prism qrc 与本工程
+          # add_subdirectory(cpp/) 的 prism 目标是两份产物，页面资源若只
+          # 进了前者就不会出现在最终 .app 里。列出 qInitResources 符号
+          # 供判读（run 49774462351 的 页面加载失败 即此疑点）。
+          # Evidence: the resource-initialization symbols inside the final
+          # executable. Review inference (unverified): build.rs's cmake
+          # tree and this project's add_subdirectory(cpp/) build two
+          # separate prism targets, so a page resource that only entered
+          # the former never reaches the final .app. List the
+          # qInitResources symbols for interpretation (run 49774462351's
+          # page-load failure is exactly this suspicion).
+          APP_EXE="$(find . -name "prism_ios_probe" -type f -perm -u+x | head -n 1)"
+          echo "APP_EXE=$APP_EXE"
+          test -n "$APP_EXE"
+          nm -m "$APP_EXE" 2>/dev/null | grep -i "qInitResources\|qCleanupResources" || true
+
+      - name: Launch probe in simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          # .app 目录名取自目标名（prism_ios_probe），不是
+          # MACOSX_BUNDLE_BUNDLE_NAME（那只进 Info.plist 的 CFBundleName）；
+          # CI 证据（run 49535064307）：实际产物是 prism_ios_probe.app/。
+          # The .app directory name comes from the target name
+          # (prism_ios_probe), not MACOSX_BUNDLE_BUNDLE_NAME (which only
+          # lands in Info.plist CFBundleName); CI evidence (run
+          # 49535064307): the actual artifact is prism_ios_probe.app/.
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
+          test -n "$APP"
+          # 证据：simctl JSON 的真实结构（devices 是 {runtime: [设备...]}，
+          # CI 证据 run 49750261967：'list' object has no attribute 'get'）。
+          # Evidence: the real simctl JSON shape (devices maps a runtime id
+          # to a device list; CI evidence run 49750261967: 'list' object
+          # has no attribute 'get').
+          xcrun simctl list devices available --json | head -c 1500 || true
+          echo
+          # 选一台可用的 iPhone 模拟器：两层遍历 {runtime: [设备]}，只取
+          # runtime 标识含 iOS 的；多个候选时按 runtime 标识里的版本号
+          # 数值元组降序（取最高版本），同版本按设备名排序保证确定性。
+          # Pick an available iPhone simulator: iterate the {runtime:
+          # [device]} mapping, keep only runtimes whose id contains iOS;
+          # among candidates sort by the numeric version tuple parsed from
+          # the runtime id (highest first), ties broken by device name for
+          # determinism.
+          cat > "$RUNNER_TEMP/pick_udid.py" <<'PYEOF'
+          import json
+          import re
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          candidates = []
+          for runtime, device_list in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in device_list:
+                  if device.get("isAvailable") and device["name"].startswith(
+                      "iPhone"
+                  ):
+                      candidates.append((runtime, device))
+          if not candidates:
+              sys.exit("no available iPhone simulator")
+
+          def version_key(runtime):
+              numbers = re.findall(r"[0-9]+", runtime)
+              return tuple(int(number) for number in numbers) or (0,)
+
+          candidates.sort(key=lambda pair: (version_key(pair[0]), pair[1]["name"]),
+                         reverse=True)
+          print(candidates[0][1]["udid"])
+          PYEOF
+          # 单独脚本：heredoc 与续行同块时 bash 解析互相干扰。
+          # Separate script: heredocs and continuations clash in one block.
+          # set -euo pipefail：python 失败时退出码不被 echo 盖掉
+          # （CI 证据 run 49750261967：python 报错后脚本仍继续）。
+          # set -euo pipefail: a python failure must not be masked by echo
+          # (CI evidence run 49750261967: the script kept going after the
+          # python error).
+          cat > "$RUNNER_TEMP/pick_udid.sh" <<'SHEOF'
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available --json | python3 "$RUNNER_TEMP/pick_udid.py")"
+          echo "$UDID"
+          SHEOF
+          UDID="$(bash "$RUNNER_TEMP/pick_udid.sh")"
+          # 选不到设备时立即失败（pipefail 下仍可能拿到空串）。
+          # Fail immediately without a device (pipefail alone can still
+          # yield an empty string).
+          test -n "$UDID"
+          echo "UDID=$UDID  APP=$APP"
+          # Rosetta 证据：arm64 runner 上 x86_64 模拟器经 Rosetta 运行；
+          # 没有安装时只报告，不擅自安装。
+          # Rosetta evidence: x86_64 simulators run under Rosetta on arm64
+          # runners; report only when absent (never install unasked).
+          /usr/bin/pgrep -q oahd && echo rosetta=1 || echo rosetta=0
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          # 机制取证：SIMCTL_CHILD_<NAME> 前缀的环境变量经 simctl 传给
+          # App（前缀剥掉）。simctl 的 help 文本在 runner 上现取现证，
+          # 不凭记忆断言；取不到时只报告，不改变判定。
+          # Mechanism evidence: environment variables prefixed with
+          # SIMCTL_CHILD_<NAME> reach the App through simctl with the
+          # prefix stripped. Capture the simctl help text on the runner
+          # instead of asserting from memory; report only when absent.
+          echo "=== simctl help (launch/spawn) ==="
+          xcrun simctl help launch 2>&1 | head -30 || true
+          xcrun simctl help spawn 2>&1 | head -30 || true
+          echo "=== SIMCTL_CHILD mentions in help ==="
+          { xcrun simctl help launch 2>&1; xcrun simctl help spawn 2>&1; } \
+            | grep -n "SIMCTL_CHILD" || echo "SIMCTL_CHILD not mentioned in help"
+          # 第一次启动（门禁判定以此为准）：QSG_INFO=1 只多打渲染循环
+          # 信息。SIMCTL_CHILD_ 前缀剥掉后 App 看到 QSG_INFO=1。
+          # First launch (the gate verdict comes from this one): QSG_INFO=1
+          # only adds render-loop information. The SIMCTL_CHILD_ prefix is
+          # stripped, so the App sees QSG_INFO=1.
+          SIMCTL_CHILD_QSG_INFO=1 \
+            xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+            | tee "$RUNNER_TEMP/ios-probe.log" || true
+          # 兜底: --console-pty 失败时用系统日志抓取。processImagePath
+          # 匹配可执行文件名，取目标名 prism_ios_probe（find 那轮已证实
+          # 可执行名是 prism_ios_probe，PrismHostIosProbe 只是
+          # CFBundleName；run 49750261967 的 APP 路径为证）。
+          # Fallback: capture via the system log if --console-pty fails.
+          # processImagePath matches the executable name, the target name
+          # prism_ios_probe (the find round proved the executable is
+          # prism_ios_probe; PrismHostIosProbe is only the CFBundleName;
+          # run 49750261967's APP path is the evidence).
+          xcrun simctl spawn "$UDID" log show --predicate \
+            'processImagePath CONTAINS "prism_ios_probe"' --last 2m \
+            > "$RUNNER_TEMP/ios-probe-syslog.log" 2>&1 || true
+          # 断言: console-pty 输出或系统日志任一包含全部 OK 行。
+          # Assert: console-pty output or the system log contains all OK lines.
+          # 合同测试的 bash -n 解析把续行区间占位为不带反斜杠的首行，
+          # 故 for 头必须整体以 "; do" 结束，管道续接行才有命令开头。
+          # The contract test's bash -n parse strips continuation backslashes,
+          # so the for header must end wholly with "; do" for the body's
+          # grep to remain a standalone command.
+          for marker in "RUST_HOST_IOS check=app result=OK" "RUST_HOST_IOS check=window result=OK" "RUST_HOST_IOS check=page result=OK" "RUST_HOST_IOS check=qml result=OK" "RUST_HOST_IOS check=frame result=OK" "RUST_HOST_IOS summary total=5 ok=5 result=OK"; do
+            grep -q "$marker" "$RUNNER_TEMP/ios-probe.log" "$RUNNER_TEMP/ios-probe-syslog.log"
+          done
+
+      - name: Diagnostic launches (basic x3 alternating with simple driver x3)
+        # 诊断用多次启动，不计入门禁。run 49834321391 的三组结果里
+        # basic 由 5/5 变 4/5，失败那次首帧晚（exec→首帧 6195ms）、
+        # 首帧后只观察约 1.5s 出 3 帧就结束——样本数不足以下结论。
+        # 本轮：①观察窗口已改为按条件结束（探针侧，首帧后等
+        # startupTimer 自发触发或满 8000ms）；②basic ×3 与 simple
+        # driver ×3 交替各跑，累积样本。判读看每次的 observe reason、
+        # frames、startupTimer.running、check=page。
+        # Multiple diagnostic launches, not part of the gate. Run
+        # 49834321391 flipped basic from 5/5 to 4/5; that failure had a
+        # late first frame (6195 ms from exec) and only about 1.5 s / 3
+        # frames after it before the probe ended — not enough samples.
+        # This round: ① the observe window now ends on a condition (probe
+        # side: wait for startupTimer to fire or 8000 ms after the first
+        # frame); ② basic x3 alternating with simple driver x3 to build
+        # up samples. Read each run's observe reason, frames,
+        # startupTimer.running and check=page.
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
+          test -n "$APP" || { echo "no .app found"; exit 0; }
+          # 取已启动的模拟器 UDID。脚本进文件再执行：heredoc 正文里放
+          # 单引号多行 python 会与解析器的续行区间互相干扰
+          # （合同测试的 bash -n 曾报 unexpected EOF）。
+          # Fetch the booted simulator's UDID. The script goes into a file
+          # first: a multi-line quoted python body inside a heredoc clashes
+          # with the parser's continuation region (the contract test's
+          # bash -n once reported unexpected EOF).
+          cat > "$RUNNER_TEMP/pick_booted.py" <<'PYEOF'
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          for devices_by_runtime in devices.values():
+              for device in devices_by_runtime:
+                  if device.get("state") == "Booted":
+                      print(device["udid"])
+                      raise SystemExit(0)
+          raise SystemExit(1)
+          PYEOF
+          UDID="$(xcrun simctl list devices booted --json \
+            | python3 "$RUNNER_TEMP/pick_booted.py")" || true
+          test -n "$UDID" || { echo "no booted simulator"; exit 0; }
+          echo "UDID=$UDID"
+
+          # 单次启动：先 terminate 上一次，再按给定环境变量启动，日志
+          # 存 $2，并摘录判定行。参数：$1=标签 $2=日志名 $3..=环境变量。
+          # One launch: terminate the previous one, launch with the given
+          # environment variables, store the log under $2 and excerpt the
+          # verdict lines. Arguments: $1=label $2=log name $3..=env vars.
+          run_once() {
+            local label="$1" logname="$2"
+            shift 2
+            xcrun simctl terminate "$UDID" life.9li.prism.host.ios.probe || true
+            sleep 2
+            env "$@" SIMCTL_CHILD_QSG_INFO=1 \
+              xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+              | tee "$RUNNER_TEMP/$logname" || true
+            echo "=== $label probe/observe/check lines ==="
+            grep -E "probe=|observe |timestamps|check=|summary" "$RUNNER_TEMP/$logname" || true
+            echo "=== $label QSG render-loop / animation-driver lines ==="
+            grep -iE "qsg|render ?loop|threaded|animation ?driver|elapsed" \
+              "$RUNNER_TEMP/$logname" | head -30 || true
+          }
+
+          # 交替九次：threaded、basic、simple 三种各 3 轮。交替而非分组，
+          # 避免把某一时间段的 runner 负载系统性归给某一配置。
+          # threaded 组不带环境变量（Qt 默认，即 vsync 驱动）：run
+          # 49840058112 的门禁那次就是这一组，且它也 5/5 OK——之前
+          # "threaded 下动画时钟停摆"的结论被证伪，需要三组延迟数据对比。
+          # Nine alternating runs: threaded, basic and simple, three rounds
+          # each. Alternating rather than grouping keeps a stretch of
+          # runner load from being attributed systematically to one
+          # configuration. The threaded group carries no environment
+          # variables (Qt's default, i.e. the vsync-driven animation):
+          # run 49840058112's gate launch was exactly this group and it
+          # also reached 5/5 OK — the earlier "the animation clock stalls
+          # under threaded" conclusion is falsified, and three groups of
+          # latency data are needed for comparison.
+          for round in 1 2 3; do
+            run_once "threaded-round$round" "ios-probe-threaded-$round.log"
+            run_once "basic-round$round" "ios-probe-basic-$round.log" \
+              "SIMCTL_CHILD_QSG_RENDER_LOOP=basic"
+            run_once "simple-round$round" "ios-probe-simple-$round.log" \
+              "SIMCTL_CHILD_QSG_RENDER_LOOP=threaded" \
+              "SIMCTL_CHILD_QSG_USE_SIMPLE_ANIMATION_DRIVER=1"
+          done
+
+          # 汇总表：每次启动的 observe reason / frames / delayMs /
+          # startupTimer.running / check=page。delayMs = endMs -
+          # firstFrameMs，即首帧到观察结束的间隔。
+          # Summary table: each launch's observe reason / frames / delayMs /
+          # startupTimer.running / check=page. delayMs = endMs -
+          # firstFrameMs, i.e. the interval from the first frame to the end
+          # of the observe window.
+          echo "=== SUMMARY (label reason frames delayMs startupTimerRunning checkPage) ==="
+          for logname in ios-probe-threaded-1.log ios-probe-basic-1.log \
+                         ios-probe-simple-1.log ios-probe-threaded-2.log \
+                         ios-probe-basic-2.log ios-probe-simple-2.log \
+                         ios-probe-threaded-3.log ios-probe-basic-3.log \
+                         ios-probe-simple-3.log; do
+            path="$RUNNER_TEMP/$logname"
+            test -f "$path" || { echo "$logname MISSING"; continue; }
+            first="$(grep -o "observe reason=[a-z]* firstFrameMs=[0-9]*" "$path" | head -1 | grep -o "firstFrameMs=[0-9]*" | cut -d= -f2)"
+            endms="$(grep -o "observe reason=[a-z]* firstFrameMs=[0-9]* endMs=[0-9]*" "$path" | head -1 | grep -o "endMs=[0-9]*" | cut -d= -f2)"
+            reason="$(grep -o "observe reason=[a-z]*" "$path" | head -1 | cut -d= -f2)"
+            frames="$(grep -o "frames=[0-9]*" "$path" | head -1 | cut -d= -f2)"
+            running="$(grep -o "name=startupTimer.running value=[a-zA-Z]*" "$path" | head -1 | cut -d= -f2)"
+            checkpage="$(grep -o "check=page result=[A-Z]*" "$path" | head -1 | cut -d= -f2)"
+            delay="none"
+            test -n "$first" && test -n "$endms" && delay="$((endms - first))"
+            echo "$logname reason=${reason:-none} frames=${frames:-none} delayMs=$delay startupTimerRunning=${running:-none} checkPage=${checkpage:-none}"
+          done
+
+          # 分配置统计 delayMs 的最小/中位/最大（只用 observe 行为 fired
+          # 的样本：timeout 样本的 endMs 是 8000ms 上限而非自发触发时刻，
+          # 混进来会把延迟拉平）。python3 现取现用，不依赖额外安装。
+          # Per-configuration min/median/max of delayMs, using only the
+          # samples whose observe line reports fired: a timeout sample's
+          # endMs is the 8000 ms cap rather than the self-trigger instant,
+          # and mixing those in would flatten the latency. python3 is
+          # already on the runner; nothing extra is installed.
+          echo "=== DELAY STATS (config min median max count) ==="
+          python3 - "$RUNNER_TEMP" <<'PYEOF'
+          import pathlib
+          import re
+          import sys
+          import tempfile
+
+          temp_dir = pathlib.Path(sys.argv[1])
+          pattern = re.compile(
+              r"observe reason=(\w+) firstFrameMs=(\d+) endMs=(\d+)")
+          groups = {}
+          for config in ("threaded", "basic", "simple"):
+              for round_index in (1, 2, 3):
+                  path = temp_dir / f"ios-probe-{config}-{round_index}.log"
+                  if not path.is_file():
+                      continue
+                  match = pattern.search(path.read_text(errors="replace"))
+                  if not match or match.group(1) != "fired":
+                      continue
+                  groups.setdefault(config, []).append(
+                      int(match.group(3)) - int(match.group(2)))
+          for config in ("threaded", "basic", "simple"):
+              values = sorted(groups.get(config, []))
+              if not values:
+                  print(f"{config} min=none median=none max=none count=0")
+                  continue
+              middle = len(values) // 2
+              median = (
+                  values[middle]
+                  if len(values) % 2
+                  else (values[middle - 1] + values[middle]) // 2
+              )
+              print(f"{config} min={values[0]} median={median} "
+                    f"max={values[-1]} count={len(values)}")
+          PYEOF
+
+      - name: Upload Rust host iOS simulator library
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-ios-simulator-probe
+          path: |
+            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.rlib
+            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
+            .artifacts/cpp/ci-ios-rust/**/*.app
+          if-no-files-found: error
