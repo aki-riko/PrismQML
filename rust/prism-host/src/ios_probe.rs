@@ -148,7 +148,14 @@ thread_local! {
     static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
 }
 
-/// 首条命令（start）时创建探针。/ Create the probe on the first command.
+/// 首条命令（start）时创建探针。其他入口只借用，绝不静默再建 App
+/// （CI 证据 run 49760225852：渲染线程的 frame 回调撞上空的
+/// thread_local，二次构造 App 报 "can only be constructed once"）。
+/// Create the probe on the first command (start). Other entries only
+/// borrow — they never silently build a second App (CI evidence run
+/// 49760225852: a render-thread frame callback hit an empty
+/// thread_local and a second App construction failed with "can only be
+/// constructed once").
 fn with_probe<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Probe) -> R,
@@ -167,33 +174,67 @@ where
     })
 }
 
+/// 非 start 入口：PROBE 为 None 即报 probe_not_started 并返回默认值。
+/// Non-start entries: a None PROBE reports probe_not_started and returns
+/// the default.
+fn with_probe_or<F, R>(entry: &'static str, default: R, f: F) -> R
+where
+    F: FnOnce(&mut Probe) -> R,
+{
+    let started = PROBE.with(|cell| cell.borrow().is_some());
+    if !started {
+        println!(
+            "RUST_HOST_IOS stage={entry} result=FAIL error=probe_not_started"
+        );
+        return default;
+    }
+    with_probe(f)
+}
+
+/// 取证：线程身份与 render loop（CI 证据 run 49760225852 的二次 App
+/// 构造疑似渲染线程 thread_local）。/ Evidence: thread identity and the
+/// render loop (run 49760225852's second App construction suspected a
+/// render-thread thread_local).
+fn trace_thread(entry: &'static str) {
+    let id = std::thread::current().id();
+    println!(
+        "RUST_HOST_IOS thread=entry:{entry} thread_id={id:?}          qsg_render_loop={}",
+        std::env::var("QSG_RENDER_LOOP").unwrap_or_else(|_| "<unset>".to_owned())
+    );
+}
+
 /// C 桥入口：Qt main.cpp 经 `extern "C"` 调用。
 /// C bridge entry points called by Qt main.cpp via `extern "C"`.
 #[no_mangle]
 extern "C" fn prism_ios_probe_start() -> bool {
+    trace_thread("start");
     with_probe(|probe| probe.start())
 }
 
 #[no_mangle]
 extern "C" fn prism_ios_probe_window() -> bool {
-    with_probe(|probe| probe.build_window())
+    trace_thread("window");
+    with_probe_or("window", false, |probe| probe.build_window())
 }
 
 #[no_mangle]
 extern "C" fn prism_ios_probe_root() -> usize {
-    with_probe(|probe| probe.root())
+    trace_thread("root");
+    with_probe_or("root", 0, |probe| probe.root())
 }
 
 /// 帧计数转发：Qt 侧每收到一次 frameSwapped 调用一次。
 /// Frame tick forwarding: called once per frameSwapped from the Qt side.
 #[no_mangle]
 extern "C" fn prism_ios_probe_frame() {
-    with_probe(|probe| probe.on_frame());
+    trace_thread("frame");
+    with_probe_or("frame", (), |probe| probe.on_frame());
 }
 
 #[no_mangle]
 extern "C" fn prism_ios_probe_finish() {
-    with_probe(|probe| probe.finish());
+    trace_thread("finish");
+    with_probe_or("finish", (), |probe| probe.finish());
 }
 
 /// 进入探针 App 的事件循环（CI 证据：main.cpp 引用 prism_host::exec 未定义
