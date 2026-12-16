@@ -72,6 +72,18 @@ BASE .../qml)`，alias 恰为 `qt/qml/IosProbePage.qml`——rcc `--list-mapping
 实测拼出 `:/qt/qml/IosProbePage.qml`）。build.rs 里曾按 Android 写法加的
 ios 分支 qrc 挂载是无效代码，已删。
 
+已知迁移链卡点（run 49793541285 的运行时取值证据）：探针页已创建
+（`页面已创建 page_ 0 from qrc:/qt/qml/IosProbePage.qml`）但滞留外壳
+pages 暂存——`windowsSplitStartupTimer` 存在且 `running=true`、
+`interval=50`，`coreLoader.active` 恒 false，`onTriggered` 从未执行。
+对照：桌面 macOS 自检里这条迁移链一直通（98f5d8af 时点全绿，
+WindowsSplit.qml 的 startupTimer → coreLoader → _moveDefaultPages 路径
+不变），即同一产品代码在桌面正常、在 iOS 模拟器上卡住。QML Timer 与
+动画时钟同源（Qt 文档 qml-qtqml-timer.html："The Timer type is
+synchronized with the animation timer."）；动画时钟在 iOS 模拟器上是否
+推进未验证，区分性实验（cppTimer/qmlTimer/动画值/手动补触发四项对照）
+已加入探针，等下一轮 CI 判读。
+
 ## 三、结论
 
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +

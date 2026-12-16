@@ -16,12 +16,16 @@
 #include <QElapsedTimer>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QQmlListReference>
 #include <QQueue>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
 
 #include <cstddef>
 #include <cstdint>
@@ -326,6 +330,15 @@ static void probe_message_handler(QtMsgType type, const QMessageLogContext &,
     std::fflush(stdout);
 }
 
+// root 地址转 QObject*；0 返回 nullptr。（qmlEngine 需要对象指针。）
+// Turn a root address into a QObject*; 0 yields nullptr (qmlEngine needs an
+// object pointer).
+static QObject *root_object_of(std::size_t root_address) {
+    if (root_address == 0)
+        return nullptr;
+    return reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root_address));
+}
+
 int main(int argc, char *argv[]) {
     // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
     // 本文件不再另建 prism::App：双 App 会触发 C++ 的 s_instance qFatal。
@@ -413,6 +426,100 @@ int main(int argc, char *argv[]) {
     };
     report_page(true);
 
+    // 3c) 时钟对照实验（run 49793541285 卡点=QML Timer 未触发的区分性
+    // 实验；Qt 文档 qml-qtqml-timer.html："The Timer type is synchronized
+    // with the animation timer."，动画时钟是否推进未验证）。三项对照 +
+    // 一项手动补触发，产品代码一律不动：
+    //   ① cppTimer：QTimer::singleShot(50) —— 事件循环里的普通定时器；
+    //   ② qmlTimer：同引擎 QQmlComponent 创建 Timer{50} —— QML 动画时钟；
+    //   ③ 动画时钟：NumberAnimation 驱动 probeAnimValue，finish 前读值；
+    //   ④ 手动补触发：finish 前 1 秒 setProperty("active", true) 置
+    //      coreLoader，finish 时复查迁移三件套。
+    // 判读：①有②无③为0 → 动画时钟没推进；①也无 → 事件循环本身有问题；
+    // 三项都有而 startupTimer 仍不触发 → 问题在别处。④单独判读
+    // （区分"没触发"与"触发了但迁移失败"）。
+    // 3c) clock comparison experiment (run 49793541285's verdict input:
+    // the QML Timer never fired; Qt docs qml-qtqml-timer.html: "The Timer
+    // type is synchronized with the animation timer." — whether the
+    // animation clock advances is unverified). Three comparisons plus one
+    // manual re-trigger; no product code is touched:
+    //   ① cppTimer: QTimer::singleShot(50) — an ordinary event-loop timer;
+    //   ② qmlTimer: a Timer{50} created through the same engine — the QML
+    //   animation clock; ③ an animation clock: a NumberAnimation driving
+    //   probeAnimValue, read before finish; ④ manual re-trigger: set
+    //   coreLoader's active one second before finish, then re-check the
+    //   migration trio at finish.
+    // Verdict: ①yes②no③0 → the animation clock stalls; ①no too → the
+    // event loop itself is broken; all three yes while startupTimer still
+    // does not fire → the problem lies elsewhere. ④ is read separately
+    // (never fired vs fired-but-migration failed).
+    QQmlEngine *probe_engine = qmlEngine(root_object_of(root));
+    if (probe_engine) {
+        // ① cppTimer：50ms 与 WindowsSplitStartupTimer.interval 同值。
+        // ① cppTimer: 50 ms, matching WindowsSplitStartupTimer.interval.
+        QTimer::singleShot(50, [elapsed = probe_clock.elapsed()] {
+            std::printf("RUST_HOST_IOS probe=cppTimer fired elapsedMs=%lld\n",
+                        static_cast<long long>(
+                            g_probe_clock ? g_probe_clock->elapsed() : elapsed));
+            std::fflush(stdout);
+        });
+
+        // ② qmlTimer：同引擎 setData 创建（父对象=根窗口，随窗口销毁）。
+        // 消息经探针的消息处理器输出（probe_message_handler）。
+        // ② qmlTimer: created via setData on the same engine (parented to
+        // the root window, destroyed with it). Its console.log crosses the
+        // probe's message handler (probe_message_handler).
+        QQmlComponent qml_timer_component(probe_engine);
+        qml_timer_component.setData(QByteArray(
+            "import QtQuick\n"
+            "Timer { interval: 50; running: true; onTriggered: console.log("
+            "\"RUST_HOST_IOS probe=qmlTimer fired\") }\n"),
+            QUrl(QStringLiteral("inline")));
+        if (qml_timer_component.isError()) {
+            std::printf("RUST_HOST_IOS probe=qmlTimer error=create\n");
+            std::fflush(stdout);
+        } else {
+            qml_timer_component.create();
+        }
+
+        // ③ 动画时钟：createQmlObject 是 Qt builtin 的 Q_INVOKABLE 方法
+    // （qqmlbuiltinfunctions_p.h:152-153），不是 QQmlEngine 静态成员；
+    // 经 rootContext 取 Qt 对象调用。probeAnimHost（QtObject）带
+    // probeAnimValue 属性与 NumberAnimation，父对象=根窗口。
+    // ③ animation clock: createQmlObject is a Q_INVOKABLE method of the
+    // Qt builtin (qqmlbuiltinfunctions_p.h:152-153), not a QQmlEngine
+    // static; fetch the Qt object through rootContext and invoke it.
+    // probeAnimHost (a QtObject) carries probeAnimValue and a
+    // NumberAnimation, parented to the root window.
+        QObject *qt_builtin = probe_engine->rootContext()->contextProperty("Qt").value<QObject *>();
+        if (!qt_builtin) {
+            std::printf("RUST_HOST_IOS probe=animation error=no-qt-builtin\n");
+            std::fflush(stdout);
+        } else {
+            QObject *anim_host = nullptr;
+            QMetaObject::invokeMethod(
+                qt_builtin, "createQmlObject", Qt::DirectConnection,
+                Q_RETURN_ARG(QObject *, anim_host),
+                Q_ARG(QString, QStringLiteral(
+                    "import QtQuick\n"
+                    "QtObject { objectName: \"probeAnimHost\"\n"
+                    "  property real probeAnimValue: 0\n"
+                    "  property QtObject anim: NumberAnimation {\n"
+                    "    target: parent; property: \"probeAnimValue\"; running: true;\n"
+                    "    duration: 200; from: 0; to: 1 }\n"
+                    "}")),
+                Q_ARG(QObject *, root_object_of(root)),
+                Q_ARG(QUrl, QUrl(QStringLiteral("inline"))));
+            if (!anim_host) {
+                std::printf("RUST_HOST_IOS probe=animation error=create\n");
+                std::fflush(stdout);
+            }
+        }
+    } else {
+        std::printf("RUST_HOST_IOS probe=engine result=MISSING\n");
+        std::fflush(stdout);
+    }
+
     // 4) frame：把根窗口（即根对象自身）的 frameSwapped 转发为 Rust 帧计数；
     // 首帧即记录 frame 检查。
     // 4) frame: forward frameSwapped of the root window (the root object is
@@ -447,6 +554,55 @@ int main(int argc, char *argv[]) {
                              report_page(false);
                          });
     }
+
+    // 3d) finish 前 1 秒（1500ms 时）：读动画值（③ 后半）并手动补触发
+    // coreLoader（④）。补触发后给 900ms 让异步 component 与迁移完成，
+    // 2400ms 的 finish 取证再查迁移三件套。QML Timer 与动画时钟同源于
+    // 动画时钟（Qt 文档），startupTimer 若因动画时钟停摆而不触发，
+    // probeAnimValue 停在 0；若动画在跑而 startupTimer 仍不触发，问题
+    // 在别处。④ 的 setProperty 直接改 QML 属性（WindowsSplit.qml:66 的
+    // active: false 是初始值，非绑定，运行期赋值合法）。
+    // 3d) one second before finish (at 1500 ms): read the animation value
+    // (③'s second half) and manually re-trigger coreLoader (④). The
+    // re-trigger gets 900 ms for the asynchronous component and the
+    // migration to finish; the 2400-2500 ms forensics then re-check the
+    // migration trio. The QML Timer and the animation clock share the
+    // animation clock (Qt docs): if the clock stalls, probeAnimValue stays
+    // 0 and startupTimer never fires; if the animation runs while
+    // startupTimer still does not fire, the problem lies elsewhere. ④'s
+    // setProperty writes the QML property directly (WindowsSplit.qml:66's
+    // active: false is an initial value, not a binding, so a runtime write
+    // is legal).
+    QTimer::singleShot(1500, [root] {
+        QObject *root_object = root_object_of(root);
+        if (!root_object)
+            return;
+        // ③ 动画值：findChild 按 objectName 取 probeAnimHost 再读属性。
+        // ③ animation value: findChild by objectName, then read the property.
+        QObject *anim_host =
+            root_object->findChild<QObject *>(QStringLiteral("probeAnimHost"));
+        if (anim_host) {
+            const QVariant value = anim_host->property("probeAnimValue");
+            std::printf(
+                "RUST_HOST_IOS probe=animation value=%s elapsedMs=%lld\n",
+                value.isValid() ? value.toString().toUtf8().constData() : "INVALID",
+                static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
+        } else {
+            std::printf("RUST_HOST_IOS probe=animation value=MISSING\n");
+        }
+        // ④ 手动补触发：与 startupTimer.onTriggered 的赋值同路径。
+        // ④ manual re-trigger: the same write as startupTimer.onTriggered.
+        QObject *core_loader = root_object->findChild<QObject *>(
+            QStringLiteral("windowsSplitCoreLoader"));
+        if (core_loader) {
+            core_loader->setProperty("active", true);
+            std::printf("RUST_HOST_IOS probe=manualTrigger result=SET elapsedMs=%lld\n",
+                        static_cast<long long>(g_probe_clock ? g_probe_clock->elapsed() : -1));
+        } else {
+            std::printf("RUST_HOST_IOS probe=manualTrigger result=MISSING\n");
+        }
+        std::fflush(stdout);
+    });
 
     // 5) finish：固定延时后打印树取证、summary 并退出事件循环。模拟器上
     // 首帧与加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环
