@@ -104,6 +104,12 @@ def test_workflow_triggers_and_jobs():
     assert "pidof" in source
     assert "-b crash" in source
     assert "mResumedActivity|topResumedActivity" in source
+    # Post-build evidence: the generated manifest's lib_name and the
+    # androiddeployqt .so names (CI run 49760226323 follow-up).
+    # 构建后证据：生成 manifest 的 lib_name 与 androiddeployqt 的 so 名字
+    # （CI run 49760226323 后续）。
+    assert "grep -n lib_name" in source
+    assert "android-build/libs" in source
     # The release APK is unsigned; the x86_64 emulator leg signs it with a
     # one-off debug keystore under RUNNER_TEMP (CI-only test key, never
     # committed or cached) and verifies the certificate.

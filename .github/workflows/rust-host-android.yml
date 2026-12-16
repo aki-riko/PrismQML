@@ -165,6 +165,15 @@ jobs:
           cmake --build .artifacts/rust/android-apk \
             --target prism_host_android_make_apk
           find .artifacts/rust/android-apk -name "*.apk"
+          # Evidence: which lib_name does the generated manifest declare,
+          # and which .so files did androiddeployqt produce? (CI run
+          # 49760226323: the logcat linker/dlopen lines answer whether the
+          # so loads; these two lines pin the names.)
+          # 证据：生成的 manifest 声明的 lib_name 与 androiddeployqt 产出的
+          # .so 文件名（CI run 49760226323：logcat linker/dlopen 行回答 so
+          # 能否加载；这两行钉住名字）。
+          grep -n lib_name .artifacts/rust/android-apk/android-build/AndroidManifest.xml || true
+          ls .artifacts/rust/android-apk/android-build/libs/*/ || true
       - name: Upload Rust host Android APK
         uses: actions/upload-artifact@v4
         with:
