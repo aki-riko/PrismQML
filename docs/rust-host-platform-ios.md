@@ -142,7 +142,35 @@ Qt 6.10.3 源码原文（qtdeclarative v6.10.3，raw.githubusercontent.com）：
 set them in the calling environment with a SIMCTL_CHILD_ prefix."
 
 **修法候选**（都会改变产品行为，须用户决定，尚未实施）：①只在 iOS 选
-basic 循环；②让启动定时器不依赖动画时钟。
+basic 循环；②让启动定时器不依赖动画时钟；③保留 threaded 渲染循环、
+只换动画驱动（见下）。
+
+**候选 ③（保留渲染线程，只换动画驱动）**：Qt 6 文档
+qtquick-visualcanvas-scenegraph.html「Driving Animations」原文：
+"Starting from Qt 6.5, the threaded render loop offers the possibility of
+opting in to another animation driver, based solely on the elapsed time
+(QElapsedTimer)... set the QSG_USE_SIMPLE_ANIMATION_DRIVER environment
+variable to a non-zero value... not needing heuristics trying determine
+if vsync-based throttling is missing or broken"。
+Qt 6.10.3 源码（qtdeclarative）：
+- `src/quick/scenegraph/qsgcontext.cpp:70-72`——读取该环境变量
+  （`DEFINE_BOOL_CONFIG_OPTION(useElapsedTimerBasedAnimationDriver,
+  QSG_USE_SIMPLE_ANIMATION_DRIVER)`；上一行注释写明它适用于自带动画
+  驱动的渲染循环，如 threaded）。**注意**：该变量不在
+  `qsgthreadedrenderloop.cpp` 里读取，而在 `qsgcontext.cpp`。
+- 同文件 `:383-389`——`QSGContext::createAnimationDriver()` 据此返回
+  `QSGElapsedTimerAnimationDriver`（否则 `QSGDefaultAnimationDriver`）；
+  该函数正是 threaded 循环构造函数所调（`qsgthreadedrenderloop.cpp:1029`）。
+- 同文件 `:259-289`——`QSGElapsedTimerAnimationDriver` 的 `elapsed()`
+  走 `QElapsedTimer`，且 `isVSyncDependent()` 返回 **false**；后者为真时
+  threaded 循环才走 vsync 协同路径（`:1096-1140`），故换驱动后动画推进
+  不再依赖 vsync 判定——与现象②（出帧正常而动画不推进）吻合。
+诊断已加入 workflow（第三次启动，`if: always()`，不计门禁）：
+`SIMCTL_CHILD_QSG_RENDER_LOOP=threaded
+SIMCTL_CHILD_QSG_USE_SIMPLE_ANIMATION_DRIVER=1
+SIMCTL_CHILD_QSG_INFO=1`，日志 `ios-probe-simpledriver.log`，摘录行与
+basic 那次相同。判读同前：qmlTimer fired、animation 是否到 1、
+startupTimer.running、check=page。**结果待 CI**。
 
 ## 三、结论
 

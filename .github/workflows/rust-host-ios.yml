@@ -446,6 +446,75 @@ jobs:
           echo "=== QSG render-loop lines ==="
           grep -iE "qsg|render ?loop|basic|threaded" "$RUNNER_TEMP/ios-probe-basic.log" | head -40 || true
 
+      - name: Diagnostic third launch (threaded + simple animation driver)
+        # 诊断用第三次启动，不计入门禁：保留 threaded 渲染循环，只把
+        # 动画驱动换成基于 QElapsedTimer 的简单驱动。目的：看能否只换
+        # 驱动就修好，从而保留渲染线程（用户放弃的东西最少）。
+        # 依据（Qt 6 文档 qtquick-visualcanvas-scenegraph.html
+        # 「Driving Animations」）："Starting from Qt 6.5, the threaded
+        # render loop offers the possibility of opting in to another
+        # animation driver, based solely on the elapsed time
+        # (QElapsedTimer)... set the QSG_USE_SIMPLE_ANIMATION_DRIVER
+        # environment variable to a non-zero value... not needing
+        # heuristics trying determine if vsync-based throttling is
+        # missing or broken"。
+        # 源码（qtdeclarative v6.10.3）：
+        # src/quick/scenegraph/qsgcontext.cpp:70-72 读取该环境变量
+        # （DEFINE_BOOL_CONFIG_OPTION(useElapsedTimerBasedAnimationDriver,
+        # QSG_USE_SIMPLE_ANIMATION_DRIVER)，注释写明适用于自带动画驱动的
+        # 渲染循环如 threaded）；:383-389 createAnimationDriver 据此返回
+        # QSGElapsedTimerAnimationDriver；:259-289 该驱动 elapsed() 走
+        # QElapsedTimer 且 isVSyncDependent() 返回 false。
+        # Third diagnostic launch, not part of the gate: keep the threaded
+        # render loop and only swap the animation driver for the
+        # QElapsedTimer-based simple one. Goal: see whether swapping the
+        # driver alone fixes it, preserving the render thread (the least
+        # the user has to give up). See the Qt 6 docs quote and the
+        # qsgcontext.cpp source lines in the comments above.
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
+          test -n "$APP" || { echo "no .app found"; exit 0; }
+          # 选已启动的模拟器（脚本进文件，避免内联多行单引号 python 与
+          # 解析器续行区间互相干扰）。
+          # Pick the booted simulator (script in a file: an inline
+          # multi-line quoted python body clashes with the parser's
+          # continuation region).
+          cat > "$RUNNER_TEMP/pick_booted.py" <<'PYEOF'
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          for devices_by_runtime in devices.values():
+              for device in devices_by_runtime:
+                  if device.get("state") == "Booted":
+                      print(device["udid"])
+                      raise SystemExit(0)
+          raise SystemExit(1)
+          PYEOF
+          UDID="$(xcrun simctl list devices booted --json \
+            | python3 "$RUNNER_TEMP/pick_booted.py")" || true
+          test -n "$UDID" || { echo "no booted simulator"; exit 0; }
+          echo "UDID=$UDID"
+          # 结束上一次进程（basic 那轮的探针）。
+          # End the previous process (the basic-launch probe).
+          xcrun simctl terminate "$UDID" life.9li.prism.host.ios.probe || true
+          sleep 2
+          SIMCTL_CHILD_QSG_RENDER_LOOP=threaded \
+            SIMCTL_CHILD_QSG_USE_SIMPLE_ANIMATION_DRIVER=1 \
+            SIMCTL_CHILD_QSG_INFO=1 \
+            xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+            | tee "$RUNNER_TEMP/ios-probe-simpledriver.log" || true
+          # 摘录行与 basic 那次相同。
+          # The same excerpt lines as the basic launch.
+          echo "=== simple-driver probe/timestamp/check lines ==="
+          grep -E "probe=|timestamps|check=|summary" "$RUNNER_TEMP/ios-probe-simpledriver.log" || true
+          echo "=== QSG render-loop / animation-driver lines ==="
+          grep -iE "qsg|render ?loop|threaded|animation ?driver|elapsed" \
+            "$RUNNER_TEMP/ios-probe-simpledriver.log" | head -40 || true
+
       - name: Upload Rust host iOS simulator library
         uses: actions/upload-artifact@v4
         with:
