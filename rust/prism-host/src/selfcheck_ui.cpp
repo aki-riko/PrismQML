@@ -15,6 +15,8 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QGuiApplication>
+#include <QFont>
+#include <QFontInfo>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMetaObject>
@@ -266,7 +268,14 @@ void checkProviders(QQuickWindow *window, const QString &artifactDir) {
         }
         const QByteArray pixelsName =
             QStringLiteral("%1 provider pixels not solid").arg(name).toUtf8();
-        uiCheck(pixelsName.constData(), colors >= 4,
+        // A QR code is only black and white; on an integer device-pixel-ratio
+        // display (macOS) downscaling adds no grey edge pixels, so two colors
+        // are the correct non-solid result there. svg/acrylic keep 4.
+        // QR 码只有黑白两色; 整数设备像素比(macOS)下缩放不产生灰色边缘像素,
+        // 两种颜色就是该平台"非纯色"的正确结果; svg/acrylic 保持 4。
+        const int minColors =
+            name == QString::fromLatin1("qrcode") ? 2 : 4;
+        uiCheck(pixelsName.constData(), colors >= minColors,
                 QStringLiteral("colors=%1").arg(colors));
 
         if (item && !scene.isNull()) {
@@ -348,6 +357,18 @@ void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
     }
 #endif
 
+#ifndef Q_OS_WIN
+    // DWM attributes, the HWND readback and the foreground check above are
+    // Win32 only; state it explicitly instead of silently skipping them.
+    // DWM 属性、HWND 读回与上方的前台检查仅在 Win32 存在；显式声明跳过，
+    // 不做静默跳过。
+    std::printf("MICA_HWND SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR backdrop SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR dark SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR corner SKIPPED platform=non_windows\n");
+    std::printf("MICA_ATTR border SKIPPED platform=non_windows\n");
+#endif
+
     QScreen *screen = window->screen();
     const QRect windowRect = window->geometry();
     const QRect screenRect = screen ? screen->geometry() : QRect();
@@ -363,6 +384,44 @@ void captureMicaMargin(QQuickWindow *window, const QString &artifactDir) {
     uiCheck("mica margin capture", !shot.isNull() && shot.save(path), path);
 }
 
+// Evidence only (no verdict): which font the platform actually resolves for
+// the product's font-family fallback chain, and the Qt font warning that the
+// alias population emits. 仅取证(不参与判定): 产品字体 fallback 链在本平台
+// 实际解析到的字体, 以及别名填充发出的 Qt 字体告警。
+void reportFontFamilyResolution() {
+    // The chain matches cpp/src/ThemeManager.cpp kFontFamily. 链与
+    // cpp/src/ThemeManager.cpp 的 kFontFamily 一致。
+    const QString chain(QStringLiteral("Segoe UI Variable, Segoe UI, "
+                                       "-apple-system, PingFang SC, "
+                                       "Roboto, Noto Sans CJK SC, "
+                                       "Microsoft YaHei UI, sans-serif"));
+    // Path A — what QML actually takes: `font.family: <chain>` goes through
+    // QQuickFontValueType::setFamily -> QFont::setFamily -> setFamilies, which
+    // treats the WHOLE string as ONE family name (qfont.cpp:848).
+    // 路径 A —— QML 实际走的路径: font.family 经 setFamily/setFamilies
+    // (qfont.cpp:848), 整串被当成一个字体族名。
+    QFont qmlPath;
+    qmlPath.setFamily(chain);
+    const QFontInfo qmlResolved(qmlPath);
+    std::printf("FONT_FAMILY_QML_PATH setFamily whole-string=%s\n",
+                qmlPath.family().toUtf8().constData());
+    std::printf("FONT_FAMILY_QML_RESOLVED family=%s style=%s\n",
+                qmlResolved.family().toUtf8().constData(),
+                qmlResolved.styleName().toUtf8().constData());
+    // Path B — comparison only: QFont(const QString&) splits on commas
+    // (qfont.cpp:745 splitIntoFamilies), a path QML never takes.
+    // 路径 B —— 仅对照: QFont(QString) 按逗号拆分(qfont.cpp:745),
+    // QML 不走这条路径。
+    const QFont splitPath(chain);
+    const QFontInfo splitResolved(splitPath);
+    std::printf("FONT_FAMILY_SPLIT_PATH requested=%s\n",
+                splitPath.family().toUtf8().constData());
+    std::printf("FONT_FAMILY_SPLIT_RESOLVED family=%s style=%s\n",
+                splitResolved.family().toUtf8().constData(),
+                splitResolved.styleName().toUtf8().constData());
+    std::fflush(stdout);
+}
+
 }  // namespace
 
 int run_ui_checks(QQuickWindow *window, const QString &artifactDir) {
@@ -371,6 +430,7 @@ int run_ui_checks(QQuickWindow *window, const QString &artifactDir) {
         uiCheck("ui window", false, QStringLiteral("window is null"));
         return g_uiFailures;
     }
+    reportFontFamilyResolution();
     checkPopup(window);
     checkProviders(window, artifactDir);
     captureMicaMargin(window, artifactDir);

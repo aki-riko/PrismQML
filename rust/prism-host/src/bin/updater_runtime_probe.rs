@@ -16,15 +16,22 @@
 //!       updater_runtime_probe installer <安装包 exe> <标记文件路径> [参数...]
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
+use std::path::Path;
 use std::rc::Rc;
+#[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 use prism_host::{selfcheck, App, Updater};
 
 /// Marker wait after the event loop exits, for the detached installer.
-/// 事件循环退出后等待独立安装包写标记的总时长。
+/// macOS skips the marker wait entirely (see run_installer_mode), so the
+/// constants are gated with it. 事件循环退出后等待独立安装包写标记的总时长;
+/// macOS 完全跳过标记等待(见 run_installer_mode), 常量随之门控。
+#[cfg(not(target_os = "macos"))]
 const MARKER_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(not(target_os = "macos"))]
 const MARKER_POLL: Duration = Duration::from_millis(100);
 
 /// CHECK line verdict; every check prints its own real result.
@@ -123,6 +130,42 @@ fn run_browser_mode(mut updater: Updater<'_>, expected: &str) -> i32 {
     }
 }
 
+/// Wait for the detached installer's marker, verify its contents and remove
+/// it. Returns whether both the marker match and the cleanup succeeded.
+/// 等待独立安装包写标记、校验内容并删除; 返回标记匹配与清理是否都成功。
+#[cfg(not(target_os = "macos"))]
+fn wait_for_installer_marker(marker_path: &str, expected_marker_args: &str) -> bool {
+    // The installer runs detached, so its marker may appear slightly later.
+    // 安装包以独立进程运行，标记文件可能稍后才出现。
+    let marker = Path::new(marker_path);
+    let deadline = Instant::now() + MARKER_TIMEOUT;
+    let mut content = None;
+    while Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(marker) {
+            content = Some(text);
+            break;
+        }
+        std::thread::sleep(MARKER_POLL);
+    }
+    let Some(content) = content else {
+        println!("CHECK updater installerMarker FAIL path={marker_path} reason=missing");
+        println!("UPDATER_RUNTIME_PROBE_FAIL mode=installer");
+        return false;
+    };
+    let actual = content.trim().to_owned();
+    let marker_ok = actual == expected_marker_args;
+    println!(
+        "CHECK updater installerMarker {} marker_ok={marker_ok} args={actual}",
+        status(marker_ok)
+    );
+    let removed = std::fs::remove_file(marker).is_ok();
+    println!(
+        "CHECK updater installerMarkerCleanup {} removed={removed}",
+        status(removed)
+    );
+    marker_ok && removed
+}
+
 fn run_installer_mode(
     mut updater: Updater<'_>,
     installer_path: &str,
@@ -183,36 +226,26 @@ fn run_installer_mode(
         status(code == 0)
     );
 
-    // The installer runs detached, so its marker may appear slightly later.
-    // 安装包以独立进程运行，标记文件可能稍后才出现。
-    let marker = Path::new(marker_path);
-    let deadline = Instant::now() + MARKER_TIMEOUT;
-    let mut content = None;
-    while Instant::now() < deadline {
-        if let Ok(text) = std::fs::read_to_string(marker) {
-            content = Some(text);
-            break;
-        }
-        std::thread::sleep(MARKER_POLL);
-    }
-    let Some(content) = content else {
-        println!("CHECK updater installerMarker FAIL path={marker_path} reason=missing");
-        println!("UPDATER_RUNTIME_PROBE_FAIL mode=installer");
-        return 1;
+    // macOS hands the installer to /usr/bin/open (cpp/src/Updater.cpp:598-607),
+    // which forwards no args and never runs the fake installer directly, so
+    // the marker is expected to be absent there.  macOS 把安装包交给
+    // /usr/bin/open（cpp/src/Updater.cpp:598-607），不转发参数、也不直接执行
+    // 假安装包，标记文件在该平台预期缺席。
+    #[cfg(target_os = "macos")]
+    let marker_outcome: bool = {
+        println!("CHECK updater installerMarker SKIP reason=macos_open_handler_forwards_no_args");
+        println!("CHECK updater installerMarkerCleanup SKIP reason=macos_open_handler_forwards_no_args");
+        // The macOS branch never touches the marker (Updater.cpp:598-607 opens
+        // it with /usr/bin/open); silence the unused parameters explicitly.
+        // macOS 分支不触碰标记(Updater.cpp:598-607 用 /usr/bin/open 打开);
+        // 显式忽略未使用参数。
+        let _ = (marker_path, expected_marker_args);
+        true
     };
-    let actual = content.trim().to_owned();
-    let marker_ok = actual == expected_marker_args;
-    println!(
-        "CHECK updater installerMarker {} marker_ok={marker_ok} args={actual}",
-        status(marker_ok)
-    );
-    let removed = std::fs::remove_file(marker).is_ok();
-    println!(
-        "CHECK updater installerMarkerCleanup {} removed={removed}",
-        status(removed)
-    );
+    #[cfg(not(target_os = "macos"))]
+    let marker_outcome = wait_for_installer_marker(marker_path, expected_marker_args);
 
-    if launched.get() && marker_ok && removed && code == 0 {
+    if launched.get() && marker_outcome && code == 0 {
         println!("UPDATER_RUNTIME_PROBE_OK mode=installer");
         0
     } else {
@@ -253,11 +286,25 @@ fn main() {
                 }
                 let extra: Vec<String> = args.collect();
                 let expected_args = extra.join(" ");
-                // runInstallerAndQuit splits silentArgs on spaces, so quote the
-                // marker path to survive a path containing a single space.
-                // runInstallerAndQuit 按空格切分 silentArgs，因此给标记路径加引号，
-                // 以承受只含单个空格的路径。
-                let quoted_marker = format!("\"{marker_path}\"");
+                // runInstallerAndQuit splits silentArgs on spaces. Windows
+                // (ShellExecuteW) parses the quotes per command-line rules, so
+                // a quoted marker survives single-space paths; Linux/macOS go
+                // through QProcess::startDetached without a shell, where quotes
+                // would land in argv verbatim — so require a space-free path
+                // there instead. 产品行为不变(cpp/ 未动)。
+                // runInstallerAndQuit 按空格切分 silentArgs: Windows(ShellExecuteW)
+                // 按命令行规则解析引号, 引号路径可承受单空格; Linux/macOS 走
+                // QProcess::startDetached 不经 shell, 引号会原样进 argv, 改为
+                // 要求路径不含空格。产品行为不变(cpp/ 未动)。
+                let quoted_marker = if cfg!(windows) {
+                    format!("\"{marker_path}\"")
+                } else {
+                    assert!(
+                        !marker_path.contains(' '),
+                        "silentArgs splits on spaces: marker path must be space-free, got {marker_path:?}"
+                    );
+                    marker_path.to_owned()
+                };
                 let silent_args = if expected_args.is_empty() {
                     quoted_marker
                 } else {

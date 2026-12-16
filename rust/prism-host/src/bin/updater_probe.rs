@@ -130,6 +130,12 @@ fn run_download_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             *download_url.lock().expect("download url mutex") = Some(url.to_owned());
             prism_host::quit();
         });
+        updater.on_up_to_date(move |current| {
+            println!(
+                "CHECK updater upToDate FAIL mode=download current={current}"
+            );
+            prism_host::quit();
+        });
         updater.on_check_failed(move |error| {
             println!("CHECK updater checkFailed FAIL error={error}");
             check_failed.store(true, Ordering::SeqCst);
@@ -193,7 +199,11 @@ fn run_download_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
         let failed = Arc::clone(&failed);
         let expected_failure = mode == "download_bad_digest";
         updater.on_download_failed(move |error| {
-            println!("CHECK updater downloadFailed PASS error={error}");
+            // Mode-aware verdict: in download_ok an unexpected downloadFailed
+            // is a FAIL line, not a PASS line. 按模式判定: download_ok 模式下
+            // 意外的 downloadFailed 是 FAIL 行, 不是 PASS 行。
+            println!("CHECK updater downloadFailed {} error={error}",
+                if expected_failure { "PASS" } else { "FAIL" });
             if expected_failure {
                 succeeded.store(true, Ordering::SeqCst);
             } else {

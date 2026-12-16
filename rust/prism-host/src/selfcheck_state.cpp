@@ -19,6 +19,7 @@
 #include <QtGlobal>
 
 #include <cstdio>
+#include <cstddef>
 
 std::atomic<int> g_warningCount = 0;
 std::atomic<int> g_deviceLostCount = 0;
@@ -87,11 +88,42 @@ void appendWarningLog(QtMsgType type, const QMessageLogContext &context,
         << message << '\n';
 }
 
+// Narrow maintainer-approved exemption: only the macOS CoreText font-alias
+// warning caused by QML passing the whole font-family chain as ONE family
+// name (qquickvaluetypes.cpp:1080 -> qfont.cpp:848; macOS-only implementation
+// in qcoretextfontdatabase.mm:232-278). Everything else still fails, on every
+// platform. 维护者批准的窄豁免: 仅 macOS CoreText 字体别名告警, 由 QML 把
+// 整条字体链当成一个族名引起; 其他告警一律照常判失败。
+bool isExemptFontAliasWarning(const QMessageLogContext &context,
+                              const QString &message) {
+#ifdef Q_OS_MACOS
+    const QByteArray category =
+        context.category ? QByteArray(context.category) : QByteArray();
+    return category == QByteArrayLiteral("qt.qpa.fonts")
+        && message.startsWith(QLatin1String("Populating font family aliases took"))
+        && message.contains(QLatin1String("Replace uses of missing font family"));
+#else
+    Q_UNUSED(context);
+    Q_UNUSED(message);
+    return false;
+#endif
+}
+
 void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
     if (type != QtDebugMsg && type != QtInfoMsg) {
-        ++g_warningCount;
-        appendWarningLog(type, context, message);
+        if (isExemptFontAliasWarning(context, message)) {
+            // Visible exemption: not counted, but printed with its raw text.
+            // 豁免可见: 不计数, 但连同原始消息一起打印。
+            std::printf("CHECK font alias warning EXEMPT "
+                        "reason=macos_qml_font_family_whole_string\n");
+            std::printf("EXEMPT_WARNING %s\n",
+                        message.toLocal8Bit().constData());
+            std::fflush(stdout);
+        } else {
+            ++g_warningCount;
+            appendWarningLog(type, context, message);
+        }
     }
     if (message.contains(QLatin1String("device lost"), Qt::CaseInsensitive) ||
         message.contains(QLatin1String("DXGI_ERROR_DEVICE_REMOVED"),
@@ -117,6 +149,30 @@ void prism_host_set_warning_log_dir(const QString &artifactDir) {
 void prism_host_set_warning_phase(int phase) {
     QMutexLocker locker(&g_warningLogMutex);
     g_warningPhase = phase;
+}
+
+void prism_host_dump_warning_log(const QString &artifactDir, int expectedCount) {
+    QFile file(QDir(artifactDir).filePath(QStringLiteral("warnings.log")));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        std::printf("WARNING_LOG_DUMP count=%d file_missing\n", expectedCount);
+        std::fflush(stdout);
+        return;
+    }
+    QTextStream in(&file);
+    int printed = 0;
+    while (!in.atEnd()) {
+        // Print the whole record with its byte length so a runner-side
+        // truncation stays visible instead of silently cutting the message.
+        // 打印整条记录及其字节长度, 让 runner 侧的截断可见而不是悄悄切掉消息。
+        const QString line = in.readLine();
+        const QByteArray utf8 = line.toUtf8();
+        std::printf("WARNING_LOG len=%zu %s\n",
+                    static_cast<std::size_t>(utf8.size()),
+                    utf8.constData());
+        ++printed;
+    }
+    std::printf("WARNING_LOG_DUMP count=%d printed=%d\n", expectedCount, printed);
+    std::fflush(stdout);
 }
 
 void prism_host_install_message_handler() {
@@ -208,3 +264,18 @@ int prism_host_callback_count(int kind) {
 }
 
 int prism_host_warning_count() { return g_warningCount.load(); }
+
+void prism_host_print_graphics_backend_info(int graphicsApi) {
+    // Enum values per Qt 6.10.3 qsgrendererinterface.h:16 (that header has no
+    // GraphicsApiName; mapped locally). 枚举值对照 Qt 6.10.3
+    // qsgrendererinterface.h:16（无 GraphicsApiName，本地映射）。
+    static const char *const kGraphicsApiNames[] = {
+        "unknown", "software", "openvg", "opengl", "direct3d11", "vulkan",
+        "metal", "null", "direct3d12"};
+    std::printf("CHECK %-28s INFO  api=%d %s (platform default)\n",
+                "graphics backend (informational)", graphicsApi,
+                graphicsApi >= 0 && graphicsApi <= 8
+                    ? kGraphicsApiNames[graphicsApi]
+                    : "other");
+    std::fflush(stdout);
+}

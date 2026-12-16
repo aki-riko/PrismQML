@@ -165,6 +165,12 @@ fn main() {
             .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
+        // Linux/macOS desktop: the CI Qt comes from jurplel/install-qt-action,
+        // so there is no "MSVC SDK root" to point at; use the kit root.
+        // Linux/macOS 桌面：CI 的 Qt 来自 jurplel/install-qt-action，不存在
+        // “MSVC SDK 根目录”，直接使用套件根目录。
+        println!("cargo:rerun-if-env-changed=QT_QMAKE");
+        println!("cargo:rerun-if-env-changed=CMAKE_GENERATOR");
     }
 
     let prism_dst = cmake_config.build_target("prism").build();

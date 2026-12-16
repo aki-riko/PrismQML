@@ -1,0 +1,204 @@
+name: Rust host desktop (Linux/macOS)
+
+# Rust 宿主桌面平台门禁：Linux（ubuntu-latest）与 macOS（macos-26）的编译、
+# cargo test 与真实窗口自检。Windows 的同款门禁仍由 build-all.yml 的 rust_host
+# 与 rust-host-selfcheck.yml 承担，本文件不改动它们。
+# Rust host desktop gate: build, cargo test and the real-window selfcheck on
+# Linux (ubuntu-latest) and macOS (macos-26). Windows stays in build-all.yml
+# (rust_host) and rust-host-selfcheck.yml; this file does not touch them.
+on:
+  push:
+    paths:
+      - "rust/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-desktop.yml"
+  workflow_dispatch:
+
+jobs:
+  rust_host_desktop:
+    name: Rust host desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin the macOS image like the desktop job in build-all.yml.
+        # 与 build-all.yml 的 desktop job 一样固定 macOS 镜像。
+        os: [ubuntu-latest, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-desktop-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-desktop-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            ninja-build xvfb libegl1 mesa-utils
+      - name: Export Rust host toolchain variables
+        shell: bash
+        run: |
+          # The Qt module layout (moc/uic/rcc location) must match what CMake's
+          # Qt package config finds, so QMAKE must point at the kit's qmake.
+          # Qt 模块布局（moc/uic/rcc 位置）必须与 CMake 的 Qt 包配置一致，
+          # 因此 QMAKE 指向套件自带的 qmake。
+          if [ -x "$QT_ROOT_DIR/bin/qmake6" ]; then
+            QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          else
+            QMAKE="$QT_ROOT_DIR/bin/qmake"
+          fi
+          test -x "$QMAKE"
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+          # Qt 6 on Linux ships moc/uic/rcc in <kit>/libexec, which is not on
+          # PATH; cpp/CMakeLists.txt falls back to a bare `find_program(rcc)`.
+          # 加 <套件>/libexec 到 PATH，覆盖 Linux 上 Qt 6 的 moc/uic/rcc 位置。
+          if [ -d "$QT_ROOT_DIR/libexec" ]; then
+            echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
+          fi
+      - name: Patch Qt QTBUG-145239 fix (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Qt 6.10.3 的 qyieldcpu.h 仍是 QTBUG-145239 修复前的分支顺序:
+          # macOS 26.x SDK 的 clang 报告 __has_builtin(__yield) 为真, 但
+          # __yield() 需要 <arm_acle.h> 声明, cc-rs/cmake 为 cxx-qt 编译 Qt 头
+          # 时按 -Werror 失败。应用 Qt 官方修复(提交 a76004f, 6.11.1 起发布);
+          # 守卫只判断第一个分支: 原始头文件本来就含后面那条
+          # "#elif __has_builtin(__builtin_arm_yield)"。
+          # build-all.yml 的 iOS job 用同一段补丁, Qt 升到 6.11.1 后一并移除。
+          QYIELD="$QT_ROOT_DIR/lib/QtCore.framework/Headers/qyieldcpu.h"
+          test -f "$QYIELD"
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+          test "$(grep -c '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "1"
+          test "$(grep -c '^#elif __has_builtin(__builtin_arm_yield)' "$QYIELD")" = "0"
+          test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
+      - name: Build prism-host (release, zero warnings)
+        run: cargo build --manifest-path rust/prism-host/Cargo.toml --release
+      - name: Test prism-host (release, incl. doctests and mock integration tests)
+        shell: bash
+        run: |
+          # The default test harness spawns child processes that create a
+          # QApplication; without a display Linux dies in xcb ("could not
+          # connect to display"). Run the whole test step headless instead of
+          # per-test xvfb so child processes inherit the server.
+          # 默认测试 harness 会拉起创建 QApplication 的子进程; Linux 无显示时
+          # xcb 直接起不来。整步无头运行(而非逐测试 xvfb), 子进程继承显示。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          fi
+      # All probe tests spawn Qt children; keep them under xvfb-run on Linux
+      # like the main test step (xcb needs a display).
+      # 所有探针测试都拉起 Qt 子进程; Linux 上与主测试步骤一致套 xvfb-run
+      # (xcb 需要显示)。
+      - name: Test selfcheck model probe
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test models
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test models
+          fi
+      - name: Test selfcheck router probe
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test router
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test router
+          fi
+      - name: Test ConfigManager persistence probe
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test config
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test config
+          fi
+      - name: Test updater runtime probe
+        shell: bash
+        run: |
+          # Same headless reason as the main test step: the updater probes
+          # spawn QApplication children. macOS has no display either.
+          # 与主测试步骤同理: 更新器探针也拉起 QApplication 子进程; macOS 同样无显示。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test updater_runtime
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test updater_runtime
+          fi
+      - name: Compile selfcheck example
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example basic --features selfcheck
+      - name: Run real-window selfcheck (with compiler trace)
+        shell: bash
+        run: |
+          # Same opt-outs as the Windows gate: tray/models need services a
+          # headless runner may lack, and the screen-pixel checks need a
+          # reliable foreground desktop. Everything else runs.
+          # 与 Windows 门禁相同的跳过项：托盘/模型依赖 runner 可能缺失的服务，
+          # 屏幕像素依赖可靠前台；其余检查照常运行。
+          export PRISM_HOST_SELFCHECK_SKIP="tray,models"
+          export PRISM_HOST_SELFCHECK_SKIP_PIXELS=1
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Xvfb provides the X server; the EGL/OpenGL drivers above let the
+            # default Qt Quick backend open a real window there.
+            # Xvfb 提供 X 服务器；上方安装的 EGL/OpenGL 驱动让 Qt Quick 默认
+            # 后端能在其中打开真实窗口。
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/basic
+          else
+            # macOS runners have no display at all; the default backend then
+            # falls back to offscreen, which is a real window surface. Record
+            # the fallback so the log states it instead of hiding it.
+            # macOS runner 完全没有显示；默认后端随后回退到 offscreen，它也是
+            # 真实窗口表面。记录回退原因，让日志写明而不是隐去。
+            .artifacts/rust/target/release/examples/basic
+          fi
+      - name: Upload selfcheck logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-desktop-selfcheck-${{ runner.os }}
+          path: .artifacts/rust/prism-host/**
+          if-no-files-found: warn

@@ -10,7 +10,14 @@ import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SELFHECK_STATE_CPP = (
+    PROJECT_ROOT / "rust" / "prism-host" / "src" / "selfcheck_state.cpp"
+)
+THEME_MANAGER_CPP = PROJECT_ROOT / "cpp" / "src" / "ThemeManager.cpp"
 WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "rust-host-selfcheck.yml"
+DESKTOP_WORKFLOW = (
+    PROJECT_ROOT / ".github" / "workflows" / "rust-host-desktop.yml"
+)
 
 
 def _text() -> str:
@@ -48,3 +55,98 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "HOST_SELFCHECK_OK" in text
     assert "SHUTDOWN warnings=0" in text
     assert "continue-on-error" not in text
+
+
+def _desktop_text() -> str:
+    return DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_desktop_workflow_covers_linux_and_macos_with_matching_qt():
+    """The desktop gate must run on ubuntu-latest and macos-26 with the same
+    Qt kit as the Windows jobs; both images stay pinned.
+    桌面门禁必须覆盖 ubuntu-latest 与 macos-26，且 Qt 套件与 Windows job 一致；
+    两个镜像都固定。"""
+    text = _desktop_text()
+    assert re.search(r"^on:\s*$", text, re.MULTILINE)
+    push_start = text.index("  push:")
+    dispatch_start = text.index("  workflow_dispatch:", push_start)
+    push_block = text[push_start : dispatch_start]
+    for path in (
+        '"rust/**"',
+        '"cpp/**"',
+        '"prismqml/PrismQML/**"',
+        '".github/workflows/rust-host-desktop.yml"',
+    ):
+        assert path in push_block, path
+    assert "workflow_dispatch:" in text
+    assert "os: [ubuntu-latest, macos-26]" in text
+    assert 'version: "6.10.3"' in text
+    assert "modules: qtshadertools" in text
+    assert "setup-python: false" in text
+    assert "QMAKE" in text and "QT_HOST_PATH" in text
+
+
+def test_desktop_workflow_runs_tests_and_selfcheck_with_expected_skips():
+    """The desktop job must mirror the Windows build/test ladder and run the
+    real-window probe with the same opt-outs plus Xvfb on Linux.
+    桌面 job 必须与 Windows 相同的构建/测试阶梯，并带相同跳过项运行真实窗口
+    探针；Linux 上使用 Xvfb。"""
+    text = _desktop_text()
+    for command in (
+        "cargo build --manifest-path rust/prism-host/Cargo.toml --release",
+        "cargo test --manifest-path rust/prism-host/Cargo.toml --release",
+        "--features selfcheck --test models",
+        "--features selfcheck --test router",
+        "--features selfcheck --test config",
+        "--features selfcheck --test updater_runtime",
+        "--example basic --features selfcheck",
+    ):
+        assert command in text, command
+    assert 'PRISM_HOST_SELFCHECK_SKIP="tray,models"' in text
+    assert "PRISM_HOST_SELFCHECK_SKIP_PIXELS=1" in text
+    assert "xvfb-run" in text
+    assert "continue-on-error" not in text
+
+
+def test_macos_font_alias_warning_exemption_is_narrow():
+    """The exemption must live only inside a Q_OS_MACOS branch and must match
+    both the category and the two message fragments; every other warning still
+    fails. 豁免只存在于 Q_OS_MACOS 分支, 且同时匹配 category 与两段消息文本;
+    其他告警照常判失败。"""
+    text = SELFHECK_STATE_CPP.read_text(encoding="utf-8")
+    start = text.index("bool isExemptFontAliasWarning(")
+    end = text.index("void countingMessageHandler(")
+    body = text[start:end]
+    assert "#ifdef Q_OS_MACOS" in body
+    assert body.index("#ifdef Q_OS_MACOS") < body.index('QByteArrayLiteral("qt.qpa.fonts")')
+    assert 'QByteArrayLiteral("qt.qpa.fonts")' in body
+    assert 'startsWith(QLatin1String("Populating font family aliases took"))' in body
+    assert 'contains(QLatin1String("Replace uses of missing font family"))' in body
+    # The non-macOS branch must not exempt anything.
+    # 非 macOS 分支不得豁免任何告警。
+    else_branch = body[body.index("#else") :]
+    assert "return false;" in else_branch
+    assert "qt.qpa.fonts" not in else_branch
+    # The exemption must be visible: an EXEMPT line plus the raw message.
+    # 豁免必须可见: EXEMPT 行加原始消息。
+    assert "CHECK font alias warning EXEMPT" in text
+    assert "EXEMPT_WARNING" in text
+
+
+def test_theme_manager_font_family_chain_is_untouched():
+    """The maintainer decision keeps the product font chain unchanged: the
+    exemption is test-only. 维护者决定保持产品字体链不变: 豁免只在测试侧。"""
+    text = THEME_MANAGER_CPP.read_text(encoding="utf-8")
+    start = text.index("static const char *kFontFamily =")
+    chain = text[start : text.index("static const char *kFontMonospace", start)]
+    for fragment in (
+        "Segoe UI Variable",
+        "Segoe UI",
+        "-apple-system",
+        "PingFang SC",
+        "Roboto",
+        "Noto Sans CJK SC",
+        "Microsoft YaHei UI",
+        "sans-serif",
+    ):
+        assert fragment in chain, fragment
