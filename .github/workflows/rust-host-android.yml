@@ -215,11 +215,38 @@ jobs:
           fi
           echo "PKG=$PKG"
           test -n "$PKG"
+          # The release APK is unsigned (CI run 49755235428:
+          # INSTALL_PARSE_FAILED_NO_CERTIFICATES; same pitfall recorded in
+          # cpp/ANDROID.md:193-194). Sign with a one-off debug key; the
+          # keystore is a CI-only test key - no real credentials, never
+          # committed, never cached.
+          # release APK 无签名（CI run 49755235428；cpp/ANDROID.md:193-194
+          # 同款踩坑）。用一次性 debug 密钥签名；keystore 是 CI 临时测试密钥
+          # ——不含真实凭据，不提交、不缓存。
+          KS="$RUNNER_TEMP/prism-ci-debug.keystore"
+          keytool -genkeypair -v -keystore "$KS" -alias androiddebugkey \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 1
+          SIGNED="$RUNNER_TEMP/prism_host_android_signed.apk"
+          # zipalign first if the APK is not already aligned (verified with
+          # zipalign -c -v 4; androiddeployqt output may already be aligned).
+          # 未对齐才先 zipalign（用 zipalign -c -v 4 验证；androiddeployqt
+          # 产物可能已对齐）。
+          ALIGNED="$RUNNER_TEMP/prism_host_android_aligned.apk"
+          if "$BT_DIR/zipalign" -c -v 4 "$APK" >/dev/null 2>&1; then
+            echo "ZIPALIGN: already aligned (zipalign -c -v 4 exit 0)"
+            cp "$APK" "$ALIGNED"
+          else
+            echo "ZIPALIGN: not aligned, running zipalign -f 4"
+            "$BT_DIR/zipalign" -f 4 "$APK" "$ALIGNED"
+          fi
+          "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$SIGNED" "$ALIGNED"
+          "$BT_DIR/apksigner" verify --print-certs "$SIGNED"
           # Keep the raw install output on failure (e.g.
           # INSTALL_FAILED_NO_MATCHING_ABIS); no "|| true" swallowing.
           # 失败时保留 install 原文输出（如 INSTALL_FAILED_NO_MATCHING_ABIS），
           # 不被 "|| true" 吞掉。
-          adb install -r -g "$APK"
+          adb install -r -g "$SIGNED"
           # Evidence: the package is really installed.
           # 证据：包确实已安装。
           adb shell pm list packages | grep "$PKG"

@@ -97,6 +97,16 @@ def test_workflow_triggers_and_jobs():
     # 不再有对 manifest 路径的 sed（注释引用了旧失败路径，故断言命令而非字符串）。
     assert "sed -n 's/.*package=" not in source
     assert "pm list packages" in source
+    # The release APK is unsigned; the x86_64 emulator leg signs it with a
+    # one-off debug keystore under RUNNER_TEMP (CI-only test key, never
+    # committed or cached) and verifies the certificate.
+    # release APK 无签名；x86_64 模拟器分支用 RUNNER_TEMP 下的一次性 debug
+    # keystore 签名（CI 临时测试密钥，不提交不缓存）并 verify 证书。
+    assert "apksigner" in source and " sign " in source
+    assert "verify --print-certs" in source
+    assert "keytool -genkeypair" in source
+    assert 'KS="$RUNNER_TEMP/' in source
+    assert "zipalign" in source
     assert 'script: bash "$RUNNER_TEMP/run_probe.sh"' in source
     assert "run_probe.sh" in source
     assert "check=app result=OK" in source
