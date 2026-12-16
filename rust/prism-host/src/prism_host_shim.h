@@ -109,6 +109,38 @@ bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
 
+// Android probe: the raw root object pointer as usize (0 = nullptr,
+// before show()); the cxx bridge cannot carry raw pointers.
+// Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；cxx 桥
+// 不支持裸指针。
+std::size_t prism_window_root_ptr(prism::Window &window);
+
+// Android probe page check: recursively look for a QQuickItem with the
+// given objectName under the window root (mirrors
+// prism::Window::findChildByName, WindowNavigation.cpp:381-398; that
+// method is not exported through the Rust facade). childItems() only,
+// not children().
+// Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
+// QQuickItem（镜像 prism::Window::findChildByName，
+// WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。只走
+// childItems() 而非 children()。
+bool prism_window_has_item_named(prism::Window &window, const QString &name);
+
+// Android probe page diagnostics - FAILURE-TIME forensics only: the Rust
+// probe calls this from the page-FAIL branch (android_probe.rs
+// poll_checks), never on the success path. It checks the qrc resource
+// path, lists the qrc directory (plus every ProbePage entry in the qrc
+// tree), and rebuilds the page component with the same engine and URL,
+// printing its status and every error. All output goes through logcat
+// directly (RUST_HOST_ANDROID tag), bypassing the Qt message handler
+// chain. It located the qrc alias miss (CI run 49789353995) and stays in
+// the tree for future page-load failures.
+// Android 探针页诊断（CI run 49784815456：页面加载失败的原因始终没进
+// logcat）。检查 qrc 资源路径、列出 qrc 目录，并用同一 engine 与 URL 重建
+// 页面组件，打印其 status 与每条 error。全部经 logcat 直接输出
+// （RUST_HOST_ANDROID tag），绕过 Qt 消息处理器链路。
+void prism_android_probe_page_diag(prism::Window &window);
+
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);
 QString prism_config_path();

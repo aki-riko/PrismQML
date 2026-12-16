@@ -40,6 +40,16 @@ mod theme;
 mod updater;
 mod window;
 
+// Android 探针状态机：随 cxx-qt staticlib 导出 prism_app_main（C++ 包装器
+// prism_host_android_main.cpp 调用）。模块在 Android 之外不编译，Windows
+// 链接不找 android.lib。
+// Android probe state machine: exported through the cxx-qt staticlib as
+// prism_app_main (called by the C++ wrapper prism_host_android_main.cpp).
+// The module is not compiled off Android, so Windows linking never looks for
+// android.lib.
+#[cfg(target_os = "android")]
+mod android_probe;
+
 #[cfg(feature = "selfcheck")]
 mod selfcheck_icons;
 

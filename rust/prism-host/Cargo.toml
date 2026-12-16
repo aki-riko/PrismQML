@@ -69,6 +69,17 @@ required-features = ["selfcheck"]
 name = "fake_installer"
 required-features = ["selfcheck"]
 
+# The Android probe lives in the lib (src/android_probe.rs, cfg-gated to
+# android) so the cxx-qt staticlib exports prism_app_main; there is no bin:
+# a bin crate root cannot see lib modules (crate:: resolves to the bin), and
+# cargo builds bins from src/bin, never lib-only modules. The lib itself must
+# compile and link on every platform (CI: LNK1181 android.lib once leaked
+# from an ungated #[link] attribute).
+# Android 探针在 lib 内（src/android_probe.rs，cfg 门控到 android），使 cxx-qt
+# staticlib 导出 prism_app_main；不设 bin：bin crate root 看不到 lib 模块
+# （crate:: 解析到 bin 自身），且 cargo 从 src/bin 编 bin、不编 lib-only 模块。
+# lib 自身必须在每个平台都能编译并链接（CI：未门控的 #[link] 属性曾泄漏
+# android.lib 导致 LNK1181）。
 [[test]]
 name = "models"
 required-features = ["selfcheck"]

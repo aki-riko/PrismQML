@@ -1,0 +1,333 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# Rust 宿主 Android 平台门禁
+# Rust host Android platform gate
+
+name: Rust host Android APK
+
+# Android 上的 Rust 宿主 APK 门禁：打包 Rust 应用 APK、在模拟器中启动并从
+# logcat 判读 RUST_HOST_ANDROID check=... 行。路线选择与验证边界见
+# docs/rust-host-platform-android.md。
+# Android Rust-host APK gate: packages the Rust application APK, launches it
+# in the emulator and reads the RUST_HOST_ANDROID check=... lines from logcat.
+# Route choice and verification scope: docs/rust-host-platform-android.md.
+#
+# Two matrix legs (chosen over two separate jobs: one shared step set keeps
+# the configure/build logic single-sourced, and only the x86_64 leg pays
+# for the emulator):
+# - arm64-v8a: the real-device artifact, built only (no emulator run);
+# - x86_64: the emulator artifact - the API 34 default image has no ARM
+#   translation (CI run 49535064130: ro.product.cpu.abilist=x86_64,
+#   ro.dalvik.vm.native.bridge=0), so an arm64 APK cannot run on it.
+# 两个 matrix 分支（相比两个独立 job：共享同一套步骤，configure/build 逻辑
+# 单源；只有 x86_64 分支承担模拟器开销）：
+# - arm64-v8a：真机产物，只构建不运行；
+# - x86_64：模拟器产物——API 34 default 镜像无 ARM 翻译（CI run
+#   49535064130），arm64 APK 在其上跑不了。
+
+on:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-android.yml"
+  workflow_dispatch:
+
+env:
+  QT_VERSION: "6.10.3"
+
+jobs:
+  android-apk:
+    name: Android ${{ matrix.abi }} Rust APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust-target: aarch64-linux-android
+            qt-arch: android_arm64_v8a
+            run-on-emulator: false
+          - abi: x86_64
+            rust-target: x86_64-linux-android
+            qt-arch: android_x86_64
+            run-on-emulator: true
+    steps:
+      - uses: actions/checkout@v4
+      # Same as the build-all.yml android job (build-all.yml:407-410). The
+      # runner's default JDK is too new for Gradle 8.14.3's Groovy:
+      # "BUG! exception in phase 'semantic analysis' in source unit
+      # '_BuildScript_' Unsupported class file major version 69"
+      # (class file major version 69 = Java 25). CI run 49527045701.
+      # 与 build-all.yml android job 相同（build-all.yml:407-410）。runner 默认
+      # JDK 对 Gradle 8.14.3 的 Groovy 太新（class file major version 69 =
+      # Java 25），CI run 49527045701。
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Rust (${{ matrix.rust-target }} target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-android-${{ matrix.abi }}-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-android-${{ matrix.abi }}-
+      - name: Install Qt (desktop host)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "${{ env.QT_VERSION }}"
+          modules: qtshadertools
+      - name: Install Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "${{ env.QT_VERSION }}"
+          # Qt 6.8+ 的移动端归档在 all_os host；不指定时 action 按 runner OS
+          # 推断成 linux_x64。见 cpp/ANDROID.md 与 cpp/ANDROID.md:192
+          # （x86_64 验证须补装 Qt android_x86_64）。
+          # The Qt 6.8+ mobile archive lives on the all_os host; without it the
+          # action guesses linux_x64. See cpp/ANDROID.md and cpp/ANDROID.md:192.
+          host: all_os
+          target: android
+          arch: ${{ matrix.qt-arch }}
+          modules: qtshadertools
+      - name: Configure the Rust host CMake tree
+        shell: bash
+        run: |
+          # 两次 install-qt 后 QT_ROOT_DIR 被 android 覆盖, 用固定路径结构
+          # (与 build-all.yml android job 相同)。
+          # After two install-qt steps QT_ROOT_DIR points at the android kit, so
+          # use the fixed path layout (same as the build-all.yml android job).
+          QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
+          QT_ANDROID="$QT_BASE/${{ matrix.qt-arch }}"
+          QT_HOST="$QT_BASE/gcc_64"
+          test -x "$QT_HOST/bin/qmake6"
+          test -d "$QT_ANDROID/lib/cmake/Qt6"
+          "$QT_ANDROID/bin/qt-cmake" -S rust/prism-host/cmake/android -B .artifacts/rust/android-apk \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:?}" \
+            -DANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:?}" \
+            -DQT_ANDROID_ABIS=${{ matrix.abi }} \
+            -DPRISM_ANDROID_ABI=${{ matrix.abi }}
+          test -f .artifacts/rust/android-apk/build.ninja
+          grep -q "prism_host_android_rust" .artifacts/rust/android-apk/build.ninja
+      - name: Build the Rust host APK
+        shell: bash
+        run: |
+          # build-all.yml 的 CI 经验：两次 install-qt 后 android kit 的
+          # bin/qmake 是构建机包装脚本，给 cargo 一个宿主 qmake + 绝对路径
+          # qt.conf（host moc/rcc）。与 build-all.yml android job 相同做法。
+          # The build-all.yml android-job experience: the android kit's
+          # bin/qmake is a build-machine wrapper; give cargo a host qmake plus
+          # an absolute-path qt.conf (host moc/rcc). Same as build-all.yml.
+          QT_BASE="$RUNNER_WORKSPACE/Qt/${{ env.QT_VERSION }}"
+          QT_ANDROID="$QT_BASE/${{ matrix.qt-arch }}"
+          QT_HOST="$QT_BASE/gcc_64"
+          mkdir -p "$RUNNER_TEMP/qt-android"
+          cat > "$RUNNER_TEMP/qt-android/qt.conf" <<EOF
+          [DevicePaths]
+          Prefix=$QT_ANDROID
+          [Paths]
+          Prefix=$QT_ANDROID
+          Documentation=$QT_ANDROID/doc
+          Headers=$QT_ANDROID/include
+          Libraries=$QT_ANDROID/lib
+          LibraryExecutables=$QT_ANDROID/libexec
+          Binaries=$QT_ANDROID/bin
+          Plugins=$QT_ANDROID/plugins
+          QmlImports=$QT_ANDROID/qml
+          ArchData=$QT_ANDROID
+          Data=$QT_ANDROID
+          Translations=$QT_ANDROID/translations
+          Settings=$QT_ANDROID/etc/xdg
+          HostPrefix=$QT_HOST
+          HostBinaries=$QT_HOST/bin
+          HostLibraries=$QT_HOST/lib
+          EOF
+          printf '#!/bin/sh\nexec "%s/bin/qmake6" -qtconf "%s" "$@"\n' \
+            "$QT_HOST" "$RUNNER_TEMP/qt-android/qt.conf" > "$RUNNER_TEMP/qt-android/qmake"
+          chmod +x "$RUNNER_TEMP/qt-android/qmake"
+          export QMAKE="$RUNNER_TEMP/qt-android/qmake"
+          export QT_HOST_PATH="$QT_HOST"
+          cmake --build .artifacts/rust/android-apk \
+            --target prism_host_android_make_apk
+          find .artifacts/rust/android-apk -name "*.apk"
+          # Evidence: which lib_name does the generated manifest declare,
+          # and which .so files did androiddeployqt produce? (CI run
+          # 49760226323: the logcat linker/dlopen lines answer whether the
+          # so loads; these two lines pin the names.)
+          # 证据：生成的 manifest 声明的 lib_name 与 androiddeployqt 产出的
+          # .so 文件名（CI run 49760226323：logcat linker/dlopen 行回答 so
+          # 能否加载；这两行钉住名字）。
+          grep -n lib_name .artifacts/rust/android-apk/android-build/AndroidManifest.xml || true
+          ls .artifacts/rust/android-apk/android-build/libs/*/ || true
+          # Evidence: which QML root did androiddeployqt scan?
+          # 证据：androiddeployqt 扫描的 QML 根是哪个？
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('qml-root-path:', d.get('qml-root-path')); print('qml-import-paths:', d.get('qml-import-paths'))" .artifacts/rust/android-apk/android-prism_host_android-deployment-settings.json || true
+      - name: Upload Rust host Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-android-rust-apk-${{ matrix.abi }}
+          path: .artifacts/rust/android-apk/**/*.apk
+          if-no-files-found: warn
+      - name: Upload full logcat
+        if: matrix.run-on-emulator && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-android-logcat-${{ matrix.abi }}
+          path: ${{ runner.temp }}/logcat-full.txt
+          if-no-files-found: warn
+      - name: Write the emulator probe script
+        if: matrix.run-on-emulator
+        shell: bash
+        run: |
+          # android-emulator-runner splits the script line by line and runs
+          # each line through `sh -c` (CI run 49535064130: the multi-line
+          # PKG=$(sed ...) broke with "Syntax error: end of file unexpected"),
+          # so everything lives in one file and `set -e` covers the whole
+          # script.
+          # android-emulator-runner 把 script 按行拆开、每行单独交给 sh -c
+          # （CI run 49535064130：多行 PKG=$(sed ...) 报
+          # "Syntax error: end of file unexpected"），故全部内容放进一个文件，
+          # set -e 覆盖整个脚本。
+          cat > "$RUNNER_TEMP/run_probe.sh" <<'PROBE_EOF'
+          #!/bin/bash
+          set -e
+          # Evidence first: which ABI does the image support, and is there an
+          # ARM translation (native bridge)? Not assumed.
+          # 先取证据：镜像支持哪些 ABI、有无 ARM 翻译（native bridge）？不假设。
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          APK=$(find .artifacts/rust/android-apk -name "*.apk" | head -1)
+          echo "APK=$APK"
+          # The manifest is generated by androiddeployqt under
+          # android-build/, never at app/src/main/ (CI run 49750262130:
+          # "sed: can't read .../app/src/main/AndroidManifest.xml"). Read
+          # the package from the APK itself; the build-tools version comes
+          # from ls, not a hardcoded number. aapt2 dump packagename exists
+          # (build-tools 36.1.0 help: "packagename  Print the package name
+          # of the APK."); fall back to aapt dump badging if it does not.
+          # manifest 由 androiddeployqt 生成在 android-build/ 下，从来不在
+          # app/src/main/（CI run 49750262130）。包名直接从 APK 读；
+          # build-tools 版本用 ls 取，不写死。aapt2 dump packagename 存在
+          # （36.1.0 help 原文），不存在时退回 aapt dump badging。
+          BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)
+          AAPT2="${BT_DIR}aapt2"
+          if [ -x "$AAPT2" ] && "$AAPT2" dump packagename "$APK" >/dev/null 2>&1; then
+            PKG=$("$AAPT2" dump packagename "$APK")
+          else
+            AAPT="${BT_DIR}aapt"
+            PKG=$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          fi
+          echo "PKG=$PKG"
+          test -n "$PKG"
+          # The release APK is unsigned (CI run 49755235428:
+          # INSTALL_PARSE_FAILED_NO_CERTIFICATES; same pitfall recorded in
+          # cpp/ANDROID.md:193-194). Sign with a one-off debug key; the
+          # keystore is a CI-only test key - no real credentials, never
+          # committed, never cached.
+          # release APK 无签名（CI run 49755235428；cpp/ANDROID.md:193-194
+          # 同款踩坑）。用一次性 debug 密钥签名；keystore 是 CI 临时测试密钥
+          # ——不含真实凭据，不提交、不缓存。
+          KS="$RUNNER_TEMP/prism-ci-debug.keystore"
+          keytool -genkeypair -v -keystore "$KS" -alias androiddebugkey \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 1
+          SIGNED="$RUNNER_TEMP/prism_host_android_signed.apk"
+          # zipalign first if the APK is not already aligned (verified with
+          # zipalign -c -v 4; androiddeployqt output may already be aligned).
+          # 未对齐才先 zipalign（用 zipalign -c -v 4 验证；androiddeployqt
+          # 产物可能已对齐）。
+          ALIGNED="$RUNNER_TEMP/prism_host_android_aligned.apk"
+          if "$BT_DIR/zipalign" -c -v 4 "$APK" >/dev/null 2>&1; then
+            echo "ZIPALIGN: already aligned (zipalign -c -v 4 exit 0)"
+            cp "$APK" "$ALIGNED"
+          else
+            echo "ZIPALIGN: not aligned, running zipalign -f 4"
+            "$BT_DIR/zipalign" -f 4 "$APK" "$ALIGNED"
+          fi
+          "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$SIGNED" "$ALIGNED"
+          "$BT_DIR/apksigner" verify --print-certs "$SIGNED"
+          # Keep the raw install output on failure (e.g.
+          # INSTALL_FAILED_NO_MATCHING_ABIS); no "|| true" swallowing.
+          # 失败时保留 install 原文输出（如 INSTALL_FAILED_NO_MATCHING_ABIS），
+          # 不被 "|| true" 吞掉。
+          adb install -r -g "$SIGNED"
+          # Evidence: the package is really installed.
+          # 证据：包确实已安装。
+          adb shell pm list packages | grep "$PKG"
+          adb logcat -c
+          adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+          for _ in $(seq 1 60); do
+            if adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary"; then
+              break
+            fi
+            sleep 2
+          done
+          # Forensics, always run (before the assertions, each line tolerant
+          # of failure): is the process alive, what is in the crash buffer,
+          # what did the runtime/linker/Qt log, and which activity is in the
+          # foreground? CI run 49760226323: no RUST_HOST_ANDROID line at all
+          # within 120 s - crash vs silent tag is NOT yet determined.
+          # 取证段，无论成败都运行（断言之前，每行容忍失败）：进程是否存活、
+          # crash 缓冲区内容、runtime/linker/Qt 日志、前台 Activity。
+          # CI run 49760226323：120 秒内无任何 RUST_HOST_ANDROID 行——
+          # 崩溃还是 tag 没打出来，尚未判定。
+          echo "FORENSICS pidof:"
+          adb shell pidof "$PKG" || true
+          echo "FORENSICS crash buffer:"
+          adb logcat -d -b crash || true
+          echo "FORENSICS runtime/linker/Qt log:"
+          adb logcat -d | grep -E "AndroidRuntime|DEBUG|libc|FATAL|linker|dlopen|prism|Qt|qt\.|RUST_HOST" | tail -200 || true
+          echo "FORENSICS foreground activity:"
+          adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
+          # Full logcat as an artifact (not just greps): look for chatty /
+          # identical markers that drop lines (CI run 49784815456: the page
+          # diagnostics never appeared).
+          # 全量 logcat 存 artifact（不只 grep）：找 chatty/identical 等丢行
+          # 标记（CI run 49784815456：页面诊断行始终未出现）。
+          adb logcat -d -v threadtime > "$RUNNER_TEMP/logcat-full.txt" || true
+          grep -c "chatty\|identical" "$RUNNER_TEMP/logcat-full.txt" || true
+          echo "LOGCAT_TAIL:"
+          tail -50 "$RUNNER_TEMP/logcat-full.txt" || true
+          adb logcat -d -s RUST_HOST_ANDROID
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=window result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=page result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=4 passed=4"
+          PROBE_EOF
+          chmod +x "$RUNNER_TEMP/run_probe.sh"
+      - name: Enable KVM
+        if: matrix.run-on-emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch the APK in the emulator and read the check lines
+        if: matrix.run-on-emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          # API 34 has no x86 system image (CI run 49531385892:
+          # "Failed to find package 'system-images;android-34;default;x86'");
+          # the ubuntu runner is x86_64 with KVM.
+          # API 34 无 x86 系统镜像（CI run 49531385892）；ubuntu runner 是
+          # 带 KVM 的 x86_64 主机。
+          arch: x86_64
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/run_probe.sh"

@@ -170,6 +170,41 @@ pub(crate) mod ffi {
         fn prism_window_has_previous_page(window: Pin<&mut Window>) -> bool;
         fn prism_window_is_valid(window: Pin<&mut Window>) -> bool;
 
+        // Android probe: raw root object pointer as usize (0 = nullptr,
+        // before show()); cxx does not carry raw pointers. The android
+        // cfg gate keeps non-android builds warning-free (the declaration
+        // is dead code there).
+        // Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；
+        // cxx 不支持裸指针。android cfg 门控使非 android 构建零警告
+        // （否则该声明在其上是 dead code）。
+        #[cfg(target_os = "android")]
+        fn prism_window_root_ptr(window: Pin<&mut Window>) -> usize;
+
+        // Android probe page check: recursively look for a QQuickItem with
+        // the given objectName under the window root (mirrors
+        // prism::Window::findChildByName, WindowNavigation.cpp:381-398;
+        // that method is not exported through the Rust facade). The C++
+        // side walks childItems() only, not children().
+        // Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
+        // QQuickItem（镜像 prism::Window::findChildByName，
+        // WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。C++ 侧
+        // 只走 childItems() 而非 children()。
+        #[cfg(target_os = "android")]
+        fn prism_window_has_item_named(
+            window: Pin<&mut Window>,
+            name: &QString,
+        ) -> bool;
+
+        // Android probe page diagnostics: qrc resource existence, qrc
+        // directory listing, and a rebuilt page component with its status
+        // and errors, all written to logcat under RUST_HOST_ANDROID
+        // (bypassing the Qt message handler chain).
+        // Android 探针页诊断：qrc 资源存在性、qrc 目录列表、重建的页面
+        // 组件及其 status 与 errors，全部以 RUST_HOST_ANDROID 写 logcat
+        // （绕过 Qt 消息处理器链路）。
+        #[cfg(target_os = "android")]
+        fn prism_android_probe_page_diag(window: Pin<&mut Window>);
+
         fn prism_app_create_system_tray(
             app: Pin<&mut App>,
             icon: &QString,
