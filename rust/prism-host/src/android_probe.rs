@@ -110,6 +110,20 @@ mod tests {
     }
 
     #[test]
+    fn strict_count_fails_when_any_check_fails() {
+        // All pass.
+        assert_eq!(strict_pass_count(true, true, true), 3);
+        // A failed qml check resets the count even though app passed and
+        // window passes (CI run 49774462507 printed passed=3 with two
+        // FAILs).
+        assert_eq!(strict_pass_count(true, false, true), 1);
+        assert_eq!(strict_pass_count(true, false, false), 0);
+        assert_eq!(strict_pass_count(true, true, false), 1);
+        assert_eq!(strict_pass_count(false, true, true), 2);
+        assert_eq!(strict_pass_count(false, false, false), 0);
+    }
+
+    #[test]
     fn page_url_lives_in_prism_qrc() {
         // The page ships with prism's generated qrc (alias qt/qml/...); the
         // import path resolves to qrc:/qt/qml on Android and addPage builds
@@ -202,21 +216,60 @@ fn run_android_probe() -> i32 {
 /// Sample the qml/window checks from the resume callback. Safety: the
 /// pointer comes from `Window::window_ptr` (App-owned, GUI thread); the
 /// callback runs exactly once per resume, so no overlapping borrows.
+/// The pass count is derived strictly: each check contributes only when it
+/// passes (the previous version set the count unconditionally after the
+/// window check, so two FAILs still printed passed=3 - CI run
+/// 49774462507).
 /// 从 resume 回调采样 qml/window 检查。安全性：指针来自
 /// `Window::window_ptr`（App 持有、GUI 线程）；回调每次 resume 恰好运行一
-/// 次，不存在重叠借用。
+/// 次，不存在重叠借用。通过数严格判定：每项检查只在通过时计数（旧版在
+/// window 检查后无条件置满，两项 FAIL 仍打 passed=3——CI run 49774462507）。
 fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
-    if passed.get() < CHECK_TOTAL {
+    let mut count = passed.get();
+    if count < CHECK_TOTAL {
         let qml_ok = page_object_created(window_ptr);
-        passed.set(if qml_ok { CHECK_TOTAL - 1 } else { 0 });
         emit("qml", qml_ok);
+        if qml_ok {
+            count += 1;
+        } else {
+            count = 0;
+        }
     }
-    if passed.get() < CHECK_TOTAL {
+    if count < CHECK_TOTAL {
         let window_ok = window_visible(window_ptr);
-        passed.set(CHECK_TOTAL);
         emit("window", window_ok);
+        if window_ok {
+            count += 1;
+        } else {
+            count = 0;
+        }
     }
-    emit_summary(passed.get());
+    passed.set(count);
+    emit_summary(count);
+}
+
+/// Strict pass-count decision, unit-testable without the FFI: app passes
+/// contribute 1 each; a failed check resets the count (the summary must
+/// print FAIL when any check fails).
+/// 严格的通过数判定，无 FFI 可单测：app 通过计 1；任一检查失败计数归零
+/// （任一检查 FAIL 时 summary 必须打 FAIL）。
+#[cfg(test)]
+fn strict_pass_count(app_ok: bool, qml_ok: bool, window_ok: bool) -> usize {
+    let mut count = 0usize;
+    if app_ok {
+        count += 1;
+    }
+    if qml_ok {
+        count += 1;
+    } else {
+        count = 0;
+    }
+    if window_ok {
+        count += 1;
+    } else {
+        count = 0;
+    }
+    count
 }
 
 /// 探针页对象已创建：窗口根对象非空（show() 后 PrismQML 组件已实例化）。
@@ -257,14 +310,12 @@ extern "C" fn prism_app_main() -> i32 {
 
 #[cfg(test)]
 mod entry_tests {
-    use super::*;
-
     #[test]
     fn entry_point_symbol_is_stable() {
         // The C++ wrapper calls this symbol by name through the cxx-qt
         // generated staticlib; keep the exact spelling.
         // C++ 包装器经 staticlib 按名字调用该符号；拼写必须精确。
-        let symbol_ptr = ptr::addr_of!(prism_app_main);
-        assert!(!symbol_ptr.is_null());
+        let symbol: extern "C" fn() -> i32 = super::prism_app_main;
+        assert!(!std::ptr::addr_of!(symbol).is_null());
     }
 }

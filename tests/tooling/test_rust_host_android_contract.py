@@ -110,6 +110,12 @@ def test_workflow_triggers_and_jobs():
     # （CI run 49760226323 后续）。
     assert "grep -n lib_name" in source
     assert "android-build/libs" in source
+    # Post-build evidence of the QML scan roots (CI run 49774462507:
+    # module "QtQuick.Window" is not installed).
+    # 构建后证据：QML 扫描根（CI run 49774462507：module "QtQuick.Window"
+    # is not installed）。
+    assert "qml-root-path" in source
+    assert "qml-import-paths" in source
     # The release APK is unsigned; the x86_64 emulator leg signs it with a
     # one-off debug keystore under RUNNER_TEMP (CI-only test key, never
     # committed or cached) and verifies the certificate.
@@ -203,6 +209,15 @@ def test_cmake_module_links_rust_staticlib():
     assert "libprism_host.a" in source
     assert "CARGO_TARGET_DIR" in source
     assert "add_dependencies(prism_host_android prism_host_android_rust)" in source
+    # The QML scan root must include cpp/demo (reusing _imports.qml), and
+    # the probe page must be attached to the executable target (the prism
+    # archive inside the cargo staticlib never reaches the final link).
+    # QML 扫描根必须包含 cpp/demo（复用 _imports.qml）；探针页必须挂到可执行
+    # 目标（cargo staticlib 里的 prism 归档到不了最终链接）。
+    assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in source
+    assert "${_prism_cpp_dir}/demo" in source
+    assert "qt_add_resources(prism_host_android" in source
+    assert "QT_RESOURCE_ALIAS" in source
 
 
 def test_cmake_entry_includes_module():
