@@ -51,7 +51,9 @@
 | QTBUG-145239 补丁 | ✅ 已验证（build-all 同款） | workflow 内 `qyieldcpu-patch` 段 |
 | 探针 Rust 侧编译 | ✅ 已验证 | CI run 49764970006 全绿（staticlib + xcodebuild `.app`） |
 | Qt CMake 配置 + xcodebuild `.app` | ✅ 已验证 | 同上 |
-| 模拟器启动 + OK 行 | ✅ 已验证（4 项检查） | run 49764970006：`check=app/window/qml/frame` 全 OK，`summary total=4 ok=4`；check=page 与 total=5 待下一次 CI |
+| 模拟器启动 + OK 行 | ✅ 已验证（5 项检查，需 basic 循环） | run 49764970006：4 项全绿；run 49813588561：默认 threaded 下 `check=page` FAIL（4/5），同一 `.app` 换 `QSG_RENDER_LOOP=basic` 后 5/5 全绿（诊断步骤，不计门禁） |
+| 探针页资源进 `.app` | ✅ 已验证 | run 49780639035 起 `页面已创建 page_ 0 from qrc:/qt/qml/IosProbePage.qml`；nm 取证证实 cargo 那份 qrc 不进最终产物 |
+| QML 动画时钟（iOS 模拟器） | ✅ 已验证（threaded 停摆） | 见下方「现象 → 根因 → 证据」 |
 | frameSwapped 回调线程 | ⚠️ 部分验证 | run 49764970006 取证五个入口都是 `ThreadId(1)`、`QSG_RENDER_LOOP=<unset>`，证明补 context 后回调回到 GUI 线程；**修复前回调是否真的在渲染线程上运行未验证**（无修复前的线程取证样本） |
 | 合同测试（纯文本解析） | ✅ 已验证 | `tests/tooling/test_rust_host_ios_contract.py` 全绿（本机 bash -n + pick_udid 实跑） |
 
@@ -78,23 +80,40 @@ pages 暂存——`windowsSplitStartupTimer` 存在且 `running=true`、
 `interval=50`，`coreLoader.active` 恒 false，`onTriggered` 从未执行。
 对照：桌面 macOS 自检里这条迁移链一直通（98f5d8af 时点全绿，
 WindowsSplit.qml 的 startupTimer → coreLoader → _moveDefaultPages 路径
-不变），即同一产品代码在桌面正常、在 iOS 模拟器上卡住。QML Timer 与
-动画时钟同源（Qt 文档 qml-qtqml-timer.html："The Timer type is
-synchronized with the animation timer."）；动画时钟在 iOS 模拟器上是否
-推进未验证，区分性实验（cppTimer/qmlTimer/动画值/手动补触发四项对照）
-已加入探针，等下一轮 CI 判读。
+不变），即同一产品代码在桌面正常、在 iOS 模拟器上卡住。
 
-动画时钟停摆已定性（run 49809724367 的时刻取证）：
-```
-cppTimer 设定 4174 → 进入 exec 4182 → 首帧 7326 → cppTimer 触发 7882
-qmlTimer fired=false（7882 与 8005 两次读均 false）
-animation value=0.08（7884 与 8005 两次读值相同：200ms 动画只走一小步）
-frameCount=76、sceneGraphInitialized=1、exposed=1（持续出帧）
-```
-两个现象：①进入 exec 到首帧之间约 3.1 秒事件循环未处理任何事件
-（50ms 的 cppTimer 直到首帧后才触发）；②持续出帧但动画时钟不推进，
-依赖它的 startupTimer 与 qmlTimer 从不触发。手动补触发后迁移成功，
-再次证明产品迁移逻辑本身没问题。
+### 动画时钟停摆（现象 → 根因 → 证据）
+
+**现象**：iOS 模拟器上（默认 threaded 渲染循环）QML 动画时钟不推进。
+表现为所有依赖它的 QML `Timer` 与动画冻住：`windowsSplitStartupTimer`
+的 `onTriggered` 永不执行 → `coreLoader` 不激活 → 页面滞留外壳 pages
+暂存 → 窗口停在启动画面（`check=page` FAIL）。产品层影响不限于探针：
+iOS 上任何用 WindowsSplit 的应用都会卡在这一屏。
+
+**根因**：Qt 6.10.3 的 threaded 渲染循环在 iOS 模拟器上不推进 QML
+动画时钟（**已验证到"换 basic 循环即恢复"这一层**；threaded 内部具体
+是哪个环节失效——vsync 判定、渲染线程 timer 还是 polishAndSync 协同
+——仍未定位）。
+
+**证据**（run 49813588561 attempt 5，同一个 `.app`、同一台模拟器，
+只换 `QSG_RENDER_LOOP`）：
+
+| | threaded（默认） | basic（诊断） |
+|---|---|---|
+| 渲染循环日志 | `threaded render loop` | `basic render loop` + `Using sg animation driver` |
+| `qmlTimer fired` | **false**（5659ms 与 5833ms 两次读均 false） | **true**（3477ms） |
+| `animation value`（200ms 动画） | **0.08**（5660ms 与 5833ms 两次读值相同） | **1** |
+| `startupTimer.running` | true（从未触发） | **false**（它自己触发了） |
+| `coreLoader.active` | true（由手动补触发置起） | true（自发） |
+| `page_0.parentItem` | stackLayout（补触发后） | stackLayout（自发） |
+| `check=page` / summary | FAIL / `total=5 ok=4` | **OK / `total=5 ok=5`** |
+| 进入 exec → 首帧 | 2424ms（`execEnterMs=2713 firstFrameMs=5137`） | **466ms**（`execEnterMs=1455 firstFrameMs=1921`） |
+| 帧数 | 81 | 26 |
+
+关键判别：basic 那轮 `qmlTimer` 自己触发、动画跑到 1、`startupTimer`
+自发执行、`check=page` OK——**产品迁移逻辑本身没问题**；差别只在渲染
+循环。threaded 那轮 81 帧持续出帧而动画值恒为 0.08，说明"出帧正常"
+不等于"动画时钟推进"。
 
 Qt 6.10.3 源码原文（qtdeclarative v6.10.3，raw.githubusercontent.com）：
 - `src/quick/scenegraph/qsgrenderloop.cpp:186-192`——非 OpenGLES2 后端
@@ -111,23 +130,28 @@ Qt 6.10.3 源码原文（qtdeclarative v6.10.3，raw.githubusercontent.com）：
   系统定时器：`canUseVSyncBasedAnimation = exposedWindows == 1 &&
   unthrottledWindows == 0 && badVSync == 0`，不满足时改用
   `m_animation_timer`（`:1776-1784` 的 `QEvent::Timer` 分支推进）。
-  即 threaded 循环下动画时钟的推进依赖渲染线程与 polishAndSync/vsync
-  路径的协同——iOS 模拟器上出帧正常而动画不推进，与该协同失效一致
-  （**具体失效环节未验证**，需 basic 循环对照实验确认）。
+  即 threaded 下动画时钟依赖渲染线程与 polishAndSync/vsync 路径协同；
+  iOS 模拟器上该协同失效，**失效的具体环节未验证**。
 
-诊断实验（workflow 已加，未计入既有门禁）：第一次启动加
-`SIMCTL_CHILD_QSG_INFO=1`（门禁判定仍以它为准），第二次启动加
+诊断实验（workflow，不计入门禁）：第一次启动加
+`SIMCTL_CHILD_QSG_INFO=1`（门禁判定以它为准），第二次启动加
 `SIMCTL_CHILD_QSG_RENDER_LOOP=basic SIMCTL_CHILD_QSG_INFO=1`
-（`if: always()`，诊断专用）。`SIMCTL_CHILD_<NAME>` 前缀机制在
-runner 上现取 `xcrun simctl help launch/spawn` 文本作证据，不凭记忆
-断言。判读：basic 那次 qmlTimer fired=true 且动画值能到 1 → 锁定
-threaded 渲染循环在 iOS 上的动画驱动问题。修法候选（都会改变产品
-行为，须先报协调会话/用户）：只在 iOS 选 basic 循环，或让启动定时器
-不依赖动画时钟。
+（`if: always()`，诊断专用）。`SIMCTL_CHILD_<NAME>` 前缀机制的一手原文
+（run 49813588561 的 `xcrun simctl help` 输出第 17 行）：
+"If you want to set environment variables in the resulting environment,
+set them in the calling environment with a SIMCTL_CHILD_ prefix."
+
+**修法候选**（都会改变产品行为，须用户决定，尚未实施）：①只在 iOS 选
+basic 循环；②让启动定时器不依赖动画时钟。
 
 ## 三、结论
 
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +
-simctl 启动断言**（run 49764970006 模拟器 4 项检查全绿）。除上表
-「已验证」行外的一切 iOS 结论均为待验证；frameSwapped 回调修复前的线程
+simctl 启动断言**。除上表「已验证」行外的一切 iOS 结论均为待验证。
+
+已定性的平台级事实：Qt 6.10.3 的 threaded 渲染循环在 iOS 模拟器上不
+推进 QML 动画时钟，换 `QSG_RENDER_LOOP=basic` 即恢复（run
+49813588561 对照，5/5 全绿）。这是产品层问题而非探针问题——iOS 上任何
+依赖 QML Timer/动画的应用都会冻住。修法候选已列，等用户决定；产品代码
+（cpp/、prismqml/）在本结论确定前不动。frameSwapped 回调修复前的线程
 归属保持「未验证」。
