@@ -53,7 +53,7 @@
 | Qt CMake 配置 + xcodebuild `.app` | ✅ 已验证 | 同上 |
 | 模拟器启动 + OK 行 | ✅ 已验证（5 项检查，需 basic 循环） | run 49764970006：4 项全绿；run 49813588561：默认 threaded 下 `check=page` FAIL（4/5），同一 `.app` 换 `QSG_RENDER_LOOP=basic` 后 5/5 全绿（诊断步骤，不计门禁） |
 | 探针页资源进 `.app` | ✅ 已验证 | run 49780639035 起 `页面已创建 page_ 0 from qrc:/qt/qml/IosProbePage.qml`；nm 取证证实 cargo 那份 qrc 不进最终产物 |
-| QML 动画时钟（iOS 模拟器） | ✅ 已验证（threaded 停摆） | 见下方「现象 → 根因 → 证据」 |
+| QML 动画时钟（iOS 模拟器） | ✅ 已验证（起步慢，非停摆） | run 49840058112：观察窗口改条件结束后 threaded 默认组也 5/5 OK；原「threaded 停摆」结论已证伪，见下方「现象 → 根因 → 证据」 |
 | frameSwapped 回调线程 | ⚠️ 部分验证 | run 49764970006 取证五个入口都是 `ThreadId(1)`、`QSG_RENDER_LOOP=<unset>`，证明补 context 后回调回到 GUI 线程；**修复前回调是否真的在渲染线程上运行未验证**（无修复前的线程取证样本） |
 | 合同测试（纯文本解析） | ✅ 已验证 | `tests/tooling/test_rust_host_ios_contract.py` 全绿（本机 bash -n + pick_udid 实跑） |
 
@@ -82,18 +82,34 @@ pages 暂存——`windowsSplitStartupTimer` 存在且 `running=true`、
 WindowsSplit.qml 的 startupTimer → coreLoader → _moveDefaultPages 路径
 不变），即同一产品代码在桌面正常、在 iOS 模拟器上卡住。
 
-### 动画时钟停摆（现象 → 根因 → 证据）
+### QML Timer 与动画在 iOS 模拟器上起步慢（现象 → 根因 → 证据）
 
-**现象**：iOS 模拟器上（默认 threaded 渲染循环）QML 动画时钟不推进。
-表现为所有依赖它的 QML `Timer` 与动画冻住：`windowsSplitStartupTimer`
-的 `onTriggered` 永不执行 → `coreLoader` 不激活 → 页面滞留外壳 pages
-暂存 → 窗口停在启动画面（`check=page` FAIL）。产品层影响不限于探针：
-iOS 上任何用 WindowsSplit 的应用都会卡在这一屏。
+**现象**：iOS 模拟器（CI runner）上，窗口显示后 QML `Timer` 与动画
+要等一段时间才开始推进。观察窗口短的时候看起来像"冻住"：
+`windowsSplitStartupTimer` 的 `onTriggered` 迟迟不执行 → `coreLoader`
+不激活 → 页面滞留外壳 pages 暂存 → 窗口停在启动画面
+（`check=page` FAIL）。产品层影响不限于探针：iOS 上任何用
+WindowsSplit 的应用在这一段里都停在启动画面。
 
-**根因**：Qt 6.10.3 的 threaded 渲染循环在 iOS 模拟器上不推进 QML
-动画时钟（**已验证到"换 basic 循环即恢复"这一层**；threaded 内部具体
-是哪个环节失效——vsync 判定、渲染线程 timer 还是 polishAndSync 协同
-——仍未定位）。
+**根因（run 49840058112 更正，原结论已证伪）**：不是"threaded 循环
+不推进动画时钟"，而是**首帧之后 QML Timer 与动画还要再等最多约 2 秒
+才起步；此前各轮只在首帧后观察约 0.7–1.5 秒，观察窗口太短造成了假
+失败**。关键证据来自 run 49840058112：把观察窗口从固定 1500/2500ms
+改成按条件结束（首帧后等 `startupTimer` 自发触发或满 8000ms）后，
+**同一份 threaded 默认配置的门禁那次也 5/5 OK**（`observe
+reason=fired`，firstFrame 7837ms，期间 109 帧，`qmlTimer fired=true`，
+`animation=1`），basic ×3 与 simple driver ×3 共 6 次也全部 5/5、全部
+`reason=fired`。
+
+**原结论（已证伪）**："Qt 6.10.3 的 threaded 渲染循环在 iOS 模拟器上
+不推进 QML 动画时钟"。证伪它的 run 与数字：**run 49840058112**——
+threaded 默认组 `reason=fired`、首帧到自发触发 2107ms（endMs−
+firstFrameMs）；basic 三次 1621 / 1264 / 1140ms；simple driver 三次
+563 / 1707 / 666ms。threaded 起步为什么慢、慢多少，**目前只有 1 个
+样本，未验证**。
+
+**下面这张对照表保留作历史记录**（它当时确实成立，但解释力被上面的
+更正取代：差别不在"推不推进"，而在观察窗口长度）。
 
 **证据**（run 49813588561 attempt 5，同一个 `.app`、同一台模拟器，
 只换 `QSG_RENDER_LOOP`）：
@@ -141,9 +157,15 @@ Qt 6.10.3 源码原文（qtdeclarative v6.10.3，raw.githubusercontent.com）：
 "If you want to set environment variables in the resulting environment,
 set them in the calling environment with a SIMCTL_CHILD_ prefix."
 
-**修法候选**（都会改变产品行为，须用户决定，尚未实施）：①只在 iOS 选
+**修法候选（当前评估：暂不需要，产品保持 Qt 默认）**：①只在 iOS 选
 basic 循环；②让启动定时器不依赖动画时钟；③保留 threaded 渲染循环、
-只换动画驱动（见下）。
+只换动画驱动（见下）。等三组延迟数据（threaded / basic / simple 各 3
+次的 min/median/max）出来再评估——workflow 的汇总表已按配置打印这三
+个统计量，且只统计 `reason=fired` 的样本（timeout 样本的 endMs 是
+8000ms 上限而非自发触发时刻，混进来会拉平延迟）。**本轮真正起作用的
+是观察窗口按条件结束（8000ms 上限 + `startupTimer` 自发即止），该方案
+保留**，它是 run 49840058112 门禁转绿的关键；产品代码（cpp/、
+prismqml/）仍未动。
 
 **候选 ③（保留渲染线程，只换动画驱动）**：Qt 6 文档
 qtquick-visualcanvas-scenegraph.html「Driving Animations」原文：
@@ -177,9 +199,11 @@ startupTimer.running、check=page。**结果待 CI**。
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +
 simctl 启动断言**。除上表「已验证」行外的一切 iOS 结论均为待验证。
 
-已定性的平台级事实：Qt 6.10.3 的 threaded 渲染循环在 iOS 模拟器上不
-推进 QML 动画时钟，换 `QSG_RENDER_LOOP=basic` 即恢复（run
-49813588561 对照，5/5 全绿）。这是产品层问题而非探针问题——iOS 上任何
-依赖 QML Timer/动画的应用都会冻住。修法候选已列，等用户决定；产品代码
-（cpp/、prismqml/）在本结论确定前不动。frameSwapped 回调修复前的线程
-归属保持「未验证」。
+已定性的平台级事实（run 49840058112 更正）：iOS 模拟器（CI runner）
+上 QML Timer 与动画在首帧之后还要等最多约 2 秒才起步；此前"threaded
+循环不推进动画时钟"的结论已被同一 run 证伪（同一份 threaded 默认配置
+在观察窗口改条件结束后也 5/5 OK）。修法是**探针侧的观察窗口按条件
+结束**（首帧后等 `startupTimer` 自发触发或满 8000ms），产品代码
+（cpp/、prismqml/）未动、保持 Qt 默认；三条产品修法候选留待三组延迟
+数据评估。threaded 起步慢的原因与幅度目前只有 1 个样本，未验证。
+frameSwapped 回调修复前的线程归属保持「未验证」。

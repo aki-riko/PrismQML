@@ -198,13 +198,18 @@ def test_workflow_builds_and_launches_the_ios_probe():
     # (run 49834321391).
     assert "kObserveMaxMs = 8000" in probe_cpp.read_text(encoding="utf-8")
     assert "observe reason=" in probe_cpp.read_text(encoding="utf-8")
-    # 诊断启动为 basic ×3 与 simple driver ×3 交替，末尾打汇总表。
-    # The diagnostic launches alternate basic x3 with simple driver x3 and
-    # end with a summary table.
+    # 诊断启动为 threaded / basic / simple 三种各 3 轮交替，末尾打汇总表
+    # 与分配置的 delayMs min/median/max。
+    # The diagnostic launches alternate threaded / basic / simple, three
+    # rounds each, and end with a summary table plus per-configuration
+    # delayMs min/median/max.
     assert "for round in 1 2 3" in text
+    assert "ios-probe-threaded-$round.log" in text
     assert "ios-probe-basic-$round.log" in text
     assert "ios-probe-simple-$round.log" in text
     assert "=== SUMMARY" in text
+    assert "delayMs=" in text
+    assert "=== DELAY STATS" in text
     assert "SIMCTL_CHILD_QSG_USE_SIMPLE_ANIMATION_DRIVER=1" in text
 
 
