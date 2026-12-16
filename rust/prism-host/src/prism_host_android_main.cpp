@@ -32,7 +32,16 @@ static void prismAndroidMessageHandler(QtMsgType type,
     __android_log_print(priority, "PrismQML", "%s", qPrintable(msg));
 }
 
-extern "C" int prism_host_android_main(int argc, char *argv[])
+// Qt's Android plugin dlsym's the literal "main" (qtbase v6.10.3
+// androidjnimain.cpp:411/414, called at :468); a differently named entry
+// is never found. The previous prism_host_android_main name meant dlsym
+// returned null and the plugin aborted before reaching it (CI run
+// 49764969455: SIGSEGV rip=0 on the Qt main-loop thread).
+// Qt Android 插件 dlsym 的字面符号是 "main"（qtbase v6.10.3
+// androidjnimain.cpp:411/414，:468 调用）；别名入口永远找不到。之前的
+// prism_host_android_main 名字使 dlsym 返回 null、插件在到达它之前就中止
+// （CI run 49764969455：Qt main-loop 线程 SIGSEGV rip=0）。
+extern "C" int main(int argc, char *argv[])
 {
     qInstallMessageHandler(prismAndroidMessageHandler);
     (void)argv;  // The probe only needs the process name (argv[0]).

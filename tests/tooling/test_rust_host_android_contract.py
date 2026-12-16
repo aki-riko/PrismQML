@@ -214,13 +214,17 @@ def test_cmake_entry_includes_module():
 
 
 def test_wrapper_exports_entry_and_logcat_handler():
-    """The wrapper exports prism_host_android_main and forwards Qt messages
-    to logcat under the PrismQML tag; it calls prism_app_main.
-    包装器导出 prism_host_android_main、以 PrismQML tag 转发 Qt 消息，并调用
-    prism_app_main。"""
+    """The wrapper exports main (the literal symbol Qt's Android plugin
+    dlsym's) and forwards Qt messages to logcat under the PrismQML tag; it
+    calls prism_app_main.
+    包装器导出 main（Qt Android 插件 dlsym 的字面符号）、以 PrismQML tag
+    转发 Qt 消息，并调用 prism_app_main。"""
     source = _read(WRAPPER_CPP)
     assert 'extern "C" int prism_app_main();' in source
-    assert "extern \"C\" int prism_host_android_main(int argc, char *argv[])" in source
+    assert 'extern "C" int main(int argc, char *argv[])' in source
+    # No named-entry declaration anymore (the comment quotes the old name).
+    # 不再有具名入口声明（注释引用了旧名字）。
+    assert 'extern "C" int prism_host_android_main' not in source
     assert "qInstallMessageHandler" in source
     assert '"PrismQML"' in source
 

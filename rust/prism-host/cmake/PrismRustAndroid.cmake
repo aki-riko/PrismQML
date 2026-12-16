@@ -24,15 +24,17 @@
 # - build.rs links the prism archive with plain default-lib semantics
 #   (`rustc-link-lib=static=prism`); the final link here re-adds the prism
 #   archive explicitly below;
-# - the executable exports `prism_host_android_main(int, char**)`, called by
-#   QtActivityLoader; the Rust staticlib exports `prism_app_main`;
+# - the executable exports `main(int, char**)` - the literal symbol Qt's
+#   Android plugin dlsym's (qtbase v6.10.3 androidjnimain.cpp:411/414); the
+#   Rust staticlib exports `prism_app_main`;
 # - the probe page ships inside prism's generated qrc
 #   (`qrc:/qt/qml/AndroidProbePage.qml`), so no second resource bundle exists.
 # 与 build.rs / android_probe.rs / prism_host_android_main.cpp 的契约：
 # - build.rs 以普通 default-lib 语义链接 prism 归档
 #   （`rustc-link-lib=static=prism`）；此处最终链接显式补回 prism 归档；
-# - 可执行文件导出 `prism_host_android_main(int, char**)`，由
-#   QtActivityLoader 调用；Rust staticlib 导出 `prism_app_main`；
+# - 可执行文件导出 `main(int, char**)`——Qt Android 插件 dlsym 的字面符号
+#   （qtbase v6.10.3 androidjnimain.cpp:411/414）；Rust staticlib 导出
+#   `prism_app_main`；
 # - 探针页随 prism 生成的 qrc 打包（`qrc:/qt/qml/AndroidProbePage.qml`），
 #   不存在第二份资源包。
 

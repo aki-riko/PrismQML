@@ -14,10 +14,10 @@
 # 路径都不会误用。
 #
 # Contracts: cmake/PrismRustAndroid.cmake (cargo staticlib + the executable),
-# src/prism_host_android_main.cpp (prism_host_android_main),
+# src/prism_host_android_main.cpp (main),
 # src/bin/android_probe.rs (prism_app_main).
 # 契约：cmake/PrismRustAndroid.cmake（cargo staticlib + 可执行）、
-# src/prism_host_android_main.cpp（prism_host_android_main）、
+# src/prism_host_android_main.cpp（main）、
 # src/bin/android_probe.rs（prism_app_main）。
 cmake_minimum_required(VERSION 3.16)
 project(prism_host_android LANGUAGES CXX)
