@@ -13,8 +13,10 @@
 // 全部检查都在 Rust 侧（src/bin/ios_probe.rs）；本文件只经 prism-host 的
 // CMake 导出链接静态库、把探针窗口的 frameSwapped 转发给 Rust 侧，并在固定
 // 延时后退出事件循环。
+#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
+#include <QQueue>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QString>
@@ -67,6 +69,147 @@ static bool has_quick_item_named(QQuickItem *item, const char *name) {
     return false;
 }
 
+// ==================== 取证（run 49780639035 的 page FAIL 判据） ====================
+// ==================== Forensics (verdict input for run 49780639035's page FAIL) =====
+//
+// 页面已创建（qDebug "页面已创建 page_ 0"）但 contentItem 子树找不到
+// probeIosPage。三种推测（时序 / 树不同 / 容器不在 childItems 链上）都
+// 未验证，finish 前（2500ms 后）按审查要求逐项打印：
+// The page was created (qDebug "页面已创建 page_ 0") yet probeIosPage is
+// missing from the contentItem subtree. Three conjectures (timing /
+// different tree / container off the childItems chain) are all unverified;
+// before finish (2500 ms in) print each item the review asked for:
+//   1) re-run has_quick_item_named for probeIosPage and page_0;
+//   2) QObject-tree findChild<QObject*>, then the found object's
+//      parentItem() chain (objectName + class name per level) up to the
+//      top, and whether its window() equals the root;
+//   3) dump the first 4 childItems levels from contentItem (max 60 lines).
+static void dump_tree_forensics(std::size_t root_address) {
+    if (root_address == 0) {
+        std::printf("RUST_HOST_IOS forensics=tree result=SKIP root=0\n");
+        std::fflush(stdout);
+        return;
+    }
+    auto *root_object =
+        reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root_address));
+    QQuickItem *start = nullptr;
+    QQuickWindow *window = nullptr;
+    if (auto *win = qobject_cast<QQuickWindow *>(root_object)) {
+        window = win;
+        start = win->contentItem();
+    } else {
+        start = qobject_cast<QQuickItem *>(root_object);
+    }
+
+    // 1) childItems 子树复查。/ Re-check over the childItems subtree.
+    std::printf("RUST_HOST_IOS forensics=childItems name=probeIosPage result=%s\n",
+                has_quick_item_named(start, "probeIosPage") ? "FOUND" : "MISSING");
+    std::fflush(stdout);
+    std::printf("RUST_HOST_IOS forensics=childItems name=page_0 result=%s\n",
+                has_quick_item_named(start, "page_0") ? "FOUND" : "MISSING");
+    std::fflush(stdout);
+
+    // 2) QObject 树查找 + parentItem 链。/ QObject-tree lookup + parentItem chain.
+    QObject *page_object = root_object->findChild<QObject *>(QStringLiteral("probeIosPage"));
+    std::printf("RUST_HOST_IOS forensics=findChild name=probeIosPage result=%s\n",
+                page_object ? "FOUND" : "MISSING");
+    std::fflush(stdout);
+    if (page_object) {
+        int depth = 0;
+        for (QObject *link = page_object; link && depth < 32; ++link = link->parent()) {
+            if (auto *item = qobject_cast<QQuickItem *>(link)) {
+                std::printf(
+                    "RUST_HOST_IOS forensics=parentChain depth=%d objectName=%s class=%s\n",
+                    depth, item->objectName().isEmpty() ? "<empty>"
+                                                        : item->objectName().toUtf8().constData(),
+                    item->metaObject()->className());
+            } else {
+                std::printf(
+                    "RUST_HOST_IOS forensics=parentChain depth=%d objectName=%s class=%s (not QQuickItem)\n",
+                    depth,
+                    link->objectName().isEmpty() ? "<empty>"
+                                                 : link->objectName().toUtf8().constData(),
+                    link->metaObject()->className());
+            }
+            std::fflush(stdout);
+            ++depth;
+        }
+        // QObject::window() 是 QWindow 的保护成员（qobject.h），QQuickItem
+        // 的公开 window() 才可用；页面根应为 QQuickItem，非 Item 时按
+        // QQuickWindow 的 window() 比对不可行，打印 UNSUPPORTED。
+        // QObject::window() is a protected member (qobject.h); only
+        // QQuickItem's public window() is usable. The page root should be
+        // a QQuickItem; for a non-item root the comparison against
+        // QQuickWindow's window() is not available — print UNSUPPORTED.
+        if (auto *page_item = qobject_cast<QQuickItem *>(page_object)) {
+            const bool same_window = window && page_item->window() == window;
+            std::printf("RUST_HOST_IOS forensics=windowMatch result=%s\n",
+                        same_window ? "MATCH" : "DIFFER");
+        } else {
+            std::printf("RUST_HOST_IOS forensics=windowMatch result=UNSUPPORTED (page is not a QQuickItem)\n");
+        }
+        std::fflush(stdout);
+    }
+
+    // 3) contentItem 起按 childItems 打印前 4 层（最多 60 行）。
+    // 3) dump the first 4 childItems levels from contentItem (max 60 lines).
+    int printed = 0;
+    // BFS 队列携带深度；(item, depth) 逐层展开。
+    // BFS queue carrying depth; expand (item, depth) level by level.
+    QQueue<QPair<QQuickItem *, int>> queue;
+    for (QQuickItem *child : start ? start->childItems() : QList<QQuickItem *>())
+        queue.enqueue(qMakePair(child, 1));
+    while (!queue.isEmpty() && printed < 60) {
+        const auto entry = queue.dequeue();
+        ++printed;
+        std::printf(
+            "RUST_HOST_IOS forensics=tree depth=%d objectName=%s class=%s\n",
+            entry.second,
+            entry.first->objectName().isEmpty()
+                ? "<empty>"
+                : entry.first->objectName().toUtf8().constData(),
+            entry.first->metaObject()->className());
+        if (entry.second < 4) {
+            for (QQuickItem *child : entry.first->childItems())
+                queue.enqueue(qMakePair(child, entry.second + 1));
+        }
+    }
+    std::printf("RUST_HOST_IOS forensics=tree lines=%d\n", printed);
+    std::fflush(stdout);
+}
+
+// Qt 消息处理器：给每条经 qWarning/qDebug/qInfo 的消息（含
+// WindowNavigation.cpp:352 的"页面已创建 page_ N"行）加 elapsedMs
+// 时间戳，用于判定页面创建与查找的先后顺序。必须在 QCoreApplication
+// 构造后安装（shim 的 App::new 已构造）；prism 自己的
+// installQtMessageHandler（cpp/src/Logger.cpp:75）可能被它覆盖或被它
+// 覆盖——谁后装谁生效，本处理器在 App 构造之后安装，故生效。
+// Qt message handler: timestamp every qWarning/qDebug/qInfo line
+// (including WindowNavigation.cpp:352's "页面已创建 page_ N") with
+// elapsedMs, to order the page creation against the lookups. Must be
+// installed after the QCoreApplication exists (App::new in the shim
+// already constructed it); prism's own installQtMessageHandler
+// (cpp/src/Logger.cpp:75) and this one last-write-wins — this one is
+// installed after App construction, so it takes effect.
+static QElapsedTimer *g_probe_clock = nullptr;
+
+static void probe_message_handler(QtMsgType type, const QMessageLogContext &,
+                                  const QString &message) {
+    const char *level = "info";
+    switch (type) {
+    case QtDebugMsg: level = "debug"; break;
+    case QtWarningMsg: level = "warning"; break;
+    case QtCriticalMsg: level = "critical"; break;
+    case QtFatalMsg: level = "fatal"; break;
+    default: break;
+    }
+    const qint64 elapsed = g_probe_clock ? g_probe_clock->elapsed() : -1;
+    std::printf("RUST_HOST_IOS qt=%s elapsedMs=%lld %s\n", level,
+                static_cast<long long>(elapsed),
+                message.toUtf8().constData());
+    std::fflush(stdout);
+}
+
 int main(int argc, char *argv[]) {
     // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
     // 本文件不再另建 prism::App：双 App 会触发 C++ 的 s_instance qFatal。
@@ -77,6 +220,16 @@ int main(int argc, char *argv[]) {
     // Rust side supplies them.
     (void) argc;
     (void) argv;
+
+    // 时间基准：stage=page 与 finish 取证行都带 elapsedMs，用于判定页面
+    // 创建与查找的先后顺序（run 49780639035 的时序推测判据）。
+    // Time base: the stage=page and finish forensics lines carry elapsedMs
+    // to order the page creation against the lookups (the timing conjecture
+    // from run 49780639035).
+    QElapsedTimer probe_clock;
+    probe_clock.start();
+    g_probe_clock = &probe_clock;
+    qInstallMessageHandler(probe_message_handler);
 
     // 1) start：Rust 侧探针的 prism::App（shim 以固定 argv 构造）即 Qt 应用
     // + QML 引擎；Rust 侧记录 app 检查。
@@ -117,7 +270,7 @@ int main(int argc, char *argv[]) {
     // right after show(), so look synchronously once and re-check from the
     // first frame callback; the Rust side records only the first result
     // (prism_ios_probe_page's idempotent semantics, see report_page).
-    auto report_page = [root](bool log) {
+    auto report_page = [root, &probe_clock](bool log) {
         if (root == 0) {
             // root 为空时不打 stage 行也不上报：Rust 侧 finish 会补记
             // page FAIL，避免 stage=page 行与最终检查行矛盾。
@@ -135,8 +288,9 @@ int main(int argc, char *argv[]) {
             start = qobject_cast<QQuickItem *>(root_object);
         const bool found = has_quick_item_named(start, "probeIosPage");
         if (log) {
-            std::printf("RUST_HOST_IOS stage=page result=%s\n",
-                        found ? "OK" : "FAIL");
+            std::printf("RUST_HOST_IOS stage=page result=%s elapsedMs=%lld\n",
+                        found ? "OK" : "FAIL",
+                        static_cast<long long>(probe_clock.elapsed()));
             std::fflush(stdout);
         }
         prism_ios_probe_page(found);
@@ -178,15 +332,25 @@ int main(int argc, char *argv[]) {
                          });
     }
 
-    // 5) finish：固定延时后打印 summary 并退出事件循环。模拟器上首帧与
-    // 加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环属
-    // Rust 侧探针的 prism::App（shim 内部持有），退出经 prism_ios_probe_quit。
-    // 5) finish: print the summary and quit the event loop after a fixed
-    // delay. Loading and the first frame must finish within this window on
-    // the simulator; the timeout path finalizes on failure too. The event
-    // loop belongs to the Rust-side probe's prism::App (held by the shim);
-    // quitting goes through prism_ios_probe_quit.
-    QTimer::singleShot(2500, [] {
+    // 5) finish：固定延时后打印树取证、summary 并退出事件循环。模拟器上
+    // 首帧与加载均应在该窗口内完成；渲染失败时超时路径同样收尾。事件循环
+    // 属 Rust 侧探针的 prism::App（shim 内部持有），退出经
+    // prism_ios_probe_quit。取证在 finish 之前：2500ms 后页面必已创建完，
+    // 此时的三项输出是"时序 / 树不同 / 容器不在 childItems 链上"三个
+    // 未验证推测的判据（run 49780639035 的 page FAIL）。
+    // 5) finish: after the fixed delay, print the tree forensics, the
+    // summary and quit the event loop. Loading and the first frame must
+    // finish within this window on the simulator; the timeout path
+    // finalizes on failure too. The event loop belongs to the Rust-side
+    // probe's prism::App (held by the shim); quitting goes through
+    // prism_ios_probe_quit. The forensics run before finish: 2500 ms in,
+    // the page must exist, and the three dumps are the verdict input for
+    // the three unverified conjectures (run 49780639035's page FAIL).
+    QTimer::singleShot(2500, [root, &probe_clock] {
+        dump_tree_forensics(root);
+        std::printf("RUST_HOST_IOS forensics=done elapsedMs=%lld\n",
+                    static_cast<long long>(probe_clock.elapsed()));
+        std::fflush(stdout);
         prism_ios_probe_finish();
         prism_ios_probe_quit();
     });
