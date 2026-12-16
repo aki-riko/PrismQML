@@ -84,6 +84,25 @@
   整数设备像素比（macOS）下缩放不产生灰色边缘像素；svg/acrylic 仍为 4。
   这是测试判据修正，不涉及产品行为。
 
+### macOS 字体告警豁免（维护者决定）
+
+- **豁免了什么**：仅 `Q_OS_MACOS` + category `qt.qpa.fonts` + 消息以
+  `Populating font family aliases took` 开头且含 `Replace uses of missing font
+  family` 的那一条。实现在 `rust/prism-host/src/selfcheck_state.cpp` 的
+  `isExemptFontAliasWarning`；同 category 的其他消息、以及 Windows/Linux 上
+  的同一消息照常判失败。
+- **为什么豁免**：QML 的 `font.family` 把整条字体链当成一个族名
+  （`qquickvaluetypes.cpp:1080-1083` → `qfont.cpp:848-851` `setFamilies`），
+  该族名必然不存在；macOS 的 `qcoretextfontdatabase.mm:232-278` 为此枚举全部
+  字体并告警（Linux 无此实现）。证据链见上一节。
+- **代价**：macOS 上实际生效的是 `.AppleSystemUIFont`，不是链里的
+  `PingFang SC`；产品代码（`cpp/src/ThemeManager.cpp` 的 `kFontFamily`）保持
+  原样，所有平台的字体选择不变。豁免是维护者的决定。
+- **可见性**：被豁免的告警不计入计数，但打印
+  `CHECK font alias warning EXEMPT reason=macos_qml_font_family_whole_string`
+  与原文 `EXEMPT_WARNING …`；`no Qt/QML warnings` 与
+  `closing phase warnings` 两处检查共用同一计数，因而都覆盖。
+
 ## CI run
 
 - 待补：首个 run 的链接、run id 与结论（由协调会话推送后回填）。

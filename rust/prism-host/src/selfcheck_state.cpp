@@ -88,11 +88,42 @@ void appendWarningLog(QtMsgType type, const QMessageLogContext &context,
         << message << '\n';
 }
 
+// Narrow maintainer-approved exemption: only the macOS CoreText font-alias
+// warning caused by QML passing the whole font-family chain as ONE family
+// name (qquickvaluetypes.cpp:1080 -> qfont.cpp:848; macOS-only implementation
+// in qcoretextfontdatabase.mm:232-278). Everything else still fails, on every
+// platform. 维护者批准的窄豁免: 仅 macOS CoreText 字体别名告警, 由 QML 把
+// 整条字体链当成一个族名引起; 其他告警一律照常判失败。
+bool isExemptFontAliasWarning(const QMessageLogContext &context,
+                              const QString &message) {
+#ifdef Q_OS_MACOS
+    const QByteArray category =
+        context.category ? QByteArray(context.category) : QByteArray();
+    return category == QByteArrayLiteral("qt.qpa.fonts")
+        && message.startsWith(QLatin1String("Populating font family aliases took"))
+        && message.contains(QLatin1String("Replace uses of missing font family"));
+#else
+    Q_UNUSED(context);
+    Q_UNUSED(message);
+    return false;
+#endif
+}
+
 void countingMessageHandler(QtMsgType type, const QMessageLogContext &context,
                             const QString &message) {
     if (type != QtDebugMsg && type != QtInfoMsg) {
-        ++g_warningCount;
-        appendWarningLog(type, context, message);
+        if (isExemptFontAliasWarning(context, message)) {
+            // Visible exemption: not counted, but printed with its raw text.
+            // 豁免可见: 不计数, 但连同原始消息一起打印。
+            std::printf("CHECK font alias warning EXEMPT "
+                        "reason=macos_qml_font_family_whole_string\n");
+            std::printf("EXEMPT_WARNING %s\n",
+                        message.toLocal8Bit().constData());
+            std::fflush(stdout);
+        } else {
+            ++g_warningCount;
+            appendWarningLog(type, context, message);
+        }
     }
     if (message.contains(QLatin1String("device lost"), Qt::CaseInsensitive) ||
         message.contains(QLatin1String("DXGI_ERROR_DEVICE_REMOVED"),
