@@ -150,13 +150,19 @@ int main(int argc, char *argv[]) {
     if (auto *win = qobject_cast<QQuickWindow *>(
             root != 0 ? reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root))
                       : nullptr)) {
-        // context 对象必须是 win：frameSwapped 在 threaded render loop
-        // 下由渲染线程发出（CI 证据 run 49760225852 的二次 App 构造
-        // 疑似此因），带 context 后信号自动走 queued 连接回 GUI 线程。
-        // The context object must be win: frameSwapped is emitted on the
-        // render thread under the threaded render loop (CI evidence run
-        // 49760225852's second App construction suspected this); with a
-        // context the connection auto-queues back to the GUI thread.
+        // context 对象必须是 win：threaded render loop 下 frameSwapped 由
+        // 渲染线程发出（Qt 文档语义；修复前探针的回调是否真的在渲染线程上
+        // 运行未验证——run 49764970006 取证五个入口都是 ThreadId(1)、
+        // QSG_RENDER_LOOP 未设，只能证明补 context 后回调回到 GUI 线程），
+        // 带 context 后信号自动走 queued 连接回 GUI 线程。
+        // The context object must be win: under the threaded render loop
+        // frameSwapped is emitted on the render thread (Qt's documented
+        // semantics; whether the probe's callback actually ran there
+        // before the fix is unverified — run 49764970006's forensics show
+        // ThreadId(1) on all five entries with QSG_RENDER_LOOP unset,
+        // which only proves the callbacks return to the GUI thread once
+        // the context object is supplied); with a context the connection
+        // auto-queues back to the GUI thread.
         QObject::connect(win, &QQuickWindow::frameSwapped, win,
                          [report_page] {
                              prism_ios_probe_frame();

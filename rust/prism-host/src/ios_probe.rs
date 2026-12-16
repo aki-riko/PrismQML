@@ -197,13 +197,18 @@ thread_local! {
 }
 
 /// 首条命令（start）时创建探针。其他入口只借用，绝不静默再建 App
-/// （CI 证据 run 49760225852：渲染线程的 frame 回调撞上空的
-/// thread_local，二次构造 App 报 "can only be constructed once"）。
+/// （CI 证据 run 49760225852：frame 回调撞上空的 thread_local，二次构造
+/// App 报 "can only be constructed once"；修复前该回调是否在渲染线程上
+/// 运行未验证——run 49764970006 的取证五个入口都是 ThreadId(1)、
+/// QSG_RENDER_LOOP 未设，只能证明补 context 后回调回到主线程）。
 /// Create the probe on the first command (start). Other entries only
 /// borrow — they never silently build a second App (CI evidence run
-/// 49760225852: a render-thread frame callback hit an empty
-/// thread_local and a second App construction failed with "can only be
-/// constructed once").
+/// 49760225852: a frame callback hit an empty thread_local and a second
+/// App construction failed with "can only be constructed once"; whether
+/// that callback ran on the render thread before the fix is unverified —
+/// run 49764970006's forensics show ThreadId(1) on all five entries with
+/// QSG_RENDER_LOOP unset, which only proves the callbacks return to the
+/// GUI thread once the context object is supplied).
 fn with_probe<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Probe) -> R,
@@ -240,11 +245,20 @@ where
     with_probe(f)
 }
 
-/// 取证：线程身份与 render loop（CI 证据 run 49760225852 的二次 App
-/// 构造疑似渲染线程 thread_local）。/ Evidence: thread identity and the
-/// render loop (run 49760225852's second App construction suspected a
-/// render-thread thread_local).
+/// 取证：线程身份与 render loop。frame 每帧触发，只在首次进入时打印
+/// 一次（run 49764970006 全绿后每帧刷屏太多）；start/window/root/finish
+/// 本来就只进一次，不受影响。
+/// Evidence: thread identity and the render loop. frame fires every frame
+/// and prints only on its first entry (run 49764970006: one line per frame
+/// flooded the log); start/window/root/finish are entered once anyway.
 fn trace_thread(entry: &'static str) {
+    static FRAME_TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if entry == "frame"
+        && FRAME_TRACED
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
     let id = std::thread::current().id();
     println!(
         "RUST_HOST_IOS thread=entry:{entry} thread_id={id:?}          qsg_render_loop={}",

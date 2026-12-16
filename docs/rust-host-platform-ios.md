@@ -49,9 +49,10 @@
 |------|------|------|
 | 静态库构建路线（rlib/.a） | ✅ 已验证（build-all.yml ios job 长期运行） | `build-all.yml` ios job |
 | QTBUG-145239 补丁 | ✅ 已验证（build-all 同款） | workflow 内 `qyieldcpu-patch` 段 |
-| 探针 Rust 侧编译 | ⏳ 待 CI | 本机 Windows 无 iOS SDK，仅静态检查 |
-| Qt CMake 配置 + xcodebuild `.app` | ⏳ 待 CI | 同上 |
-| 模拟器启动 + OK 行 | ⏳ 待 CI | 同上；macOS runner 排队 15 分钟拿不到机器时属基础设施问题，非代码问题 |
+| 探针 Rust 侧编译 | ✅ 已验证 | CI run 49764970006 全绿（staticlib + xcodebuild `.app`） |
+| Qt CMake 配置 + xcodebuild `.app` | ✅ 已验证 | 同上 |
+| 模拟器启动 + OK 行 | ✅ 已验证（4 项检查） | run 49764970006：`check=app/window/qml/frame` 全 OK，`summary total=4 ok=4`；check=page 与 total=5 待下一次 CI |
+| frameSwapped 回调线程 | ⚠️ 部分验证 | run 49764970006 取证五个入口都是 `ThreadId(1)`、`QSG_RENDER_LOOP=<unset>`，证明补 context 后回调回到 GUI 线程；**修复前回调是否真的在渲染线程上运行未验证**（无修复前的线程取证样本） |
 | 合同测试（纯文本解析） | ✅ 已验证 | `tests/tooling/test_rust_host_ios_contract.py` 全绿（本机 bash -n + pick_udid 实跑） |
 
 已知 Windows 侧怪癖（合同测试已消化）：cygwin bash 5.3.9 的 `bash -n` 下
@@ -65,5 +66,6 @@ run 49755235870），不影响 app 启动与断言，暂不处理。
 ## 三、结论
 
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +
-simctl 启动断言**。CI 全绿前，除上表「已验证」行外的一切 iOS 结论均为
-待验证。
+simctl 启动断言**（run 49764970006 模拟器 4 项检查全绿）。除上表
+「已验证」行外的一切 iOS 结论均为待验证；frameSwapped 回调修复前的线程
+归属保持「未验证」。
