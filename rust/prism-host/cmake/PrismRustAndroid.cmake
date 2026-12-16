@@ -219,18 +219,23 @@ set_property(TARGET prism_host_android PROPERTY
 # 挂在那里的页面在 Android 上是死代码（iOS 已对 qrc 证实同一点）。直接挂到
 # 可执行目标；alias 保留 qt/qml/ 前缀，探针加载
 # qrc:/qt/qml/AndroidProbePage.qml。
-# BASE is relative to the target's source directory; make it relative so
-# qt_add_resources resolves it (absolute BASE makes target_sources look for
-# the file next to the CMakeLists - verified locally).
-# BASE 相对目标源码目录解析；用相对路径使 qt_add_resources 能解析
-# （绝对 BASE 会让 target_sources 去 CMakeLists 旁找文件——本机已验证）。
-file(RELATIVE_PATH _prism_probe_page_rel
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml")
+# iOS-proven form (cmake/ios/CMakeLists.txt:127-130 on
+# claude/rust-host-ios-7054ab): PREFIX "/qt/qml" + absolute BASE + absolute
+# FILES, no QT_RESOURCE_ALIAS - Qt6CoreMacros.cmake:2412-2422 derives the
+# alias from BASE and concatenates the prefix (Qt 6.10.3 source), so the
+# resource lands at exactly :/qt/qml/AndroidProbePage.qml. The previous
+# attempt (PREFIX "/" + relative BASE/FILES + set_source_files_properties
+# with an absolute path) missed the alias because the property was set on
+# the absolute path while FILES carried a relative one (CI run
+# 49789353995: qrc exists=false, /qt/qml held only PrismQML).
+# iOS 已验证写法（claude/rust-host-ios-7054ab 的 cmake/ios/CMakeLists.txt:127-130）：
+# PREFIX "/qt/qml" + 绝对 BASE + 绝对 FILES，无 QT_RESOURCE_ALIAS——
+# Qt6CoreMacros.cmake:2412-2422 由 BASE 推 alias 并拼接前缀（Qt 6.10.3
+# 源码），资源恰落在 :/qt/qml/AndroidProbePage.qml。上一轮写法
+# （PREFIX "/" + 相对 BASE/FILES + 绝对路径的 set_source_files_properties）
+# alias 没对上：属性设在绝对路径上而 FILES 是相对路径（CI run
+# 49789353995：qrc exists=false，/qt/qml 下只有 PrismQML）。
 qt_add_resources(prism_host_android "android_probe_page"
-    PREFIX "/"
-    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES "${_prism_probe_page_rel}")
-set_source_files_properties(
-    "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml"
-    PROPERTIES QT_RESOURCE_ALIAS "qt/qml/AndroidProbePage.qml")
+    PREFIX "/qt/qml"
+    BASE "${_prism_rust_host_cmake_dir}/qml"
+    FILES "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml")

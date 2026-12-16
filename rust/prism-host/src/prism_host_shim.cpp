@@ -21,6 +21,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <QDir>
+#include <QDirIterator>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QEventLoop>
@@ -258,6 +259,22 @@ void prism_android_probe_page_diag(prism::Window &window) {
     androidProbeDiagLog(QStringLiteral("diag qrc /qt/qml entries(%1) = %2")
                             .arg(entries.size())
                             .arg(entries.mid(0, 30).join(QLatin1Char('|'))));
+    // 2b) Where did the probe page actually land? Walk the whole qrc tree
+    // and print every entry containing "ProbePage" (CI run 49789353995:
+    // the resource was packaged but not at the expected path).
+    // 2b) 探针页实际落在哪里？遍历整个 qrc 树，打印每个含 "ProbePage"
+    // 的条目（CI run 49789353995：资源打进了包但不在期望路径）。
+    QDirIterator it(QStringLiteral(":/"), QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    int probePageHits = 0;
+    while (it.hasNext() && probePageHits < 30) {
+        const QString filePath = it.next();
+        if (filePath.contains(QLatin1String("ProbePage"))) {
+            androidProbeDiagLog(QStringLiteral("diag qrc ProbePage entry: %1").arg(filePath));
+            ++probePageHits;
+        }
+    }
+    androidProbeDiagLog(QStringLiteral("diag qrc ProbePage hits(%1)").arg(probePageHits));
     // 3) Rebuild the page component with the same engine and URL; print
     //    the status and every error (WindowNavigation.cpp:312-320 does the
     //    same construction for the real page load). The engine comes from

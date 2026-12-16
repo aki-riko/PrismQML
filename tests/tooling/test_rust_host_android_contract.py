@@ -33,6 +33,7 @@ PROBE_BIN_RS = (
     PROJECT_ROOT / "rust" / "prism-host" / "src" / "bin" / "android_probe.rs"
 )
 LIB_RS = PROJECT_ROOT / "rust" / "prism-host" / "src" / "lib.rs"
+PROBE_SHIM = PROJECT_ROOT / "rust" / "prism-host" / "src" / "prism_host_shim.cpp"
 HOST_CARGO = PROJECT_ROOT / "rust" / "prism-host" / "Cargo.toml"
 PAGE_QML = (
     PROJECT_ROOT / "rust" / "prism-host" / "qml" / "AndroidProbePage.qml"
@@ -224,7 +225,15 @@ def test_cmake_module_links_rust_staticlib():
     assert "QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS" in source
     assert "${_prism_cpp_dir}/demo" in source
     assert "qt_add_resources(prism_host_android" in source
-    assert "QT_RESOURCE_ALIAS" in source
+    # iOS-proven form: PREFIX "/qt/qml" + absolute BASE/FILES, no alias
+    # property (CI run 49789353995: the alias never matched).
+    # iOS 已验证写法：PREFIX "/qt/qml" + 绝对 BASE/FILES，无 alias 属性
+    # （CI run 49789353995：alias 从未对上）。
+    assert 'PREFIX "/qt/qml"' in source
+    # The comment quotes the removed commands; assert on their call form.
+    # 注释引用了被删的命令；断言其调用形态。
+    assert "set_source_files_properties(" not in source
+    assert "file(RELATIVE_PATH" not in source
 
 
 def test_cmake_entry_includes_module():
