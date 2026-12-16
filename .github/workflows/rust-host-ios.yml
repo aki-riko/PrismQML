@@ -344,7 +344,26 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+          # 机制取证：SIMCTL_CHILD_<NAME> 前缀的环境变量经 simctl 传给
+          # App（前缀剥掉）。simctl 的 help 文本在 runner 上现取现证，
+          # 不凭记忆断言；取不到时只报告，不改变判定。
+          # Mechanism evidence: environment variables prefixed with
+          # SIMCTL_CHILD_<NAME> reach the App through simctl with the
+          # prefix stripped. Capture the simctl help text on the runner
+          # instead of asserting from memory; report only when absent.
+          echo "=== simctl help (launch/spawn) ==="
+          xcrun simctl help launch 2>&1 | head -30 || true
+          xcrun simctl help spawn 2>&1 | head -30 || true
+          echo "=== SIMCTL_CHILD mentions in help ==="
+          { xcrun simctl help launch 2>&1; xcrun simctl help spawn 2>&1; } \
+            | grep -n "SIMCTL_CHILD" || echo "SIMCTL_CHILD not mentioned in help"
+          # 第一次启动（门禁判定以此为准）：QSG_INFO=1 只多打渲染循环
+          # 信息。SIMCTL_CHILD_ 前缀剥掉后 App 看到 QSG_INFO=1。
+          # First launch (the gate verdict comes from this one): QSG_INFO=1
+          # only adds render-loop information. The SIMCTL_CHILD_ prefix is
+          # stripped, so the App sees QSG_INFO=1.
+          SIMCTL_CHILD_QSG_INFO=1 \
+            xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
             | tee "$RUNNER_TEMP/ios-probe.log" || true
           # 兜底: --console-pty 失败时用系统日志抓取。processImagePath
           # 匹配可执行文件名，取目标名 prism_ios_probe（find 那轮已证实
@@ -368,6 +387,64 @@ jobs:
           for marker in "RUST_HOST_IOS check=app result=OK" "RUST_HOST_IOS check=window result=OK" "RUST_HOST_IOS check=page result=OK" "RUST_HOST_IOS check=qml result=OK" "RUST_HOST_IOS check=frame result=OK" "RUST_HOST_IOS summary total=5 ok=5 result=OK"; do
             grep -q "$marker" "$RUNNER_TEMP/ios-probe.log" "$RUNNER_TEMP/ios-probe-syslog.log"
           done
+
+      - name: Diagnostic second launch (basic render loop)
+        # 诊断用第二次启动，不计入门禁：QSG_RENDER_LOOP=basic 换掉
+        # threaded 渲染循环。run 49809724367 已锁定动画时钟停摆
+        # （qmlTimer fired=false、200ms 动画停在 0.08、76 帧持续），
+        # 本次验证 basic 循环下时钟是否推进。if: always() 使门禁失败
+        # 时诊断仍然运行——判读正是失败时的输入。
+        # Diagnostic second launch, not part of the gate: QSG_RENDER_LOOP=
+        # basic replaces the threaded render loop. Run 49809724367 pinned
+        # the animation clock stall (qmlTimer fired=false, the 200 ms
+        # animation stuck at 0.08 across 76 frames); this checks whether
+        # the basic loop advances it. if: always() keeps the diagnostics
+        # running when the gate fails — the verdict input is exactly the
+        # failing case.
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          APP="$(find .artifacts/cpp/ci-ios-rust -name "prism_ios_probe.app" -type d | head -n 1)"
+          test -n "$APP" || { echo "no .app found"; exit 0; }
+          # 取已启动的模拟器 UDID。脚本进文件再执行：heredoc 正文里放
+          # 单引号多行 python 会与解析器的续行区间互相干扰
+          # （合同测试的 bash -n 曾报 unexpected EOF）。
+          # Fetch the booted simulator's UDID. The script goes into a file
+          # first: a multi-line quoted python body inside a heredoc clashes
+          # with the parser's continuation region (the contract test's
+          # bash -n once reported unexpected EOF).
+          cat > "$RUNNER_TEMP/pick_booted.py" <<'PYEOF'
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          for devices_by_runtime in devices.values():
+              for device in devices_by_runtime:
+                  if device.get("state") == "Booted":
+                      print(device["udid"])
+                      raise SystemExit(0)
+          raise SystemExit(1)
+          PYEOF
+          UDID="$(xcrun simctl list devices booted --json \
+            | python3 "$RUNNER_TEMP/pick_booted.py")" || true
+          test -n "$UDID" || { echo "no booted simulator"; exit 0; }
+          echo "UDID=$UDID"
+          # 结束上一次进程（第一次启动的探针可能仍在收尾）。
+          # End the previous process (the first launch's probe may still
+          # be shutting down).
+          xcrun simctl terminate "$UDID" life.9li.prism.host.ios.probe || true
+          sleep 2
+          SIMCTL_CHILD_QSG_RENDER_LOOP=basic SIMCTL_CHILD_QSG_INFO=1 \
+            xcrun simctl launch --console-pty "$UDID" life.9li.prism.host.ios.probe \
+            | tee "$RUNNER_TEMP/ios-probe-basic.log" || true
+          # 诊断摘录：探针行、时刻行与 QSG_INFO 的渲染循环行。
+          # Diagnostic excerpts: probe lines, timestamp lines and the
+          # QSG_INFO render-loop lines.
+          echo "=== basic-loop probe/timestamp/check lines ==="
+          grep -E "probe=|timestamps|check=|summary" "$RUNNER_TEMP/ios-probe-basic.log" || true
+          echo "=== QSG render-loop lines ==="
+          grep -iE "qsg|render ?loop|basic|threaded" "$RUNNER_TEMP/ios-probe-basic.log" | head -40 || true
 
       - name: Upload Rust host iOS simulator library
         uses: actions/upload-artifact@v4
