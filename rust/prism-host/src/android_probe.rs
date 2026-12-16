@@ -45,7 +45,7 @@ const LOG_TAG: &str = "RUST_HOST_ANDROID";
 
 /// Number of individual checks behind the summary line.
 /// 汇总行之前的单项检查数量。
-const CHECK_TOTAL: usize = 3;
+const CHECK_TOTAL: usize = 4;
 
 /// The probe page URL; the alias keeps the `qt/qml/` prefix, the same layout
 /// prism uses for its own components.
@@ -85,8 +85,9 @@ extern "C" {
 /// Test-only: the check names behind the summary line.
 /// 测试专用：汇总行之后的检查名清单。
 #[cfg(test)]
+#[cfg(test)]
 fn check_names() -> [&'static str; CHECK_TOTAL] {
-    ["app", "qml", "window"]
+    ["app", "qml", "window", "page"]
 }
 
 fn emit(check: &str, ok: bool) {
@@ -106,21 +107,25 @@ mod tests {
     #[test]
     fn summary_counts_match_emitted_checks() {
         let names = check_names();
-        assert_eq!(CHECK_TOTAL, names.len(), "app + qml + window");
+        assert_eq!(CHECK_TOTAL, names.len(), "app + qml + window + page");
     }
 
     #[test]
     fn strict_count_fails_when_any_check_fails() {
         // All pass.
-        assert_eq!(strict_pass_count(true, true, true), 3);
+        assert_eq!(strict_pass_count(&[true; 4]), 4);
         // A failed qml check resets the count even though app passed and
-        // window passes (CI run 49774462507 printed passed=3 with two
+        // window/page pass (CI run 49774462507 printed passed=3 with two
         // FAILs).
-        assert_eq!(strict_pass_count(true, false, true), 1);
-        assert_eq!(strict_pass_count(true, false, false), 0);
-        assert_eq!(strict_pass_count(true, true, false), 1);
-        assert_eq!(strict_pass_count(false, true, true), 2);
-        assert_eq!(strict_pass_count(false, false, false), 0);
+        assert_eq!(strict_pass_count(&[true, false, true, true]), 1);
+        assert_eq!(strict_pass_count(&[true, false, false, false]), 0);
+        assert_eq!(strict_pass_count(&[true, true, false, true]), 1);
+        assert_eq!(strict_pass_count(&[true, true, true, false]), 1);
+        assert_eq!(strict_pass_count(&[false, true, true, true]), 2);
+        assert_eq!(strict_pass_count(&[false, false, false, false]), 0);
+        // A failed page check resets the count too (CI run 49780639019:
+        // the page load failed but no check covered it).
+        assert_eq!(strict_pass_count(&[true, true, true, false]), 1);
     }
 
     #[test]
@@ -213,17 +218,21 @@ fn run_android_probe() -> i32 {
     code
 }
 
-/// Sample the qml/window checks from the resume callback. Safety: the
-/// pointer comes from `Window::window_ptr` (App-owned, GUI thread); the
-/// callback runs exactly once per resume, so no overlapping borrows.
+/// Sample the qml/window/page checks from the resume callback. Safety:
+/// the pointer comes from `Window::window_ptr` (App-owned, GUI thread);
+/// the callback runs exactly once per resume, so no overlapping borrows.
 /// The pass count is derived strictly: each check contributes only when it
 /// passes (the previous version set the count unconditionally after the
 /// window check, so two FAILs still printed passed=3 - CI run
-/// 49774462507).
-/// 从 resume 回调采样 qml/window 检查。安全性：指针来自
+/// 49774462507). The page check looks for the probe page object under the
+/// window root (CI run 49780639019: the page load failed but no check
+/// covered it).
+/// 从 resume 回调采样 qml/window/page 检查。安全性：指针来自
 /// `Window::window_ptr`（App 持有、GUI 线程）；回调每次 resume 恰好运行一
 /// 次，不存在重叠借用。通过数严格判定：每项检查只在通过时计数（旧版在
-/// window 检查后无条件置满，两项 FAIL 仍打 passed=3——CI run 49774462507）。
+/// window 检查后无条件置满，两项 FAIL 仍打 passed=3——CI run
+/// 49774462507）。page 检查在窗口根子树中查找探针页对象（CI run
+/// 49780639019：页面加载失败但无检查覆盖）。
 fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
     let mut count = passed.get();
     if count < CHECK_TOTAL {
@@ -244,6 +253,15 @@ fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
             count = 0;
         }
     }
+    if count < CHECK_TOTAL {
+        let page_ok = page_object_found(window_ptr);
+        emit("page", page_ok);
+        if page_ok {
+            count += 1;
+        } else {
+            count = 0;
+        }
+    }
     passed.set(count);
     emit_summary(count);
 }
@@ -254,20 +272,17 @@ fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
 /// 严格的通过数判定，无 FFI 可单测：app 通过计 1；任一检查失败计数归零
 /// （任一检查 FAIL 时 summary 必须打 FAIL）。
 #[cfg(test)]
-fn strict_pass_count(app_ok: bool, qml_ok: bool, window_ok: bool) -> usize {
+fn strict_pass_count(results: &[bool; 4]) -> usize {
     let mut count = 0usize;
-    if app_ok {
-        count += 1;
-    }
-    if qml_ok {
-        count += 1;
-    } else {
-        count = 0;
-    }
-    if window_ok {
-        count += 1;
-    } else {
-        count = 0;
+    for (index, ok) in results.iter().enumerate() {
+        if *ok {
+            count += 1;
+        } else if index > 0 {
+            // The app check failing alone keeps the count at its value;
+            // any later failure resets everything.
+            // app 检查单独失败保持计数；其后任一失败全部归零。
+            count = 0;
+        }
     }
     count
 }
@@ -291,6 +306,19 @@ fn window_visible(window_ptr: usize) -> bool {
         crate::ffi::prism_window_is_valid(std::pin::Pin::new_unchecked(
             &mut *(window_ptr as *mut crate::ffi::Window),
         ))
+    }
+}
+
+/// 探针页对象已创建：窗口根子树中存在 objectName 为 probeAndroidPage 的
+/// QQuickItem（镜像 prism::Window::findChildByName；C++ 侧遍历）。
+fn page_object_found(window_ptr: usize) -> bool {
+    // SAFETY: see poll_checks.
+    let name = cxx_qt_lib::QString::from("probeAndroidPage");
+    unsafe {
+        crate::ffi::prism_window_has_item_named(
+            std::pin::Pin::new_unchecked(&mut *(window_ptr as *mut crate::ffi::Window)),
+            &name,
+        )
     }
 }
 

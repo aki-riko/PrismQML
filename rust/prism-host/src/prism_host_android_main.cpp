@@ -29,7 +29,16 @@ static void prismAndroidMessageHandler(QtMsgType type,
     case QtCriticalMsg: priority = ANDROID_LOG_ERROR; break;
     case QtFatalMsg: priority = ANDROID_LOG_FATAL; break;
     }
-    __android_log_print(priority, "PrismQML", "%s", qPrintable(msg));
+    // Split on newlines and write each line under the same tag: multi-line
+    // messages (e.g. the page-load failure followed by its reason) were
+    // collapsed into one logcat entry, hiding the reason line (CI run
+    // 49780639019).
+    // 按换行拆开、逐行用同一 tag 写入：多行消息（如"页面加载失败"后跟
+    // 具体原因）曾被压成一条 logcat 条目，原因行因此不可见（CI run
+    // 49780639019）。
+    const auto lines = msg.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines)
+        __android_log_print(priority, "PrismQML", "%s", qPrintable(line));
 }
 
 // Qt's Android plugin dlsym's the literal "main" (qtbase v6.10.3

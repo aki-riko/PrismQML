@@ -171,6 +171,21 @@ pub(crate) mod ffi {
         #[cfg(target_os = "android")]
         fn prism_window_root_ptr(window: Pin<&mut Window>) -> usize;
 
+        // Android probe page check: recursively look for a QQuickItem with
+        // the given objectName under the window root (mirrors
+        // prism::Window::findChildByName, WindowNavigation.cpp:381-398;
+        // that method is not exported through the Rust facade). The C++
+        // side walks childItems() only, not children().
+        // Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
+        // QQuickItem（镜像 prism::Window::findChildByName，
+        // WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。C++ 侧
+        // 只走 childItems() 而非 children()。
+        #[cfg(target_os = "android")]
+        fn prism_window_has_item_named(
+            window: Pin<&mut Window>,
+            name: &QString,
+        ) -> bool;
+
         fn prism_app_create_system_tray(
             app: Pin<&mut App>,
             icon: &QString,

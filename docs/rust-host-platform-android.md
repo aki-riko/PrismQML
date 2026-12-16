@@ -149,5 +149,7 @@ RUST_HOST_ANDROID check=summary result=OK total=3 passed=3
   - Qt Android 插件 dlsym 字面 `main`（qtbase v6.10.3 androidjnimain.cpp:411/414）——包装器入口已改 `main`（758a3111），Qt 启动成功、`check=app` 过；
   - androiddeployqt 的 qmlimportscanner 扫描根 = 目标源码目录 + `QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS`（Qt6QmlMacros.cmake:4584-4594 原文；审查建议的 `QT_QML_ROOT_PATH` 属性在 6.10.3 不存在，与 iOS 同一结论）——已指向 `cpp/demo` 复用 `_imports.qml`；
   - build.rs 挂进 cargo staticlib 的 prism 归档到不了最终可执行（最终链接用 add_subdirectory 的 prism 目标）——探针页改由 `qt_add_resources` 挂到可执行目标（alias `qt/qml/AndroidProbePage.qml`）；
-  - summary 计数缺陷：window 检查 FAIL 也无条件置满——已改严格判定 + 单测。
+  - summary 计数缺陷：window 检查 FAIL 也无条件置满——已改严格判定 + 单测；
+  - **Android 探针首次全绿（CI run 49780639019）**：app/qml/window/summary 全 OK。遗留两处已修待下轮验证：①"页面加载失败 page_ 0"无原因行——包装器消息处理器按 \n 拆行逐条写 logcat（多行消息曾被压成一条）；②无 page 检查——新增 check=page（shim `prism_window_has_item_named` 递归 childItems 查 probeAndroidPage，镜像 Window::findChildByName），total 改 4；
+  - **未验证**：`QML import could not be resolved in any of the import paths: PrismQML` 警告与页面失败的关系——要等拆行后的真实报错判断，不猜。页面资源挂载与 iOS 14700703 已验证写法不同（本仓用 PREFIX "/" + QT_RESOURCE_ALIAS，iOS 用 PREFIX "/qt/qml"），alias 拼出的资源路径以 CI 拆行报错为准。
 - **未验证**：真机（模拟器以外）、`armeabi-v7a`。

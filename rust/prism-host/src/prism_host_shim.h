@@ -109,6 +109,17 @@ bool prism_window_is_valid(prism::Window &window);
 // 不支持裸指针。
 std::size_t prism_window_root_ptr(prism::Window &window);
 
+// Android probe page check: recursively look for a QQuickItem with the
+// given objectName under the window root (mirrors
+// prism::Window::findChildByName, WindowNavigation.cpp:381-398; that
+// method is not exported through the Rust facade). childItems() only,
+// not children().
+// Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
+// QQuickItem（镜像 prism::Window::findChildByName，
+// WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。只走
+// childItems() 而非 children()。
+bool prism_window_has_item_named(prism::Window &window, const QString &name);
+
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);
 QString prism_config_path();

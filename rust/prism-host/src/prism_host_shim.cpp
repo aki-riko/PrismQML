@@ -187,6 +187,43 @@ std::size_t prism_window_root_ptr(prism::Window &window) {
     return reinterpret_cast<std::size_t>(window.rootObject());
 }
 
+// Recursive objectName lookup over QQuickItems (mirrors
+// prism::Window::findChildByName, WindowNavigation.cpp:381-398: when the
+// root is a QQuickWindow it starts from contentItem and recurses over
+// childItems; that method is not exported through the Rust facade, so this
+// side walks the tree itself). childItems() and not children(): the page
+// root is a QQuickItem and children() also contains QObject siblings,
+// which would diverge from findChildByName's semantics.
+// 递归按 objectName 查找 QQuickItem（镜像 prism::Window::findChildByName，
+// WindowNavigation.cpp:381-398：根对象是 QQuickWindow 时从 contentItem
+// 开始递归 childItems；该方法未导出到 Rust 门面，故在本侧自行遍历）。
+// 只走 childItems 而非 children()：页面根是 QQuickItem，children() 含
+// QObject 兄弟节点，语义与 findChildByName 不一致。
+static bool has_quick_item_named(QQuickItem *item, const QString &name) {
+    if (!item)
+        return false;
+    if (item->objectName() == name)
+        return true;
+    const auto children = item->childItems();
+    for (QQuickItem *child : children) {
+        if (has_quick_item_named(child, name))
+            return true;
+    }
+    return false;
+}
+
+bool prism_window_has_item_named(prism::Window &window, const QString &name) {
+    QObject *root = window.rootObject();
+    if (!root)
+        return false;
+    QQuickItem *start = nullptr;
+    if (auto *win = qobject_cast<QQuickWindow *>(root))
+        start = win->contentItem();
+    else
+        start = qobject_cast<QQuickItem *>(root);
+    return has_quick_item_named(start, name);
+}
+
 void prism_close_event_ignore(prism::WindowCloseEvent &event) {
     event.ignore();
 }

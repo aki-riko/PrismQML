@@ -131,7 +131,7 @@ def test_workflow_triggers_and_jobs():
     assert "check=app result=OK" in source
     assert "check=qml result=OK" in source
     assert "check=window result=OK" in source
-    assert "check=summary result=OK total=3 passed=3" in source
+    assert "check=summary result=OK total=4 passed=4" in source
 
 
 def test_workflow_file_is_standalone():
@@ -166,7 +166,8 @@ def test_emulator_script_greps_all_checks():
         "check=app result=OK",
         "check=qml result=OK",
         "check=window result=OK",
-        "check=summary result=OK total=3 passed=3",
+        "check=page result=OK",
+        "check=summary result=OK total=4 passed=4",
     ):
         # Asserted once inside the emulator script.
         # 模拟器脚本内断言一次。
@@ -242,6 +243,10 @@ def test_wrapper_exports_entry_and_logcat_handler():
     assert 'extern "C" int prism_host_android_main' not in source
     assert "qInstallMessageHandler" in source
     assert '"PrismQML"' in source
+    # Multi-line messages are split and written line by line (CI run
+    # 49780639019: the page-load reason line was hidden).
+    # 多行消息按行拆开写入（CI run 49780639019：页面加载失败的原因行被吞）。
+    assert "msg.split" in source
 
 
 def test_probe_rs_emits_required_checks():

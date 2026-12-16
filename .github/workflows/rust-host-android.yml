@@ -291,7 +291,8 @@ jobs:
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=window result=OK"
-          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=3 passed=3"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=page result=OK"
+          adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=summary result=OK total=4 passed=4"
           PROBE_EOF
           chmod +x "$RUNNER_TEMP/run_probe.sh"
       - name: Enable KVM
