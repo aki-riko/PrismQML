@@ -104,6 +104,12 @@ def test_workflow_triggers_and_jobs():
     assert "pidof" in source
     assert "-b crash" in source
     assert "mResumedActivity|topResumedActivity" in source
+    # Full logcat is saved as an artifact and scanned for chatty/identical
+    # line-dropping markers (CI run 49784815456).
+    # 全量 logcat 存 artifact 并扫 chatty/identical 丢行标记
+    # （CI run 49784815456）。
+    assert "logcat -d -v threadtime" in source
+    assert "chatty" in source
     # Post-build evidence: the generated manifest's lib_name and the
     # androiddeployqt .so names (CI run 49760226323 follow-up).
     # 构建后证据：生成 manifest 的 lib_name 与 androiddeployqt 的 so 名字

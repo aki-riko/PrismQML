@@ -186,6 +186,16 @@ pub(crate) mod ffi {
             name: &QString,
         ) -> bool;
 
+        // Android probe page diagnostics: qrc resource existence, qrc
+        // directory listing, and a rebuilt page component with its status
+        // and errors, all written to logcat under RUST_HOST_ANDROID
+        // (bypassing the Qt message handler chain).
+        // Android 探针页诊断：qrc 资源存在性、qrc 目录列表、重建的页面
+        // 组件及其 status 与 errors，全部以 RUST_HOST_ANDROID 写 logcat
+        // （绕过 Qt 消息处理器链路）。
+        #[cfg(target_os = "android")]
+        fn prism_android_probe_page_diag(window: Pin<&mut Window>);
+
         fn prism_app_create_system_tray(
             app: Pin<&mut App>,
             icon: &QString,

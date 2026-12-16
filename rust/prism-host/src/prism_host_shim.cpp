@@ -12,12 +12,17 @@
 #include "prism/Theme.h"
 
 #include <QCoreApplication>
+#if defined(Q_OS_ANDROID)
+#include <android/log.h>
+#endif
 
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <unordered_map>
 #include <QDir>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QEventLoop>
 #include <QFile>
 #include <QImage>
@@ -210,6 +215,69 @@ static bool has_quick_item_named(QQuickItem *item, const QString &name) {
             return true;
     }
     return false;
+}
+
+// Android probe page diagnostics: bypass the Qt message handler chain and
+// write every line to logcat under the RUST_HOST_ANDROID tag (CI run
+// 49784815456: the page-load reason never appeared; the handler chain may
+// be dropping or reordering it).
+// Android 探针页诊断：绕过 Qt 消息处理器链路，每行直接以
+// RUST_HOST_ANDROID tag 写 logcat（CI run 49784815456：页面加载失败原因
+// 始终未出现；处理器链路可能丢弃或重排了它）。
+static void androidProbeDiagLog(const QString &line) {
+#if defined(Q_OS_ANDROID)
+    __android_log_print(ANDROID_LOG_INFO, "RUST_HOST_ANDROID", "%s",
+                        qPrintable(line));
+#else
+    // Non-android targets compile the same shim; the diagnostic log is
+    // Android-only.
+    // 非 android 目标也编译同一 shim；诊断日志仅 android 有效。
+    Q_UNUSED(line);
+#endif
+}
+
+void prism_android_probe_page_diag(prism::Window &window) {
+#if !defined(Q_OS_ANDROID)
+    // The diagnostic body is Android-only (logcat); keep it out of the
+    // Windows/iOS builds entirely.
+    // 诊断本体仅 android 有效（logcat）；Windows/iOS 构建完全不编译它。
+    Q_UNUSED(window);
+#else
+    Q_UNUSED(window);
+    // 1) Does the resource exist at the expected qrc path?
+    // 1) 期望的 qrc 路径上资源是否存在？
+    const QString pageUrl = QStringLiteral(":/qt/qml/AndroidProbePage.qml");
+    androidProbeDiagLog(QStringLiteral("diag qrc exists(%1) = %2")
+                            .arg(pageUrl)
+                            .arg(QFile::exists(pageUrl) ? QStringLiteral("true")
+                                                        : QStringLiteral("false")));
+    // 2) What is actually under /qt/qml? (first 30 entries)
+    // 2) /qt/qml 下实际有什么？（前 30 项）
+    QDir qrcDir(QStringLiteral(":/qt/qml"));
+    const QStringList entries = qrcDir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+    androidProbeDiagLog(QStringLiteral("diag qrc /qt/qml entries(%1) = %2")
+                            .arg(entries.size())
+                            .arg(entries.mid(0, 30).join(QLatin1Char('|'))));
+    // 3) Rebuild the page component with the same engine and URL; print
+    //    the status and every error (WindowNavigation.cpp:312-320 does the
+    //    same construction for the real page load). The engine comes from
+    //    prism::App::instance() (Window keeps m_engine private).
+    // 3) 用同一 engine 与 URL 重建页面组件；打印 status 与每条 error
+    //    （WindowNavigation.cpp:312-320 对真实页面加载做同样构造）。引擎经
+    //    prism::App::instance() 取得（Window 的 m_engine 是私有的）。
+    prism::App *app = prism::App::instance();
+    QQmlEngine *engine = app ? app->engine() : nullptr;
+    if (!engine) {
+        androidProbeDiagLog(QStringLiteral("diag engine = null"));
+        return;
+    }
+    QQmlComponent comp(engine, QUrl(QStringLiteral("qrc:/qt/qml/AndroidProbePage.qml")));
+    androidProbeDiagLog(QStringLiteral("diag component status = %1").arg(static_cast<int>(comp.status())));
+    const QList<QQmlError> errors = comp.errors();
+    androidProbeDiagLog(QStringLiteral("diag component errors(%1)").arg(errors.size()));
+    for (const QQmlError &error : errors)
+        androidProbeDiagLog(QStringLiteral("diag error: %1").arg(error.toString()));
+#endif  // Q_OS_ANDROID
 }
 
 bool prism_window_has_item_named(prism::Window &window, const QString &name) {

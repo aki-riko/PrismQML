@@ -183,6 +183,13 @@ jobs:
           name: rust-host-android-rust-apk-${{ matrix.abi }}
           path: .artifacts/rust/android-apk/**/*.apk
           if-no-files-found: warn
+      - name: Upload full logcat
+        if: matrix.run-on-emulator && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-android-logcat-${{ matrix.abi }}
+          path: ${{ runner.temp }}/logcat-full.txt
+          if-no-files-found: warn
       - name: Write the emulator probe script
         if: matrix.run-on-emulator
         shell: bash
@@ -287,6 +294,15 @@ jobs:
           adb logcat -d | grep -E "AndroidRuntime|DEBUG|libc|FATAL|linker|dlopen|prism|Qt|qt\.|RUST_HOST" | tail -200 || true
           echo "FORENSICS foreground activity:"
           adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
+          # Full logcat as an artifact (not just greps): look for chatty /
+          # identical markers that drop lines (CI run 49784815456: the page
+          # diagnostics never appeared).
+          # 全量 logcat 存 artifact（不只 grep）：找 chatty/identical 等丢行
+          # 标记（CI run 49784815456：页面诊断行始终未出现）。
+          adb logcat -d -v threadtime > "$RUNNER_TEMP/logcat-full.txt" || true
+          grep -c "chatty\|identical" "$RUNNER_TEMP/logcat-full.txt" || true
+          echo "LOGCAT_TAIL:"
+          tail -50 "$RUNNER_TEMP/logcat-full.txt" || true
           adb logcat -d -s RUST_HOST_ANDROID
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=app result=OK"
           adb logcat -d -s RUST_HOST_ANDROID | grep -q "check=qml result=OK"

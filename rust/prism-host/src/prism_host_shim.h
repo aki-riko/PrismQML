@@ -120,6 +120,18 @@ std::size_t prism_window_root_ptr(prism::Window &window);
 // childItems() 而非 children()。
 bool prism_window_has_item_named(prism::Window &window, const QString &name);
 
+// Android probe page diagnostics (CI run 49784815456: the page-load
+// failure reason never reached logcat). Checks the qrc resource path,
+// lists the qrc directory, and rebuilds the page component with the same
+// engine and URL, printing its status and every error. All output goes
+// through logcat directly (RUST_HOST_ANDROID tag), bypassing the Qt
+// message handler chain.
+// Android 探针页诊断（CI run 49784815456：页面加载失败的原因始终没进
+// logcat）。检查 qrc 资源路径、列出 qrc 目录，并用同一 engine 与 URL 重建
+// 页面组件，打印其 status 与每条 error。全部经 logcat 直接输出
+// （RUST_HOST_ANDROID tag），绕过 Qt 消息处理器链路。
+void prism_android_probe_page_diag(prism::Window &window);
+
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);
 QString prism_config_path();

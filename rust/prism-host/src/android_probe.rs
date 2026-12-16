@@ -256,6 +256,13 @@ fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
     if count < CHECK_TOTAL {
         let page_ok = page_object_found(window_ptr);
         emit("page", page_ok);
+        if !page_ok {
+            // Diagnostics bypass the Qt message handler chain (CI run
+            // 49784815456: the page-load reason never reached logcat).
+            // 诊断绕过 Qt 消息处理器链路（CI run 49784815456：页面加载
+            // 失败原因始终没进 logcat）。
+            android_probe_diag(window_ptr);
+        }
         if page_ok {
             count += 1;
         } else {
@@ -264,6 +271,17 @@ fn poll_checks(window_ptr: usize, passed: &Rc<Cell<usize>>) {
     }
     passed.set(count);
     emit_summary(count);
+}
+
+/// Page-failure diagnostics through the shim (logcat, RUST_HOST_ANDROID).
+/// 经 shim 的页面失败诊断（logcat，RUST_HOST_ANDROID）。
+fn android_probe_diag(window_ptr: usize) {
+    // SAFETY: see poll_checks.
+    unsafe {
+        crate::ffi::prism_android_probe_page_diag(std::pin::Pin::new_unchecked(
+            &mut *(window_ptr as *mut crate::ffi::Window),
+        ))
+    };
 }
 
 /// Strict pass-count decision, unit-testable without the FFI: app passes
