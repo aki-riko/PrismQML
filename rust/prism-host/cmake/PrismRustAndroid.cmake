@@ -190,3 +190,47 @@ target_link_libraries(prism_host_android PRIVATE
     "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprism_host.a"
     prism
     log)
+
+# androiddeployqt decides which QML modules to package by scanning the
+# target's source directory (plus QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS)
+# for .qml imports; cmake/android has none, so WindowsBar's QtQuick.Window
+# etc. were never packaged (CI run 49774462507: module "QtQuick.Window" is
+# not installed). cpp/demo/_imports.qml declares the full set; reuse it
+# instead of copying. The QT_QML_ROOT_PATH property from review does not
+# exist in Qt 6.10.3 (same finding as the iOS probe); the property below
+# is the one Qt6QmlMacros.cmake:4584-4594 reads.
+# androiddeployqt 靠扫描目标源码目录（加 QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS）
+# 里的 .qml import 决定打包哪些 QML 模块；cmake/android 一个都没有，WindowsBar
+# 的 QtQuick.Window 等因此从未被打包（CI run 49774462507：module "QtQuick.Window"
+# is not installed）。cpp/demo/_imports.qml 声明了全集合，复用不复制。审查建议
+# 的 QT_QML_ROOT_PATH 属性在 Qt 6.10.3 不存在（与 iOS 探针同一结论）；下面这个
+# 属性才是 Qt6QmlMacros.cmake:4584-4594 读取的。
+set_property(TARGET prism_host_android PROPERTY
+    QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${_prism_cpp_dir}/demo")
+
+# The probe page must ship inside the FINAL product: the prism archive that
+# build.rs links into the cargo staticlib never reaches the executable (the
+# final link uses the add_subdirectory(cpp/) prism target instead), so the
+# page attached there is dead code on Android (iOS proved the same for its
+# qrc). Attach it to the executable target directly; the alias keeps the
+# qt/qml/ prefix so the probe loads qrc:/qt/qml/AndroidProbePage.qml.
+# 探针页必须进最终产物：build.rs 链接进 cargo staticlib 的那份 prism 归档
+# 到不了可执行文件（最终链接用的是 add_subdirectory(cpp/) 的 prism 目标），
+# 挂在那里的页面在 Android 上是死代码（iOS 已对 qrc 证实同一点）。直接挂到
+# 可执行目标；alias 保留 qt/qml/ 前缀，探针加载
+# qrc:/qt/qml/AndroidProbePage.qml。
+# BASE is relative to the target's source directory; make it relative so
+# qt_add_resources resolves it (absolute BASE makes target_sources look for
+# the file next to the CMakeLists - verified locally).
+# BASE 相对目标源码目录解析；用相对路径使 qt_add_resources 能解析
+# （绝对 BASE 会让 target_sources 去 CMakeLists 旁找文件——本机已验证）。
+file(RELATIVE_PATH _prism_probe_page_rel
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml")
+qt_add_resources(prism_host_android "android_probe_page"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES "${_prism_probe_page_rel}")
+set_source_files_properties(
+    "${_prism_rust_host_cmake_dir}/qml/AndroidProbePage.qml"
+    PROPERTIES QT_RESOURCE_ALIAS "qt/qml/AndroidProbePage.qml")
