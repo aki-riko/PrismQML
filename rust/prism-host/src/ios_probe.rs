@@ -6,15 +6,29 @@
 //!
 //! Checks (each prints `RUST_HOST_IOS check=<name> result=OK`; the first
 //! failure prints `result=FAIL`; the final line is
-//! `RUST_HOST_IOS summary total=4 ok=N result=OK|FAIL`):
+//! `RUST_HOST_IOS summary total=5 ok=N result=OK|FAIL`):
 //! - `app`: prism::App created (Qt application + QML engine).
 //! - `window`: page created and window shown (addPage index >= 0).
+//! - `page`: the probe page (IosProbePage.qml) loaded into the shell — its
+//!   object `probeIosPage` exists under the window's content items. The Rust
+//!   facade has no objectName query (window.rs exposes root_object only;
+//!   C++ Window::findChildByName exists at WindowNavigation.cpp:381 but is
+//!   not exported through the bridge), so the walk happens in C++ next to
+//!   the root object and reports back via prism_ios_probe_page.
 //! - `qml`: PrismQML window root object created from the qrc module.
 //! - `frame`: the root window saw a frame swap (first frame rendered).
 
 use std::cell::RefCell;
 
 use crate::{App, NavPosition, WindowType};
+
+/// The probe page URL: the page ships inside prism's generated qrc (alias
+/// `qt/qml/IosProbePage.qml`, pinned in build.rs as IOS_PROBE_QRC_ALIAS);
+/// WindowNavigation.cpp:312 accepts qrc: URLs as-is.
+/// 探针页 URL：页面随 prism 生成的 qrc 打包（alias `qt/qml/IosProbePage.qml`，
+/// build.rs 的 IOS_PROBE_QRC_ALIAS 钉死）；WindowNavigation.cpp:312 原样接受
+/// qrc: URL。
+const PAGE_QML_URL: &str = "qrc:/qt/qml/IosProbePage.qml";
 
 /// prism::App 只允许构造一次；失败即打印 FAIL 并终止进程。
 /// prism::App may only be constructed once; failures print FAIL and exit.
@@ -57,6 +71,11 @@ struct Probe {
     /// Root object address of the window; non-null means the PrismQML
     /// component loaded. No Window handle is kept (see the struct doc).
     root: usize,
+    /// 探针页对象是否已在根对象子树中找到（page 检查；由 C++ 侧
+    /// prism_ios_probe_page 报告）。/ Whether the probe page object was
+    /// found under the root object's subtree (the page check; reported by
+    /// prism_ios_probe_page from the C++ side).
+    page: bool,
     /// (检查名, 是否通过) 顺序即打印顺序。/ (check name, passed) in print order.
     checks: Vec<(&'static str, bool)>,
     /// finish 之后禁止再次 start/window。/ After finish, no start/window.
@@ -99,7 +118,7 @@ impl Probe {
         // addPage returns the page index (-1 for group headers, see
         // WindowNavigation.cpp); a non-negative value means success.
         let page_index = window.add_page_simple(
-            "qrc:/pages/InlinePage.qml",
+            PAGE_QML_URL,
             "",
             "iOS",
             NavPosition::Top,
@@ -124,6 +143,29 @@ impl Probe {
         self.root
     }
 
+    /// page 检查：C++ 侧在根对象子树里找到 objectName 为 probeIosPage 的
+    /// 对象后调用（prism_ios_probe_page）。Rust 门面无 objectName 查询
+    /// （window.rs 只有 root_object；C++ Window::findChildByName 在
+    /// WindowNavigation.cpp:381 但未导出到 bridge），故遍历在 C++ 侧。
+    /// 只在 found 时记录：首屏页面经 currentPageChanged 懒创建，show()
+    /// 后的同步查找可能落空，C++ 侧会在首帧后复查；从未成功则由
+    /// finish 补记 FAIL。
+    /// The page check: called by the C++ side (prism_ios_probe_page) after
+    /// it finds the object named probeIosPage under the root object's
+    /// subtree. The Rust facade has no objectName query (window.rs exposes
+    /// root_object only; C++ Window::findChildByName exists at
+    /// WindowNavigation.cpp:381 but is not exported through the bridge), so
+    /// the walk lives on the C++ side. Recorded only when found: the first
+    /// page is created lazily via currentPageChanged and a synchronous
+    /// lookup right after show() may miss; the C++ side re-checks after the
+    /// first frame, and finish records FAIL if it never succeeds.
+    fn report_page(&mut self, found: bool) {
+        self.page = found;
+        if found && !self.checks.iter().any(|(name, _)| *name == "page") {
+            self.record("page", true);
+        }
+    }
+
     fn on_frame(&mut self) {
         if !self.checks.iter().any(|(name, _)| *name == "frame") {
             self.record("frame", true);
@@ -131,6 +173,12 @@ impl Probe {
     }
 
     fn finish(&mut self) {
+        // page 从未成功：补记 FAIL（C++ 侧两次查找都落空或 root 为空）。
+        // page never succeeded: record FAIL (both C++ lookups missed, or
+        // the root was null).
+        if !self.checks.iter().any(|(name, _)| *name == "page") {
+            self.record("page", false);
+        }
         self.finished = true;
         let total = self.checks.len();
         let ok = self.checks.iter().filter(|(_, passed)| *passed).count();
@@ -166,6 +214,7 @@ where
             *slot = Some(Probe {
                 app: Box::leak(Box::new(require_app())),
                 root: 0,
+                page: false,
                 checks: Vec::new(),
                 finished: false,
             });
@@ -221,6 +270,17 @@ extern "C" fn prism_ios_probe_window() -> bool {
 extern "C" fn prism_ios_probe_root() -> usize {
     trace_thread("root");
     with_probe_or("root", 0, |probe| probe.root())
+}
+
+/// page 检查结果上报：Qt 侧在根对象子树里递归查找 objectName 为
+/// probeIosPage 的对象后调用（找到传 true）。
+/// Page check result report: called by the Qt side after it recursively
+/// looks for the object named probeIosPage under the root object's subtree
+/// (true when found).
+#[no_mangle]
+extern "C" fn prism_ios_probe_page(found: bool) {
+    trace_thread("page");
+    with_probe_or("page", (), |probe| probe.report_page(found));
 }
 
 /// 帧计数转发：Qt 侧每收到一次 frameSwapped 调用一次。

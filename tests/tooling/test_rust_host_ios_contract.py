@@ -117,14 +117,15 @@ def test_workflow_builds_and_launches_the_ios_probe():
     assert ios_cmake.index("find_package(Qt6 REQUIRED COMPONENTS") < ios_cmake.index(
         "qt_add_executable(prism_ios_probe"
     )
-    # 四个检查 + summary 必须在断言里出现。
-    # The four checks + summary must be asserted.
+    # 五个检查 + summary 必须在断言里出现。
+    # The five checks + summary must be asserted.
     for marker in (
         "RUST_HOST_IOS check=app result=OK",
         "RUST_HOST_IOS check=window result=OK",
+        "RUST_HOST_IOS check=page result=OK",
         "RUST_HOST_IOS check=qml result=OK",
         "RUST_HOST_IOS check=frame result=OK",
-        "RUST_HOST_IOS summary total=4 ok=4 result=OK",
+        "RUST_HOST_IOS summary total=5 ok=5 result=OK",
     ):
         assert marker in text, marker
     # 探针的 Rust 半边与 Qt 半边都必须在仓内。
@@ -145,6 +146,7 @@ def test_workflow_builds_and_launches_the_ios_probe():
         "prism_ios_probe_start",
         "prism_ios_probe_window",
         "prism_ios_probe_root",
+        "prism_ios_probe_page",
         "prism_ios_probe_frame",
         "prism_ios_probe_finish",
         # exec/quit：main.cpp 旧版引用凭空的 prism_host::exec/quit
@@ -156,6 +158,23 @@ def test_workflow_builds_and_launches_the_ios_probe():
     ):
         assert symbol in probe_text, symbol
     assert "extern \"C\"" in probe_cpp.read_text(encoding="utf-8")
+    # 探针页必须随 prism 生成的 qrc 打包（alias qt/qml/IosProbePage.qml，
+    # 与 Android 探针的 ANDROID_PROBE_QRC_ALIAS 写法对齐）；build.rs 钉死
+    # 常量，探针按 qrc URL 加载，页面对象经 objectName 检查。
+    # The probe page must ship inside prism's generated qrc (alias
+    # qt/qml/IosProbePage.qml, mirroring the Android probe's
+    # ANDROID_PROBE_QRC_ALIAS); build.rs pins the constants, the probe
+    # loads the qrc URL, and the page object is checked by objectName.
+    build_rs = (PRISM_HOST / "build.rs").read_text(encoding="utf-8")
+    assert 'const IOS_PROBE_QML: &str = "qml/IosProbePage.qml";' in build_rs
+    assert 'const IOS_PROBE_QRC_ALIAS: &str = "qt/qml/IosProbePage.qml";' in build_rs
+    assert (
+        'const PAGE_QML_URL: &str = "qrc:/qt/qml/IosProbePage.qml";' in probe_text
+    )
+    page_qml = (PRISM_HOST / "qml" / "IosProbePage.qml").read_text(encoding="utf-8")
+    assert 'objectName: "probeIosPage"' in page_qml
+    assert "import PrismQML as Fluent" in page_qml
+    assert "probeIosPage" in probe_cpp.read_text(encoding="utf-8")
 
 
 def test_ios_cmake_relative_paths_resolve(tmp_path):

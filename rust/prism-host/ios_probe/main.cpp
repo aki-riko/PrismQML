@@ -15,6 +15,7 @@
 // 延时后退出事件循环。
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QString>
 #include <QTimer>
@@ -35,10 +36,36 @@
 extern "C" bool prism_ios_probe_start();
 extern "C" bool prism_ios_probe_window();
 extern "C" std::size_t prism_ios_probe_root();
+extern "C" void prism_ios_probe_page(bool found);
 extern "C" void prism_ios_probe_frame();
 extern "C" void prism_ios_probe_finish();
 extern "C" int prism_ios_probe_exec();
 extern "C" void prism_ios_probe_quit();
+
+// 递归按 objectName 查找 QQuickItem（镜像 prism::Window::findChildByName,
+// WindowNavigation.cpp:381-398：根对象是 QQuickWindow 时从 contentItem
+// 开始递归 childItems；该方法未导出到 Rust 门面，故在本侧自行遍历）。
+// 只走 childItems 而非 children()：页面根是 QQuickItem，children() 含
+// QObject 兄弟节点，语义与 findChildByName 不一致。
+// Recursive objectName lookup over QQuickItems (mirrors
+// prism::Window::findChildByName, WindowNavigation.cpp:381-398: when the
+// root is a QQuickWindow it starts from contentItem and recurses over
+// childItems; that method is not exported through the Rust facade, so this
+// side walks the tree itself). childItems() and not children(): the page
+// root is a QQuickItem and children() also contains QObject siblings, which
+// would diverge from findChildByName's semantics.
+static bool has_quick_item_named(QQuickItem *item, const char *name) {
+    if (!item)
+        return false;
+    if (item->objectName() == QLatin1String(name))
+        return true;
+    const auto children = item->childItems();
+    for (QQuickItem *child : children) {
+        if (has_quick_item_named(child, name))
+            return true;
+    }
+    return false;
+}
 
 int main(int argc, char *argv[]) {
     // Rust 侧探针的 prism::App 即 QApplication（shim 以固定 argv 构造），
@@ -76,6 +103,46 @@ int main(int argc, char *argv[]) {
                 root != 0 ? "OK" : "FAIL", root);
     std::fflush(stdout);
 
+    // 3b) page：在根对象子树中找 objectName 为 probeIosPage 的 QQuickItem
+    // （IosProbePage.qml 的根；见 has_quick_item_named 注释）。首屏页面
+    // 经 currentPageChanged → ensurePageCreated 懒创建（Window.cpp:392-395
+    // 连接、WindowNavigation.cpp:271），show() 后未必已实例化，故先同步
+    // 查一次，再在首帧回调里复查一次；Rust 侧只记录首次结果
+    // （prism_ios_probe_page 幂等语义见 report_page）。
+    // 3b) page: look for the QQuickItem named probeIosPage under the root
+    // object's subtree (the root of IosProbePage.qml; see the
+    // has_quick_item_named comment). The first page is created lazily via
+    // currentPageChanged -> ensurePageCreated (Window.cpp:392-395
+    // connection, WindowNavigation.cpp:271) and may not be instantiated
+    // right after show(), so look synchronously once and re-check from the
+    // first frame callback; the Rust side records only the first result
+    // (prism_ios_probe_page's idempotent semantics, see report_page).
+    auto report_page = [root](bool log) {
+        if (root == 0) {
+            // root 为空时不打 stage 行也不上报：Rust 侧 finish 会补记
+            // page FAIL，避免 stage=page 行与最终检查行矛盾。
+            // A null root prints no stage line and reports nothing: the
+            // Rust side's finish records the page FAIL, keeping the
+            // stage=page line consistent with the final check.
+            return;
+        }
+        auto *root_object =
+            reinterpret_cast<QObject *>(static_cast<std::uintptr_t>(root));
+        QQuickItem *start = nullptr;
+        if (auto *win = qobject_cast<QQuickWindow *>(root_object))
+            start = win->contentItem();
+        else
+            start = qobject_cast<QQuickItem *>(root_object);
+        const bool found = has_quick_item_named(start, "probeIosPage");
+        if (log) {
+            std::printf("RUST_HOST_IOS stage=page result=%s\n",
+                        found ? "OK" : "FAIL");
+            std::fflush(stdout);
+        }
+        prism_ios_probe_page(found);
+    };
+    report_page(true);
+
     // 4) frame：把根窗口（即根对象自身）的 frameSwapped 转发为 Rust 帧计数；
     // 首帧即记录 frame 检查。
     // 4) frame: forward frameSwapped of the root window (the root object is
@@ -91,7 +158,18 @@ int main(int argc, char *argv[]) {
         // 49760225852's second App construction suspected this); with a
         // context the connection auto-queues back to the GUI thread.
         QObject::connect(win, &QQuickWindow::frameSwapped, win,
-                         [] { prism_ios_probe_frame(); });
+                         [report_page] {
+                             prism_ios_probe_frame();
+                             // 首帧后在 GUI 线程复查页面：report_page 的
+                             // 第二次调用只在仍未记录时生效（Rust 侧
+                             // 幂等），此处 log=false 避免重复 stage 行。
+                             // Re-check the page on the GUI thread after
+                             // the first frame: report_page's second call
+                             // only takes effect while nothing was recorded
+                             // yet (idempotent on the Rust side); log=false
+                             // keeps the stage line singular.
+                             report_page(false);
+                         });
     }
 
     // 5) finish：固定延时后打印 summary 并退出事件循环。模拟器上首帧与

@@ -349,7 +349,7 @@ jobs:
           # The contract test's bash -n parse strips continuation backslashes,
           # so the for header must end wholly with "; do" for the body's
           # grep to remain a standalone command.
-          for marker in "RUST_HOST_IOS check=app result=OK" "RUST_HOST_IOS check=window result=OK" "RUST_HOST_IOS check=qml result=OK" "RUST_HOST_IOS check=frame result=OK" "RUST_HOST_IOS summary total=4 ok=4 result=OK"; do
+          for marker in "RUST_HOST_IOS check=app result=OK" "RUST_HOST_IOS check=window result=OK" "RUST_HOST_IOS check=page result=OK" "RUST_HOST_IOS check=qml result=OK" "RUST_HOST_IOS check=frame result=OK" "RUST_HOST_IOS summary total=5 ok=5 result=OK"; do
             grep -q "$marker" "$RUNNER_TEMP/ios-probe.log" "$RUNNER_TEMP/ios-probe-syslog.log"
           done
 
