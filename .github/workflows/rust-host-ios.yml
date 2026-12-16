@@ -240,6 +240,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           echo "=== 产物 .app ==="
           find . -name "*.app" -type d
+          # 证据：qmlimportscanner 生成的导入文件必须含 qtquick2plugin
+          # （run 49755235870 的 module not found 即此文件缺该插件）。
+          # Evidence: the qmlimportscanner-generated imports file must
+          # contain qtquick2plugin (run 49755235870's module-not-found
+          # means the file lacked that plugin).
+          find . -name "*qml_imports*" -o -name "*qml_plugin_imports*" | head -5
+          find . -name "*.cmake" -path "*qml_imports*" -exec grep -l "QtQuick" {} + || true
 
       - name: Launch probe in simulator
         shell: bash

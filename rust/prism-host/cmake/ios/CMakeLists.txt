@@ -110,6 +110,32 @@ target_link_libraries(prism_ios_probe PRIVATE prism "${PRISM_HOST_LIBRARY}")
 # iOS: the executable must be an app bundle with a bundle identifier (or
 # Xcode cannot produce a .app), same convention as prism_demo in
 # cpp/CMakeLists.txt.
+# QML 插件导入：iOS 静态 Qt 下 qt_import_qml_plugins 靠 qmlimportscanner 扫
+# 目标源码目录里的 .qml 决定链接哪些插件；探针源码目录（ios_probe/）没有
+# .qml，窗口 QML 又是运行时拼的字符串，scanner 扫不到 → 运行时
+# "module QtQuick plugin qtquick2plugin not found"（CI 证据 run
+# 49755235870）。Qt6QmlMacros.cmake:4584-4594（Qt 6.10.3 原文）：扫描根
+# 由目标 SOURCE_DIR（:4537）加 QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS
+# 属性（或同名目录变量）决定；审查建议的 QT_QML_ROOT_PATH 属性在
+# 6.10.3 源码中不存在（grep 无结果），故用 EXTRA_ROOT_PATHS 指向
+# cpp/demo，复用同一份 _imports.qml（QtQuick/Window/Effects/Layouts/
+# Controls/Shapes/Dialogs 全集合），不复制第二份。
+# QML plugin imports: under static Qt on iOS, qt_import_qml_plugins relies
+# on qmlimportscanner scanning the target's source directory for .qml files
+# to decide which plugins to link; the probe's source directory
+# (ios_probe/) has no .qml and the window QML is assembled at runtime, so
+# the scanner finds nothing and the app fails with "module QtQuick plugin
+# qtquick2plugin not found" (CI evidence run 49755235870).
+# Qt6QmlMacros.cmake:4584-4594 (Qt 6.10.3 source): the scan roots are the
+# target's SOURCE_DIR (:4537) plus QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS
+# (the target property or the same-named directory variable); the
+# QT_QML_ROOT_PATH property suggested in review does not exist in 6.10.3
+# (grep finds nothing), so use EXTRA_ROOT_PATHS pointing at cpp/demo and
+# reuse its single _imports.qml (the full QtQuick/Window/Effects/Layouts/
+# Controls/Shapes/Dialogs set) instead of copying a second one.
+set_target_properties(prism_ios_probe PROPERTIES
+    QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${PRISM_CPP_DIR}/demo"
+)
 if(IOS)
     set_target_properties(prism_ios_probe PROPERTIES
         MACOSX_BUNDLE TRUE

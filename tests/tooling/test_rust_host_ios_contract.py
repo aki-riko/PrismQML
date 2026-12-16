@@ -107,6 +107,12 @@ def test_workflow_builds_and_launches_the_ios_probe():
         encoding="utf-8"
     )
     assert "find_package(Qt6 REQUIRED COMPONENTS" in ios_cmake
+    # QML 插件导入：scanner 额外根必须指向 cpp/demo（复用同一份
+    # _imports.qml；CI 证据 run 49755235870 的 qtquick2plugin not found）。
+    # QML plugin imports: the scanner's extra root must point at cpp/demo
+    # (reusing the single _imports.qml; CI evidence run 49755235870's
+    # qtquick2plugin not found).
+    assert 'QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${PRISM_CPP_DIR}/demo"' in ios_cmake
     assert "qt_add_executable(prism_ios_probe" in ios_cmake
     assert ios_cmake.index("find_package(Qt6 REQUIRED COMPONENTS") < ios_cmake.index(
         "qt_add_executable(prism_ios_probe"

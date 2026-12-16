@@ -59,6 +59,9 @@ heredoc 区间与续行区间互相干扰、且「命令 `\` + 空行」形式�
 测试用 `_strip_heredocs` 把 heredoc 与续行区间各拼为单行占位再解析，
 workflow 的 `for` 头因此必须整体以 `; do` 结束。
 
+已知非阻塞项：`simctl bootstatus` 会打 "Data Migration Failed"（CI 证据
+run 49755235870），不影响 app 启动与断言，暂不处理。
+
 ## 三、结论
 
 iOS 平台路线定型：**Rust staticlib + Qt CMake（Xcode 生成器）链接打包 +
