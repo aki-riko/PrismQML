@@ -85,6 +85,18 @@ def test_workflow_triggers_and_jobs():
     # APK 经 adb 启动，门禁判读检查行。模拟器脚本放进单文件：action 把内联
     # script 按行拆开（CI run 49535064130）。
     assert "adb install" in source
+    # The package name is read from the APK (aapt2 dump packagename, with
+    # an aapt dump badging fallback); the manifest path never existed
+    # (CI run 49750262130).
+    # 包名从 APK 读（aapt2 dump packagename，退回 aapt dump badging）；
+    # manifest 路径从来不存在（CI run 49750262130）。
+    assert "aapt2" in source and "dump packagename" in source
+    assert "dump badging" in source
+    # No sed against a manifest path anymore (the comment quotes the old
+    # failing path, so assert on the command, not the string).
+    # 不再有对 manifest 路径的 sed（注释引用了旧失败路径，故断言命令而非字符串）。
+    assert "sed -n 's/.*package=" not in source
+    assert "pm list packages" in source
     assert 'script: bash "$RUNNER_TEMP/run_probe.sh"' in source
     assert "run_probe.sh" in source
     assert "check=app result=OK" in source
