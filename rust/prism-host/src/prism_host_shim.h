@@ -57,6 +57,12 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
                                           bool hasPersist);
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
+void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs);
+std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QString &name);
+bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::size_t item,
+                                  const QString &prop);
+std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app);
+QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object);
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object);
 

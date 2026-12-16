@@ -3,6 +3,13 @@ name = "prism-host"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# Required by cxx-qt-build's Interface::export() (the wasm demo crate
+# discovers this crate's initializers through DEP_*_CXX_QT_MANIFEST_PATH);
+# links keys only, so it changes no build behavior elsewhere.
+# cxx-qt-build 的 Interface::export() 必需（wasm 示例 crate 经
+# DEP_*_CXX_QT_MANIFEST_PATH 发现本 crate 的初始化器）；只作 links 键，
+# 不改变其他平台的构建行为。
+links = "prism_host"
 
 [dependencies]
 cxx = "1.0"

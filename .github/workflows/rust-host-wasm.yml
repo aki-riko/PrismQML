@@ -1,0 +1,443 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# Rust host WASM demo: build the prism-host crate itself for
+# wasm32-unknown-emscripten and ship the browser example. Not part of Build
+# All: failures here must not gate the existing platforms.
+# Rust 宿主 WASM 示例：把 prism-host crate 自身编译到
+# wasm32-unknown-emscripten 并产出浏览器示例。不挂进 Build All：这里的失败
+# 不得影响现有门禁平台。
+# 手动触发, 或推送 rust/prism-host/**、cpp/**、PrismQML 资源或本文件时运行。
+name: Rust host WASM demo
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-wasm.yml"
+
+jobs:
+  wasm-demo:
+    name: Rust host WASM demo (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.10.3"
+      # Corrosion runs `cargo rustc ... --manifest-path <wasm crate>/Cargo.toml`
+      # with WORKING_DIRECTORY set to the crate directory (Corrosion.cmake v0.5.2
+      # line 856), so the repo-root `.cargo/config.toml` `target-dir =
+      # ".artifacts/rust/target"` (a relative path) resolves against that crate
+      # directory and lands at rust/.artifacts. An absolute CARGO_TARGET_DIR
+      # takes precedence over the config file and keeps it repo-wide.
+      # Corrosion 以 crate 目录为 WORKING_DIRECTORY 跑 cargo（Corrosion.cmake
+      # v0.5.2 第 856 行），仓根 .cargo/config.toml 的相对 target-dir
+      # ".artifacts/rust/target" 因此相对 crate 目录解析、落到 rust/.artifacts。
+      # 绝对 CARGO_TARGET_DIR 优先于配置文件，产物统一进仓根。
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.artifacts/rust/target
+      # Qt 6.10.3 requires this exact Emscripten version:
+      # Qt 6.10.3 要求该 Emscripten 版本:
+      # https://doc.qt.io/qt-6.10/wasm.html ("Emscripten for 6.10.3 is Emscripten 4.0.7")
+      EMSDK_VERSION: "4.0.7"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (wasm32-unknown-emscripten)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Install Qt (Linux desktop host)
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools
+          setup-python: false
+
+      - name: Install Qt for WebAssembly
+        id: qt_wasm
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          # Qt 6.7+ publishes wasm archives under all_os, not linux_x64.
+          # Qt 6.7+ 的 wasm 归档位于 all_os 下, 不在 linux_x64。
+          host: all_os
+          target: wasm
+          arch: wasm_singlethread
+          setup-python: false
+
+      - name: Install Emscripten ${{ env.EMSDK_VERSION }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Export Qt and Emscripten environment
+        run: |
+          set -euo pipefail
+          {
+            echo "QT_HOST=${{ steps.qt_host.outputs.qt-root-dir }}"
+            echo "QT_WASM=${{ steps.qt_wasm.outputs.qt-root-dir }}"
+            echo "QT_HOST_PATH=${{ steps.qt_host.outputs.qt-root-dir }}"
+          } >> "$GITHUB_ENV"
+          mkdir -p .artifacts/wasm-demo
+
+      - name: Normalize wasm Qt tool permissions
+        run: |
+          set -uo pipefail
+          # The all_os wasm archive can lose exec bits when extracted; the first
+          # probe run failed with "qt-cmake: Permission denied". Restore them for
+          # host-built tools and print the directory for future diagnosis.
+          # all_os 的 wasm 归档解压后可能丢失执行位; 首次探针运行因
+          # "qt-cmake: Permission denied" 失败。这里恢复宿主工具执行位并打印目录。
+          for dir in "$QT_WASM/bin" "$QT_WASM/libexec"; do
+            if [ -d "$dir" ]; then
+              chmod +x "$dir"/* 2>/dev/null || true
+            fi
+          done
+          ls -l "$QT_WASM/bin" | head -20
+
+      - name: Build WASM demo example
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          LOG=.artifacts/wasm-demo/build.log
+          BUILD_DIR=.artifacts/wasm-demo/build
+          # Final link goes through qt-cmake: the Qt wasm packages'
+          # INTERFACE_LINK_OPTIONS (longjmp/embind/fetch) only travel via the
+          # CMake path; a direct cargo+emcc final link drops them (run
+          # 49380649807). The Rust side is the wasm-only staticlib crate
+          # rust/prism-host/wasm, imported through Corrosion inside the same
+          # CMake project (Corrosion 0.5.x only imports staticlib/cdylib/bin
+          # targets, run 49401196068). Mirrors rust/prism-wasm-probe/prism-link.
+          # 终链走 qt-cmake: Qt wasm 包的 INTERFACE_LINK_OPTIONS
+          # (longjmp/embind/fetch) 只经 CMake 路径传播; cargo+emcc 直链会丢
+          # (run 49380649807)。Rust 侧是 wasm-only staticlib crate
+          # rust/prism-host/wasm, 在同一 CMake 工程内经 Corrosion 导入
+          # (Corrosion 0.5.x 只导入 staticlib/cdylib/bin target, run
+          # 49401196068)。仿 rust/prism-wasm-probe/prism-link。
+          set +e
+          timeout 3000 "$QT_WASM/bin/qt-cmake" -S rust/prism-host/examples/wasm-demo \
+            -B "$BUILD_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DPRISM_WASM_QMAKE="$QT_WASM/bin/qmake" \
+            2>&1 | tee "$LOG"
+          crc=${PIPESTATUS[0]}
+          if [ "$crc" -eq 0 ]; then
+            timeout 3000 cmake --build "$BUILD_DIR" --parallel 2 \
+              2>&1 | tee -a "$LOG"
+          fi
+          brc=${PIPESTATUS[0]}
+          set -e
+          { grep -hE "error(\[|:)|undefined symbol|wasm-ld: error" "$LOG" 2>/dev/null || true; } \
+            | sort -u | head -60 > .artifacts/wasm-demo/errors.txt || true
+          {
+            echo "### WASM demo build errors (first 60 unique)"
+            echo '```'
+            cat .artifacts/wasm-demo/errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          OUT=$BUILD_DIR
+          if [ "$brc" -ne 0 ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=build cmake_exit=$crc build_exit=$brc"
+            exit 1
+          fi
+          if [ ! -f "$OUT/wasm_demo.js" ] || [ ! -f "$OUT/wasm_demo.wasm" ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=missing_outputs"
+            find "$BUILD_DIR" -maxdepth 4 -type f 2>/dev/null | head -20
+            exit 1
+          fi
+          # Diagnostic (coordinator issue 2): qtloader.js/qtlogo.svg must be in
+          # the build dir at build time (Qt 6.6+); a missing qtlogo.svg is what
+          # made the browser page stall on 97a93e1f.
+          # 诊断（协调者问题 2）：qtloader.js/qtlogo.svg 应由 Qt 6.6+ 在构建时
+          # 写入 build 目录；97a93e1f 的浏览器页面卡死即因 qtlogo.svg 缺失。
+          for f in qtloader.js qtlogo.svg; do
+            if [ -f "$OUT/$f" ]; then
+              echo "WASM_HELPER $f present"
+            else
+              echo "WASM_HELPER $f MISSING"
+            fi
+          done
+          echo "WASM_SIZE wasm raw=$(stat -c%s "$OUT/wasm_demo.wasm")"
+          echo "RUST_HOST_WASM result=OK build_exit=0"
+
+      - name: Check wasm tag imports
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          WASM=.artifacts/wasm-demo/build/wasm_demo.wasm
+          # The panic=abort link keeps the Emscripten JS-SjLj EH model for Qt's
+          # C libraries; a leftover wasm EH `__cpp_exception` tag import would
+          # mean a Rust/std CGU still references it. A tag that is only
+          # GC'd or resolved as an import does not prove the page instantiates,
+          # so read the module's import/export tag entries directly. The
+          # emsdk-bundled node (on PATH after emsdk_env.sh) reads the binary.
+          # panic=abort 链接保持 Emscripten JS-SjLj EH 模型供 Qt C 库；残留的
+          # wasm EH `__cpp_exception` tag 导入意味着 Rust/std CGU 仍引用它。
+          # 只被 GC 或解析成导入的 tag 不能证明页面能实例化，故直接用模块的
+          # import/export tag 条目。emsdk 自带 node（emsdk_env.sh 后进 PATH）
+          # 读取二进制。
+          NODE_BIN="$(command -v node || true)"
+          if [ -z "$NODE_BIN" ]; then
+            echo "RUST_HOST_WASM tag_imports=check_fail reason=no_node"
+            exit 1
+          fi
+          "$NODE_BIN" -e '
+            const fs = require("fs");
+            const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+            const imports = WebAssembly.Module.imports(mod);
+            const exports = WebAssembly.Module.exports(mod);
+            const tagImports = imports.filter((i) => i.kind === "tag");
+            const cppImports = imports.filter((i) => i.module.includes("cpp_exception") || i.name.includes("cpp_exception"));
+            const tagExports = exports.filter((e) => e.kind === "tag");
+            console.log("RUST_HOST_WASM wasm_tag_imports=" + JSON.stringify(tagImports));
+            console.log("RUST_HOST_WASM wasm_cpp_exception_imports=" + JSON.stringify(cppImports));
+            console.log("RUST_HOST_WASM wasm_tag_exports=" + JSON.stringify(tagExports));
+            if (tagImports.length > 0 || cppImports.length > 0) {
+              console.log("RUST_HOST_WASM tag_imports=fail tag=" + tagImports.length + " cpp=" + cppImports.length);
+              process.exit(1);
+            }
+            console.log("RUST_HOST_WASM tag_imports=0");
+          ' "$WASM"
+
+      - name: Run WASM demo in headless Chrome (CDP)
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          BUILD_DIR=.artifacts/wasm-demo/build
+          CONSOLE_LOG=.artifacts/wasm-demo/browser-console.log
+          SCREENSHOT=.artifacts/wasm-demo/browser-final.png
+          PORT=8731
+          # The browser run gate (coordinator issue 3, gap fix): serve the build
+          # dir on a fixed localhost port, open wasm_demo.html in the runner's
+          # Chrome via puppeteer-core + CDP, collect every console/pageerror
+          # line. run_report prints `check=overall` from inside the
+          # navigate_to callback, i.e. BEFORE exec -- so after seeing it the
+          # script waits a 10 s stability window (the event loop must have run
+          # frames; both observed crashes happened after overall), then fails
+          # on any of: Aborted / RuntimeError / panicked / PAGEERROR /
+          # QEventLoop::WaitForMoreEvents. It then checks page liveness via
+          # #qtstatus (wasm_shell.html onExit sets
+          # status.innerHTML = 'Application exit' and re-shows #qtspinner) and
+          # saves a screenshot. Only `check=overall result=OK` + a clean
+          # stability window + a live page pass.
+          # 浏览器运行门禁（协调者问题 3，漏洞修复）：build 目录以固定端口起
+          # 本地静态服务，用 runner 自带 Chrome 经 puppeteer-core + CDP 打开
+          # wasm_demo.html，收集全部 console/pageerror 行。run_report 在
+          # navigate_to 回调内（exec 之前）打印 check=overall，故见到后还要
+          # 等 10 秒稳定期（事件循环须已跑帧；两轮实测的崩溃都在 overall
+          # 之后）；期间出现 Aborted / RuntimeError / panicked / PAGEERROR /
+          # QEventLoop::WaitForMoreEvents 任一即失败。随后经 #qtstatus 判断
+          # 页面存活（wasm_shell.html 的 onExit 写 'Application exit' 并重新
+          # 显示 #qtspinner），并截图。仅 overall=OK + 稳定期干净 + 页面存活
+          # 算通过。
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=no_chrome"
+            exit 1
+          fi
+          python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$BUILD_DIR" \
+            > "$RUNNER_TEMP/http-server.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          npm --prefix "$RUNNER_TEMP" install --no-fund --no-audit puppeteer-core@23.11.1 \
+            > "$RUNNER_TEMP/npm-install.log" 2>&1 || {
+            cat "$RUNNER_TEMP/npm-install.log"
+            echo "RUST_HOST_WASM result=FAIL reason=npm_install"
+            exit 1
+          }
+          cat > "$RUNNER_TEMP/browser-run.cjs" <<'EOF'
+          const puppeteer = require(
+            process.env.RUNNER_TEMP + "/node_modules/puppeteer-core");
+          const fs = require("fs");
+          const logPath = process.argv[2];
+          const shotPath = process.argv[3];
+          // Synchronous append: process.exit() does not wait for a write
+          // stream to flush, so the last lines (GATE_FAIL, LIVENESS,
+          // Aborted ...) would be lost from browser-console.log and the
+          // shell-side grep double-check would silently pass (coordinator
+          // gap fix item 1).
+          // 同步追加：process.exit 不等写流刷完，最后几行（GATE_FAIL、
+          // LIVENESS、Aborted 等）会丢出 browser-console.log，shell 侧的
+          // grep 双重检查随之静默通过（协调者漏洞修复第 1 点）。
+          const write = (line) => {
+            fs.appendFileSync(logPath, line + "\n");
+            process.stdout.write(line + "\n");
+          };
+          // Failure keywords scanned across the whole run, including the
+          // post-overall stability window (coordinator gap fix item 2).
+          // 全程扫描的失败关键词，覆盖 overall 之后的稳定期（协调者漏洞
+          // 修复第 2 点）。
+          const FAIL_WORDS = [
+            "Aborted",
+            "RuntimeError",
+            "panicked",
+            "PAGEERROR",
+            "QEventLoop::WaitForMoreEvents",
+          ];
+          (async () => {
+            const browser = await puppeteer.launch({
+              executablePath: process.env.CHROME_BIN,
+              headless: "new",
+              args: ["--no-sandbox", "--disable-dev-shm-usage"],
+            });
+            const page = await browser.newPage();
+            let overallSeen = false;
+            let failReason = null;
+            const scan = (line) => {
+              if (failReason) return;
+              for (const word of FAIL_WORDS) {
+                if (line.includes(word)) {
+                  failReason = "fail_keyword:" + word;
+                  write("GATE_FAIL " + failReason + " in: " + line);
+                  return;
+                }
+              }
+            };
+            page.on("console", (msg) => {
+              const text = msg.text();
+              write("CONSOLE " + text);
+              scan(text);
+              if (!overallSeen && text.includes("check=overall")) {
+                overallSeen = true;
+                write("GATE overall seen; starting 10s stability window");
+              }
+            });
+            page.on("pageerror", (err) => {
+              write("PAGEERROR " + err.message);
+              scan("PAGEERROR " + err.message);
+            });
+            await page.goto("http://127.0.0.1:" + process.env.PORT +
+              "/wasm_demo.html", { waitUntil: "domcontentloaded", timeout: 30000 });
+            // Wait for `check=overall` (or 180 s timeout). Only a flag flip;
+            // the single shutdown path below closes the browser (item 5).
+            // 等 check=overall（或 180 秒超时）。只翻标志位；收尾统一由下方
+            // 单一路径关浏览器（第 5 点）。
+            const deadline = Date.now() + 180000;
+            while (!overallSeen && Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+            if (!overallSeen) write("TIMEOUT no check=overall within 180s");
+            // Stability window: the event loop keeps running frames after
+            // overall; both observed crashes (WaitForMoreEvents qFatal ->
+            // Aborted) happened here (item 1).
+            // 稳定期：overall 后事件循环继续跑帧；两轮实测的崩溃
+            // （WaitForMoreEvents qFatal -> Aborted）都发生在这段（第 1 点）。
+            await new Promise((r) => setTimeout(r, 10000));
+            // Liveness: wasm_shell.html's qt.onExit sets
+            // status.innerHTML = 'Application exit' (on #qtstatus) and calls
+            // showUi(spinner) again -- showUi hides BOTH #qtspinner and
+            // #screen first ("[spinner, screen].forEach(element =>
+            // element.style.display = 'none')" then "ui.style.display =
+            // 'block'"), so on the normal onLoaded path (showUi(screen)) the
+            // spinner stays hidden and a visible spinner only happens on exit
+            // or before load. Either marker alone fails (coordinator gap fix
+            // item 2: spinnerVisible must participate in the verdict).
+            // 存活判断：wasm_shell.html 的 qt.onExit 把 'Application exit'
+            // 写进 #qtstatus 并再次 showUi(spinner)——showUi 先把 #qtspinner
+            // 与 #screen 都置 display:none 再显示目标（原文见上），因此正常
+            // onLoaded 路径（showUi(screen)）上 spinner 保持隐藏，spinner
+            // 可见只会发生在退出时或加载前。任一标记出现即失败（协调者漏洞
+            // 修复第 2 点：spinnerVisible 必须参与判定）。
+            let statusText = "";
+            let spinnerVisible = false;
+            let livenessError = false;
+            try {
+              const state = await page.evaluate(() => {
+                const status = document.querySelector("#qtstatus");
+                const spinner = document.querySelector("#qtspinner");
+                return {
+                  status: status ? status.textContent : "(no #qtstatus)",
+                  spinnerVisible: spinner
+                    ? getComputedStyle(spinner).display !== "none"
+                    : false,
+                };
+              });
+              statusText = state.status;
+              spinnerVisible = state.spinnerVisible;
+            } catch (err) {
+              write("LIVENESS_ERROR " + err.message);
+              livenessError = true;
+            }
+            write("LIVENESS qtstatus=" + JSON.stringify(statusText) +
+              " qtspinner_visible=" + spinnerVisible);
+            try {
+              await page.screenshot({ path: shotPath });
+              write("SCREENSHOT saved");
+            } catch (err) {
+              write("SCREENSHOT_ERROR " + err.message);
+            }
+            await browser.close();
+            let rc = 0;
+            if (!overallSeen) {
+              rc = 1;
+            } else if (failReason) {
+              rc = 1;
+            } else if (livenessError || statusText.includes("Application exit") ||
+              spinnerVisible) {
+              write("GATE_FAIL page not alive after stability window: " +
+                "qtstatus=" + JSON.stringify(statusText) +
+                " qtspinner_visible=" + spinnerVisible);
+              rc = 1;
+            }
+            process.exit(rc);
+          })().catch((err) => {
+            write("BROWSER_ERROR " + err.message);
+            process.exit(1);
+          });
+          EOF
+          CHROME_BIN="$CHROME_BIN" PORT="$PORT" RUNNER_TEMP="$RUNNER_TEMP" \
+            node "$RUNNER_TEMP/browser-run.cjs" "$CONSOLE_LOG" "$SCREENSHOT"
+          run_rc=$?
+          { echo "### WASM demo browser run (RUST_HOST_WASM lines)"
+            echo '```'
+            grep "RUST_HOST_WASM" "$CONSOLE_LOG" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$run_rc" -ne 0 ]; then
+            echo "RUST_HOST_WASM result=FAIL reason=browser_run exit=$run_rc"
+            exit 1
+          fi
+          if ! grep -q "check=overall result=OK" "$CONSOLE_LOG"; then
+            echo "RUST_HOST_WASM result=FAIL reason=no_overall_ok"
+            exit 1
+          fi
+          if grep -qE "Aborted|RuntimeError|panicked|PAGEERROR|QEventLoop::WaitForMoreEvents" \
+            "$CONSOLE_LOG"; then
+            echo "RUST_HOST_WASM result=FAIL reason=fail_keyword_in_log"
+            exit 1
+          fi
+          echo "RUST_HOST_WASM result=OK browser_overall_ok=1"
+
+      - name: Upload WASM demo artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-host-wasm-demo
+          path: |
+            .artifacts/wasm-demo/build/wasm_demo.html
+            .artifacts/wasm-demo/build/wasm_demo.js
+            .artifacts/wasm-demo/build/wasm_demo.wasm
+            # Qt 6.6+ loader/loader logo are copied into the build dir at build
+            # time; without them the page 404s on qtlogo.svg and the demo
+            # stalls (coordinator issue 2).
+            # Qt 6.6+ 的加载器与 logo 在构建时复制到 build 目录；缺失时页面
+            # 因 qtlogo.svg 404 卡住（协调者问题 2）。
+            .artifacts/wasm-demo/build/qtloader.js
+            .artifacts/wasm-demo/build/qtlogo.svg
+            .artifacts/wasm-demo/build.log
+            .artifacts/wasm-demo/errors.txt
+            .artifacts/wasm-demo/browser-console.log
+            .artifacts/wasm-demo/browser-final.png
+          if-no-files-found: warn

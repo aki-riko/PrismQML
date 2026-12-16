@@ -57,6 +57,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=QT_ANDROID");
     println!("cargo:rerun-if-env-changed=PRISM_QT_IOS");
     println!("cargo:rerun-if-env-changed=QT_IOS");
+    println!("cargo:rerun-if-env-changed=QT_WASM");
+    println!("cargo:rerun-if-env-changed=CXX_QT_AUTORCC_OPTIONS");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
     println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
     for input in PRISM_INPUTS {
@@ -163,6 +165,27 @@ fn main() {
             .define("CMAKE_OSX_SYSROOT", "iphonesimulator")
             .define("CMAKE_OSX_ARCHITECTURES", "arm64")
             .define("QT_HOST_PATH", &qt_host_path);
+    } else if target_os == "emscripten" {
+        // The cmake crate wraps CMake in emcmake/emmake automatically for
+        // emscripten targets (cmake-0.1.58 src/lib.rs cmake_configure_command),
+        // so the wasm branch only has to point CMake at the wasm Qt package.
+        // cmake crate 对 emscripten 目标自动用 emcmake/emmake 包裹 CMake
+        // （cmake-0.1.58 src/lib.rs cmake_configure_command），因此本分支只需把
+        // CMake 指向 wasm Qt 包。
+        let qt_wasm = env::var("PRISM_QT_WASM")
+            .or_else(|_| env::var("QT_WASM"))
+            .expect("PRISM_QT_WASM or QT_WASM is required for emscripten builds");
+        cmake_config
+            .define("CMAKE_PREFIX_PATH", &qt_wasm)
+            .define(
+                "Qt6_DIR",
+                PathBuf::from(&qt_wasm)
+                    .join("lib")
+                    .join("cmake")
+                    .join("Qt6"),
+            )
+            .define("CMAKE_FIND_ROOT_PATH_MODE_PACKAGE", "BOTH")
+            .define("QT_HOST_PATH", &qt_host_path);
     } else {
         cmake_config.define("CMAKE_PREFIX_PATH", &qt_host_path);
         // Linux/macOS desktop: the CI Qt comes from jurplel/install-qt-action,
@@ -206,7 +229,6 @@ fn main() {
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
-
     let prism_include = cpp_dir.join("include");
     // The host shim is plain C++ (no Q_OBJECT), so it is compiled through cc.
     // 宿主 shim 是纯 C++（无 Q_OBJECT），直接经 cc 编译。
@@ -242,5 +264,14 @@ fn main() {
         })
     };
 
-    builder.build();
+    // Export so the wasm demo crate (rust/prism-host/wasm) discovers this
+    // crate's cxx-qt initializers (shim/moc glue, prism archive link
+    // directives) through DEP_*_CXX_QT_MANIFEST_PATH and compiles them into
+    // its own archive with +whole-archive. Requires the `[package] links`
+    // key in Cargo.toml.
+    // 导出后 wasm 示例 crate（rust/prism-host/wasm）经
+    // DEP_*_CXX_QT_MANIFEST_PATH 发现本 crate 的 cxx-qt 初始化器
+    // （shim/moc 胶水、prism 归档链接指令），并以 +whole-archive 编进
+    // 自己的归档。要求 Cargo.toml 的 `[package] links` 键。
+    builder.build().export();
 }

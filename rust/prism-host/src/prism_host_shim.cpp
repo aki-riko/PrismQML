@@ -72,6 +72,98 @@ std::size_t prism_app_create_window(prism::App &app, int kind) {
 
 int prism_app_exec(prism::App &app) { return app.exec(); }
 
+void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs) {
+    // The wasm demo polls for lazily created pages between ticks; pumping here
+    // keeps that polling on the typed facade instead of a demo-local shim.
+    // wasm 示例要在 tick 之间轮询懒加载页面；把轮询放在类型化门面上，避免
+    // 示例私带 shim。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, timeoutMs);
+    // The App handle only keeps the singleton alive; pumping is global.
+    // App 句柄仅用于保住单例；泵送本身是进程级的。
+    Q_UNUSED(app);
+}
+
+namespace {
+
+// Recursively locate a QQuickItem by objectName below the window content root.
+// Mirrors the self-check helper so demo and checks share one search.
+// 在窗口 content 根之下按 objectName 递归查找 QQuickItem。
+// 与自检助手保持一致，使演示与检查共用同一套查找。
+QQuickItem *findItemByName(QQuickItem *root, const QString &name) {
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    const auto children = root->childItems();
+    for (QQuickItem *child : children) {
+        if (QQuickItem *hit = findItemByName(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+// Locate the first created window's QML root, cast to QQuickWindow when it is
+// one. The engine's rootObjects() is useless here: QQmlApplicationEngine's
+// documented contract (qtdeclarative v6.10.3 qqmlapplicationengine.cpp doc
+// comment) is "This will only contain objects loaded via load() or a
+// convenience constructor", while prism::Window builds its root with
+// QQmlComponent::create() (cpp/src/Window.cpp), which never enters that list.
+// Window::rootObject() (cpp/include/prism/Window.h) is the documented accessor.
+// The new App::windows() accessor (cpp/include/prism/App.h) hands out the
+// window list without touching the private m_windows.
+// 定位首个已创建窗口的 QML 根对象，是 QQuickWindow 时转型。引擎 rootObjects()
+// 在这里无用：QQmlApplicationEngine 的文档契约（qtdeclarative v6.10.3
+// qqmlapplicationengine.cpp 注释原文）是「只包含经 load() 或便捷构造器加载的
+// 对象」，而 prism::Window 用 QQmlComponent::create() 建根（cpp/src/Window.cpp），
+// 从不进那个列表。Window::rootObject()（cpp/include/prism/Window.h）是文档化的
+// 访问器。新增的 App::windows() 访问器（cpp/include/prism/App.h）提供窗口列表
+// 而不触碰私有的 m_windows。
+QQuickWindow *windowRootOf(const std::unique_ptr<prism::App> &app) {
+    Q_UNUSED(app);
+    prism::App *instance = prism::App::instance();
+    if (!instance)
+        return nullptr;
+    for (const auto &window : instance->windows()) {
+        QObject *root = window ? window->rootObject() : nullptr;
+        if (auto *quickWindow = qobject_cast<QQuickWindow *>(root))
+            return quickWindow;
+    }
+    return nullptr;
+}
+
+std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QString &name) {
+    QQuickWindow *window = windowRootOf(app);
+    QQuickItem *item = window ? findItemByName(window->contentItem(), name)
+                              : nullptr;
+    return reinterpret_cast<std::size_t>(item);
+}
+
+bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::size_t item,
+                                  const QString &prop) {
+    QQuickItem *quickItem = reinterpret_cast<QQuickItem *>(item);
+    if (!quickItem)
+        return false;
+    return quickItem->property(prop.toUtf8().constData()).toBool();
+}
+
+// The QQuickWindow root of the engine's first window (0 when no window exists
+// yet), so Rust can read the root's objectName without a QObjectExt cast.
+// 引擎首个窗口的 QQuickWindow 根(尚无窗口时为 0), 供 Rust 侧不经 QObjectExt
+// 转型直接读取根对象名。
+std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app) {
+    QQuickWindow *window = windowRootOf(app);
+    return reinterpret_cast<std::size_t>(window);
+}
+
+QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object) {
+    Q_UNUSED(app);
+    auto *target = reinterpret_cast<QObject *>(object);
+    return target ? QString::fromUtf8(target->objectName().toUtf8())
+                  : QString();
+}
+
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object) {
     auto *engine = app.engine();

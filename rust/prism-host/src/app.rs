@@ -256,6 +256,56 @@ impl App {
         self.exec_inner()
     }
 
+    /// Pump pending events for up to `timeout_ms` milliseconds. This drives
+    /// deferred page builds and timer callbacks without entering the loop;
+    /// the wasm demo uses it to poll for lazily created page objects.
+    /// 泵送最多 `timeout_ms` 毫秒的待处理事件。可在不进事件循环的情况下驱动
+    /// 延迟建页与定时器回调；wasm 示例用它轮询懒加载的页面对象。
+    pub fn pump_events(&self, timeout_ms: i32) {
+        ffi::prism_app_pump_events(&self.inner, timeout_ms);
+    }
+
+    /// Locate the QQuickItem named `name` below the window content root. The
+    /// handle is a raw pointer: it stays valid while the App lives and the item
+    /// is not destroyed. The wasm demo uses it to verify lazily built pages.
+    /// 定位窗口 content 根之下名为 `name` 的 QQuickItem。句柄是裸指针：
+    /// 只要 App 存活且对象未销毁即有效。wasm 示例用它验证懒加载页面。
+    pub fn find_item(&self, name: &str) -> usize {
+        ffi::prism_app_find_item(&self.inner, &QString::from(name))
+    }
+
+    /// Read the bool property `prop` of the item handle from `find_item`.
+    /// 读取 `find_item` 句柄的布尔属性 `prop`。
+    pub fn item_property_bool(&self, item: usize, prop: &str) -> bool {
+        ffi::prism_app_item_property_bool(&self.inner, item, &QString::from(prop))
+    }
+
+    /// Raw handle of the first created window's root object, or 0 when no
+    /// window has been built yet. The engine's `rootObjects()` cannot serve
+    /// this: QQmlApplicationEngine documents it as "only contain objects
+    /// loaded via load() or a convenience constructor", while prism::Window
+    /// builds its root with QQmlComponent::create(), which never enters that
+    /// list (issue B, run 49502999368: root_object was always 0). The shim
+    /// walks `App::instance()->windows()` and reads `Window::rootObject()`
+    /// instead. The wasm demo uses this to prove the window exists by reading
+    /// the root's object name (`mainWindow`).
+    /// 首个已创建窗口根对象的裸句柄；尚未建窗时为 0。引擎 rootObjects()
+    /// 不能用于此处：QQmlApplicationEngine 文档契约是「只包含经 load() 或
+    /// 便捷构造器加载的对象」，而 prism::Window 用 QQmlComponent::create()
+    /// 建根，从不进那个列表（问题 B，run 49502999368：root_object 恒为
+    /// 0）。shim 改走 App::instance()->windows() 并读 Window::rootObject()。
+    /// wasm 示例用它读取根对象名（`mainWindow`）以证明窗口存在。
+    pub fn root_object(&self) -> usize {
+        ffi::prism_app_root_object(&self.inner)
+    }
+
+    /// Read the `objectName` of a raw QObject handle from `root_object` or
+    /// `find_item`. Empty when the handle is 0.
+    /// 读取 `root_object` 或 `find_item` 裸句柄的 `objectName`；句柄为 0 时返回空串。
+    pub fn object_name(&self, object: usize) -> String {
+        ffi::prism_app_object_name(&self.inner, object).to_string()
+    }
+
     /// Register the app pause callback. The closure is owned by prism::App and
     /// dropped when the App is destroyed or replaced.
     /// 注册应用暂停回调；闭包由 prism::App 持有，App 销毁或被替换时释放。

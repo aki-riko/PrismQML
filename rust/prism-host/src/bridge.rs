@@ -77,6 +77,15 @@ pub(crate) mod ffi {
 
         fn prism_app_create_window(app: Pin<&mut App>, kind: i32) -> usize;
         fn prism_app_exec(app: Pin<&mut App>) -> i32;
+        fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
+        fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
+        fn prism_app_item_property_bool(
+            app: &UniquePtr<App>,
+            item: usize,
+            prop: &QString,
+        ) -> bool;
+        fn prism_app_root_object(app: &UniquePtr<App>) -> usize;
+        fn prism_app_object_name(app: &UniquePtr<App>, object: usize) -> QString;
         unsafe fn prism_app_register_object(
             app: Pin<&mut App>,
             name: &QString,
