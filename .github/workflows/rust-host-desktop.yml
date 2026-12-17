@@ -169,7 +169,7 @@ jobs:
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --features selfcheck
+          --example basic --example gallery --features selfcheck
       - name: Run real-window selfcheck (with compiler trace)
         shell: bash
         run: |
@@ -195,6 +195,33 @@ jobs:
             # 真实窗口表面。记录回退原因，让日志写明而不是隐去。
             .artifacts/rust/target/release/examples/basic
           fi
+      # Rust gallery smoke: walks all 13 pages in a real window (Xvfb on
+      # Linux, offscreen fallback on macOS like the selfcheck above),
+      # verifies navigation and the goBack sequence, fails on any
+      # QML/Qt warning.
+      # Rust 画廊冒烟: 真实窗口逐页遍历 13 页（Linux 经 Xvfb, macOS 与上方
+      # 自检一样回退 offscreen）, 验证导航与 goBack 序列, 任何 QML/Qt
+      # 告警即失败。
+      - name: Run gallery smoke
+        shell: bash
+        run: |
+          export PRISM_GALLERY_SMOKE=1
+          LOG=".artifacts/rust/prism-host/gallery-smoke.out"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Xvfb provides the display like the selfcheck step above.
+            # 与上方自检步骤一致, Xvfb 提供显示。
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
+          else
+            .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
+          fi
+          # The example exits non-zero on failure and prints GALLERY_SMOKE_PASS
+          # only on success; the pipe means the step's exit code comes from tee,
+          # so the pass marker is the authoritative gate.
+          # 示例失败时退出码非零、仅成功时打印 GALLERY_SMOKE_PASS；管道使
+          # 步骤退出码来自 tee，因此以 PASS 标记为权威判定。
+          set -o pipefail
+          grep -q "GALLERY_SMOKE_PASS" "$LOG"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4

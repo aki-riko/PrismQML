@@ -1,0 +1,424 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! Rust gallery: the pure-Rust mirror of `cpp/gallery/main.cpp`. Loads the 13
+//! component pages from `examples/pages` with no Python involved, so C++/Rust-only
+//! users see the same component gallery as the Python version.
+//! Rust 画廊：`cpp/gallery/main.cpp` 的纯 Rust 镜像。不依赖 Python，用
+//! prism 的 addPage API 加载 `examples/pages` 的 13 个组件展示页，让只用
+//! C++/Rust 的用户看到与 Python 版一样的组件画廊。
+//!
+//! Page and icon directories: `PRISM_GALLERY_PAGES` / `PRISM_GALLERY_ICON`
+//! override, otherwise the compile-time source-tree defaults below (the same
+//! nature as the CMake-injected `PRISM_GALLERY_PAGES_DIR` in cpp/CMakeLists.txt).
+//! 页面与图标目录：优先 `PRISM_GALLERY_PAGES` / `PRISM_GALLERY_ICON`
+//! 环境变量，否则用下方编译期源码树默认值（与 CMake 注入的
+//! `PRISM_GALLERY_PAGES_DIR` 同一性质）。
+//!
+//! Known gaps versus the C++ gallery (docs/rust-host-plan.md 1.3):
+//! 与 C++ 画廊的已知差异（见 docs/rust-host-plan.md 1.3）：
+//! - `PRISM_GRAB` 抓图未实现：Rust 门面没有抓图能力（窗口根对象可用
+//!   `Window::root_object` 转出，但没有 QQuickWindow::grabWindow 绑定）。
+//! - `qrc:/image/...` 图片依赖 `examples/resources/gallery.rcc`：prism 的
+//!   qrc 只打包 PrismQML 模块，该资源与 Python 宿主一样由宿主注册（冒烟模式
+//!   经 `selfcheck::register_gallery_resources` 注册；交互模式未注册，图片
+//!   位置显示为空白，不影响导航与页面加载）。
+
+use std::path::PathBuf;
+
+use prism_host::{logger, App, ConfigManager, NavPosition};
+
+/// One component page row: file name, nav icon, translation key.
+/// 一个组件展示页行：文件名、导航图标、翻译键。
+/// Copied from the `pages[]` table in cpp/gallery/main.cpp.
+/// 照抄自 cpp/gallery/main.cpp 的 `pages[]` 表。
+type Page = (&'static str, &'static str, &'static str);
+
+const PAGES: [Page; 13] = [
+    ("ButtonPage.qml", "CursorClick", "gallery_ad1c50c9367c756d"),
+    ("InputPage.qml", "Keyboard", "gallery_2087c777c06fefe5"),
+    ("LabelPage.qml", "Tag", "gallery_1d0fd5f9336d9103"),
+    ("CardPage.qml", "CardUI", "gallery_fb5640f8e12e3337"),
+    ("CarouselPage.qml", "SlideMultiple", "gallery_85f05ecc2a4f3f5d"),
+    ("FeedbackPage.qml", "Alert", "gallery_8b2106ca13719cb2"),
+    ("MenuPage.qml", "Navigation", "gallery_4ce4cafdd0561280"),
+    (
+        "NavigationPage.qml",
+        "CompassNorthwest",
+        "gallery_e72622fe470d04bc",
+    ),
+    (
+        "ContainerPage.qml",
+        "LayoutRowFour",
+        "gallery_6d23f04b26967d64",
+    ),
+    ("ChartPage.qml", "DataPie", "gallery_8cb443ab83797881"),
+    ("IconPage.qml", "Icons", "gallery_0d720eeea26466dd"),
+    ("EffectsPage.qml", "Sparkle", "gallery_8829dbcbcfce6e54"),
+    ("SettingsPage.qml", "Settings", "gallery_df3d58c7d84b85f2"),
+];
+
+/// Environment lookup: unset means "not set"; empty counts as set.
+/// 环境读取：未设置返回 None；空字符串视为已设置。
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Resolve one page file path. Disk directory joined with the file name; the
+/// C++ gallery does the same via `QDir(pagesDir).filePath(name)` in its
+/// non-qrc desktop branch.
+/// 拼一个页面文件路径。与 C++ 版非 qrc 桌面分支的
+/// `QDir(pagesDir).filePath(name)` 一致。
+fn page_path(pages_dir: &str, file: &str) -> String {
+    let mut path = PathBuf::from(pages_dir);
+    path.push(file);
+    path.to_string_lossy().into_owned()
+}
+
+fn main() {
+    // Default page/icon directories are source-tree absolute paths injected at
+    // compile time, exactly like PRISM_GALLERY_PAGES_DIR /
+    // PRISM_GALLERY_ICON_DEFAULT in cpp/CMakeLists.txt.
+    // 默认页面/图标目录为编译期注入的源码树绝对路径，与 cpp/CMakeLists.txt
+    // 的 PRISM_GALLERY_PAGES_DIR / PRISM_GALLERY_ICON_DEFAULT 一致。
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.join("..").join("..");
+    let pages_dir = env_value("PRISM_GALLERY_PAGES")
+        .unwrap_or_else(|| repo_root.join("examples").join("pages").to_string_lossy().into_owned());
+    // The C++ desktop branch feeds "file:///" + its CMake-injected absolute
+    // path to setWindowIcon; mirror that exactly. A bare Windows path is not
+    // equivalent: QML's Image resolves it as scheme-relative and warns
+    // Protocol "d" is unknown (measured locally).
+    // C++ 桌面分支把 "file:///" + CMake 注入的绝对路径喂给 setWindowIcon；
+    // 这里逐一镜像。裸 Windows 路径不等价：QML Image 会按 scheme-relative
+    // 解析并告警 Protocol "d" is unknown（本机实测）。
+    let icon_url = env_value("PRISM_GALLERY_ICON").unwrap_or_else(|| {
+        let path = repo_root
+            .join("examples")
+            .join("resources")
+            .join("app_icon.svg");
+        let url = path.to_string_lossy().replace('\\', "/");
+        format!("file:///{url}")
+    });
+
+    // Empty config path: prism's App constructor calls resolveConfigFilePath
+    // itself (cpp/src/App.cpp:85), which lands on the home-directory config —
+    // identical to the C++ gallery passing resolveConfigFilePath(). The
+    // persist_appearance flag stays None, so the C++ default (hasExplicitConfig
+    // == false) applies; passing Some(false) would change it.
+    // 空配置路径：prism App 构造内部调用 resolveConfigFilePath
+    // （cpp/src/App.cpp:85），落到主目录配置——与 C++ 版传
+    // resolveConfigFilePath() 等价。persist_appearance 保持 None，走 C++
+    // 默认（hasExplicitConfig == false）；传 Some(false) 会改变该默认。
+    let mut app = App::new(None, None, None)
+        .unwrap_or_else(|error| fail(&format!("prism::App construction failed: {error}")));
+
+    // Window type from the config, like the C++ gallery's
+    // static_cast<WindowType>(ConfigManager::instance()->windowType()).
+    // initialize_resolved resolves the empty path through prism's own
+    // resolveConfigFilePath, so it matches the path the App constructor
+    // already used; passing the raw empty string would be a fatal conflict.
+    // The handle must die before the window borrows the App.
+    // 窗口类型按配置选择，与 C++ 版的
+    // static_cast<WindowType>(ConfigManager::instance()->windowType()) 一致。
+    // initialize_resolved 经 prism 的 resolveConfigFilePath 解析空路径，
+    // 与 App 构造已用的路径一致；传原始空串会构成致命冲突。
+    // ConfigManager 句柄必须在窗口借用 App 之前释放。
+    let window_type = ConfigManager::initialize_resolved("", false).window_type();
+
+    let mut window = app.create_window(window_type);
+    window.set_translated_window_title("gallery_90b8157cfce0dbe5");
+
+    // Caption-bar app icon: PRISM_GALLERY_ICON or the source-tree default
+    // (as a file:/// URL, mirroring the C++ desktop branch).
+    // 标题栏 app 图标：PRISM_GALLERY_ICON 或源码树默认值（file:/// URL，
+    // 与 C++ 桌面分支一致）。
+    if !icon_url.is_empty() {
+        window.set_window_icon(&icon_url, true);
+    }
+
+    // Engine-level generic caption action with the AI icon, mirroring the C++ gallery.
+    // 用 AI 图标展示引擎级通用标题栏动作，与 C++ 版一致。
+    window.set_caption_action("Bot", "AI", true, true);
+    if !window.on_caption_action_triggered(|| {
+        println!("GALLERY_CAPTION_ACTION_TRIGGERED");
+    }) {
+        fail("caption callback registration failed");
+    }
+    window.resize(1200, 800);
+
+    // Startup splash; title/icon fall back to the window config.
+    // 启动画面；标题/图标回退到窗口配置。
+    window.set_translated_splash(true, "", "gallery_8b6903f932b56197", "loading");
+
+    // The 13 component pages (icons/titles follow examples/main.qml navItems).
+    // 13 个组件展示页（图标/标题对照 examples/main.qml 的 navItems）。
+    let mut first_index = -1;
+    for (file, icon, title_key) in PAGES {
+        let index = window.add_translated_page(
+            &page_path(&pages_dir, file),
+            icon,
+            title_key,
+            NavPosition::Top,
+            true,
+            true,
+            "",
+        );
+        if first_index < 0 {
+            first_index = index;
+        }
+    }
+    logger::info(
+        &format!(
+            "Gallery: addPage x {} first idx = {first_index}",
+            PAGES.len()
+        ),
+        "GALLERY",
+    );
+
+    // Pure functional bottom item (selectable=false): a click does not switch
+    // pages and fires onBottomItemClicked instead.
+    // 纯功能底部项（selectable=false）：点击不切页，触发 onBottomItemClicked。
+    let about_index = window.add_translated_page(
+        "",
+        "Person",
+        "gallery_52d25a9e30ba94f1",
+        NavPosition::Bottom,
+        false,
+        true,
+        "",
+    );
+    if !window.on_bottom_item_clicked(move |index| {
+        if index == about_index {
+            logger::info(
+                &format!(
+                    "GALLERY_FUNC_ITEM_CLICKED: 纯功能项'关于'被点击(未切页) index={index}"
+                ),
+                "GALLERY",
+            );
+        } else {
+            logger::info(
+                &format!("GALLERY_BOTTOM_CLICKED: 底部项 index={index}"),
+                "GALLERY",
+            );
+        }
+    }) {
+        fail("bottom callback registration failed");
+    }
+
+    // Current-page callback: navigation verification reads LAST_PAGE. It is
+    // registered in both modes; the interactive mode simply never reads it.
+    // 当前页回调：导航核验读取 LAST_PAGE。两种模式都注册；交互模式只是
+    // 不读它。
+    if !window.on_current_page_changed(|index| {
+        LAST_PAGE.store(index, std::sync::atomic::Ordering::SeqCst);
+    }) {
+        fail("current page callback registration failed");
+    }
+
+    window.show();
+    window.navigate_to(0);
+
+    if !window.is_valid() {
+        fail("窗口创建失败");
+    }
+    logger::info(
+        &format!("GALLERY_OK: prism Rust host loaded {} component pages", PAGES.len()),
+        "GALLERY",
+    );
+
+    let smoke = env_value("PRISM_GALLERY_SMOKE").as_deref() == Some("1");
+    if !smoke {
+        // Interactive mode: run the event loop like the C++ gallery's app.exec().
+        // 交互模式：与 C++ 版 app.exec() 一样进入事件循环。
+        // PRISM_GRAB 抓图未实现，见文件头说明。
+        let code = window.exec();
+        drop(app);
+        std::process::exit(code);
+    }
+    run_smoke(&mut window, &pages_dir);
+    drop(app);
+}
+
+/// CI smoke mode (PRISM_GALLERY_SMOKE=1): after the window is shown, walk
+/// every page and verify navigation, then run the C++ gallery's
+/// PRISM_GALLERY_TEST_GOBACK sequence (0→2→5, goBack twice back to 0, the
+/// third goBack returns false), check for QML/Qt warnings throughout, and
+/// exit with GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL.
+/// CI 冒烟模式（PRISM_GALLERY_SMOKE=1）：窗口显示后逐页遍历并确认导航
+/// 生效，再按 C++ 版 PRISM_GALLERY_TEST_GOBACK 序列验证 goBack
+/// （0→2→5，两次 goBack 回到 0，第三次返回 false），期间检查 QML/Qt
+/// 告警，最后打印 GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL 并退出。
+fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) {
+    logger::set_level(logger::Level::Warning);
+    // Count Qt/QML warnings from here on; the raw lines go to
+    // <artifact>/gallery-smoke/warnings.log like the self-check's log.
+    // 自此开始计数 Qt/QML 告警；原始行与自检一样写入
+    // <artifact>/gallery-smoke/warnings.log。
+    let artifact_dir = std::env::var_os("PRISM_ARTIFACT_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join(".artifacts")
+        });
+    let smoke_dir = artifact_dir.join("rust").join("prism-host").join("gallery-smoke");
+    std::fs::create_dir_all(&smoke_dir).unwrap_or_else(|error| {
+        fail(&format!("cannot create {}: {error}", smoke_dir.display()))
+    });
+    prism_host::selfcheck::install_warning_handler(smoke_dir.to_string_lossy().as_ref());
+    // Register the compiled gallery resources (qrc:/image/...) like the Python
+    // host does; without them the Carousel/Avatar pages emit image warnings.
+    // 与 Python 宿主一致注册编译后的画廊资源（qrc:/image/...）；缺失时
+    // 轮播/头像页会产生图片告警。
+    let rcc_path = PathBuf::from(pages_dir)
+        .join("..")
+        .join("resources")
+        .join("gallery.rcc");
+    if !prism_host::selfcheck::register_gallery_resources(rcc_path.to_string_lossy().as_ref()) {
+        fail(&format!("gallery resource registration failed: {}", rcc_path.display()));
+    }
+    // Page content is heavy: give the first frame and deferred page builds
+    // time to settle before asserting anything.
+    // 页面内容较重：断言前给首帧与懒加载页面留出沉淀时间。
+    window.pump_events(2000);
+
+    let mut failure: Option<String> = None;
+    'pages: for index in 0..PAGES.len() as i32 {
+        if !navigate_and_observe(window, index) {
+            failure = Some(format!(
+                "page {index} navigation not observed (last={})",
+                last_page_index()
+            ));
+            break 'pages;
+        }
+    }
+    if failure.is_none() {
+        println!("GALLERY_SMOKE_PAGES_PASS count={}", PAGES.len());
+        // The C++ PRISM_GALLERY_TEST_GOBACK sequence: navigate 0→2→5, two
+        // goBack calls land on 2 then 0, the third returns false.
+        //
+        // Measured deviation from the C++ timing: the shell's page history
+        // (NavigationPageHistory.qml, the only history WindowsBar/
+        // LeftNavigation keep) records a visit on the QML currentIndex
+        // change, which the event loop delivers asynchronously — after
+        // navigate_to has already returned. The C++ gallery runs its
+        // navigate(2)→navigate(5)→goBack×3 inside one timer callback with
+        // no pumping between calls, so its history still holds the walk's
+        // entries and its third goBack pops again instead of returning
+        // false (measured locally: pops 11→10, true). This probe therefore
+        // pumps after each step, drains the history to its bottom, rebuilds
+        // the 0→2→5 sequence on the clean history, and asserts the C++
+        // contract: first pop lands on 2, second on 0, third returns false.
+        // 与 C++ 时序的实测差异：外壳页面历史（NavigationPageHistory.qml，
+        // WindowsBar/LeftNavigation 唯一历史）在 QML currentIndex 变化时记录
+        // 访问，而该变化由事件循环异步送达——晚于 navigate_to 返回。C++
+        // 画廊在同一个定时器回调里连续 navigate(2)→navigate(5)→goBack×3、
+        // 中间不泵送，其历史仍含遍历条目，第三次 goBack 继续弹栈而不是返回
+        // false（本机实测：弹 11→10，返回 true）。本探针因此每步泵送、把
+        // 历史排空到栈底、在干净历史上重建 0→2→5，并断言 C++ 契约：第一次
+        // 弹栈落页 2、第二次落页 0、第三次返回 false。
+        for step in [2, 5] {
+            window.navigate_to(step);
+            window.pump_events(600);
+        }
+        // The history may still hold the walk's entries when the sequence
+        // runs (measured: _pages=[0..12,2,5] with the pumps in place, while
+        // the C++ timing leaves [0..12]); a leftover entry makes the third
+        // goBack pop again instead of returning false. Drain the stack to
+        // its bottom, rebuild the C++ 0→2→5 sequence on the clean history,
+        // then run the C++ assertions unchanged.
+        // goBack 序列运行时历史可能仍含遍历条目（实测：泵送在位时
+        // _pages=[0..12,2,5]，而 C++ 时序留下 [0..12]）；残留条目会让第三次
+        // goBack 继续弹栈而不是返回 false。先把栈弹到栈底，在干净历史上重建
+        // C++ 的 0→2→5 序列，再原样执行 C++ 断言。
+        let mut guard = 0;
+        while window.can_go_back() && guard < 30 {
+            guard += 1;
+            if !window.go_back() {
+                break;
+            }
+            window.pump_events(300);
+        }
+        println!(
+            "GOBACK_SETUP: 栈已排空 canGoBack={} last={}",
+            window.can_go_back(),
+            last_page_index()
+        );
+        // Rebuild 0→2→5 on the clean history.
+        // 在干净历史上重建 0→2→5。
+        window.navigate_to(2);
+        window.pump_events(600);
+        window.navigate_to(5);
+        window.pump_events(600);
+        println!("GOBACK_TEST: 导航 0→2→5, canGoBack={}", window.can_go_back());
+        let r1 = window.go_back();
+        println!("GOBACK_TEST: goBack() = {r1}(期望true, 回页2)");
+        if r1 && last_page_index() != 2 {
+            failure = Some(format!(
+                "first goBack landed on {index} (expected 2)",
+                index = last_page_index()
+            ));
+        }
+        let r2 = window.go_back();
+        println!("GOBACK_TEST: goBack() = {r2}(期望true, 回页0)");
+        if failure.is_none() && (!r2 || last_page_index() != 0) {
+            failure = Some(format!(
+                "second goBack landed on {index} (expected 0)",
+                index = last_page_index()
+            ));
+        }
+        let r3 = window.go_back();
+        println!("GOBACK_TEST: goBack() = {r3}(期望false, 历史栈空)");
+        if failure.is_none() && r3 {
+            failure = Some("goBack() #3 returned true on empty history".to_owned());
+        }
+    }
+
+    let warnings = prism_host::selfcheck::warning_count();
+    println!("GALLERY_SMOKE warnings={warnings} pages_dir={pages_dir}");
+    match failure {
+        Some(reason) => {
+            println!("GALLERY_SMOKE_FAIL reason={reason} warnings={warnings}");
+            std::process::exit(1);
+        }
+        None if warnings != 0 => {
+            println!("GALLERY_SMOKE_FAIL reason=warnings warnings={warnings}");
+            std::process::exit(1);
+        }
+        None => {
+            println!("GOBACK_TEST_PASS");
+            println!("GALLERY_SMOKE_PASS warnings=0");
+            std::process::exit(0);
+        }
+    }
+}
+
+/// Last page index seen by the current-page callback. The callback runs on
+/// the same thread that pumps events here.
+/// 当前页回调最近一次的页面索引。回调与泵送在同一线程执行。
+static LAST_PAGE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn last_page_index() -> i32 {
+    LAST_PAGE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Navigate to `index` and require the current-page callback to observe
+/// exactly it afterwards. The counter is cleared first so a stale value from
+/// an earlier navigation cannot pass the check.
+/// 导航到 `index`，并要求当前页回调随后观察到恰好该页。先清零计数，
+/// 避免上一次导航的陈旧值通过检查。
+fn navigate_and_observe(window: &mut prism_host::Window<'_>, index: i32) -> bool {
+    LAST_PAGE.store(-1, std::sync::atomic::Ordering::SeqCst);
+    window.navigate_to(index);
+    window.pump_events(600);
+    last_page_index() == index
+}
+
+fn fail(reason: &str) -> ! {
+    eprintln!("GALLERY_FAIL: {reason}");
+    std::process::exit(2);
+}

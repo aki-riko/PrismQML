@@ -12,6 +12,7 @@
 #include "selfcheck_attachment.h"
 #include "selfcheck_state.h"
 
+#include "prism/Window.h"
 #include "prism/WindowHelper.h"
 
 #include <QCoreApplication>
@@ -21,6 +22,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QResource>
 #include <QTimer>
 #include <QVariant>
 #include <QtGlobal>
@@ -219,3 +221,24 @@ QtObject {
     driver->deleteLater();
     return failures;
 }
+
+// Gallery smoke support: same handler and warning-log path the self-check
+// installs, exposed to the Rust gallery example. Declared in
+// prism_host_shim.h (the cxx-qt generated bridge only includes that one).
+// 画廊冒烟支持: 与自检安装相同的处理器与告警日志路径, 暴露给 Rust 画廊
+// 示例。声明在 prism_host_shim.h（cxx-qt 生成的 bridge 只 include 它）。
+#ifdef PRISM_HOST_SELFCHECK
+void prism_host_gallery_install_warning_handler(const QString &artifactDir) {
+    prism_host_set_warning_log_dir(artifactDir);
+    prism_host_install_message_handler();
+}
+
+// Register the compiled gallery resources (qrc:/image/... used by the
+// Carousel/Avatar/Label pages) like the Python host does through
+// examples/resources/__init__.py. Returns false when the file is missing.
+// 注册编译后的画廊资源（轮播/头像/标签页用到的 qrc:/image/...），与 Python
+// 宿主经 examples/resources/__init__.py 的做法一致。文件缺失时返回 false。
+bool prism_host_gallery_register_resources(const QString &rccPath) {
+    return QResource::registerResource(rccPath);
+}
+#endif

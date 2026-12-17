@@ -312,6 +312,12 @@ fn main() {
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
             if selfcheck_enabled {
+                // The gallery example's bridge declarations are gated on this
+                // macro (see selfcheck_attachment.h); define it for the C++
+                // side of the crate so both halves agree.
+                // 画廊示例的 bridge 声明以此宏门控（见 selfcheck_attachment.h）；
+                // 在 crate 的 C++ 一侧同样定义，保证两边一致。
+                cc.define("PRISM_HOST_SELFCHECK", None);
                 cc.file("src/selfcheck.cpp");
                 cc.file("src/selfcheck_models.cpp");
                 cc.file("src/selfcheck_attachment.cpp");

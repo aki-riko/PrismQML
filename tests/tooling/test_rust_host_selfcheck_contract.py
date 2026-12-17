@@ -48,13 +48,26 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "runs-on: windows-latest" in text
     assert 'version: "6.10.3"' in text
     assert "setup-python: false" in text
-    assert "--example basic --features selfcheck" in text
+    assert "--example basic --example gallery --features selfcheck" in text
     assert 'PRISM_HOST_SELFCHECK_SKIP = "tray,models"' in text
     assert 'PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"' in text
     assert "for ($attempt = 1; $attempt -le 3; $attempt++)" in text
     assert "HOST_SELFCHECK_OK" in text
     assert "SHUTDOWN warnings=0" in text
     assert "continue-on-error" not in text
+
+
+def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
+    """The Windows gate must build and run the Rust gallery in smoke mode and
+    fail without GALLERY_SMOKE_PASS.
+    Windows 门禁必须构建并以冒烟模式运行 Rust 画廊, 缺少
+    GALLERY_SMOKE_PASS 即失败。"""
+    text = _text()
+    assert '--example gallery' in text
+    assert 'PRISM_GALLERY_SMOKE = "1"' in text
+    assert "gallery.exe" in text
+    assert "GALLERY_SMOKE_PASS" in text
+    assert "gallery-smoke.out" in text
 
 
 def _desktop_text() -> str:
@@ -99,13 +112,29 @@ def test_desktop_workflow_runs_tests_and_selfcheck_with_expected_skips():
         "--features selfcheck --test router",
         "--features selfcheck --test config",
         "--features selfcheck --test updater_runtime",
-        "--example basic --features selfcheck",
+        "--example basic --example gallery --features selfcheck",
     ):
         assert command in text, command
     assert 'PRISM_HOST_SELFCHECK_SKIP="tray,models"' in text
     assert "PRISM_HOST_SELFCHECK_SKIP_PIXELS=1" in text
     assert "xvfb-run" in text
     assert "continue-on-error" not in text
+
+
+def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
+    """The desktop gate must run the gallery smoke under xvfb-run on Linux
+    (and directly on macOS), gated on GALLERY_SMOKE_PASS.
+    桌面门禁必须在 Linux 上经 xvfb-run 运行画廊冒烟（macOS 直接运行），
+    以 GALLERY_SMOKE_PASS 判定。"""
+    text = _desktop_text()
+    assert "PRISM_GALLERY_SMOKE=1" in text
+    assert "examples/gallery" in text
+    assert "GALLERY_SMOKE_PASS" in text
+    gallery_start = text.index("name: Run gallery smoke")
+    gallery_block = text[
+        gallery_start : text.index("name: Upload selfcheck logs", gallery_start)
+    ]
+    assert "xvfb-run" in gallery_block
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():

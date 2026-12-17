@@ -56,10 +56,18 @@ f87f8b2d 的 CI 原文。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，
    且回调内 panic 会中止页面（wasm 构建 `panic = "abort"`）；macOS 上字体链按 QML
    整串族名解析为 `.AppleSystemUIFont`，自检对该条告警做了 macOS 专属豁免（维护者决定）。
-5. **Gallery 未接 Rust**：C++ 宿主有 `prism_gallery`（`cpp/gallery/main.cpp`），
-   Rust 宿主构建 `prism` 时一律 `PRISM_BUILD_GALLERY=OFF`，没有对应的 Rust 示例。
-   所需 API（`add_translated_page`、`NavPosition::Bottom` 功能项、`set_caption_action`、
-   `set_translated_splash`、`on_bottom_item_clicked`、`go_back`）Rust 侧均已暴露。
+5. **Gallery 已接 Rust（部分）**：C++ 宿主有 `prism_gallery`（`cpp/gallery/main.cpp`），
+   Rust 宿主构建 `prism` 时一律 `PRISM_BUILD_GALLERY=OFF`。对应示例为
+   `rust/prism-host/examples/gallery.rs`（CI 冒烟 `PRISM_GALLERY_SMOKE=1`），
+   13 个页面、标题/图标/标题栏动作/启动画面/底部功能项/goBack 序列逐项对应
+   C++ 版；窗口类型经新增的 `ConfigManager::window_type()` Rust 访问器选择，
+   `examples/resources/gallery.rcc` 经新增的 `selfcheck::register_gallery_resources`
+   注册（与 Python 宿主一致）。已知差异：① `PRISM_GRAB` 抓图未实现（Rust 门面
+   无 grabWindow 绑定）；② goBack 冒烟序列在每步导航后泵送事件并把历史弹到
+   栈底再重建 0→2→5——外壳页面历史由事件循环异步记录，C++ 版在同一回调内
+   连续调用时历史含遍历残留、第三次 goBack 仍弹栈成功（本机实测），Rust 版
+   以"两次弹栈落点 + 第三次返回 false"为断言。
+   （验收结果与 run 号见文末验收清单。）
 
 ## 二、已验证：R0 探针
 
@@ -335,6 +343,8 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Linux / macOS 桌面：编译、cargo test 与真实窗口自检（f87f8b2d，run 49851709373）；
 - [x] WASM Rust 示例：headless Chrome 实跑 `check=overall result=OK`（f87f8b2d，run 49851709285）；
 - [ ] Android / iOS 真机运行；
-- [ ] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）；
+- [x] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）：`rust/prism-host/examples/gallery.rs`，
+      Windows 真实窗口与 Linux/macOS 桌面 CI 冒烟输出 `GALLERY_SMOKE_PASS`（run 号待补）；
+      `PRISM_GRAB` 抓图未实现（见 1.3 节第 5 条）；
 - [ ] 发布形态（crate 发布、入门文档、移动端应用模板）；
 - [x] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；托盘菜单已由用户真实输入验证 Esc 关闭与鼠标移动后外部点击关闭；点击菜单项后文本左移已修复（556f46d5），非 Basic `*styleimplplugin` 已移除（f2d824f0），首载异常态 20 次未能复现，点击透明阴影边距关闭已修复（64a989db，5/5 实测）；Particles 已确认未链入。

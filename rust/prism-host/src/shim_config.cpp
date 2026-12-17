@@ -11,6 +11,22 @@
 #include "prism_host_shim.h"
 
 #include "prism/ConfigManager.h"
+#include "prism/ConfigContracts.h"
+
+// Resolve exactly like prism::App's constructor does (cpp/src/App.cpp:85):
+// an empty configured path goes through resolveConfigFilePath, which lands
+// on the home-directory config (or PRISM_CONFIG_FILE_PATH). Re-resolving
+// here is what makes the path match the App's, so ConfigManager::initialize
+// sees an identical pair instead of a fatal conflict (its comparison is on
+// the raw string, not the resolved path).
+// 与 prism::App 构造（cpp/src/App.cpp:85）一致地解析：空配置路径经
+// resolveConfigFilePath 落到主目录配置（或 PRISM_CONFIG_FILE_PATH）。
+// 在这里重新解析才能与 App 的路径一致，使 ConfigManager::initialize
+// 看到相同的一组参数而不是致命冲突（它比较的是原始字符串而非解析后路径）。
+void prism_config_initialize_resolved(const QString &configPath, bool persistAppearance) {
+    prism::ConfigManager::initialize(
+        prism::resolveConfigFilePath(configPath), persistAppearance);
+}
 
 // The singleton is created here (or re-attached when the path and appearance
 // flag match the running App). A conflicting second initialization is fatal by
@@ -23,6 +39,15 @@ void prism_config_initialize(const QString &configPath, bool persistAppearance) 
 
 QString prism_config_path() {
     return prism::ConfigManager::instance()->getConfigPath();
+}
+
+// Window type read for hosts that create their window from the config, like
+// the C++ gallery. Prism stores 0/1/2; the Rust facade maps it to
+// crate::WindowType (see config.rs).
+// 供按配置创建窗口的宿主（如 C++ gallery 的 Rust 版）读取窗口类型。prism 存
+// 0/1/2；Rust 门面在 config.rs 映射为 crate::WindowType。
+int prism_config_window_type() {
+    return prism::ConfigManager::instance()->windowType();
 }
 
 bool prism_config_appearance_persistence_enabled() {

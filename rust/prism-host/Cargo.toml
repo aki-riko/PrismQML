@@ -37,6 +37,14 @@ warnings = "deny"
 name = "basic"
 required-features = ["selfcheck"]
 
+# Rust gallery mirror of cpp/gallery/main.cpp. The CI smoke mode reads the
+# selfcheck-only warning counter; interactive mode does not touch it.
+# C++ gallery（cpp/gallery/main.cpp）的 Rust 镜像。CI 冒烟模式读取仅
+# selfcheck 提供的告警计数；交互模式不触碰。
+[[example]]
+name = "gallery"
+required-features = ["selfcheck"]
+
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。
 [[bin]]

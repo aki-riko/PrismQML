@@ -24,6 +24,7 @@ use std::rc::Rc;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
+use crate::window::WindowType;
 
 /// Handle to the process-wide config manager.
 /// 进程级配置管理器的句柄。
@@ -49,10 +50,49 @@ impl ConfigManager {
         }
     }
 
+    /// Attach to the process config manager, resolving `config_path` through
+    /// prism's own `resolveConfigFilePath` first — the same resolution the
+    /// [`App::new`](crate::App::new) constructor applies. Use this when the
+    /// App was created with an empty config path: passing the raw empty
+    /// string to [`initialize`](Self::initialize) would compare against the
+    /// App's resolved home-directory path and be a fatal conflict.
+    /// 挂接进程配置管理器，并先经 prism 自身的 `resolveConfigFilePath`
+    /// 解析 `config_path`——与 [`App::new`](crate::App::new) 构造相同的解析。
+    /// App 以空配置路径创建时用这个：把原始空串传给
+    /// [`initialize`](Self::initialize) 会与 App 已解析的主目录路径比较，
+    /// 构成致命冲突。
+    pub fn initialize_resolved(config_path: &str, persist_appearance: bool) -> Self {
+        ffi::prism_config_initialize_resolved(
+            &QString::from(config_path),
+            persist_appearance,
+        );
+        Self {
+            _not_send_sync: PhantomData,
+        }
+    }
+
     /// Absolute config file path in use.
     /// 当前使用的配置文件绝对路径。
     pub fn config_path(&self) -> String {
         ffi::prism_config_path().to_string()
+    }
+
+    /// Configured window type, matching the C++ `windowType()` accessor that
+    /// hosts such as the C++ gallery use to pick their window.
+    /// 配置的窗口类型，与 C++ `windowType()` 访问器一致；C++ gallery 等宿主
+    /// 用它选择窗口类型。
+    ///
+    /// Prism stores 0/1/2; any other value falls back to [`WindowType::Bar`],
+    /// which is the value of `m_state.windowType`'s default initializer
+    /// (cpp/include/prism/ConfigManager.h).
+    /// prism 存 0/1/2；其他值回退到 [`WindowType::Bar`]，即
+    /// `m_state.windowType` 默认初始化器的值（cpp/include/prism/ConfigManager.h）。
+    pub fn window_type(&self) -> WindowType {
+        match ffi::prism_config_window_type() {
+            0 => WindowType::Split,
+            2 => WindowType::LeftNavigation,
+            _ => WindowType::Bar,
+        }
     }
 
     /// Whether appearance fields (theme/skin/language/accent) are persisted.

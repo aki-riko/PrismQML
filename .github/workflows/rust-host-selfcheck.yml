@@ -48,7 +48,7 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --features selfcheck
+          --example basic --example gallery --features selfcheck
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -73,6 +73,24 @@ jobs:
             }
             Write-Host "SELFCHECK_ATTEMPT_OK $attempt"
           }
+      # Rust gallery smoke: real window, walks all 13 pages, verifies
+      # navigation and the goBack sequence, fails on any QML/Qt warning.
+      # Rust 画廊冒烟: 真实窗口逐页遍历 13 页, 验证导航与 goBack 序列,
+      # 任何 QML/Qt 告警即失败。
+      - name: Run gallery smoke
+        shell: pwsh
+        run: |
+          $env:PRISM_GALLERY_SMOKE = "1"
+          $exe = ".artifacts/rust/target/release/examples/gallery.exe"
+          $log = ".artifacts/rust/prism-host/gallery-smoke.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "gallery smoke failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_SMOKE_PASS" -SimpleMatch)) {
+            throw "gallery smoke missing GALLERY_SMOKE_PASS"
+          }
+          Write-Host "GALLERY_SMOKE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,4 +99,6 @@ jobs:
           path: |
             .artifacts/rust/prism-host/ci-selfcheck-*.out
             .artifacts/rust/prism-host/warnings.log
+            .artifacts/rust/prism-host/gallery-smoke.out
+            .artifacts/rust/prism-host/gallery-smoke/
           if-no-files-found: warn
