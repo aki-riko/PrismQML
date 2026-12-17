@@ -4,6 +4,145 @@
 > （QML 引擎、context、image provider、WindowsCore 窗口、Mica/DWM）全部复用，
 > 不在 Rust 侧重写。
 
+## 入门（从零到跑起示例）
+
+> crate 未发布：`Cargo.toml` 为 `version = "0.1.0"`、`publish = false`，
+> crates.io 上装不到，只能从本仓库源码构建；且必须自备 Qt SDK。
+
+### 前置条件
+
+| 依赖 | 要求 | 出处 |
+|---|---|---|
+| Qt SDK | `prism` 的 CMake 要求 ≥ 6.9（`cpp/CMakeLists.txt:11` 的 `PRISM_MIN_QT_VERSION`），且必须含 `qtshadertools` 模块（QuickEffects 的 shader 工具，`PRISM_QT_MODULES` 含 `QuickEffects`）；全部 CI job 用 6.10.3（如 `.github/workflows/rust-host-selfcheck.yml:37`、`rust-host-desktop.yml:50`、`build-all.yml` 各 `install-qt-action`）。本机开发用 6.11.1 也可（本 README 的"依赖"节） | 同左 |
+| CMake + Ninja | `build.rs` 固定 `.generator("Ninja").profile("Release")`（`rust/prism-host/build.rs`） | 同左 |
+| Windows：MSVC | 与 Qt 发布版 `/MD` CRT 一致（`build.rs` 的 Release 注释）；CI 用 `ilammy/msvc-dev-cmd@v1`（`rust-host-selfcheck.yml`）。本机脚本走 `vcvars64.bat`（`rust/prism-host/build.ps1`） | 同左 |
+| Rust 工具链 | CI 用 `dtolnay/rust-toolchain@stable`，workflow 未声明 `rust-version` 下限；本 README"依赖"节写 Rust 1.85+（维护者声明，非 workflow 强制） | 同左 |
+
+### 环境变量（以 `build.rs` 与 CI 实际读取为准）
+
+| 变量 | 何时需要 | 说明 |
+|---|---|---|
+| `QT_HOST_PATH` | 所有平台，必填 | Qt SDK 根目录；`build.rs:68` `expect`，缺失直接 panic。Windows 上即 Qt MSVC SDK 根；Linux/macOS 上 CI 直接给套件根目录（`build.rs` 桌面分支注释）。Windows 上它还同时被 `cpp/CMakeLists.txt` 的 `find_package(Qt6)` 消费 |
+| `QMAKE` | Linux/macOS（CI 设置） | 指向套件的 `qmake6`/`qmake`（`rust-host-desktop.yml:66-73`）。注意：`build.rs` 只登记 `QT_QMAKE` 的 rerun-if-env-changed、不直接读 `QMAKE`；CI 注释称 CMake 的 Qt 包配置需要它与套件布局一致。`QT_QMAKE` 本身没有任何 workflow 设置；CMake 的 Qt 包配置是否消费它——未验证 |
+| `CMAKE_BUILD_PARALLEL_LEVEL` | 可选 | CI 设为核数；`build.ps1` 设为 4 |
+| `PRISM_VCVARS64` | Windows（仅 `build.ps1`） | `vcvars64.bat` 路径，`build.ps1` 必需 |
+| `PRISM_CPP_DIR` | 可选 | 覆盖 `cpp/` 源码树，默认仓库根 `cpp/`（`build.rs`） |
+
+运行期环境变量（非构建）：
+
+| 变量 | 说明 |
+|---|---|
+| `QT_PLUGIN_PATH` | 运行示例时指向 `<Qt>/plugins`（本 README"运行"节、`docs/rust-host-plan.md` 第七节） |
+| `PRISMQML_QML_DIR` | QML 模块解析。`App::new(import_path = None)` 时按 `环境变量 → 编译期注入的源码树绝对路径` 解析（`cpp/src/Registry.cpp:90-106`）；源码树默认意味着产物只能在构建机上运行 |
+| `PRISM_ARTIFACT_ROOT` | 产物根目录，默认仓库 `.artifacts/`（`examples/basic.rs`、`examples/gallery.rs`） |
+| `PRISM_GRAB` | 仅 gallery：抓图存盘后退出（见下） |
+| `PRISM_GALLERY_SMOKE` / `PRISM_GALLERY_PAGES` / `PRISM_GALLERY_ICON` | 仅 gallery：CI 冒烟与页面/图标目录覆盖（`examples/gallery.rs`） |
+
+### 构建与运行命令（照抄 CI 在用的）
+
+Windows（`rust-host-selfcheck.yml:44-51` 与 `build-all.yml:365-394` 同款）：
+
+```powershell
+# 先让 MSVC 与 Qt 就绪（CI 用 ilammy/msvc-dev-cmd；本机等价于 vcvars64.bat）
+$env:QT_HOST_PATH = "<Qt SDK 根目录>"          # CI: $env:QT_ROOT_DIR
+$env:QMAKE = "$env:QT_HOST_PATH\bin\qmake.exe"
+$env:CMAKE_BUILD_PARALLEL_LEVEL = "4"
+cargo build --manifest-path rust/prism-host/Cargo.toml --release --example basic --example gallery --features selfcheck
+cargo test --manifest-path rust/prism-host/Cargo.toml --release
+# 运行（Qt bin 与插件路径，见 docs/rust-host-plan.md 第七节）：
+$env:PATH = "$env:QT_HOST_PATH\bin;$env:PATH"
+$env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
+.\.artifacts\rust\target\release\examples\basic.exe
+.\.artifacts\rust\target\release\examples\gallery.exe
+```
+
+本机 Windows 也可用仓库脚本（`rust/prism-host/build.ps1`，固定 `cargo -j 4` 与
+`CMAKE_BUILD_PARALLEL_LEVEL=4`，Release，产物进 `.artifacts/rust/target`）：
+
+```powershell
+$env:PRISM_VCVARS64 = "<VS 2022>\VC\Auxiliary\Build\vcvars64.bat"
+$env:QT_HOST_PATH = "<Qt MSVC SDK>"
+powershell -ExecutionPolicy Bypass -File rust\prism-host\build.ps1
+```
+
+Linux / macOS（`rust-host-desktop.yml:59-74、101-102、169-172` 同款）：
+
+```bash
+# Qt 模块布局（moc/uic/rcc 位置）必须与 CMake 的 Qt 包配置一致
+export QT_HOST_PATH="$QT_ROOT_DIR"
+export QMAKE="$QT_ROOT_DIR/bin/qmake6"   # 不存在则 qmake
+export PATH="$QT_ROOT_DIR/libexec:$PATH"  # Linux 上 Qt 6 的 moc/uic/rcc 在 libexec
+cargo build --manifest-path rust/prism-host/Cargo.toml --release
+cargo build --manifest-path rust/prism-host/Cargo.toml --release --example basic --example gallery --features selfcheck
+# 运行（CI 在 Linux 用 xvfb-run 包裹；macOS runner 无显示，回退 offscreen）
+.artifacts/rust/target/release/examples/basic
+```
+
+两个示例都要求 `--features selfcheck`（`Cargo.toml` 的 `[[example]]
+required-features = ["selfcheck"]`）。库默认不编译自检工具。
+
+### 最小应用骨架
+
+`examples/gallery.rs` 的真实装配流程（去掉页面表与回调）；每个 API 的完整
+清单见下文"API 最小集合"表：
+
+```rust
+use prism_host::{App, NavPosition, WindowType};
+
+fn main() {
+    // 空参数走 prism 自己的配置解析（App::new 的 doc 注释）。
+    let mut app = App::new(None, None, None).expect("prism::App construction failed");
+
+    let mut window = app.create_window(WindowType::Bar); // prism::WindowType 0/1/2
+    window.set_window_title("PrismQML Rust host");      // Window::setWindowTitle
+    window.resize(1200, 800);                            // Window::resize
+
+    // 页面 URL 是 QML 文件路径（examples/basic.rs 用 qml/HomePage.qml 等）。
+    window.add_page(
+        "/path/to/HomePage.qml",
+        "Home",          // 图标名（prism::Icon 注册表）
+        "Home",          // 导航文本
+        NavPosition::Top,
+        true,            // selectable
+        true,            // visible
+        "",              // 分组父文本
+    );
+
+    window.show();
+    window.navigate_to(0);
+    let code = window.exec(); // 进入 Qt 事件循环，返回退出码
+    drop(app);               // 先析构 App（QApplication/引擎/窗口）再退出
+    std::process::exit(code);
+}
+```
+
+完整可运行示例：`examples/basic.rs`（自检窗口、回调、模型、托盘）、
+`examples/gallery.rs`（13 页组件画廊）。窗口类型 `WindowType::{Split, Bar,
+LeftNavigation}` 对应 `prism::WindowType`（`src/window.rs`）。
+
+### Gallery 示例的环境开关
+
+`examples/gallery.rs` 支持：
+
+- `PRISM_GALLERY_SMOKE=1`：CI 冒烟模式，逐页遍历 + goBack 序列 + 告警计数；
+- `PRISM_GRAB=<path>`：交互模式下抓窗口渲染存盘后退出（与 C++ 版
+  `cpp/gallery/main.cpp` 的分支一致），打印 `GALLERY_GRAB saved <path> <size>`；
+- `PRISM_GALLERY_PAGES` / `PRISM_GALLERY_ICON`：页面与图标目录覆盖。
+- `qrc:/image/...` 图片依赖 `examples/resources/gallery.rcc`：prism 的 qrc 只
+  打包 PrismQML 模块，该资源与 Python 宿主一样由宿主注册。注意当前只有冒烟
+  模式经 `selfcheck::register_gallery_resources` 注册；交互模式（含
+  `PRISM_GRAB`）未注册，轮播等页的图片位置显示为空白，不影响导航与页面加载。
+
+### 各平台支持范围与已知差异
+
+- Windows：真实窗口自检门禁（本文"CI"节），本机开发与验收的主平台。
+- Linux / macOS 桌面：编译、cargo test 与真实窗口自检在 CI 跑通；
+  接入细节与踩坑见 `docs/rust-host-platform-desktop.md`。
+- WASM / Android / iOS：见 `docs/rust-host-platform-wasm.md`、
+  `docs/rust-host-platform-android.md`、`docs/rust-host-platform-ios.md`；
+  移动端目前只有验证探针，不是可分发应用模板。
+- 三宿主的当前状态与全部已知差异清单见 `docs/rust-host-plan.md` 第 1.3 节。
+
 ## 依赖
 
 - Qt 6.11.1 MSVC SDK
@@ -87,6 +226,7 @@ unsafe {
 | `Window::set_translated_splash` | `Window::setTranslatedSplash` |
 | `Window::go_back` / `can_go_back` / `has_previous_page` | `Window::goBack` / `canGoBack` / `hasPreviousPage` |
 | `Window::is_valid` | `Window::isValid` |
+| `Window::grab_save` | `QQuickWindow::grabWindow` + `QImage::save`（根对象为 QQuickWindow 时；镜像 `cpp/gallery/main.cpp` 的 PRISM_GRAB 分支） |
 | `Window::on_bottom_item_clicked` | `Window::onBottomItemClicked` |
 | `Window::on_current_page_changed` | `Window::onCurrentPageChanged`（导航点击、历史弹栈、编程式 `navigateTo` 均分发，且仅一次） |
 | `Window::on_caption_action_triggered` | `Window::onCaptionActionTriggered` |
@@ -222,8 +362,13 @@ Rust stable；缓存键包含 `rust/prism-host/Cargo.lock`，产物落在
 `.github/workflows/rust-host-selfcheck.yml` 在 `windows-latest` 上执行：推送命中
 `rust/**`、`cpp/**`、`prismqml/PrismQML/**` 或该 workflow 本身时自动运行，也可手动
 触发；每次跳过托盘/模型与屏幕像素，连续跑 3 次，全部 `HOST_SELFCHECK_OK` 且
-`SHUTDOWN warnings=0` 才通过。`build-all.yml` 只编译它，防止自检代码腐化。
-prism-host 目前只支持 Windows，因此 CI 没有 Linux/macOS 矩阵。
+`SHUTDOWN warnings=0` 才通过；随后运行 gallery 冒烟（`PRISM_GALLERY_SMOKE=1`，
+要求 `GALLERY_SMOKE_PASS` + `GALLERY_SHUTDOWN ok`）与 gallery 抓图冒烟
+（`PRISM_GRAB=<png>`，断言退出码 0、`GALLERY_GRAB saved` 标记、png 尺寸非零、
+非纯色）。`build-all.yml` 只编译它，防止自检代码腐化。
+Linux/macOS 桌面门禁为 `.github/workflows/rust-host-desktop.yml`（编译、cargo
+test、真实窗口自检与 gallery 冒烟；Linux 经 xvfb）。各平台接入细节见
+`docs/rust-host-platform-{desktop,wasm,android,ios}.md`。
 `build-all.yml` 的 android job 还会交叉编译 `aarch64-linux-android` 的宿主库
 （rlib 与 staticlib）。
 

@@ -66,8 +66,14 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
    13 个页面、标题/图标/标题栏动作/启动画面/底部功能项/goBack 序列逐项对应
    C++ 版；窗口类型经新增的 `ConfigManager::window_type()` Rust 访问器选择，
    `examples/resources/gallery.rcc` 经新增的 `selfcheck::register_gallery_resources`
-   注册（与 Python 宿主一致）。已知差异：① `PRISM_GRAB` 抓图未实现（Rust 门面
-   无 grabWindow 绑定）；② goBack 冒烟序列在每步导航后泵送事件并把历史弹到
+   注册（与 Python 宿主一致）。已知差异：① `PRISM_GRAB` 抓图（已实现）：
+   Rust 门面新增 `Window::grab_save`（bridge + `shim_window_events.cpp` 的
+   `QQuickWindow::grabWindow` + `QImage::save`），`examples/gallery.rs` 交互
+   模式在 `PRISM_GRAB=<path>` 时泵送 1200ms 后抓图存盘，打印
+   `GALLERY_GRAB saved <path> <size>` 后退出，与 `cpp/gallery/main.cpp` 分支
+   行为一致（Rust 侧此时无事件循环，用泵送替代 C++ 的 1200ms 定时器等待）；
+   CI Windows 自检 workflow 增加抓图冒烟步骤（断言退出码 0、标记行、png 非零
+   尺寸、非纯色采样）；② goBack 冒烟序列在每步导航后泵送事件并把历史弹到
    栈底再重建 0→2→5——外壳页面历史由事件循环异步记录，C++ 版在同一回调内
    连续调用时历史含遍历残留、第三次 goBack 仍弹栈成功（本机实测），Rust 版
    以"两次弹栈落点 + 第三次返回 false"为断言。

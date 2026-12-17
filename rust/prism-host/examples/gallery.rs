@@ -19,8 +19,6 @@
 //!
 //! Known gaps versus the C++ gallery (docs/rust-host-plan.md 1.3):
 //! 与 C++ 画廊的已知差异（见 docs/rust-host-plan.md 1.3）：
-//! - `PRISM_GRAB` 抓图未实现：Rust 门面没有抓图能力（窗口根对象可用
-//!   `Window::root_object` 转出，但没有 QQuickWindow::grabWindow 绑定）。
 //! - `qrc:/image/...` 图片依赖 `examples/resources/gallery.rcc`：prism 的
 //!   qrc 只打包 PrismQML 模块，该资源与 Python 宿主一样由宿主注册（冒烟模式
 //!   经 `selfcheck::register_gallery_resources` 注册；交互模式未注册，图片
@@ -29,6 +27,51 @@
 use std::path::PathBuf;
 
 use prism_host::{logger, App, ConfigManager, NavPosition};
+
+/// The C++ gallery prints the grabbed size as `QPoint::toString()`, i.e.
+/// `QSize(x,y)` with decimal coordinates (cpp/gallery/main.cpp:134).
+/// C++ 版以 `QPoint::toString()` 打印抓图尺寸，即 `QSize(x,y)` 十进制
+/// （cpp/gallery/main.cpp:134）。
+fn qsize_to_string(width: u32, height: u32) -> String {
+    format!("QSize({width},{height})")
+}
+
+/// Read an image file's pixel dimensions from its header (PNG: IHDR at
+/// offset 16; JPEG: SOF markers). No image dependency: the grab path only
+/// needs the size, and the writer (QImage::save) is trusted. Returns None
+/// when the file is missing or its header is unrecognised.
+/// 从图片文件头读像素尺寸（PNG：IHDR 在偏移 16；JPEG：SOF 标记）。不引入
+/// 图像依赖：抓图只需要尺寸，写入方（QImage::save）可信。文件缺失或头部
+/// 不可识别时返回 None。
+fn image_size(path: &str) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() > 26 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return Some((width, height));
+    }
+    if bytes.len() > 4 && bytes[..2] == [0xFF, 0xD8] {
+        let mut offset = 2;
+        while offset + 9 < bytes.len() {
+            if bytes[offset] != 0xFF {
+                offset += 1;
+                continue;
+            }
+            let marker = bytes[offset + 1];
+            if (0xC0..=0xC3).contains(&marker) || (0xC5..=0xC7).contains(&marker)
+                || (0xC9..=0xCB).contains(&marker) || (0xCD..=0xCF).contains(&marker)
+            {
+                let height = u16::from_be_bytes(bytes[offset + 5..offset + 7].try_into().ok()?);
+                let width = u16::from_be_bytes(bytes[offset + 7..offset + 9].try_into().ok()?);
+                return Some((u32::from(width), u32::from(height)));
+            }
+            offset += 2 + usize::from(
+                u16::from_be_bytes(bytes[offset + 2..offset + 4].try_into().ok()?),
+            );
+        }
+    }
+    None
+}
 
 /// One component page row: file name, nav icon, translation key.
 /// 一个组件展示页行：文件名、导航图标、翻译键。
@@ -231,9 +274,38 @@ fn main() {
 
     let smoke = env_value("PRISM_GALLERY_SMOKE").as_deref() == Some("1");
     if !smoke {
+        // PRISM_GRAB=<path>: grab the rendered window, save it, then exit —
+        // the same behaviour as the C++ gallery's branch
+        // (cpp/gallery/main.cpp:126-138). The C++ version waits 1200ms after
+        // show(); this version pumps 1200ms first — the Rust equivalent of
+        // that timer wait, since there is no event loop yet to fire the timer.
+        // PRISM_GRAB=<path>：抓取窗口渲染、存盘后退出，与 C++ 画廊的分支
+        // （cpp/gallery/main.cpp:126-138）行为一致。C++ 版在 show() 后等
+        // 1200ms；这里先泵送 1200ms 再抓—— Rust 侧对应那次定时器等待，
+        // 因为此时还没有事件循环来触发定时器。
+        if let Some(grab_path) = env_value("PRISM_GRAB") {
+            window.pump_events(1200);
+            let saved = window.grab_save(&grab_path);
+            // The saved image is the source of truth for the size line;
+            // std::fs::metadata would report the PNG file size instead.
+            // 尺寸行以存下的图片为准；std::fs::metadata 只能给 PNG 文件大小。
+            let size = if saved {
+                image_size(&grab_path).map(|(width, height)| qsize_to_string(width, height))
+            } else {
+                None
+            };
+            match size {
+                Some(size) => {
+                    println!("GALLERY_GRAB saved {grab_path} {size}");
+                    println!("GALLERY_SHUTDOWN ok");
+                    drop(app);
+                    std::process::exit(0);
+                }
+                None => fail(&format!("PRISM_GRAB save failed: {grab_path}")),
+            }
+        }
         // Interactive mode: run the event loop like the C++ gallery's app.exec().
         // 交互模式：与 C++ 版 app.exec() 一样进入事件循环。
-        // PRISM_GRAB 抓图未实现，见文件头说明。
         let code = window.exec();
         drop(app);
         std::process::exit(code);
