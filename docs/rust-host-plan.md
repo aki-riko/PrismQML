@@ -334,9 +334,13 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     （Linux 失败时）：① `ulimit -c unlimited` 让失败那次的 core dump
     落地，取证步骤先读 core 取栈；② 最多 10 次 gdb 重跑循环直到抓到崩溃
     （`ATTEMPT n result=crash|clean`）；③ C++ `prism_gallery` 同 xvfb
-    对照实验（构建 + 运行 3 次，窗口内崩溃计数），回答崩溃属于
-    `prism::App` 拆解本身还是仅 Rust 宿主。门禁保持退出码 0，不加回
-    白名单。栈与对照结论出来前，修法未定。
+    对照实验——用 `PRISM_GALLERY_TEST_GOBACK=1` 走它自己的退出路径
+    （导航、goBack、quit、main 作用域析构 App，即完整拆解；kill 只能测
+    "运行 N 秒不崩"，测不到拆解），60 秒兜底超时单独计 timeout，跑 10
+    次；④ Rust 侧对称对照——`PRISM_GALLERY_SMOKE_GOBACK_ONLY=1` 只访问
+    页 0/2/5（C++ 对照触及的页），消除页数差异的混淆，同样跑 10 次。
+    ③④ 合起来回答崩溃属于 `prism::App` 拆解本身还是仅 Rust 宿主。
+    门禁保持退出码 0，不加回白名单。栈与对照结论出来前，修法未定。
 
 
 ## 七、构建与运行

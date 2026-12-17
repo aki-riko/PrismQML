@@ -321,7 +321,18 @@ fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
     window.pump_events(2000);
 
     let mut failure: Option<String> = None;
-    'pages: for index in 0..PAGES.len() as i32 {
+    // Symmetric control mode for the C++ comparison: visit only pages 0, 2
+    // and 5, the pages the C++ PRISM_GALLERY_TEST_GOBACK path touches, so
+    // the page count matches the C++ control experiment.
+    // 与 C++ 对照的对称模式: 只访问页 0、2、5——C++ PRISM_GALLERY_TEST_GOBACK
+    // 路径触及的页——使页数与 C++ 对照实验一致。
+    let go_back_only = env_value("PRISM_GALLERY_SMOKE_GOBACK_ONLY").as_deref() == Some("1");
+    let visit: Vec<i32> = if go_back_only {
+        vec![0, 2, 5]
+    } else {
+        (0..PAGES.len() as i32).collect()
+    };
+    'pages: for index in visit {
         if !navigate_and_observe(window, index) {
             failure = Some(format!(
                 "page {index} navigation not observed (last={})",

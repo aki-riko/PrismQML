@@ -165,6 +165,13 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "C++ gallery control experiment" in text
     assert "CPP_CONTROL_SUMMARY" in text
     assert "--target prism_gallery" in text
+    # The C++ control exits through its own GOBACK path (no kill), and the
+    # Rust side has a symmetric 0→2→5-only mode so page counts match.
+    # C++ 对照走自己的 GOBACK 退出路径（不 kill）; Rust 侧有对称的
+    # 0→2→5-only 模式, 页数与 C++ 一致。
+    assert "PRISM_GALLERY_TEST_GOBACK=1" in text
+    assert "PRISM_GALLERY_SMOKE_GOBACK_ONLY=1" in text
+    assert "GOBACK_ONLY_SUMMARY" in text
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():

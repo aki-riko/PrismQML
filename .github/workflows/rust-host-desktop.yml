@@ -295,16 +295,53 @@ jobs:
             echo "ATTEMPT $attempt result=clean"
           done
           echo "EVIDENCE_SUMMARY crashes=$CRASHES attempts=${attempt:-0}"
+          # Symmetric control loop: the Rust gallery in GOBACK_ONLY mode
+          # visits only pages 0/2/5, the pages the C++ control experiment
+          # touches, so a C++/Rust crash-count comparison is not confounded
+          # by the page-count difference. Same 10-attempt budget.
+          # 对称对照循环: Rust 画廊以 GOBACK_ONLY 模式只访问页 0/2/5——C++
+          # 对照实验触及的页——使 C++/Rust 崩溃次数对比不被页数差异混淆。
+          # 同样 10 次预算。
+          unset PRISM_GALLERY_SMOKE_GOBACK_ONLY
+          export PRISM_GALLERY_SMOKE_GOBACK_ONLY=1
+          RUST_CRASHES=0
+          for attempt in $(seq 1 10); do
+            if xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/gallery \
+              > ".artifacts/rust/prism-host/gallery-goback-only-$attempt.out" 2>&1; then
+              GOBACK_STATUS=0
+            else
+              GOBACK_STATUS=$?
+            fi
+            if [ "$GOBACK_STATUS" -ge 128 ]; then
+              RUST_CRASHES=$((RUST_CRASHES + 1))
+              echo "GOBACK_ONLY_ATTEMPT $attempt result=crash status=$GOBACK_STATUS"
+              tail -40 ".artifacts/rust/prism-host/gallery-goback-only-$attempt.out"
+            else
+              echo "GOBACK_ONLY_ATTEMPT $attempt result=clean status=$GOBACK_STATUS"
+            fi
+          done
+          echo "GOBACK_ONLY_SUMMARY crashes=$RUST_CRASHES attempts=10"
       # Control experiment: does the C++ prism_gallery crash the same way on
       # the same xvfb runner? Answers whether the teardown SIGSEGV belongs
       # to prism::App teardown itself or only to the Rust host. The C++
-      # gallery has no smoke mode; it is run under xvfb and killed after a
-      # fixed window — a crash within the window counts, a clean kill does
-      # not. Build failure or zero crashes is reported, not forced.
+      # gallery runs with PRISM_GALLERY_TEST_GOBACK=1 so it exits through
+      # its own path (cpp/gallery/main.cpp:140-157: navigate, goBack,
+      # QCoreApplication::quit, then main's scope destroys the App — the
+      # full teardown). Killing it would only test "runs 12s without
+      # crashing", not the teardown. A 60s fallback timeout counts as
+      # "timeout", separate from crash/clean. Not perfectly symmetric with
+      # the Rust smoke (C++ visits pages 0/2/5, Rust walks 13); the Rust
+      # side has a matching 0→2→5-only mode (PRISM_GALLERY_SMOKE_GOBACK_ONLY)
+      # for the symmetric comparison.
       # 对照实验: C++ prism_gallery 在同一 xvfb runner 上是否同样崩溃?
       # 回答拆解 SIGSEGV 属于 prism::App 拆解本身还是仅 Rust 宿主。C++ 画廊
-      # 没有冒烟模式; 在 xvfb 下运行并在固定窗口后 kill——窗口内崩溃计数,
-      # 干净 kill 不计数。构建失败或零崩溃如实报告, 不硬凑。
+      # 用 PRISM_GALLERY_TEST_GOBACK=1 运行, 走它自己的退出路径
+      # （cpp/gallery/main.cpp:140-157: 导航、goBack、QCoreApplication::quit,
+      # 然后 main 作用域析构 App——完整拆解）。kill 只能测"运行 12 秒不崩",
+      # 测不到拆解。60 秒兜底超时单独计 timeout, 与 crash/clean 分开。与
+      # Rust 冒烟不完全对等（C++ 走 0/2/5 三页, Rust 走 13 页）; Rust 侧有
+      # 对应的 0→2→5-only 模式（PRISM_GALLERY_SMOKE_GOBACK_ONLY）做对称比较。
       - name: C++ gallery control experiment (Linux, on failure)
         if: failure() && runner.os == 'Linux'
         shell: bash
@@ -313,29 +350,28 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DPRISM_BUILD_TESTS=OFF
           cmake --build .artifacts/cpp/gallery-control --target prism_gallery
           CPP_GALLERY=".artifacts/cpp/gallery-control/prism_gallery"
+          export PRISM_GALLERY_TEST_GOBACK=1
           CRASHES=0
-          for attempt in 1 2 3; do
+          TIMEOUTS=0
+          CLEAN=0
+          for attempt in $(seq 1 10); do
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
-              "$CPP_GALLERY" > ".artifacts/rust/prism-host/cpp-gallery-$attempt.out" 2>&1 &
-            CPP_PID=$!
-            sleep 12
-            if kill -0 "$CPP_PID" 2>/dev/null; then
-              kill "$CPP_PID" 2>/dev/null || true
-              wait "$CPP_PID" 2>/dev/null
-              CPP_STATUS=$?
-            else
-              wait "$CPP_PID" 2>/dev/null
-              CPP_STATUS=$?
-            fi
-            if [ "$CPP_STATUS" -ge 128 ]; then
+              timeout 60 "$CPP_GALLERY" \
+              > ".artifacts/rust/prism-host/cpp-gallery-$attempt.out" 2>&1
+            CPP_STATUS=$?
+            if [ "$CPP_STATUS" -eq 124 ]; then
+              TIMEOUTS=$((TIMEOUTS + 1))
+              echo "CPP_ATTEMPT $attempt result=timeout"
+            elif [ "$CPP_STATUS" -ge 128 ]; then
               CRASHES=$((CRASHES + 1))
               echo "CPP_ATTEMPT $attempt result=crash status=$CPP_STATUS"
               tail -40 ".artifacts/rust/prism-host/cpp-gallery-$attempt.out"
             else
+              CLEAN=$((CLEAN + 1))
               echo "CPP_ATTEMPT $attempt result=clean status=$CPP_STATUS"
             fi
           done
-          echo "CPP_CONTROL_SUMMARY crashes=$CRASHES attempts=3"
+          echo "CPP_CONTROL_SUMMARY crashes=$CRASHES timeouts=$TIMEOUTS clean=$CLEAN attempts=10"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
