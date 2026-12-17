@@ -307,7 +307,10 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     QML TypeError，主要来自 `DrawerOutsideShadow.qml`（读 null 的
     `offset/color/blur/rampWidth`）、`effects/GlowHalo.qml`
     （`pulseMin/pulseMax/breatheDuration/restAlpha`）与 `ButtonGlow.qml`
-    （`spreadRatio`）；Windows 同一阶段为 0 行。这是产品 QML 在引擎拆解时
+    （`spreadRatio`）；Windows 同一阶段最初被报为 0 行，但那是 b95faea1
+    在 `drop(app)` 之前读计数器的假象——e982119d 改为 drop 后读差值后，
+    本机 Windows 实测为 124 行（全部拆解阶段）。以实测为准。这是产品 QML
+    在引擎拆解时
     读到已销毁的对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
     `prismqml/` 未动。gallery 冒烟现照 `basic.rs` 的做法在 `drop(app)` 前把
     告警阶段切到拆解阶段，并在 `drop(app)` **之后**读取计数差值，打印
