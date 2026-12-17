@@ -21,13 +21,18 @@
 // Grab the window's rendered scene and save it as an image file, mirroring
 // the C++ gallery's PRISM_GRAB branch (cpp/gallery/main.cpp:126-138:
 // qobject_cast<QQuickWindow *>(w.rootObject()) -> grabWindow() -> save).
-// false only when the root is not a QQuickWindow; otherwise the C++ gallery
-// prints its marker line even when the saved image turns out to be null, so
-// the return value only distinguishes "no QQuickWindow root".
+// false only when the root is not a QQuickWindow; the save result is not
+// asserted — QImage::save fails on a null image (qtbase v6.11.1
+// src/gui/image/qimage.cpp:3951-3957 isNull() early-return,
+// src/gui/image/qimagewriter.cpp:671-678 InvalidImageError), and the C++
+// gallery prints its marker line without checking either.
 // 抓取窗口渲染场景并存为图片文件，镜像 C++ 画廊 PRISM_GRAB 分支
 // （cpp/gallery/main.cpp:126-138：qobject_cast<QQuickWindow *>(w.rootObject())
-// → grabWindow() → save）。仅根对象不是 QQuickWindow 返回 false；其余情况
-// C++ 画廊即便存下空图片也打印标记行，故返回值只区分"根不是 QQuickWindow"。
+// → grabWindow() → save）。仅根对象不是 QQuickWindow 返回 false；不对 save
+// 的结果下断言——QImage::save 对空图片报失败（qtbase v6.11.1
+// src/gui/image/qimage.cpp:3951-3957 的 isNull() 早退、
+// src/gui/image/qimagewriter.cpp:671-678 的 InvalidImageError），C++ 画廊
+// 同样不检查两者。
 bool prism_window_grab_save(prism::Window &window, const QString &path) {
     QObject *root = window.rootObject();
     auto *quickWindow = qobject_cast<QQuickWindow *>(root);

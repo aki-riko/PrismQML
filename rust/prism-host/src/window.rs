@@ -277,15 +277,22 @@ impl Window<'_> {
     }
 
     /// Grab the window's rendered scene and save it as an image file at
-    /// `path`; the format follows the file extension. Returns `false` only
-    /// when the window root is not a `QQuickWindow` — a null image still
-    /// saves (an invalid QImage reports save success) and still returns
-    /// `true`, mirroring the C++ gallery (`cpp/gallery/main.cpp`); callers
-    /// that care should verify the saved file themselves.
+    /// `path`; the format follows the file extension. Returns `false` when
+    /// the window root is not a `QQuickWindow`; otherwise it calls
+    /// `grabWindow().save(path)` and returns `true` without asserting on the
+    /// save result — `QImage::save` reports failure for a null image
+    /// (qtbase v6.11.1 `src/gui/image/qimage.cpp:3951-3957` `isNull()`
+    /// early-return and `src/gui/image/qimagewriter.cpp:671-678`
+    /// `InvalidImageError`), while `cpp/gallery/main.cpp:126-138` prints its
+    /// marker line without checking either. Callers that care should verify
+    /// the saved file themselves.
     /// 抓取窗口渲染场景并存为 `path` 处的图片文件，格式随扩展名。仅当窗口根
-    /// 不是 `QQuickWindow` 时返回 `false`——空图片也会"存盘"并返回 `true`
-    /// （无效 QImage 的 save 报成功），与 C++ 画廊一致
-    /// （`cpp/gallery/main.cpp`）；关心的调用方应自行验证存下的文件。
+    /// 不是 `QQuickWindow` 时返回 `false`；否则调用 `grabWindow().save(path)`
+    /// 后返回 `true`，不对 save 的结果下断言——`QImage::save` 对空图片会报
+    /// 失败（qtbase v6.11.1 `src/gui/image/qimage.cpp:3951-3957` 的
+    /// `isNull()` 早退与 `src/gui/image/qimagewriter.cpp:671-678` 的
+    /// `InvalidImageError`），而 `cpp/gallery/main.cpp:126-138` 不检查两者、
+    /// 照打标记行。关心的调用方应自行验证存下的文件。
     pub fn grab_save(&mut self, path: &str) -> bool {
         ffi::prism_window_grab_save(self.pin(), &QString::from(path))
     }
