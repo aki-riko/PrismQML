@@ -316,7 +316,7 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     `prismqml/` 未动。观测行口径：N 为 `drop(app)` 调用期间新增的告警数
     （drop 后与 drop 前 `warning_count()` 的差值）；计数器是进程级
     `std::atomic`（`g_warningCount`），drop 后读取安全。观测行不参与判定。
-13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（未归因，Linux 专属）**：
+13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（偶发，未归因，Linux 专属）**：
     run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 之后
     崩溃（139，core dumped）。日志顺序：PASS 行 → 拆解期 TypeError →
     `Segmentation fault`；**主步骤没有打印** `GALLERY_SHUTDOWN warnings=N`
@@ -324,23 +324,24 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     崩溃发生在 `drop(app)` 内部。同一 run 的 macOS job 与 Windows job
     （run 49963615407）都打印了两行且退出码 0。gdb 复跑（同 xvfb 环境）
     正常退出并打印了 `GALLERY_SHUTDOWN warnings=142`（142 是那次复跑的
-    计数，不是主步骤的），未复现崩溃、无栈可贴。偶发，约两次中一次
-    （样本少，比例未验证）。**未归因**：确切崩溃点未验证；"QPluginLoader/
-    线程收尾"曾作为疑似方向记录，无证据，撤回。**观测记录（不下结论）**：
-    `basic` 示例在同样 xvfb 上是绿的，与 gallery 的差异之一是加载的页面
-    量——gallery 有 13 页、含 Drawer/GlowHalo 等组件，basic 只有 3 页。
-    当前 Linux 门禁判定：PASS 标记 + 退出码 0 必须同时成立，故该崩溃会让
-    步骤失败——在归因前 Linux job 预计红。取证已加入 desktop workflow
-    （Linux 失败时）：① `ulimit -c unlimited` 让失败那次的 core dump
-    落地，取证步骤先读 core 取栈；② 最多 10 次 gdb 重跑循环直到抓到崩溃
-    （`ATTEMPT n result=crash|clean`）；③ C++ `prism_gallery` 同 xvfb
-    对照实验——用 `PRISM_GALLERY_TEST_GOBACK=1` 走它自己的退出路径
-    （导航、goBack、quit、main 作用域析构 App，即完整拆解；kill 只能测
-    "运行 N 秒不崩"，测不到拆解），60 秒兜底超时单独计 timeout，跑 10
-    次；④ Rust 侧对称对照——`PRISM_GALLERY_SMOKE_GOBACK_ONLY=1` 只访问
-    页 0/2/5（C++ 对照触及的页），消除页数差异的混淆，同样跑 10 次。
-    ③④ 合起来回答崩溃属于 `prism::App` 拆解本身还是仅 Rust 宿主。
-    门禁保持退出码 0，不加回白名单。栈与对照结论出来前，修法未定。
+    计数，不是主步骤的），未复现崩溃、无栈可贴。**未归因**：确切崩溃点
+    未验证；"QPluginLoader/线程收尾"曾作为疑似方向记录，无证据，撤回。
+    **观测记录（不下结论）**：`basic` 示例在同样 xvfb 上是绿的，与 gallery
+    的差异之一是加载的页面量——gallery 有 13 页、含 Drawer/GlowHalo 等
+    组件，basic 只有 3 页。
+    **取证结果（run 49966447612 与 49967181351，af9e92e9/5f0fd3b4）**：
+    两轮 Linux 主步骤都干净通过（PASS + SHUTDOWN warnings=142 + ok，
+    退出码 0），原崩溃未再出现；49967181351 的 always() 对照步骤产出
+    30 次干净样本——gdb 重跑循环 10/10 clean、Rust GOBACK_ONLY（0→2→5
+    对称模式）10/10 clean、C++ prism_gallery（PRISM_GALLERY_TEST_GOBACK
+    真实退出路径）10/10 clean（timeouts=0）。core_pattern 已指到
+    `/tmp/core.%p`（日志可见），但两轮主步骤都没崩、没有 core 可读，
+    **栈仍未取得**。按"10 次不崩不等于已修复"的口径：原崩溃约两次中
+    一次，30 次干净样本与"已修复"不矛盾也不相等价，复现率的新估计
+    样本仍少。**未验证**：崩溃点、修复与否、C++/Rust 归属（本轮 C++
+    与 Rust 对称模式都干净，无法区分）。当前 Linux 门禁：PASS 标记 +
+    退出码 0，保持严格；取证步骤结构（core 读取 failure() 门控、三组
+    对照 always() 只报告）保留，后续 run 崩时自动产出栈与对照数据。
 
 
 ## 七、构建与运行
