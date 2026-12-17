@@ -328,8 +328,15 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     **未验证**：确切崩溃点、是否与 `basic` 示例共用同一拆解路径（basic
     在同样 xvfb 上是绿的，差异待查）。当前 Linux 门禁判定：PASS 标记 +
     退出码 0 必须同时成立，故该崩溃会让步骤失败——在归因前 Linux job
-    预计红；归因手段为在 Linux 步骤内强制 gdb/core 取证（不受 failure()
-    条件限制）与 C++ `prism_gallery` 同环境对照。
+    预计红。协调会话核对后确认崩溃发生在 `drop(app)` 内部（PASS 与
+    `GALLERY_SHUTDOWN warnings` 之间），且为偶发（约两次中一次，样本少）；
+    单次 gdb 复跑未复现。取证已加入 desktop workflow（Linux 失败时）：
+    ① `ulimit -c unlimited` 让失败那次的 core dump 落地，取证步骤先读
+    core 取栈；② 最多 10 次 gdb 重跑循环直到抓到崩溃（`ATTEMPT n
+    result=crash|clean`）；③ C++ `prism_gallery` 同 xvfb 对照实验（构建 +
+    运行 3 次，窗口内崩溃计数），回答崩溃属于 `prism::App` 拆解本身还是
+    仅 Rust 宿主。门禁保持退出码 0，不加回白名单。栈与对照结论出来前，
+    修法未定。
 
 
 ## 七、构建与运行

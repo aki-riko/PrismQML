@@ -150,10 +150,21 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "GALLERY_SHUTDOWN ok" in gallery_block
     assert "139|134" not in gallery_block
     assert 'exit 1' in gallery_block
-    # A Linux-only backtrace step captures the stack when the crash persists.
-    # Linux 专属取栈步骤在崩溃仍在发生时捕获调用栈。
-    assert "Capture teardown backtrace" in text
-    assert "gdb -batch -ex run -ex bt" in text
+    # Linux-only forensics: read the failing run's core dump when the kernel
+    # wrote one, then loop up to 10 gdb reruns until a crash is caught. A
+    # separate step builds and runs the C++ prism_gallery under the same
+    # xvfb as a control experiment.
+    # Linux 专属取证: 先读失败那次的 core dump（若内核已写出）, 再最多循环
+    # 10 次 gdb 重跑直到抓到崩溃; 另一步在同一 xvfb 下构建并运行 C++
+    # prism_gallery 作对照实验。
+    assert "Capture teardown evidence" in text
+    assert "ulimit -c unlimited" in text
+    assert "CORE_PRESENT" in text
+    assert "ATTEMPT" in text and "result=crash" in text
+    assert "EVIDENCE_SUMMARY" in text
+    assert "C++ gallery control experiment" in text
+    assert "CPP_CONTROL_SUMMARY" in text
+    assert "--target prism_gallery" in text
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():
