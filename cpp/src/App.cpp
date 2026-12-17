@@ -12,6 +12,7 @@
 #include "prism/WindowHelper.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -116,6 +117,16 @@ App::~App() {
     // QML 托盘菜单依赖 m_engine，必须先于引擎销毁。
     m_systemTrays.clear();
     s_instance = nullptr;
+    // Destroy QML windows before the engine while the engine and QApplication
+    // are still alive: ~Window only defers root deletion via deleteLater, so
+    // without flushing here QQmlApplicationEngine is destructed with live QML
+    // trees and the V4 final GC sweep deletes a parentless QQuickShaderEffect
+    // while re-entering QML bindings -> SIGSEGV.
+    // 在引擎与 QApplication 仍存活时先销毁 QML 窗口: ~Window 只发 deleteLater,
+    // 不冲刷会让 QQmlApplicationEngine 在 QML 树仍存活时析构, V4 终结 sweep
+    // 删除无父对象的 QQuickShaderEffect 并重入 QML 绑定导致 SIGSEGV。
+    m_windows.clear();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void App::onPause(std::function<void()> cb) { m_onPause = std::move(cb); }
