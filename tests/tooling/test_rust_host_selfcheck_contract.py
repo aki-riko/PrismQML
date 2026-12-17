@@ -150,13 +150,13 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "GALLERY_SHUTDOWN ok" in gallery_block
     assert "139|134" not in gallery_block
     assert 'exit 1' in gallery_block
-    # Linux-only forensics: read the failing run's core dump when the kernel
-    # wrote one, then loop up to 10 gdb reruns until a crash is caught. A
-    # separate step builds and runs the C++ prism_gallery under the same
-    # xvfb as a control experiment.
-    # Linux 专属取证: 先读失败那次的 core dump（若内核已写出）, 再最多循环
-    # 10 次 gdb 重跑直到抓到崩溃; 另一步在同一 xvfb 下构建并运行 C++
-    # prism_gallery 作对照实验。
+    # Linux-only forensics: loop up to 10 gdb reruns until a crash is caught,
+    # run a separate C++ prism_gallery control under the same xvfb, then read
+    # any core written by the main smoke or the control experiments. Cores use
+    # /tmp/core.%e.%p and are matched by executable comm (%e).
+    # Linux 专属取证: 先最多循环 10 次 gdb 重跑直到抓到崩溃, 另一步在同一 xvfb 下
+    # 运行 C++ prism_gallery 对照, 最后读取主冒烟或对照实验写出的 core。
+    # core 名用 /tmp/core.%e.%p 并按可执行名 comm(%e) 匹配。
     assert "Capture teardown core" in text
     assert "ulimit -c unlimited" in text
     assert "CORE_PRESENT" in text
@@ -165,24 +165,41 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "C++ gallery control experiment" in text
     assert "CPP_CONTROL_SUMMARY" in text
     assert "--target prism_gallery" in text
-    # The core readout stays failure()-gated; the three reporting loops run
-    # under always() and end with exit 0 so they never decide the job —
-    # samples must not depend on the main step's outcome.
-    # core 读取保持 failure() 门控; 三组报告循环用 always() 且以 exit 0
-    # 收尾, 不影响 job 结论——样本不得依赖主步骤成败。
-    core_start = text.index("name: Capture teardown core")
-    core_block = text[core_start : text.index("name: Teardown comparison", core_start)]
-    assert "if: failure() && runner.os == 'Linux'" in core_block
+    # The reporting loops and the core readout all run under always() and end
+    # with exit 0 so they never decide the job — samples and any failing-run core
+    # must not depend on the main step's outcome. The core readout sits after the
+    # control experiments so their cores are read too.
+    # 报告循环与 core 读取都用 always() 且以 exit 0 收尾, 不影响 job 结论——
+    # 样本与失败 run 的 core 不得依赖主步骤成败; core 读取放在对照实验之后, 才能
+    # 读到它们产生的 core。
     report_start = text.index("name: Teardown comparison")
     report_block = text[report_start : text.index("name: C++ gallery control", report_start)]
     assert "if: always() && runner.os == 'Linux'" in report_block
+    assert "ulimit -c unlimited" in report_block
     assert "GOBACK_ONLY_SUMMARY" in report_block
     assert "exit 0" in report_block
     cpp_start = text.index("name: C++ gallery control")
-    cpp_block = text[cpp_start : text.index("name: Upload selfcheck logs", cpp_start)]
+    cpp_block = text[cpp_start : text.index("name: Capture teardown core", cpp_start)]
     assert "if: always() && runner.os == 'Linux'" in cpp_block
+    assert "ulimit -c unlimited" in cpp_block
+    assert "if xvfb-run" in cpp_block
     assert "CPP_CONTROL_SUMMARY" in cpp_block
     assert "exit 0" in cpp_block
+    core_start = text.index("name: Capture teardown core")
+    core_block = text[core_start : text.index("name: Upload selfcheck logs", core_start)]
+    assert "if: always() && runner.os == 'Linux'" in core_block
+    assert "exit 0" in core_block
+    assert "CORE_PRESENT" in core_block
+    assert '"$binary" "$core"' in core_block
+    # Core pattern uses %e (executable comm) and both crashing executables are
+    # matched: Rust gallery example and C++ prism_gallery control.
+    # core pattern 用 %e(可执行名), 两个可能崩溃的可执行都匹配: Rust gallery 示例与
+    # C++ prism_gallery 对照。
+    assert "/tmp/core.%e.%p" in text
+    assert "/tmp/core.gallery.*" in core_block
+    assert "/tmp/core.prism_gallery.*" in core_block
+    assert ".artifacts/rust/target/release/examples/gallery" in core_block
+    assert ".artifacts/cpp/gallery-control/prism_gallery" in core_block
     # The C++ control exits through its own GOBACK path (no kill), and the
     # Rust side has a symmetric 0→2→5-only mode so page counts match.
     # C++ 对照走自己的 GOBACK 退出路径（不 kill）; Rust 侧有对称的

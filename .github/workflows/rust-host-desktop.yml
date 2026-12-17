@@ -210,14 +210,16 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             # Xvfb provides the display like the selfcheck step above.
             # ulimit -c unlimited lifts the core size limit; the pattern is
-            # pointed at /tmp/core.%p (sudo works on the runner) so the core
-            # lands at a readable path instead of the process cwd, and the
-            # forensics step can find it deterministically.
+            # pointed at /tmp/core.%e.%p (sudo works on the runner; %e is the
+            # executable's comm) so cores land at readable paths matching the
+            # binary names, e.g. /tmp/core.gallery.<pid> or
+            # /tmp/core.prism_gallery.<pid>, and the capture step finds them.
             # 与上方自检步骤一致, Xvfb 提供显示。ulimit -c unlimited 解除
-            # core 大小限制; pattern 指到 /tmp/core.%p（runner 上 sudo 可用）,
-            # core 落在可读路径而不是进程 cwd, 取证步骤可确定性找到。
+            # core 大小限制; pattern 指到 /tmp/core.%e.%p（runner 上 sudo 可用;
+            # %e 是可执行名 comm）, core 按可执行名落在可读路径, 例如
+            # /tmp/core.gallery.<pid>、/tmp/core.prism_gallery.<pid>, 取证步骤可匹配。
             ulimit -c unlimited
-            sudo sh -c 'echo "/tmp/core.%p" > /proc/sys/kernel/core_pattern' \
+            sudo sh -c 'echo "/tmp/core.%e.%p" > /proc/sys/kernel/core_pattern' \
               || echo "CORE_PATTERN_UNCHANGED (sudo failed; core stays at cwd)"
             cat /proc/sys/kernel/core_pattern
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
@@ -246,47 +248,6 @@ jobs:
             echo "gallery smoke missing GALLERY_SHUTDOWN ok"
             exit 1
           }
-      # Forensics for the intermittent Linux teardown SIGSEGV (observed in
-      # run 49963615373: crash inside drop(app), roughly one run in two;
-      # the single gdb rerun did not reproduce it). Two evidence sources,
-      # because a rerun loop alone cannot be trusted on an intermittent
-      # crash — the core dump from the FAILING run is the primary evidence.
-      # Linux 拆解期偶发 SIGSEGV 的取证（run 49963615373: 崩溃在 drop(app)
-      # 内部, 约两次中一次; 单次 gdb 复跑未复现）。两个证据来源, 因为偶发
-      # 崩溃不能只靠重跑循环——失败那次的 core dump 才是主证据。
-      # 1. Read the core dump of the failed run (if the kernel wrote one).
-      #    读取失败那次的 core dump（若内核已写出）。
-      # 2. Loop up to 10 gdb reruns until a crash is caught; each attempt
-      #    prints ATTEMPT n result=crash|clean.
-      #    最多循环 10 次 gdb 重跑直到抓到崩溃; 每次打印 ATTEMPT n result=...。
-      # Core readout: only meaningful when the main step crashed (no crash,
-      # no core), so it stays gated on failure().
-      # core 读取: 只在主步骤崩溃时才有意义（没崩就没 core）, 保持 failure()。
-      - name: Capture teardown core (Linux, on failure)
-        if: failure() && runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --yes --no-install-recommends gdb
-          export PRISM_GALLERY_SMOKE=1
-          CORE=""
-          for candidate in /tmp/core.gallery-* /tmp/core.gallery \
-            .artifacts/rust/target/release/examples/core.gallery; do
-            if [ -f "$candidate" ]; then
-              CORE="$candidate"
-              break
-            fi
-          done
-          if [ -n "$CORE" ]; then
-            echo "CORE_PRESENT size=$(stat -c %s "$CORE")"
-            gdb -batch -ex 'set pagination off' -ex 'thread apply all bt 30' \
-              .artifacts/rust/target/release/examples/gallery "$CORE" \
-              2>&1 | tail -120
-          else
-            echo "CORE_PRESENT size=0 (kernel core_pattern may not write it;"
-            echo " falling back to rerun loop only)"
-          fi
-          exit 0
       # Reporting loops: the crash is intermittent (roughly one run in two),
       # so the comparison experiments must produce samples regardless of the
       # main step's outcome — otherwise the only runs that yield data are
@@ -301,6 +262,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install --yes --no-install-recommends gdb
+          # Each step is a fresh shell: keep core dumps enabled for direct
+          # (non-gdb) runs that can crash in this loop.
+          # 每个 step 都是新 shell: 为循环内不经 gdb 的直接运行保持 core dump 开启。
+          ulimit -c unlimited
           export PRISM_GALLERY_SMOKE=1
           CRASHES=0
           for attempt in $(seq 1 10); do
@@ -383,14 +348,21 @@ jobs:
           cmake --build .artifacts/cpp/gallery-control --target prism_gallery
           CPP_GALLERY=".artifacts/cpp/gallery-control/prism_gallery"
           export PRISM_GALLERY_TEST_GOBACK=1
+          # Each step is a fresh shell: keep core dumps enabled so a crash is
+          # captured for the always() core readout.
+          # 每个 step 都是新 shell: 保持 core dump 开启, 让 always() 的 core 读取有据可取。
+          ulimit -c unlimited
           CRASHES=0
           TIMEOUTS=0
           CLEAN=0
           for attempt in $(seq 1 10); do
-            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+            if xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
               timeout 60 "$CPP_GALLERY" \
-              > ".artifacts/rust/prism-host/cpp-gallery-$attempt.out" 2>&1
-            CPP_STATUS=$?
+              > ".artifacts/rust/prism-host/cpp-gallery-$attempt.out" 2>&1; then
+              CPP_STATUS=0
+            else
+              CPP_STATUS=$?
+            fi
             if [ "$CPP_STATUS" -eq 124 ]; then
               TIMEOUTS=$((TIMEOUTS + 1))
               echo "CPP_ATTEMPT $attempt result=timeout"
@@ -404,6 +376,78 @@ jobs:
             fi
           done
           echo "CPP_CONTROL_SUMMARY crashes=$CRASHES timeouts=$TIMEOUTS clean=$CLEAN attempts=10"
+          exit 0
+      # Core capture for the Linux teardown SIGSEGV: runs after both the main
+      # smoke and the always() control experiments so a core written by any of
+      # them is read (the earlier failure()-gated position missed crashes in
+      # later control steps, and its lookup paths did not match the pattern).
+      # Cores are matched by executable comm: /tmp/core.%e.%p produces
+      # /tmp/core.gallery.<pid> and /tmp/core.prism_gallery.<pid>.
+      # Linux 拆解期 core 读取: 放在主冒烟与 always() 对照实验之后, 任一步产生
+      # 的 core 都能读到（原先 failure() 门控的位置会漏掉后续对照步骤的崩溃,
+      # 查找路径也与 pattern 对不上）。按可执行名 comm 匹配: /tmp/core.%e.%p
+      # 产出 /tmp/core.gallery.<pid> 与 /tmp/core.prism_gallery.<pid>。
+      # Report only: ends with exit 0 and never decides the job.
+      # 只报告: 以 exit 0 收尾, 不影响 job 结论。
+      - name: Capture teardown core (Linux, report only)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends gdb
+          echo "CORE_PATTERN=$(cat /proc/sys/kernel/core_pattern)"
+          FOUND_CORES=0
+          capture_core() {
+            local label="$1"
+            local binary="$2"
+            shift 2
+            local core=""
+            local candidate
+            for candidate in $(ls -t "$@" 2>/dev/null); do
+              if [ -f "$candidate" ]; then
+                core="$candidate"
+                break
+              fi
+            done
+            if [ -z "$core" ]; then
+              echo "CORE_MISSING label=$label"
+              return 0
+            fi
+            FOUND_CORES=$((FOUND_CORES + 1))
+            echo "CORE_PRESENT label=$label path=$core size=$(stat -c %s "$core")"
+            if [ ! -x "$binary" ]; then
+              echo "GDB_BINARY_MISSING label=$label binary=$binary"
+              return 0
+            fi
+            local report=".artifacts/rust/prism-host/gdb-core-${label}.txt"
+            if gdb -batch -q \
+              -ex 'set pagination off' \
+              -ex 'info threads' \
+              -ex 'info symbol $pc' \
+              -ex 'echo \n===== CRASHING THREAD BT =====\n' \
+              -ex 'bt 40' \
+              -ex 'echo \n===== REGISTERS =====\n' \
+              -ex 'info registers' \
+              -ex 'echo \n===== CODE =====\n' \
+              -ex 'x/12i $pc-16' \
+              -ex 'echo \n===== ALL THREADS BT =====\n' \
+              -ex 'thread apply all bt 12' \
+              "$binary" "$core" > "$report" 2>&1; then
+              echo "GDB_REPORT label=$label path=$report lines=$(wc -l < "$report")"
+            else
+              echo "GDB_REPORT label=$label path=$report status=failed lines=$(wc -l < "$report")"
+            fi
+            cat "$report" || true
+          }
+          capture_core gallery .artifacts/rust/target/release/examples/gallery \
+            /tmp/core.gallery.* /tmp/core.gallery \
+            .artifacts/rust/target/release/examples/core.gallery
+          capture_core prism_gallery .artifacts/cpp/gallery-control/prism_gallery \
+            /tmp/core.prism_gallery.* /tmp/core.prism_gallery \
+            .artifacts/cpp/gallery-control/core.prism_gallery
+          if [ "$FOUND_CORES" -eq 0 ]; then
+            echo "CORE_PRESENT size=0 (no core from this run)"
+          fi
           exit 0
       - name: Upload selfcheck logs
         if: always()
