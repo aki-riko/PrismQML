@@ -157,7 +157,7 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     # Linux 专属取证: 先读失败那次的 core dump（若内核已写出）, 再最多循环
     # 10 次 gdb 重跑直到抓到崩溃; 另一步在同一 xvfb 下构建并运行 C++
     # prism_gallery 作对照实验。
-    assert "Capture teardown evidence" in text
+    assert "Capture teardown core" in text
     assert "ulimit -c unlimited" in text
     assert "CORE_PRESENT" in text
     assert "ATTEMPT" in text and "result=crash" in text
@@ -165,6 +165,24 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "C++ gallery control experiment" in text
     assert "CPP_CONTROL_SUMMARY" in text
     assert "--target prism_gallery" in text
+    # The core readout stays failure()-gated; the three reporting loops run
+    # under always() and end with exit 0 so they never decide the job —
+    # samples must not depend on the main step's outcome.
+    # core 读取保持 failure() 门控; 三组报告循环用 always() 且以 exit 0
+    # 收尾, 不影响 job 结论——样本不得依赖主步骤成败。
+    core_start = text.index("name: Capture teardown core")
+    core_block = text[core_start : text.index("name: Teardown comparison", core_start)]
+    assert "if: failure() && runner.os == 'Linux'" in core_block
+    report_start = text.index("name: Teardown comparison")
+    report_block = text[report_start : text.index("name: C++ gallery control", report_start)]
+    assert "if: always() && runner.os == 'Linux'" in report_block
+    assert "GOBACK_ONLY_SUMMARY" in report_block
+    assert "exit 0" in report_block
+    cpp_start = text.index("name: C++ gallery control")
+    cpp_block = text[cpp_start : text.index("name: Upload selfcheck logs", cpp_start)]
+    assert "if: always() && runner.os == 'Linux'" in cpp_block
+    assert "CPP_CONTROL_SUMMARY" in cpp_block
+    assert "exit 0" in cpp_block
     # The C++ control exits through its own GOBACK path (no kill), and the
     # Rust side has a symmetric 0→2→5-only mode so page counts match.
     # C++ 对照走自己的 GOBACK 退出路径（不 kill）; Rust 侧有对称的

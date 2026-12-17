@@ -259,7 +259,10 @@ jobs:
       # 2. Loop up to 10 gdb reruns until a crash is caught; each attempt
       #    prints ATTEMPT n result=crash|clean.
       #    最多循环 10 次 gdb 重跑直到抓到崩溃; 每次打印 ATTEMPT n result=...。
-      - name: Capture teardown evidence (Linux, on failure)
+      # Core readout: only meaningful when the main step crashed (no crash,
+      # no core), so it stays gated on failure().
+      # core 读取: 只在主步骤崩溃时才有意义（没崩就没 core）, 保持 failure()。
+      - name: Capture teardown core (Linux, on failure)
         if: failure() && runner.os == 'Linux'
         shell: bash
         run: |
@@ -283,6 +286,22 @@ jobs:
             echo "CORE_PRESENT size=0 (kernel core_pattern may not write it;"
             echo " falling back to rerun loop only)"
           fi
+          exit 0
+      # Reporting loops: the crash is intermittent (roughly one run in two),
+      # so the comparison experiments must produce samples regardless of the
+      # main step's outcome — otherwise the only runs that yield data are
+      # exactly the runs being studied. These steps only report; the gate
+      # stays on the main step (exit 0 + both marker lines).
+      # 报告循环: 崩溃是偶发的（约两次中一次）, 对照实验必须在主步骤成败
+      # 任何一侧都产出样本——否则唯一能出数据的 run 恰好就是被研究的那个
+      # 崩溃 run。这些步骤只报告; 门禁仍只看主步骤（退出码 0 + 两行标记）。
+      - name: Teardown comparison experiments (Linux, report only)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends gdb
+          export PRISM_GALLERY_SMOKE=1
           CRASHES=0
           for attempt in $(seq 1 10); do
             if xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
@@ -331,6 +350,7 @@ jobs:
             fi
           done
           echo "GOBACK_ONLY_SUMMARY crashes=$RUST_CRASHES attempts=10"
+          exit 0
       # Control experiment: does the C++ prism_gallery crash the same way on
       # the same xvfb runner? Answers whether the teardown SIGSEGV belongs
       # to prism::App teardown itself or only to the Rust host. The C++
@@ -351,8 +371,11 @@ jobs:
       # 测不到拆解。60 秒兜底超时单独计 timeout, 与 crash/clean 分开。与
       # Rust 冒烟不完全对等（C++ 走 0/2/5 三页, Rust 走 13 页）; Rust 侧有
       # 对应的 0→2→5-only 模式（PRISM_GALLERY_SMOKE_GOBACK_ONLY）做对称比较。
-      - name: C++ gallery control experiment (Linux, on failure)
-        if: failure() && runner.os == 'Linux'
+      # Same reasoning as the reporting step above: samples must not depend
+      # on the main step's outcome.
+      # 与上方报告步骤同理: 样本不得依赖主步骤成败。
+      - name: C++ gallery control experiment (Linux, report only)
+        if: always() && runner.os == 'Linux'
         shell: bash
         run: |
           cmake -S cpp -B .artifacts/cpp/gallery-control -G Ninja \
@@ -381,6 +404,7 @@ jobs:
             fi
           done
           echo "CPP_CONTROL_SUMMARY crashes=$CRASHES timeouts=$TIMEOUTS clean=$CLEAN attempts=10"
+          exit 0
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
