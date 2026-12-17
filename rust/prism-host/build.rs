@@ -97,6 +97,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
+    println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_attachment.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_attachment.h");
@@ -319,6 +321,7 @@ fn main() {
                 // 在 crate 的 C++ 一侧同样定义，保证两边一致。
                 cc.define("PRISM_HOST_SELFCHECK", None);
                 cc.file("src/selfcheck.cpp");
+                cc.file("src/selfcheck_closing.cpp");
                 cc.file("src/selfcheck_models.cpp");
                 cc.file("src/selfcheck_attachment.cpp");
                 cc.file("src/selfcheck_state.cpp");

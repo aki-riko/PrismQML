@@ -4,6 +4,7 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 #include "prism_host_shim.h"
+#include "selfcheck_closing.h"
 #include "selfcheck_state.h"
 #include "selfcheck_ui.h"
 #include "selfcheck_attachment.h"
@@ -15,6 +16,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
@@ -57,6 +59,10 @@ const char *const kContextObjects[] = {
 
 constexpr int kSettleAfterFirstFrameMs = 1500;
 constexpr int kSettleAfterClickMs = 300;
+// Delay between issuing the allowed close and sampling its outcome. The wait
+// itself lives with the closing checks (see selfcheck_closing.cpp).
+// 放行关闭到采样其结果之间的间隔。等待本身与关闭检查同处
+// （见 selfcheck_closing.cpp）。
 constexpr int kSettleAfterCloseMs = 800;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
@@ -80,6 +86,14 @@ struct ProbeState {
 
 void check(ProbeState &state, const char *name, bool ok, const QString &detail);
 QQuickItem *findItem(QQuickItem *root, const QString &name);
+
+void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
+    if (!ok)
+        ++state.failures;
+    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
+                detail.toLocal8Bit().constData());
+    std::fflush(stdout);
+}
 
 void settleEvents() {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
@@ -317,63 +331,6 @@ void checkCallbacks(ProbeState &state, prism::App &app,
           QStringLiteral("hits=%1").arg(g_pauseHits));
     check(state, "resume callback invoked", g_resumeHits > 0,
           QStringLiteral("hits=%1").arg(g_resumeHits));
-}
-
-// First close request panics and must fail closed; the second is ignored;
-// the third is allowed.
-// 第一次关闭请求 panic 必须 fail-closed；第二次被取消；第三次放行。
-void checkClosing(ProbeState &state, prism::Window &window,
-                  const QPointer<QQuickWindow> &guarded) {
-    QObject *root = window.rootObject();
-    check(state, "closing root object", root != nullptr,
-          root ? QString::fromLatin1(root->metaObject()->className())
-               : QStringLiteral("missing"));
-    if (!root)
-        return;
-
-    // requestClose() only starts an accepted close when closeRequestAccepted
-    // stays true, so the property is the decision itself; visibility alone
-    // would still read true while the close animation runs.
-    // requestClose() 仅在 closeRequestAccepted 保持 true 时开始已接受的关闭，
-    // 该属性就是关闭决定本身；只看可见性在收尾动画期间仍会读到 true。
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    const bool panicRefused = !root->property("closeRequestAccepted").toBool();
-    check(state, "closing panic fails closed",
-          g_closingIgnoreHits == 1 && panicRefused && guarded && guarded->isVisible(),
-          guarded ? QStringLiteral("hits=%1 accepted=%2 visible=%3")
-                        .arg(g_closingIgnoreHits)
-                        .arg(!panicRefused)
-                        .arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
-
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    check(state, "closing ignore invoked", g_closingIgnoreHits == 2,
-          QStringLiteral("hits=%1").arg(g_closingIgnoreHits));
-    check(state, "window visible after ignore", guarded && guarded->isVisible(),
-          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
-
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    check(state, "closing allow invoked", g_closingAllowHits == 1,
-          QStringLiteral("hits=%1").arg(g_closingAllowHits));
-}
-
-void checkClosingAfterAllow(ProbeState &state,
-                            const QPointer<QQuickWindow> &guarded) {
-    check(state, "window closed after allow", !guarded || !guarded->isVisible(),
-          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
-}
-
-void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
-    if (!ok)
-        ++state.failures;
-    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
-                detail.toLocal8Bit().constData());
-    std::fflush(stdout);
 }
 
 QQuickItem *findItem(QQuickItem *root, const QString &name) {
@@ -648,10 +605,14 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         check(state, "no Qt/QML warnings", g_warningCount.load() == 0,
                               QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
-                        checkClosing(state, window, guarded);
+                        state.failures +=
+                            run_closing_checks(window, guarded);
+                        QElapsedTimer allowClock;
+                        allowClock.start();
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
-                                           [&, guarded]() {
-                            checkClosingAfterAllow(state, guarded);
+                                           [&, guarded, allowClock]() {
+                            state.failures += run_closing_after_allow_check(
+                                guarded, allowClock);
                             // Phase-0 attribution: final count + raw warning
                             // text. 阶段 0 归因：打印计数与告警原文。
                             const int closingWarnings = g_warningCount.load();
