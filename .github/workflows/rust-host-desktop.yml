@@ -208,16 +208,18 @@ jobs:
           export PRISM_GALLERY_SMOKE=1
           LOG=".artifacts/rust/prism-host/gallery-smoke.out"
           if [ "$RUNNER_OS" = "Linux" ]; then
-            # Xvfb provides the display like the selfcheck step above. The
-            # core pattern is the runner default (/proc/sys/kernel/core_pattern
-            # read at process start; the namespace's /proc is read-only), so
-            # ulimit -c unlimited only lifts the size limit — it is what makes
-            # the core dump actually land next to the binary.
-            # 与上方自检步骤一致, Xvfb 提供显示。core pattern 是 runner 默认值
-            # （/proc/sys/kernel/core_pattern 在进程启动时读取, 命名空间的
-            # /proc 只读）, 因此 ulimit -c unlimited 只是解除大小限制——它才是
-            # core dump 真正落在二进制旁边的原因。
+            # Xvfb provides the display like the selfcheck step above.
+            # ulimit -c unlimited lifts the core size limit; the pattern is
+            # pointed at /tmp/core.%p (sudo works on the runner) so the core
+            # lands at a readable path instead of the process cwd, and the
+            # forensics step can find it deterministically.
+            # 与上方自检步骤一致, Xvfb 提供显示。ulimit -c unlimited 解除
+            # core 大小限制; pattern 指到 /tmp/core.%p（runner 上 sudo 可用）,
+            # core 落在可读路径而不是进程 cwd, 取证步骤可确定性找到。
             ulimit -c unlimited
+            sudo sh -c 'echo "/tmp/core.%p" > /proc/sys/kernel/core_pattern' \
+              || echo "CORE_PATTERN_UNCHANGED (sudo failed; core stays at cwd)"
+            cat /proc/sys/kernel/core_pattern
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
               .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
             RUN_STATUS=${PIPESTATUS[0]}
@@ -264,8 +266,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install --yes --no-install-recommends gdb
           export PRISM_GALLERY_SMOKE=1
-          CORE=".artifacts/rust/target/release/examples/core.gallery"
-          if [ -f "$CORE" ]; then
+          CORE=""
+          for candidate in /tmp/core.gallery-* /tmp/core.gallery \
+            .artifacts/rust/target/release/examples/core.gallery; do
+            if [ -f "$candidate" ]; then
+              CORE="$candidate"
+              break
+            fi
+          done
+          if [ -n "$CORE" ]; then
             echo "CORE_PRESENT size=$(stat -c %s "$CORE")"
             gdb -batch -ex 'set pagination off' -ex 'thread apply all bt 30' \
               .artifacts/rust/target/release/examples/gallery "$CORE" \
