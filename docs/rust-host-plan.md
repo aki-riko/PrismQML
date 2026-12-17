@@ -307,18 +307,30 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     QML TypeError，主要来自 `DrawerOutsideShadow.qml`（读 null 的
     `offset/color/blur/rampWidth`）、`effects/GlowHalo.qml`
     （`pulseMin/pulseMax/breatheDuration/restAlpha`）与 `ButtonGlow.qml`
-    （`spreadRatio`）；Windows 同一阶段最初被报为 0 行，但那是 b95faea1
+    （`spreadRatio`）。Windows 同一阶段最初被报为 0 行，但那是 b95faea1
     在 `drop(app)` 之前读计数器的假象——e982119d 改为 drop 后读差值后，
-    本机 Windows 实测为 124 行（全部拆解阶段）。以实测为准。这是产品 QML
-    在引擎拆解时
-    读到已销毁的对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
-    `prismqml/` 未动。gallery 冒烟现照 `basic.rs` 的做法在 `drop(app)` 前把
-    告警阶段切到拆解阶段，并在 `drop(app)` **之后**读取计数差值，打印
-    `GALLERY_SHUTDOWN warnings=N` 观测行（不参与判定）。**口径**：N 为拆解
-    期间（`drop(app)` 调用内）新增的告警数，即 `warning_count()` 在 drop 后
-    与 drop 前的差值；计数器是进程级 `std::atomic`（`g_warningCount`），
-    drop 后读取安全。本机 Windows 实测 N=124（全部来自拆解阶段，见下），
-    Linux/macOS 预期约 142；供后续按平台追踪。
+    本机 Windows 实测 124 行、CI Windows run 49963615407 实测 142 行、
+    CI Linux/macOS run 49963615373 实测均为 142 行（e982119d）。三平台
+    数量一致，全部来自拆解阶段。这是产品 QML 在引擎拆解时读到已销毁的
+    对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
+    `prismqml/` 未动。观测行口径：N 为 `drop(app)` 调用期间新增的告警数
+    （drop 后与 drop 前 `warning_count()` 的差值）；计数器是进程级
+    `std::atomic`（`g_warningCount`），drop 后读取安全。观测行不参与判定。
+13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（未归因，Linux 专属）**：
+    run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 与
+    `GALLERY_SHUTDOWN warnings=N` 之间崩溃（139，core dumped），
+    `GALLERY_SHUTDOWN ok` 未打印；同一 run 的 macOS job 与 Windows job
+    （run 49963615407）都在 `GALLERY_SHUTDOWN ok` 之后才退出且退出码 0。
+    gdb 复跑（同 xvfb 环境）进程正常退出、未复现崩溃，故无栈可贴；崩溃
+    位于拆解阶段（142 条 TypeError 已产生之后、`GALLERY_SHUTDOWN ok`
+    之前），疑似 xvfb/Qt 后端在 App 拆解后期（QPluginLoader/线程收尾）
+    的既有问题，与 e982119d 的计数修正无关（macOS 同版本通过）。
+    **未验证**：确切崩溃点、是否与 `basic` 示例共用同一拆解路径（basic
+    在同样 xvfb 上是绿的，差异待查）。当前 Linux 门禁判定：PASS 标记 +
+    退出码 0 必须同时成立，故该崩溃会让步骤失败——在归因前 Linux job
+    预计红；归因手段为在 Linux 步骤内强制 gdb/core 取证（不受 failure()
+    条件限制）与 C++ `prism_gallery` 同环境对照。
+
 
 ## 七、构建与运行
 
