@@ -26,6 +26,16 @@
 // successful samples took about 0.8s; 4s still fails a genuinely stuck close.
 constexpr int kCloseWaitBudgetMs = 4000;
 
+int g_closingFailures = 0;
+
+void report(const char *name, bool ok, const QString &detail) {
+    if (!ok)
+        ++g_closingFailures;
+    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
+                detail.toLocal8Bit().constData());
+    std::fflush(stdout);
+}
+
 namespace {
 
 // 与自检其余部分相同的 50ms 上限事件泵。Event pump with the same 50ms cap the
@@ -56,14 +66,15 @@ void waitForWindowHidden(const QPointer<QQuickWindow> &guarded, int budgetMs) {
 // 第一次关闭请求 panic 必须 fail-closed；第二次被取消；第三次放行。
 // First close request panics and must fail closed; the second is ignored;
 // the third is allowed.
-void checkClosing(ProbeState &state, prism::Window &window,
-                  const QPointer<QQuickWindow> &guarded) {
+int run_closing_checks(prism::Window &window,
+                       const QPointer<QQuickWindow> &guarded) {
+    g_closingFailures = 0;
     QObject *root = window.rootObject();
-    check(state, "closing root object", root != nullptr,
+    report("closing root object", root != nullptr,
           root ? QString::fromLatin1(root->metaObject()->className())
                : QStringLiteral("missing"));
     if (!root)
-        return;
+        return g_closingFailures;
 
     // requestClose() only starts an accepted close when closeRequestAccepted
     // stays true, so the property is the decision itself; visibility alone
@@ -73,7 +84,7 @@ void checkClosing(ProbeState &state, prism::Window &window,
     QMetaObject::invokeMethod(root, "requestClose");
     settleEvents();
     const bool panicRefused = !root->property("closeRequestAccepted").toBool();
-    check(state, "closing panic fails closed",
+    report("closing panic fails closed",
           g_closingIgnoreHits == 1 && panicRefused && guarded && guarded->isVisible(),
           guarded ? QStringLiteral("hits=%1 accepted=%2 visible=%3")
                         .arg(g_closingIgnoreHits)
@@ -83,16 +94,17 @@ void checkClosing(ProbeState &state, prism::Window &window,
 
     QMetaObject::invokeMethod(root, "requestClose");
     settleEvents();
-    check(state, "closing ignore invoked", g_closingIgnoreHits == 2,
+    report("closing ignore invoked", g_closingIgnoreHits == 2,
           QStringLiteral("hits=%1").arg(g_closingIgnoreHits));
-    check(state, "window visible after ignore", guarded && guarded->isVisible(),
+    report("window visible after ignore", guarded && guarded->isVisible(),
           guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
                   : QStringLiteral("window deleted"));
 
     QMetaObject::invokeMethod(root, "requestClose");
     settleEvents();
-    check(state, "closing allow invoked", g_closingAllowHits == 1,
+    report("closing allow invoked", g_closingAllowHits == 1,
           QStringLiteral("hits=%1").arg(g_closingAllowHits));
+    return g_closingFailures;
 }
 
 // 报告放行关闭到采样可见性之间的真实耗时，让 macOS 上的慢关闭留在日志里而不是
@@ -100,14 +112,15 @@ void checkClosing(ProbeState &state, prism::Window &window,
 // Reports how long the allowed close actually took before sampling visibility,
 // so a slow macOS close stays visible in the log instead of only as a failure.
 // The clock starts when the allowed close is issued, not here.
-void checkClosingAfterAllow(ProbeState &state,
-                            const QPointer<QQuickWindow> &guarded,
-                            const QElapsedTimer &allowClock) {
+int run_closing_after_allow_check(const QPointer<QQuickWindow> &guarded,
+                                  const QElapsedTimer &allowClock) {
+    g_closingFailures = 0;
     waitForWindowHidden(guarded, kCloseWaitBudgetMs);
     const qint64 elapsedMs = allowClock.isValid() ? allowClock.elapsed() : -1;
     const bool closed = !guarded || !guarded->isVisible();
-    check(state, "window closed after allow", closed,
+    report("window closed after allow", closed,
           guarded ? QStringLiteral("visible=%1 waited=%2ms")
                          .arg(guarded->isVisible()).arg(elapsedMs)
                   : QStringLiteral("window deleted waited=%1ms").arg(elapsedMs));
+    return g_closingFailures;
 }

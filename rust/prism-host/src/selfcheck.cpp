@@ -4,6 +4,7 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 #include "prism_host_shim.h"
+#include "selfcheck_closing.h"
 #include "selfcheck_state.h"
 #include "selfcheck_ui.h"
 #include "selfcheck_attachment.h"
@@ -85,6 +86,14 @@ struct ProbeState {
 
 void check(ProbeState &state, const char *name, bool ok, const QString &detail);
 QQuickItem *findItem(QQuickItem *root, const QString &name);
+
+void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
+    if (!ok)
+        ++state.failures;
+    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
+                detail.toLocal8Bit().constData());
+    std::fflush(stdout);
+}
 
 void settleEvents() {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
@@ -596,12 +605,14 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         check(state, "no Qt/QML warnings", g_warningCount.load() == 0,
                               QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
-                        checkClosing(state, window, guarded);
+                        state.failures +=
+                            run_closing_checks(window, guarded);
                         QElapsedTimer allowClock;
                         allowClock.start();
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
                                            [&, guarded, allowClock]() {
-                            checkClosingAfterAllow(state, guarded, allowClock);
+                            state.failures += run_closing_after_allow_check(
+                                guarded, allowClock);
                             // Phase-0 attribution: final count + raw warning
                             // text. 阶段 0 归因：打印计数与告警原文。
                             const int closingWarnings = g_warningCount.load();
