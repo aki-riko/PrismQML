@@ -8,6 +8,7 @@ name: Teardown forensics (temp)
 on:
   push:
     paths:
+      - "cpp/**"
       - ".github/workflows/teardown-forensics-tmp.yml"
   workflow_dispatch:
 
