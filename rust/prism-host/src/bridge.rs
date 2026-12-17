@@ -173,6 +173,13 @@ pub(crate) mod ffi {
         // usize 而非 QObject*：iOS 探针在本 crate 之外把它转回根对象。
         fn prism_window_root_object(window: Pin<&mut Window>) -> usize;
 
+        // Grab the window's rendered scene and save it to path; false only
+        // when the root is not a QQuickWindow (a null image still saves and
+        // still returns true, mirroring cpp/gallery/main.cpp:126-138).
+        // 抓取窗口渲染场景并存到 path；仅根不是 QQuickWindow 返回 false
+        // （空图片照常存盘并返回 true，镜像 cpp/gallery/main.cpp:126-138）。
+        fn prism_window_grab_save(window: Pin<&mut Window>, path: &QString) -> bool;
+
         // Android probe: raw root object pointer as usize (0 = nullptr,
         // before show()); cxx does not carry raw pointers. The android
         // cfg gate keeps non-android builds warning-free (the declaration

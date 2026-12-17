@@ -77,6 +77,31 @@ def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
     assert 'throw "gallery smoke failed with exit code $runStatus"' in text
 
 
+def test_windows_gallery_grab_step_asserts_nonblank_png():
+    """The Windows gate must run the gallery with PRISM_GRAB and fail without
+    the marker line, a zero-size PNG, or a solid-color grab.
+    Windows 门禁必须以 PRISM_GRAB 运行画廊, 缺少标记行、png 尺寸为 0 或
+    抓图为纯色即失败。"""
+    text = _text()
+    grab_start = text.index("name: Run gallery PRISM_GRAB grab smoke")
+    grab_block = text[grab_start : text.index("name: Upload selfcheck logs", grab_start)]
+    assert 'PRISM_GRAB = ".artifacts/rust/prism-host/gallery-grab.png"' in grab_block
+    assert "gallery-grab.png" in grab_block
+    assert "GALLERY_GRAB saved" in grab_block
+    assert "gallery-grab.out" in grab_block
+    # The solid-color check samples like the self-check's distinctColors.
+    # 纯色判定与自检的 distinctColors 同口径采样。
+    assert "distinct sampled colors" in grab_block
+    assert "$y += 8" in grab_block and "$x += 8" in grab_block
+    assert "$colors.Count -lt 2" in grab_block
+    assert "continue-on-error" not in grab_block
+    # The grab artifacts must be uploaded for failure diagnosis.
+    # 抓图产物必须上传以便失败诊断。
+    upload_block = text[text.index("name: Upload selfcheck logs") :]
+    assert "gallery-grab.out" in upload_block
+    assert "gallery-grab.png" in upload_block
+
+
 def _desktop_text() -> str:
     return DESKTOP_WORKFLOW.read_text(encoding="utf-8")
 

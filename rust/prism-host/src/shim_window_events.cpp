@@ -14,7 +14,28 @@
 
 #include "prism/Window.h"
 
+#include <QImage>
+#include <QQuickWindow>
 #include <memory>
+
+// Grab the window's rendered scene and save it as an image file, mirroring
+// the C++ gallery's PRISM_GRAB branch (cpp/gallery/main.cpp:126-138:
+// qobject_cast<QQuickWindow *>(w.rootObject()) -> grabWindow() -> save).
+// false only when the root is not a QQuickWindow; otherwise the C++ gallery
+// prints its marker line even when the saved image turns out to be null, so
+// the return value only distinguishes "no QQuickWindow root".
+// 抓取窗口渲染场景并存为图片文件，镜像 C++ 画廊 PRISM_GRAB 分支
+// （cpp/gallery/main.cpp:126-138：qobject_cast<QQuickWindow *>(w.rootObject())
+// → grabWindow() → save）。仅根对象不是 QQuickWindow 返回 false；其余情况
+// C++ 画廊即便存下空图片也打印标记行，故返回值只区分"根不是 QQuickWindow"。
+bool prism_window_grab_save(prism::Window &window, const QString &path) {
+    QObject *root = window.rootObject();
+    auto *quickWindow = qobject_cast<QQuickWindow *>(root);
+    if (!quickWindow)
+        return false;
+    quickWindow->grabWindow().save(path);
+    return true;
+}
 
 bool prism_window_set_current_page_callback(
     prism::Window &window, rust::Box<CurrentPageChangedCallback> callback) {

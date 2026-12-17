@@ -276,6 +276,20 @@ impl Window<'_> {
         ffi::prism_window_is_valid(self.pin())
     }
 
+    /// Grab the window's rendered scene and save it as an image file at
+    /// `path`; the format follows the file extension. Returns `false` only
+    /// when the window root is not a `QQuickWindow` — a null image still
+    /// saves (an invalid QImage reports save success) and still returns
+    /// `true`, mirroring the C++ gallery (`cpp/gallery/main.cpp`); callers
+    /// that care should verify the saved file themselves.
+    /// 抓取窗口渲染场景并存为 `path` 处的图片文件，格式随扩展名。仅当窗口根
+    /// 不是 `QQuickWindow` 时返回 `false`——空图片也会"存盘"并返回 `true`
+    /// （无效 QImage 的 save 报成功），与 C++ 画廊一致
+    /// （`cpp/gallery/main.cpp`）；关心的调用方应自行验证存下的文件。
+    pub fn grab_save(&mut self, path: &str) -> bool {
+        ffi::prism_window_grab_save(self.pin(), &QString::from(path))
+    }
+
     /// The raw `prism::Window *` kept by this handle. The probe uses it to
     /// build `&mut Window` references inside `Fn()` callbacks (which cannot
     /// borrow the handle itself); the pointer stays valid for the App's

@@ -109,6 +109,17 @@ bool prism_window_can_go_back(prism::Window &window);
 bool prism_window_has_previous_page(prism::Window &window);
 bool prism_window_is_valid(prism::Window &window);
 std::size_t prism_window_root_object(prism::Window &window);
+// Grab the window's rendered scene and save it to path. false when the root
+// is not a QQuickWindow; otherwise true even if the saved image turns out to
+// be null (an invalid QImage silently reports save success, and the C++
+// gallery prints its marker line anyway — cpp/gallery/main.cpp:126-138). The
+// Rust caller validates the file itself via image_size. Implementation lives
+// in shim_window_events.cpp.
+// 抓取窗口渲染场景并存到 path。根对象不是 QQuickWindow 返回 false；否则
+// 即便存下的图片为空也返回 true（无效 QImage 的 save 静默报成功，C++ 画廊
+// 同样照打标记行——cpp/gallery/main.cpp:126-138）。Rust 调用方自行用
+// image_size 验证文件。实现位于 shim_window_events.cpp。
+bool prism_window_grab_save(prism::Window &window, const QString &path);
 
 // Android probe: the raw root object pointer as usize (0 = nullptr,
 // before show()); the cxx bridge cannot carry raw pointers.

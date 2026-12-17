@@ -105,6 +105,48 @@ jobs:
             throw "gallery smoke missing GALLERY_SHUTDOWN ok"
           }
           Write-Host "GALLERY_SMOKE_OK"
+      # PRISM_GRAB grab smoke: grab the rendered window in interactive mode,
+      # assert the PNG exists with nonzero size and is not a solid color, and
+      # that the process exits 0 with the GALLERY_GRAB marker line.
+      # PRISM_GRAB 抓图冒烟: 交互模式抓窗口渲染, 断言 png 存在、尺寸非零、
+      # 不是纯色, 且进程退出码 0 并打印 GALLERY_GRAB 标记行。
+      - name: Run gallery PRISM_GRAB grab smoke
+        shell: pwsh
+        run: |
+          $env:PRISM_GRAB = ".artifacts/rust/prism-host/gallery-grab.png"
+          Remove-Item -Force $env:PRISM_GRAB -ErrorAction SilentlyContinue
+          $exe = ".artifacts/rust/target/release/examples/gallery.exe"
+          $log = ".artifacts/rust/prism-host/gallery-grab.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "gallery grab failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
+            throw "gallery grab missing GALLERY_GRAB saved"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $png = [System.Drawing.Image]::FromFile((Resolve-Path $env:PRISM_GRAB))
+          $pngWidth = $png.Width
+          $pngHeight = $png.Height
+          if ($pngWidth -eq 0 -or $pngHeight -eq 0) {
+            throw "grabbed png has zero size"
+          }
+          # Solid-color check mirrors the self-check's distinctColors sampling
+          # (rust/prism-host/src/selfcheck.cpp:392, step 8): fewer than 2
+          # distinct sampled colors means the grab is blank.
+          # 纯色判定镜像自检的 distinctColors 采样（selfcheck.cpp:392，步长 8）：
+          # 采样去重颜色少于 2 即视为空白抓图。
+          $colors = New-Object System.Collections.Generic.HashSet[int]
+          for ($y = 0; $y -lt $png.Height; $y += 8) {
+            for ($x = 0; $x -lt $png.Width; $x += 8) {
+              [void]$colors.Add($png.GetPixel($x, $y).ToArgb())
+            }
+          }
+          $png.Dispose()
+          if ($colors.Count -lt 2) {
+            throw "grabbed png looks solid (distinct sampled colors = $($colors.Count))"
+          }
+          Write-Host "GALLERY_GRAB_OK size=${pngWidth}x${pngHeight} distinctColors=$($colors.Count)"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,4 +157,6 @@ jobs:
             .artifacts/rust/prism-host/warnings.log
             .artifacts/rust/prism-host/gallery-smoke.out
             .artifacts/rust/prism-host/gallery-smoke/
+            .artifacts/rust/prism-host/gallery-grab.out
+            .artifacts/rust/prism-host/gallery-grab.png
           if-no-files-found: warn
