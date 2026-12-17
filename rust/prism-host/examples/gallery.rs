@@ -248,7 +248,20 @@ fn main() {
     // 时 Qt 全局对象被拆——Linux/macOS runner 上 PASS 标记后 139 的拆解崩溃
     // 即由此而来。
     let code = run_smoke(&mut window, &pages_dir);
+    // Observation only, not part of the gate: warnings logged while the App
+    // is being destroyed (QML TypeErrors from product components reading
+    // destroyed objects during teardown, seen on the Linux/macOS runners in
+    // run 49961205549) are counted separately, mirroring basic.rs's
+    // "SHUTDOWN warnings=N" line. Not fixed here; tracked in
+    // docs/rust-host-plan.md section 6.
+    // 仅观测、不参与判定：App 拆解期间的告警（产品 QML 组件在拆解时读到
+    // 已销毁对象产生的 TypeError，Linux/macOS runner run 49961205549 可见）
+    // 单独计数，照 basic.rs 的 "SHUTDOWN warnings=N" 行。不在本任务修，
+    // 见 docs/rust-host-plan.md 第六节。
+    prism_host::selfcheck::set_warning_phase(2);
+    let shutdown_warnings = prism_host::selfcheck::warning_count();
     drop(app);
+    println!("GALLERY_SHUTDOWN warnings={shutdown_warnings}");
     println!("GALLERY_SHUTDOWN ok");
     std::process::exit(code);
 }

@@ -301,6 +301,17 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     三平台全绿。残留边界：修复后未再出现崩溃，故 C++ `prism_gallery` 同环境
     对照实验与崩溃栈归属未做；若未来该步骤再报 139，先跑 Linux 的 gdb 取栈
     步骤看栈落在哪一侧。
+12. **拆解期间的 QML TypeError（待查，仅观测不进门禁）**：run 49961205549
+    （3b21a2e7）的 Linux 与 macOS job 在 `GALLERY_SMOKE_PASS` 与
+    `GALLERY_SHUTDOWN ok` 之间（即 `drop(app)` 拆解期间）各输出约 142 行
+    QML TypeError，主要来自 `DrawerOutsideShadow.qml`（读 null 的
+    `offset/color/blur/rampWidth`）、`effects/GlowHalo.qml`
+    （`pulseMin/pulseMax/breatheDuration/restAlpha`）与 `ButtonGlow.qml`
+    （`spreadRatio`）；Windows 同一阶段为 0 行。这是产品 QML 在引擎拆解时
+    读到已销毁的对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
+    `prismqml/` 未动。gallery 冒烟现照 `basic.rs` 的做法在 `drop(app)` 前把
+    告警阶段切到拆解阶段并打印 `GALLERY_SHUTDOWN warnings=N` 观测行
+    （不参与判定），供后续按平台追踪。
 
 ## 七、构建与运行
 
