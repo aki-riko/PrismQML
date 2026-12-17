@@ -317,26 +317,26 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     （drop 后与 drop 前 `warning_count()` 的差值）；计数器是进程级
     `std::atomic`（`g_warningCount`），drop 后读取安全。观测行不参与判定。
 13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（未归因，Linux 专属）**：
-    run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 与
-    `GALLERY_SHUTDOWN warnings=N` 之间崩溃（139，core dumped），
-    `GALLERY_SHUTDOWN ok` 未打印；同一 run 的 macOS job 与 Windows job
-    （run 49963615407）都在 `GALLERY_SHUTDOWN ok` 之后才退出且退出码 0。
-    gdb 复跑（同 xvfb 环境）进程正常退出、未复现崩溃，故无栈可贴；崩溃
-    位于拆解阶段（142 条 TypeError 已产生之后、`GALLERY_SHUTDOWN ok`
-    之前），疑似 xvfb/Qt 后端在 App 拆解后期（QPluginLoader/线程收尾）
-    的既有问题，与 e982119d 的计数修正无关（macOS 同版本通过）。
-    **未验证**：确切崩溃点、是否与 `basic` 示例共用同一拆解路径（basic
-    在同样 xvfb 上是绿的，差异待查）。当前 Linux 门禁判定：PASS 标记 +
-    退出码 0 必须同时成立，故该崩溃会让步骤失败——在归因前 Linux job
-    预计红。协调会话核对后确认崩溃发生在 `drop(app)` 内部（PASS 与
-    `GALLERY_SHUTDOWN warnings` 之间），且为偶发（约两次中一次，样本少）；
-    单次 gdb 复跑未复现。取证已加入 desktop workflow（Linux 失败时）：
-    ① `ulimit -c unlimited` 让失败那次的 core dump 落地，取证步骤先读
-    core 取栈；② 最多 10 次 gdb 重跑循环直到抓到崩溃（`ATTEMPT n
-    result=crash|clean`）；③ C++ `prism_gallery` 同 xvfb 对照实验（构建 +
-    运行 3 次，窗口内崩溃计数），回答崩溃属于 `prism::App` 拆解本身还是
-    仅 Rust 宿主。门禁保持退出码 0，不加回白名单。栈与对照结论出来前，
-    修法未定。
+    run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 之后
+    崩溃（139，core dumped）。日志顺序：PASS 行 → 拆解期 TypeError →
+    `Segmentation fault`；**主步骤没有打印** `GALLERY_SHUTDOWN warnings=N`
+    与 `GALLERY_SHUTDOWN ok`——计数行在 `drop(app)` 返回后才打印，所以
+    崩溃发生在 `drop(app)` 内部。同一 run 的 macOS job 与 Windows job
+    （run 49963615407）都打印了两行且退出码 0。gdb 复跑（同 xvfb 环境）
+    正常退出并打印了 `GALLERY_SHUTDOWN warnings=142`（142 是那次复跑的
+    计数，不是主步骤的），未复现崩溃、无栈可贴。偶发，约两次中一次
+    （样本少，比例未验证）。**未归因**：确切崩溃点未验证；"QPluginLoader/
+    线程收尾"曾作为疑似方向记录，无证据，撤回。**观测记录（不下结论）**：
+    `basic` 示例在同样 xvfb 上是绿的，与 gallery 的差异之一是加载的页面
+    量——gallery 有 13 页、含 Drawer/GlowHalo 等组件，basic 只有 3 页。
+    当前 Linux 门禁判定：PASS 标记 + 退出码 0 必须同时成立，故该崩溃会让
+    步骤失败——在归因前 Linux job 预计红。取证已加入 desktop workflow
+    （Linux 失败时）：① `ulimit -c unlimited` 让失败那次的 core dump
+    落地，取证步骤先读 core 取栈；② 最多 10 次 gdb 重跑循环直到抓到崩溃
+    （`ATTEMPT n result=crash|clean`）；③ C++ `prism_gallery` 同 xvfb
+    对照实验（构建 + 运行 3 次，窗口内崩溃计数），回答崩溃属于
+    `prism::App` 拆解本身还是仅 Rust 宿主。门禁保持退出码 0，不加回
+    白名单。栈与对照结论出来前，修法未定。
 
 
 ## 七、构建与运行
