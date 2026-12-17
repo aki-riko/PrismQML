@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
@@ -57,7 +58,12 @@ const char *const kContextObjects[] = {
 
 constexpr int kSettleAfterFirstFrameMs = 1500;
 constexpr int kSettleAfterClickMs = 300;
-constexpr int kSettleAfterCloseMs = 800;
+// Budget for waiting on the accepted close itself (see waitForWindowHidden).
+// The macOS runner once needed ~1.7s past this budget; 4s keeps a stuck close
+// a real failure instead of an ordinary one.
+// 等待已接受关闭本身的时间预算（见 waitForWindowHidden）。macOS runner 曾需要超出
+// 原预算约 1.7s；4s 仍能把真正卡住的关闭判为失败而不会被误判成偶发。
+constexpr int kCloseWaitBudgetMs = 4000;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
 constexpr int kMinDistinctColors = 32;
@@ -83,6 +89,23 @@ QQuickItem *findItem(QQuickItem *root, const QString &name);
 
 void settleEvents() {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+}
+
+// Pump the event loop until the window reports invisible, within a wall-clock
+// budget. The accepted close only reaches QWindowPrivate::setVisible() after the
+// QML collapse transition finished, the frame waiter armed and disarmed and
+// WindowsCoreCloseLifecycle.completeAcceptedClose() called host.close(), and the
+// duration of that chain depends on rendered frames, so no fixed settle interval
+// can be the condition. QPointer guards against the close deleting the window.
+// 泵事件循环直到窗口报告不可见，受墙钟预算约束。已接受的关闭要等收紧过渡收尾、
+// 帧等待器布防与解除、以及 completeAcceptedClose() 调用 host.close() 之后才会走到
+// QWindowPrivate::setVisible()；这条链的长度取决于真实渲染帧数，因此固定间隔不能当条件。
+// QPointer 防止关闭删除窗口后继续解引用。
+void waitForWindowHidden(const QPointer<QQuickWindow> &guarded, int budgetMs) {
+    QElapsedTimer clock;
+    clock.start();
+    while (guarded && guarded->isVisible() && clock.elapsed() < budgetMs)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
 }
 
 // Verify the example's Window feature calls reached the QML root.
@@ -361,11 +384,18 @@ void checkClosing(ProbeState &state, prism::Window &window,
           QStringLiteral("hits=%1").arg(g_closingAllowHits));
 }
 
+// Reports how long the allowed close took before sampling visibility, so a slow
+// macOS close stays visible in the log instead of only as a failure.
+// 报告允许关闭到采样可见性之间耗时，让 macOS 上的慢关闭留在日志里而不是只表现为失败。
 void checkClosingAfterAllow(ProbeState &state,
-                            const QPointer<QQuickWindow> &guarded) {
-    check(state, "window closed after allow", !guarded || !guarded->isVisible(),
-          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
+                            const QPointer<QQuickWindow> &guarded,
+                            qint64 waitedMs) {
+    waitForWindowHidden(guarded, kCloseWaitBudgetMs);
+    const bool closed = !guarded || !guarded->isVisible();
+    check(state, "window closed after allow", closed,
+          guarded ? QStringLiteral("visible=%1 waited=%2ms")
+                         .arg(guarded->isVisible()).arg(waitedMs)
+                  : QStringLiteral("window deleted waited=%1ms").arg(waitedMs));
 }
 
 void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
@@ -650,8 +680,8 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                         QPointer<QQuickWindow> guarded(state.window);
                         checkClosing(state, window, guarded);
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
-                                           [&, guarded]() {
-                            checkClosingAfterAllow(state, guarded);
+                                           [&, guarded](qint64 sinceAllowMs) {
+                            checkClosingAfterAllow(state, guarded, sinceAllowMs);
                             // Phase-0 attribution: final count + raw warning
                             // text. 阶段 0 归因：打印计数与告警原文。
                             const int closingWarnings = g_warningCount.load();
