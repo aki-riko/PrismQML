@@ -64,7 +64,7 @@ use std::mem;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use prism_host::{App, NavPosition, Theme, Window, WindowType};
+use prismqml::{App, NavPosition, Theme, Window, WindowType};
 
 const PREFIX: &str = "RUST_HOST_WASM";
 
@@ -166,7 +166,7 @@ fn setup() {
     // Theme API before show(): process-global prism::Theme setters.
     // show() 之前调用主题 API：prism::Theme 的进程级 setter。
     app.set_theme(Theme::Dark);
-    app.set_skin(prism_host::Skin::Fluent);
+    app.set_skin(prismqml::Skin::Fluent);
     let theme_ok = app.get_theme() == Theme::Dark && app.is_dark();
     _overall_ok &= check(
         "theme",

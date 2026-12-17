@@ -1,13 +1,15 @@
-# prism-host — Rust host over the C++ `prism` library
+# prismqml — Rust host over the C++ `prism` library
 
 > R1 正式 crate：用类型化 Rust API 调用现有 C++ `prism` 静态库，框架服务
 > （QML 引擎、context、image provider、WindowsCore 窗口、Mica/DWM）全部复用，
-> 不在 Rust 侧重写。
+> 不在 Rust 侧重写。crate 名 `prismqml`，源码目录 `rust/prism-host/`。
 
 ## 入门（从零到跑起示例）
 
-> crate 未发布：`Cargo.toml` 为 `version = "0.1.0"`、`publish = false`，
-> crates.io 上装不到，只能从本仓库源码构建；且必须自备 Qt SDK。
+> 发布到 crates.io 后用 `cargo add prismqml` 引入；包内自带 C++ `prism` 与
+> PrismQML QML 源码（`vendor/`），构建时现场编译，但仍必须自备 Qt SDK，并按下面
+> 的环境变量配置。也可以从本仓库源码构建。打包与发布流程见 `RELEASING.md`
+> 的「Rust crate」一节。
 
 ### 前置条件
 
@@ -87,7 +89,7 @@ required-features = ["selfcheck"]`）。库默认不编译自检工具。
 清单见下文"API 最小集合"表：
 
 ```rust
-use prism_host::{App, NavPosition, WindowType};
+use prismqml::{App, NavPosition, WindowType};
 
 fn main() {
     // 空参数走 prism 自己的配置解析（App::new 的 doc 注释）。
@@ -148,7 +150,8 @@ LeftNavigation}` 对应 `prism::WindowType`（`src/window.rs`）。
 - Qt 6.11.1 MSVC SDK
 - MSVC 2022 BuildTools
 - Rust 1.85+
-- 仓库内 `cpp/` 的 `prism` 静态库（`build.rs` 经 `cmake` crate 构建）
+- `cpp/` 的 `prism` 静态库（`build.rs` 经 `cmake` crate 构建；发布包用
+  `vendor/cpp`，仓库检出用仓库内 `cpp/`）
 
 ## 构建
 
@@ -181,7 +184,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 `cxx_qt::Upcast<cxx_qt::QObject>` 的 cxx-qt QObject 的 `Pin<&mut Q>`：
 
 ```rust
-let mut app = prism_host::App::new(None, None, None)?;
+let mut app = prismqml::App::new(None, None, None)?;
 unsafe {
     app.register_object("backend", backend_pin);
 }
@@ -232,7 +235,7 @@ unsafe {
 | `Window::on_caption_action_triggered` | `Window::onCaptionActionTriggered` |
 | `Window::on_closing` | `Window::onClosing` |
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
-| `prism_host::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
+| `prismqml::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
 | `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
 | `StoreValue`（`Null` / `Bool` / `I32` / `I64` / `F64` / `String`） | 无效 `QVariant` / `bool` / `int` / `qlonglong` / `double` / `QString` |
@@ -303,7 +306,7 @@ unsafe {
 ### 原始 FFI 不公开
 
 cxx-qt bridge 模块是私有的（`mod ffi`），下游只能使用上表的类型化门面；
-`cargo test --doc` 用 `compile_fail,E0603` 锁住 `prism_host::ffi::*` 不可访问。
+`cargo test --doc` 用 `compile_fail,E0603` 锁住 `prismqml::ffi::*` 不可访问。
 bridge 内所有带所有权转移或裸指针语义的函数（`register_object`、
 `store_unwatch` 等）同时是 `unsafe fn`，作为第二道防线。
 
@@ -313,7 +316,7 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
 依赖 `QCoreApplication` 及其事件循环。首个进程必须运行 `App::exec()`，
 第二实例的通知回调才会送达；第二个进程构造成功后读取 `is_running()` 并自行退出。
 
-`prism_host::quit()` 是自由函数而不是 `App::quit(&self)`：典型调用方是
+`prismqml::quit()` 是自由函数而不是 `App::quit(&self)`：典型调用方是
 `'static` 回调（例如第二实例通知），无法借用 `App`。C++ 侧先检查应用实例，
 所以在 `App::new` 之前或 `App` 销毁之后调用都是 no-op。
 
@@ -383,7 +386,7 @@ router / config / updater_runtime）/ debug 版真实窗口 `basic.exe` 全部�
   版 `basic.exe` 依赖 `Qt6Core.dll` / `VCRUNTIME140.dll`，不含 `d` 后缀的
   Debug Qt/CRT，CRT 与 Qt 均为 release，和 Rust MSVC 默认的 `/MD` 一致。
 - Rust 侧带调试符号：`basic.pdb` 正常生成，panic backtrace 能看到
-  `prism_host::…` 的函数名与 `src/…rs:行号`。
+  `prismqml::…` 的函数名与 `src/…rs:行号`。
 - C++ `prism` 静态库是 Release 构建，**没有 C++ 调试符号**；如需 C++ 符号
   需要另行评审 `RelWithDebInfo` 方案，当前不提供。
 - Debug 构建只在本机验证，CI 仍只跑 release（避免构建时间翻倍）。

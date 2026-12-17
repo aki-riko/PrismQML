@@ -197,7 +197,7 @@ fn row_from_variant_map(map: &QMap<QMapPair_QString_QVariant>) -> ModelRow {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::TableListModel>();
+/// assert_send::<prismqml::TableListModel>();
 /// ```
 pub struct TableListModel {
     inner: UniquePtr<ffi::TableListModel>,
@@ -257,7 +257,7 @@ impl TableListModel {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::SqlListModel>();
+/// assert_send::<prismqml::SqlListModel>();
 /// ```
 pub struct SqlListModel {
     inner: UniquePtr<ffi::SqlListModel>,

@@ -56,7 +56,7 @@ impl StoreValue {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::Store>();
+/// assert_send::<prismqml::Store>();
 /// ```
 pub struct Store {
     inner: UniquePtr<ffi::Store>,
@@ -207,7 +207,7 @@ impl Store {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::BatchGuard<'static>>();
+/// assert_send::<prismqml::BatchGuard<'static>>();
 /// ```
 pub struct BatchGuard<'a> {
     _guard: UniquePtr<ffi::BatchGuard>,
@@ -219,7 +219,7 @@ pub struct BatchGuard<'a> {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::WatchGuard<'static>>();
+/// assert_send::<prismqml::WatchGuard<'static>>();
 /// ```
 pub struct WatchGuard<'a> {
     token: u64,

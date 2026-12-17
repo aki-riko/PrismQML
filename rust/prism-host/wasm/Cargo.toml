@@ -28,7 +28,7 @@ crate-type = ["staticlib"]
 # initializers to this crate.
 # 类型化宿主门面; 其 build.rs 编译 C++ shim 与 prism 归档, 其 `[package] links`
 # 加 cxx-qt-build export 把 cxx-qt 初始化器交接给本 crate。
-prism-host = { path = ".." }
+prismqml = { path = ".." }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

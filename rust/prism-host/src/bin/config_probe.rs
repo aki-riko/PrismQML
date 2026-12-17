@@ -18,7 +18,7 @@
 //! 父进程必须传入 `.artifacts/` 或系统临时目录下的绝对路径；`read` 在检查
 //! 成功后删除该文件。
 
-use prism_host::{App, ConfigManager};
+use prismqml::{App, ConfigManager};
 
 const THEME_VALUE: &str = "dark";
 const LAZY_LOADING_VALUE: bool = false;

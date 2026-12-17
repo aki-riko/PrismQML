@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use prism_host::{App, Updater};
+use prismqml::{App, Updater};
 
 const PAYLOAD: &[u8] = b"prismqml-updater-probe-payload-v1\n";
 
@@ -72,7 +72,7 @@ fn run_check_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             } else {
                 failed.store(true, Ordering::SeqCst);
             }
-            prism_host::quit();
+            prismqml::quit();
         });
     }
     {
@@ -86,7 +86,7 @@ fn run_check_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             } else {
                 failed.store(true, Ordering::SeqCst);
             }
-            prism_host::quit();
+            prismqml::quit();
         });
     }
     {
@@ -100,7 +100,7 @@ fn run_check_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             } else {
                 failed.store(true, Ordering::SeqCst);
             }
-            prism_host::quit();
+            prismqml::quit();
         });
     }
 
@@ -128,18 +128,18 @@ fn run_download_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
                 version, notes, url, html
             );
             *download_url.lock().expect("download url mutex") = Some(url.to_owned());
-            prism_host::quit();
+            prismqml::quit();
         });
         updater.on_up_to_date(move |current| {
             println!(
                 "CHECK updater upToDate FAIL mode=download current={current}"
             );
-            prism_host::quit();
+            prismqml::quit();
         });
         updater.on_check_failed(move |error| {
             println!("CHECK updater checkFailed FAIL error={error}");
             check_failed.store(true, Ordering::SeqCst);
-            prism_host::quit();
+            prismqml::quit();
         });
     }
 
@@ -191,7 +191,7 @@ fn run_download_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             } else {
                 failed.store(true, Ordering::SeqCst);
             }
-            prism_host::quit();
+            prismqml::quit();
         });
     }
     {
@@ -209,7 +209,7 @@ fn run_download_mode(mut updater: Updater<'_>, mode: &str) -> i32 {
             } else {
                 failed.store(true, Ordering::SeqCst);
             }
-            prism_host::quit();
+            prismqml::quit();
         });
     }
 

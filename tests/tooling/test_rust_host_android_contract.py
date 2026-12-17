@@ -214,7 +214,7 @@ def test_cmake_module_links_rust_staticlib():
     assert "PRISM_ANDROID_ABI" in source
     assert "qt_add_executable(prism_host_android" in source
     assert "prism_host_android_main.cpp" in source
-    assert "libprism_host.a" in source
+    assert "libprismqml.a" in source
     assert "CARGO_TARGET_DIR" in source
     assert "add_dependencies(prism_host_android prism_host_android_rust)" in source
     # The QML scan root must include cpp/demo (reusing _imports.qml), and
