@@ -160,20 +160,21 @@ jobs:
           project(prismminimal LANGUAGES CXX)
           set(CMAKE_CXX_STANDARD 17)
           set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
           find_package(Qt6 6.9 REQUIRED COMPONENTS
               Core Gui Qml Quick Svg Widgets Network Sql Concurrent
               QuickControls2 QuickLayouts QuickEffects)
           add_executable(prismminimal main.cpp)
-          target_include_directories(prismminimal PRIVATE "${REPO_CPP}/include")
+          target_include_directories(prismminimal PRIVATE "${REPO_DIR}/cpp/include")
           target_link_libraries(prismminimal PRIVATE
-              "${REPO_CPP}/.artifacts/cpp/forensics/libprism.a"
+              "${REPO_DIR}/.artifacts/cpp/forensics/libprism.a"
               Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Svg Qt6::Widgets
               Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::QuickControls2
               Qt6::QuickLayouts Qt6::QuickEffects)
           EOF
           cmake -S /tmp/prism-minimal -B /tmp/prism-minimal/build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
-            -DREPO_CPP="$REPO_DIR/cpp"
+            -DREPO_DIR="$REPO_DIR"
           cmake --build /tmp/prism-minimal/build --target prismminimal
       - name: Teardown forensics loop (Linux, report only)
         if: always()
@@ -218,12 +219,13 @@ jobs:
               ls -la /tmp/core.* 2>/dev/null | head -20
               return 0
             fi
-            echo "CORE_FOUND label=$label path=$core size=$(stat -c %s "$core")"
+            echo "CORE_FOUND label=$label name=$(basename "$core") size=$(stat -c %s "$core")"
             gzip -1 -c "$core" > "$OUT_DIR/cores/$(basename "$core").gz" 2>/dev/null || true
-            local report="$OUT_DIR/gdb-${label}.txt"
+            local report="$OUT_DIR/gdb-${label}-${GOT[$label]}.txt"
             gdb -batch -q \
               -ex 'set pagination off' \
               -ex 'info threads' \
+              -ex 'info symbol $pc' \
               -ex 'echo \n===== CRASHING THREAD BT =====\n' \
               -ex 'bt 40' \
               -ex 'echo \n===== REGISTERS =====\n' \
@@ -255,8 +257,8 @@ jobs:
               CRASHES[$label]=$((CRASHES[$label] + 1))
               echo "ATTEMPT $attempt $label=crash status=$st"
               tail -25 "$out" | sed 's/^/  | /'
-              if [ "${GOT[$label]}" -eq 0 ]; then
-                GOT[$label]=1
+              if [ "${GOT[$label]}" -lt 2 ]; then
+                GOT[$label]=$((GOT[$label] + 1))
                 collect_core "$label" "${GDB_BIN[$label]}"
               fi
             else
