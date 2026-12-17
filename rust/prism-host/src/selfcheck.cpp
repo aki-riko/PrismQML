@@ -58,11 +58,15 @@ const char *const kContextObjects[] = {
 
 constexpr int kSettleAfterFirstFrameMs = 1500;
 constexpr int kSettleAfterClickMs = 300;
-// Budget for waiting on the accepted close itself (see waitForWindowHidden).
-// The macOS runner once needed ~1.7s past this budget; 4s keeps a stuck close
-// a real failure instead of an ordinary one.
-// 等待已接受关闭本身的时间预算（见 waitForWindowHidden）。macOS runner 曾需要超出
-// 原预算约 1.7s；4s 仍能把真正卡住的关闭判为失败而不会被误判成偶发。
+// Delay between issuing the allowed close and sampling its outcome, then the
+// budget the sampling itself may spend waiting for the visibility change (see
+// waitForWindowHidden). The macOS runner once sampled 1.6s after the allowed
+// close and still read visible=1; 4s keeps a genuinely stuck close a failure
+// instead of an ordinary one.
+// 放行关闭到采样其结果之间的间隔，以及采样本身等待可见性变化的预算
+// （见 waitForWindowHidden）。macOS runner 曾在放行后 1.6s 采样仍读到 visible=1；
+// 4s 仍能真正把卡死的关闭判为失败而不会把偶发当常态。
+constexpr int kSettleAfterCloseMs = 800;
 constexpr int kCloseWaitBudgetMs = 4000;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
@@ -384,18 +388,21 @@ void checkClosing(ProbeState &state, prism::Window &window,
           QStringLiteral("hits=%1").arg(g_closingAllowHits));
 }
 
-// Reports how long the allowed close took before sampling visibility, so a slow
-// macOS close stays visible in the log instead of only as a failure.
-// 报告允许关闭到采样可见性之间耗时，让 macOS 上的慢关闭留在日志里而不是只表现为失败。
+// Reports how long the allowed close actually took before sampling visibility,
+// so a slow macOS close stays visible in the log instead of only as a failure.
+// The clock starts when the allowed close is issued, not here.
+// 报告放行关闭到采样可见性之间的真实耗时，让 macOS 上的慢关闭留在日志里而不是只表现为失败。
+// 计时从放行关闭那一刻启动, 不是在这里。
 void checkClosingAfterAllow(ProbeState &state,
                             const QPointer<QQuickWindow> &guarded,
-                            qint64 waitedMs) {
+                            const QElapsedTimer &allowClock) {
     waitForWindowHidden(guarded, kCloseWaitBudgetMs);
+    const qint64 elapsedMs = allowClock.isValid() ? allowClock.elapsed() : -1;
     const bool closed = !guarded || !guarded->isVisible();
     check(state, "window closed after allow", closed,
           guarded ? QStringLiteral("visible=%1 waited=%2ms")
-                         .arg(guarded->isVisible()).arg(waitedMs)
-                  : QStringLiteral("window deleted waited=%1ms").arg(waitedMs));
+                         .arg(guarded->isVisible()).arg(elapsedMs)
+                  : QStringLiteral("window deleted waited=%1ms").arg(elapsedMs));
 }
 
 void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
@@ -679,9 +686,11 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                               QStringLiteral("warnings=%1").arg(g_warningCount.load()));
                         QPointer<QQuickWindow> guarded(state.window);
                         checkClosing(state, window, guarded);
+                        QElapsedTimer allowClock;
+                        allowClock.start();
                         QTimer::singleShot(kSettleAfterCloseMs, &probeContext,
-                                           [&, guarded](qint64 sinceAllowMs) {
-                            checkClosingAfterAllow(state, guarded, sinceAllowMs);
+                                           [&, guarded, allowClock]() {
+                            checkClosingAfterAllow(state, guarded, allowClock);
                             // Phase-0 attribution: final count + raw warning
                             // text. 阶段 0 归因：打印计数与告警原文。
                             const int closingWarnings = g_warningCount.load();
