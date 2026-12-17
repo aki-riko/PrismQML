@@ -252,15 +252,23 @@ fn main() {
     // is being destroyed (QML TypeErrors from product components reading
     // destroyed objects during teardown, seen on the Linux/macOS runners in
     // run 49961205549) are counted separately, mirroring basic.rs's
-    // "SHUTDOWN warnings=N" line. Not fixed here; tracked in
-    // docs/rust-host-plan.md section 6.
+    // "SHUTDOWN warnings=N" line — which reads the counter AFTER drop(app),
+    // because the teardown warnings are produced BY the drop. Not fixed
+    // here; tracked in docs/rust-host-plan.md section 6.
     // 仅观测、不参与判定：App 拆解期间的告警（产品 QML 组件在拆解时读到
     // 已销毁对象产生的 TypeError，Linux/macOS runner run 49961205549 可见）
-    // 单独计数，照 basic.rs 的 "SHUTDOWN warnings=N" 行。不在本任务修，
-    // 见 docs/rust-host-plan.md 第六节。
+    // 单独计数，照 basic.rs 的 "SHUTDOWN warnings=N" 行——该行在 drop(app)
+    // 之后读计数，因为拆解告警正是由 drop 产生的。不在本任务修，见
+    // docs/rust-host-plan.md 第六节。
+    // Safety: the counter is a process-global std::atomic (g_warningCount
+    // in selfcheck_state.cpp), not Qt state, so reading it after drop(app)
+    // is safe; basic.rs does the same.
+    // 安全性：计数器是进程级 std::atomic（selfcheck_state.cpp 的
+    // g_warningCount），不是 Qt 状态，drop(app) 后读取安全；basic.rs 同样。
     prism_host::selfcheck::set_warning_phase(2);
-    let shutdown_warnings = prism_host::selfcheck::warning_count();
+    let warnings_before_drop = prism_host::selfcheck::warning_count();
     drop(app);
+    let shutdown_warnings = prism_host::selfcheck::warning_count() - warnings_before_drop;
     println!("GALLERY_SHUTDOWN warnings={shutdown_warnings}");
     println!("GALLERY_SHUTDOWN ok");
     std::process::exit(code);
