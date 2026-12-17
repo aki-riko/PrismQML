@@ -144,7 +144,14 @@ void prism_android_probe_page_diag(prism::Window &window);
 
 // ConfigManager singleton facade. / ConfigManager 单例门面。
 void prism_config_initialize(const QString &configPath, bool persistAppearance);
+// Like prism_config_initialize but resolves the path through prism's own
+// resolveConfigFilePath first, so hosts created with an empty config path
+// (like the Rust gallery) can attach without a fatal path conflict.
+// 与 prism_config_initialize 相同, 但先用 prism 的 resolveConfigFilePath
+// 解析路径; 供以空配置路径创建的宿主（如 Rust 画廊）挂接而不触发致命冲突。
+void prism_config_initialize_resolved(const QString &configPath, bool persistAppearance);
 QString prism_config_path();
+int prism_config_window_type();
 bool prism_config_appearance_persistence_enabled();
 bool prism_config_persistence_pending();
 bool prism_config_wait_for_persistence(int timeoutMs);
@@ -274,6 +281,20 @@ bool prism_host_create_router_shard_database(const QString &path, int firstId,
                                              int step, int rows);
 int prism_host_run_model_checks(QQuickWindow *window);
 void prism_host_set_warning_phase(int phase);
+
+// Gallery smoke support: install the counting Qt message handler and point
+// its warning log at <artifactDir>. Declared here because the cxx-qt
+// generated bridge only includes this header; the definition lives in
+// selfcheck_attachment.cpp behind the same macro.
+// 画廊冒烟支持: 安装计数版 Qt 消息处理器, 并把告警日志写到
+// <artifactDir>。声明必须放在本头文件——cxx-qt 生成的 bridge 只 include
+// 它; 定义在 selfcheck_attachment.cpp, 由同一宏门控。
+// Self-check build only (build.rs defines the macro with the feature).
+// 仅 selfcheck 构建提供（build.rs 随 feature 定义该宏）。
+#ifdef PRISM_HOST_SELFCHECK
+void prism_host_gallery_install_warning_handler(const QString &artifactDir);
+bool prism_host_gallery_register_resources(const QString &rccPath);
+#endif
 
 void prism_close_event_ignore(prism::WindowCloseEvent &event);
 void prism_close_event_request_hide(prism::WindowCloseEvent &event);

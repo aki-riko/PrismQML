@@ -377,7 +377,9 @@ pub(crate) mod ffi {
         fn prism_is_reduce_motion() -> bool;
 
         fn prism_config_initialize(config_path: &QString, persist_appearance: bool);
+        fn prism_config_initialize_resolved(config_path: &QString, persist_appearance: bool);
         fn prism_config_path() -> QString;
+        fn prism_config_window_type() -> i32;
         fn prism_config_appearance_persistence_enabled() -> bool;
         fn prism_config_persistence_pending() -> bool;
         fn prism_config_wait_for_persistence(timeout_ms: i32) -> bool;
@@ -418,6 +420,10 @@ pub(crate) mod ffi {
 
         #[cfg(feature = "selfcheck")]
         fn prism_host_set_warning_phase(phase: i32);
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_gallery_install_warning_handler(artifact_dir: &QString);
+        #[cfg(feature = "selfcheck")]
+        fn prism_host_gallery_register_resources(rcc_path: &QString) -> bool;
 
         fn prism_close_event_ignore(event: Pin<&mut WindowCloseEvent>);
         fn prism_close_event_request_hide(event: Pin<&mut WindowCloseEvent>);

@@ -137,6 +137,28 @@ pub mod selfcheck {
         crate::ffi::prism_host_set_warning_phase(phase);
     }
 
+    /// Install the counting Qt message handler and point its warning log at
+    /// `artifact_dir`. Used by the Rust gallery example's smoke mode to check
+    /// for QML/Qt warnings during page navigation.
+    /// 安装计数版 Qt 消息处理器，并把告警日志指向 `artifact_dir`。Rust 画廊
+    /// 示例的冒烟模式用它检查页面遍历期间的 QML/Qt 告警。
+    pub fn install_warning_handler(artifact_dir: &str) {
+        crate::ffi::prism_host_gallery_install_warning_handler(&cxx_qt_lib::QString::from(
+            artifact_dir,
+        ));
+    }
+
+    /// Register the compiled gallery resources (`examples/resources/gallery.rcc`,
+    /// the `qrc:/image/...` files the Carousel/Avatar/Label pages load), the
+    /// same registration the Python host performs. Returns false when the
+    /// resource file is missing.
+    /// 注册编译后的画廊资源（`examples/resources/gallery.rcc`，轮播/头像/
+    /// 标签页加载的 `qrc:/image/...`），与 Python 宿主的注册相同。资源文件
+    /// 缺失时返回 false。
+    pub fn register_gallery_resources(rcc_path: &str) -> bool {
+        crate::ffi::prism_host_gallery_register_resources(&cxx_qt_lib::QString::from(rcc_path))
+    }
+
     /// Run the icon facade acceptance checks (real icon path, light/dark icon
     /// color, resource-root round-trip). Returns the failure count.
     /// 运行图标门面验收：真实图标路径、明暗图标色、资源根往返。返回失败数。

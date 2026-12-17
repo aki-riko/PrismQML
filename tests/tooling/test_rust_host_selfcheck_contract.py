@@ -48,13 +48,33 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "runs-on: windows-latest" in text
     assert 'version: "6.10.3"' in text
     assert "setup-python: false" in text
-    assert "--example basic --features selfcheck" in text
+    assert "--example basic --example gallery --features selfcheck" in text
     assert 'PRISM_HOST_SELFCHECK_SKIP = "tray,models"' in text
     assert 'PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"' in text
     assert "for ($attempt = 1; $attempt -le 3; $attempt++)" in text
     assert "HOST_SELFCHECK_OK" in text
     assert "SHUTDOWN warnings=0" in text
     assert "continue-on-error" not in text
+
+
+def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
+    """The Windows gate must build and run the Rust gallery in smoke mode and
+    fail without GALLERY_SMOKE_PASS.
+    Windows 门禁必须构建并以冒烟模式运行 Rust 画廊, 缺少
+    GALLERY_SMOKE_PASS 即失败。"""
+    text = _text()
+    assert '--example gallery' in text
+    assert 'PRISM_GALLERY_SMOKE = "1"' in text
+    assert "gallery.exe" in text
+    assert "GALLERY_SMOKE_PASS" in text
+    assert "gallery-smoke.out" in text
+    # The gate requires exit code 0 plus both marker lines; there is no
+    # signal-crash whitelist, so a crash after the markers still fails.
+    # 门禁要求退出码 0 且两行标记都在；不留信号崩溃白名单，标记之后的
+    # 崩溃仍会失败。
+    assert "GALLERY_SHUTDOWN ok" in text
+    assert "$runStatus -ne 0" in text
+    assert 'throw "gallery smoke failed with exit code $runStatus"' in text
 
 
 def _desktop_text() -> str:
@@ -99,13 +119,77 @@ def test_desktop_workflow_runs_tests_and_selfcheck_with_expected_skips():
         "--features selfcheck --test router",
         "--features selfcheck --test config",
         "--features selfcheck --test updater_runtime",
-        "--example basic --features selfcheck",
+        "--example basic --example gallery --features selfcheck",
     ):
         assert command in text, command
     assert 'PRISM_HOST_SELFCHECK_SKIP="tray,models"' in text
     assert "PRISM_HOST_SELFCHECK_SKIP_PIXELS=1" in text
     assert "xvfb-run" in text
     assert "continue-on-error" not in text
+
+
+def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
+    """The desktop gate must run the gallery smoke under xvfb-run on Linux
+    (and directly on macOS), gated on GALLERY_SMOKE_PASS.
+    桌面门禁必须在 Linux 上经 xvfb-run 运行画廊冒烟（macOS 直接运行），
+    以 GALLERY_SMOKE_PASS 判定。"""
+    text = _desktop_text()
+    assert "PRISM_GALLERY_SMOKE=1" in text
+    assert "examples/gallery" in text
+    assert "GALLERY_SMOKE_PASS" in text
+    gallery_start = text.index("name: Run gallery smoke")
+    gallery_block = text[
+        gallery_start : text.index("name: Upload selfcheck logs", gallery_start)
+    ]
+    assert "xvfb-run" in gallery_block
+    # The gate requires exit code 0 plus both marker lines; there is no
+    # signal-crash whitelist, so a crash after the markers still fails.
+    # 门禁要求退出码 0 且两行标记都在；不留信号崩溃白名单，标记之后的
+    # 崩溃仍会失败。
+    assert "PIPESTATUS" in gallery_block
+    assert "GALLERY_SHUTDOWN ok" in gallery_block
+    assert "139|134" not in gallery_block
+    assert 'exit 1' in gallery_block
+    # Linux-only forensics: read the failing run's core dump when the kernel
+    # wrote one, then loop up to 10 gdb reruns until a crash is caught. A
+    # separate step builds and runs the C++ prism_gallery under the same
+    # xvfb as a control experiment.
+    # Linux 专属取证: 先读失败那次的 core dump（若内核已写出）, 再最多循环
+    # 10 次 gdb 重跑直到抓到崩溃; 另一步在同一 xvfb 下构建并运行 C++
+    # prism_gallery 作对照实验。
+    assert "Capture teardown core" in text
+    assert "ulimit -c unlimited" in text
+    assert "CORE_PRESENT" in text
+    assert "ATTEMPT" in text and "result=crash" in text
+    assert "EVIDENCE_SUMMARY" in text
+    assert "C++ gallery control experiment" in text
+    assert "CPP_CONTROL_SUMMARY" in text
+    assert "--target prism_gallery" in text
+    # The core readout stays failure()-gated; the three reporting loops run
+    # under always() and end with exit 0 so they never decide the job —
+    # samples must not depend on the main step's outcome.
+    # core 读取保持 failure() 门控; 三组报告循环用 always() 且以 exit 0
+    # 收尾, 不影响 job 结论——样本不得依赖主步骤成败。
+    core_start = text.index("name: Capture teardown core")
+    core_block = text[core_start : text.index("name: Teardown comparison", core_start)]
+    assert "if: failure() && runner.os == 'Linux'" in core_block
+    report_start = text.index("name: Teardown comparison")
+    report_block = text[report_start : text.index("name: C++ gallery control", report_start)]
+    assert "if: always() && runner.os == 'Linux'" in report_block
+    assert "GOBACK_ONLY_SUMMARY" in report_block
+    assert "exit 0" in report_block
+    cpp_start = text.index("name: C++ gallery control")
+    cpp_block = text[cpp_start : text.index("name: Upload selfcheck logs", cpp_start)]
+    assert "if: always() && runner.os == 'Linux'" in cpp_block
+    assert "CPP_CONTROL_SUMMARY" in cpp_block
+    assert "exit 0" in cpp_block
+    # The C++ control exits through its own GOBACK path (no kill), and the
+    # Rust side has a symmetric 0→2→5-only mode so page counts match.
+    # C++ 对照走自己的 GOBACK 退出路径（不 kill）; Rust 侧有对称的
+    # 0→2→5-only 模式, 页数与 C++ 一致。
+    assert "PRISM_GALLERY_TEST_GOBACK=1" in text
+    assert "PRISM_GALLERY_SMOKE_GOBACK_ONLY=1" in text
+    assert "GOBACK_ONLY_SUMMARY" in text
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():

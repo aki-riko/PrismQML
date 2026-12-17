@@ -56,10 +56,18 @@ f87f8b2d 的 CI 原文。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，
    且回调内 panic 会中止页面（wasm 构建 `panic = "abort"`）；macOS 上字体链按 QML
    整串族名解析为 `.AppleSystemUIFont`，自检对该条告警做了 macOS 专属豁免（维护者决定）。
-5. **Gallery 未接 Rust**：C++ 宿主有 `prism_gallery`（`cpp/gallery/main.cpp`），
-   Rust 宿主构建 `prism` 时一律 `PRISM_BUILD_GALLERY=OFF`，没有对应的 Rust 示例。
-   所需 API（`add_translated_page`、`NavPosition::Bottom` 功能项、`set_caption_action`、
-   `set_translated_splash`、`on_bottom_item_clicked`、`go_back`）Rust 侧均已暴露。
+5. **Gallery 已接 Rust（部分）**：C++ 宿主有 `prism_gallery`（`cpp/gallery/main.cpp`），
+   Rust 宿主构建 `prism` 时一律 `PRISM_BUILD_GALLERY=OFF`。对应示例为
+   `rust/prism-host/examples/gallery.rs`（CI 冒烟 `PRISM_GALLERY_SMOKE=1`），
+   13 个页面、标题/图标/标题栏动作/启动画面/底部功能项/goBack 序列逐项对应
+   C++ 版；窗口类型经新增的 `ConfigManager::window_type()` Rust 访问器选择，
+   `examples/resources/gallery.rcc` 经新增的 `selfcheck::register_gallery_resources`
+   注册（与 Python 宿主一致）。已知差异：① `PRISM_GRAB` 抓图未实现（Rust 门面
+   无 grabWindow 绑定）；② goBack 冒烟序列在每步导航后泵送事件并把历史弹到
+   栈底再重建 0→2→5——外壳页面历史由事件循环异步记录，C++ 版在同一回调内
+   连续调用时历史含遍历残留、第三次 goBack 仍弹栈成功（本机实测），Rust 版
+   以"两次弹栈落点 + 第三次返回 false"为断言。
+   （验收结果与 run 号见文末验收清单。）
 
 ## 二、已验证：R0 探针
 
@@ -280,6 +288,61 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     说明 childItems 不按位置排序。它足以证明第 10 页委托已创建、分页加载在
     QML 侧生效，但**不能证明该委托位于可见区域**。若需要可见区域证据，应按
     委托的 y 坐标与视口求交后再断言。
+11. **Rust 画廊冒烟的拆解崩溃（已修复，3b21a2e7）**：0bb425e5 的首轮 CI 里，
+    Linux/macOS 两台 runner 的 gallery 冒烟都打印 `GALLERY_SMOKE_PASS`
+    之后在进程退出阶段崩溃（139，SIGSEGV；Windows 不复现）。归因：当时
+    `run_smoke` 在 App 仍存活时直接 `std::process::exit`，跳过 Rust 析构，
+    Qt 全局对象先于 QML 引擎被拆（`basic.rs` 的先 `drop(app)` 再 exit 在同样
+    runner 上是绿的）。修复：冒烟返回退出码 → 调用方 `drop(app)` → 打印
+    `GALLERY_SHUTDOWN ok` → exit；CI 门禁要求退出码 0 且 PASS 与 SHUTDOWN
+    两行标记都在，不留信号崩溃白名单（标记之后的崩溃仍会失败）；Linux 失败
+    时另有 gdb 取栈步骤。验证：3b21a2e7 的 Windows（run 49961205624）与
+    Linux/macOS（run 49961205549）冒烟均输出 PASS + SHUTDOWN 且退出码 0，
+    三平台全绿。残留边界：修复后未再出现崩溃，故 C++ `prism_gallery` 同环境
+    对照实验与崩溃栈归属未做；若未来该步骤再报 139，先跑 Linux 的 gdb 取栈
+    步骤看栈落在哪一侧。
+12. **拆解期间的 QML TypeError（待查，仅观测不进门禁）**：run 49961205549
+    （3b21a2e7）的 Linux 与 macOS job 在 `GALLERY_SMOKE_PASS` 与
+    `GALLERY_SHUTDOWN ok` 之间（即 `drop(app)` 拆解期间）各输出约 142 行
+    QML TypeError，主要来自 `DrawerOutsideShadow.qml`（读 null 的
+    `offset/color/blur/rampWidth`）、`effects/GlowHalo.qml`
+    （`pulseMin/pulseMax/breatheDuration/restAlpha`）与 `ButtonGlow.qml`
+    （`spreadRatio`）。Windows 同一阶段最初被报为 0 行，但那是 b95faea1
+    在 `drop(app)` 之前读计数器的假象——e982119d 改为 drop 后读差值后，
+    本机 Windows 实测 124 行、CI Windows run 49963615407 实测 142 行、
+    CI Linux/macOS run 49963615373 实测均为 142 行（e982119d）。三平台
+    数量一致，全部来自拆解阶段。这是产品 QML 在引擎拆解时读到已销毁的
+    对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
+    `prismqml/` 未动。观测行口径：N 为 `drop(app)` 调用期间新增的告警数
+    （drop 后与 drop 前 `warning_count()` 的差值）；计数器是进程级
+    `std::atomic`（`g_warningCount`），drop 后读取安全。观测行不参与判定。
+13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（偶发，未归因，Linux 专属）**：
+    run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 之后
+    崩溃（139，core dumped）。日志顺序：PASS 行 → 拆解期 TypeError →
+    `Segmentation fault`；**主步骤没有打印** `GALLERY_SHUTDOWN warnings=N`
+    与 `GALLERY_SHUTDOWN ok`——计数行在 `drop(app)` 返回后才打印，所以
+    崩溃发生在 `drop(app)` 内部。同一 run 的 macOS job 与 Windows job
+    （run 49963615407）都打印了两行且退出码 0。gdb 复跑（同 xvfb 环境）
+    正常退出并打印了 `GALLERY_SHUTDOWN warnings=142`（142 是那次复跑的
+    计数，不是主步骤的），未复现崩溃、无栈可贴。**未归因**：确切崩溃点
+    未验证；"QPluginLoader/线程收尾"曾作为疑似方向记录，无证据，撤回。
+    **观测记录（不下结论）**：`basic` 示例在同样 xvfb 上是绿的，与 gallery
+    的差异之一是加载的页面量——gallery 有 13 页、含 Drawer/GlowHalo 等
+    组件，basic 只有 3 页。
+    **取证结果（run 49966447612 与 49967181351，af9e92e9/5f0fd3b4）**：
+    两轮 Linux 主步骤都干净通过（PASS + SHUTDOWN warnings=142 + ok，
+    退出码 0），原崩溃未再出现；49967181351 的 always() 对照步骤产出
+    30 次干净样本——gdb 重跑循环 10/10 clean、Rust GOBACK_ONLY（0→2→5
+    对称模式）10/10 clean、C++ prism_gallery（PRISM_GALLERY_TEST_GOBACK
+    真实退出路径）10/10 clean（timeouts=0）。core_pattern 已指到
+    `/tmp/core.%p`（日志可见），但两轮主步骤都没崩、没有 core 可读，
+    **栈仍未取得**。按"10 次不崩不等于已修复"的口径：原崩溃约两次中
+    一次，30 次干净样本与"已修复"不矛盾也不相等价，复现率的新估计
+    样本仍少。**未验证**：崩溃点、修复与否、C++/Rust 归属（本轮 C++
+    与 Rust 对称模式都干净，无法区分）。当前 Linux 门禁：PASS 标记 +
+    退出码 0，保持严格；取证步骤结构（core 读取 failure() 门控、三组
+    对照 always() 只报告）保留，后续 run 崩时自动产出栈与对照数据。
+
 
 ## 七、构建与运行
 
@@ -335,6 +398,10 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Linux / macOS 桌面：编译、cargo test 与真实窗口自检（f87f8b2d，run 49851709373）；
 - [x] WASM Rust 示例：headless Chrome 实跑 `check=overall result=OK`（f87f8b2d，run 49851709285）；
 - [ ] Android / iOS 真机运行；
-- [ ] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）；
+- [x] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）：`rust/prism-host/examples/gallery.rs`，
+      Windows / Linux / macOS 三平台 CI 冒烟 `GALLERY_SMOKE_PASS` +
+      `GALLERY_SHUTDOWN ok`、退出码 0（3b21a2e7，run 49961205624 与
+      49961205549；拆解崩溃修复见第六节第 11 条）；`PRISM_GRAB` 抓图未实现
+      （见 1.3 节第 5 条）；
 - [ ] 发布形态（crate 发布、入门文档、移动端应用模板）；
 - [x] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；托盘菜单已由用户真实输入验证 Esc 关闭与鼠标移动后外部点击关闭；点击菜单项后文本左移已修复（556f46d5），非 Basic `*styleimplplugin` 已移除（f2d824f0），首载异常态 20 次未能复现，点击透明阴影边距关闭已修复（64a989db，5/5 实测）；Particles 已确认未链入。

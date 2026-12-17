@@ -48,7 +48,7 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --features selfcheck
+          --example basic --example gallery --features selfcheck
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -73,6 +73,38 @@ jobs:
             }
             Write-Host "SELFCHECK_ATTEMPT_OK $attempt"
           }
+      # Rust gallery smoke: real window, walks all 13 pages, verifies
+      # navigation and the goBack sequence, fails on any QML/Qt warning.
+      # Rust 画廊冒烟: 真实窗口逐页遍历 13 页, 验证导航与 goBack 序列,
+      # 任何 QML/Qt 告警即失败。
+      - name: Run gallery smoke
+        shell: pwsh
+        run: |
+          $env:PRISM_GALLERY_SMOKE = "1"
+          $exe = ".artifacts/rust/target/release/examples/gallery.exe"
+          $log = ".artifacts/rust/prism-host/gallery-smoke.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          $runStatus = $LASTEXITCODE
+          # The teardown crash (exit 139 after the PASS marker on the
+          # Linux/macOS runners) was root-caused to process::exit skipping
+          # Rust destructors; the smoke now drops the App first and prints
+          # GALLERY_SHUTDOWN ok. The gate therefore requires exit code 0
+          # plus both marker lines — no signal-crash whitelist, so a crash
+          # after the markers (atexit/static destruction) still fails.
+          # 拆解崩溃（Linux/macOS runner 上 PASS 标记后退出 139）已归因为
+          # process::exit 跳过 Rust 析构；冒烟现先 drop App 再打印
+          # GALLERY_SHUTDOWN ok。门禁因此要求退出码 0 且两行标记都在——
+          # 不留信号崩溃白名单，标记之后的崩溃（atexit/静态析构）仍会失败。
+          if ($runStatus -ne 0) {
+            throw "gallery smoke failed with exit code $runStatus"
+          }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_SMOKE_PASS" -SimpleMatch)) {
+            throw "gallery smoke missing GALLERY_SMOKE_PASS"
+          }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_SHUTDOWN ok" -SimpleMatch)) {
+            throw "gallery smoke missing GALLERY_SHUTDOWN ok"
+          }
+          Write-Host "GALLERY_SMOKE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,4 +113,6 @@ jobs:
           path: |
             .artifacts/rust/prism-host/ci-selfcheck-*.out
             .artifacts/rust/prism-host/warnings.log
+            .artifacts/rust/prism-host/gallery-smoke.out
+            .artifacts/rust/prism-host/gallery-smoke/
           if-no-files-found: warn

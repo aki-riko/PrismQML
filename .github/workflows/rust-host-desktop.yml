@@ -169,7 +169,7 @@ jobs:
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --features selfcheck
+          --example basic --example gallery --features selfcheck
       - name: Run real-window selfcheck (with compiler trace)
         shell: bash
         run: |
@@ -195,6 +195,216 @@ jobs:
             # 真实窗口表面。记录回退原因，让日志写明而不是隐去。
             .artifacts/rust/target/release/examples/basic
           fi
+      # Rust gallery smoke: walks all 13 pages in a real window (Xvfb on
+      # Linux, offscreen fallback on macOS like the selfcheck above),
+      # verifies navigation and the goBack sequence, fails on any
+      # QML/Qt warning.
+      # Rust 画廊冒烟: 真实窗口逐页遍历 13 页（Linux 经 Xvfb, macOS 与上方
+      # 自检一样回退 offscreen）, 验证导航与 goBack 序列, 任何 QML/Qt
+      # 告警即失败。
+      - name: Run gallery smoke
+        shell: bash
+        run: |
+          export PRISM_GALLERY_SMOKE=1
+          LOG=".artifacts/rust/prism-host/gallery-smoke.out"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Xvfb provides the display like the selfcheck step above.
+            # ulimit -c unlimited lifts the core size limit; the pattern is
+            # pointed at /tmp/core.%p (sudo works on the runner) so the core
+            # lands at a readable path instead of the process cwd, and the
+            # forensics step can find it deterministically.
+            # 与上方自检步骤一致, Xvfb 提供显示。ulimit -c unlimited 解除
+            # core 大小限制; pattern 指到 /tmp/core.%p（runner 上 sudo 可用）,
+            # core 落在可读路径而不是进程 cwd, 取证步骤可确定性找到。
+            ulimit -c unlimited
+            sudo sh -c 'echo "/tmp/core.%p" > /proc/sys/kernel/core_pattern' \
+              || echo "CORE_PATTERN_UNCHANGED (sudo failed; core stays at cwd)"
+            cat /proc/sys/kernel/core_pattern
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          else
+            .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          fi
+          # The teardown crash (exit 139 after the PASS marker on both
+          # runners) was root-caused to process::exit skipping Rust
+          # destructors; the smoke now drops the App first and prints
+          # GALLERY_SHUTDOWN ok. The gate therefore requires exit code 0
+          # plus both marker lines — no signal-crash whitelist, so a crash
+          # after the markers (atexit/static destruction) still fails.
+          # 拆解崩溃（两平台 PASS 标记后退出 139）已归因为 process::exit
+          # 跳过 Rust 析构；冒烟现先 drop App 再打印 GALLERY_SHUTDOWN ok。
+          # 门禁因此要求退出码 0 且两行标记都在——不留信号崩溃白名单，
+          # 标记之后的崩溃（atexit/静态析构）仍会失败。
+          if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "gallery smoke failed with exit code $RUN_STATUS"
+            exit 1
+          fi
+          grep -q "GALLERY_SMOKE_PASS" "$LOG"
+          grep -q "GALLERY_SHUTDOWN ok" "$LOG" || {
+            echo "gallery smoke missing GALLERY_SHUTDOWN ok"
+            exit 1
+          }
+      # Forensics for the intermittent Linux teardown SIGSEGV (observed in
+      # run 49963615373: crash inside drop(app), roughly one run in two;
+      # the single gdb rerun did not reproduce it). Two evidence sources,
+      # because a rerun loop alone cannot be trusted on an intermittent
+      # crash — the core dump from the FAILING run is the primary evidence.
+      # Linux 拆解期偶发 SIGSEGV 的取证（run 49963615373: 崩溃在 drop(app)
+      # 内部, 约两次中一次; 单次 gdb 复跑未复现）。两个证据来源, 因为偶发
+      # 崩溃不能只靠重跑循环——失败那次的 core dump 才是主证据。
+      # 1. Read the core dump of the failed run (if the kernel wrote one).
+      #    读取失败那次的 core dump（若内核已写出）。
+      # 2. Loop up to 10 gdb reruns until a crash is caught; each attempt
+      #    prints ATTEMPT n result=crash|clean.
+      #    最多循环 10 次 gdb 重跑直到抓到崩溃; 每次打印 ATTEMPT n result=...。
+      # Core readout: only meaningful when the main step crashed (no crash,
+      # no core), so it stays gated on failure().
+      # core 读取: 只在主步骤崩溃时才有意义（没崩就没 core）, 保持 failure()。
+      - name: Capture teardown core (Linux, on failure)
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends gdb
+          export PRISM_GALLERY_SMOKE=1
+          CORE=""
+          for candidate in /tmp/core.gallery-* /tmp/core.gallery \
+            .artifacts/rust/target/release/examples/core.gallery; do
+            if [ -f "$candidate" ]; then
+              CORE="$candidate"
+              break
+            fi
+          done
+          if [ -n "$CORE" ]; then
+            echo "CORE_PRESENT size=$(stat -c %s "$CORE")"
+            gdb -batch -ex 'set pagination off' -ex 'thread apply all bt 30' \
+              .artifacts/rust/target/release/examples/gallery "$CORE" \
+              2>&1 | tail -120
+          else
+            echo "CORE_PRESENT size=0 (kernel core_pattern may not write it;"
+            echo " falling back to rerun loop only)"
+          fi
+          exit 0
+      # Reporting loops: the crash is intermittent (roughly one run in two),
+      # so the comparison experiments must produce samples regardless of the
+      # main step's outcome — otherwise the only runs that yield data are
+      # exactly the runs being studied. These steps only report; the gate
+      # stays on the main step (exit 0 + both marker lines).
+      # 报告循环: 崩溃是偶发的（约两次中一次）, 对照实验必须在主步骤成败
+      # 任何一侧都产出样本——否则唯一能出数据的 run 恰好就是被研究的那个
+      # 崩溃 run。这些步骤只报告; 门禁仍只看主步骤（退出码 0 + 两行标记）。
+      - name: Teardown comparison experiments (Linux, report only)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends gdb
+          export PRISM_GALLERY_SMOKE=1
+          CRASHES=0
+          for attempt in $(seq 1 10); do
+            if xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              gdb -batch -ex 'set pagination off' -ex run \
+              -ex 'thread apply all bt 30' --args \
+              .artifacts/rust/target/release/examples/gallery \
+              > ".artifacts/rust/prism-host/gallery-gdb-$attempt.out" 2>&1; then
+              GDB_STATUS=0
+            else
+              GDB_STATUS=$?
+            fi
+            if grep -q "SIGSEGV\|Segmentation fault" \
+              ".artifacts/rust/prism-host/gallery-gdb-$attempt.out"; then
+              CRASHES=$((CRASHES + 1))
+              echo "ATTEMPT $attempt result=crash"
+              tail -80 ".artifacts/rust/prism-host/gallery-gdb-$attempt.out"
+              break
+            fi
+            echo "ATTEMPT $attempt result=clean"
+          done
+          echo "EVIDENCE_SUMMARY crashes=$CRASHES attempts=${attempt:-0}"
+          # Symmetric control loop: the Rust gallery in GOBACK_ONLY mode
+          # visits only pages 0/2/5, the pages the C++ control experiment
+          # touches, so a C++/Rust crash-count comparison is not confounded
+          # by the page-count difference. Same 10-attempt budget.
+          # 对称对照循环: Rust 画廊以 GOBACK_ONLY 模式只访问页 0/2/5——C++
+          # 对照实验触及的页——使 C++/Rust 崩溃次数对比不被页数差异混淆。
+          # 同样 10 次预算。
+          unset PRISM_GALLERY_SMOKE_GOBACK_ONLY
+          export PRISM_GALLERY_SMOKE_GOBACK_ONLY=1
+          RUST_CRASHES=0
+          for attempt in $(seq 1 10); do
+            if xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/gallery \
+              > ".artifacts/rust/prism-host/gallery-goback-only-$attempt.out" 2>&1; then
+              GOBACK_STATUS=0
+            else
+              GOBACK_STATUS=$?
+            fi
+            if [ "$GOBACK_STATUS" -ge 128 ]; then
+              RUST_CRASHES=$((RUST_CRASHES + 1))
+              echo "GOBACK_ONLY_ATTEMPT $attempt result=crash status=$GOBACK_STATUS"
+              tail -40 ".artifacts/rust/prism-host/gallery-goback-only-$attempt.out"
+            else
+              echo "GOBACK_ONLY_ATTEMPT $attempt result=clean status=$GOBACK_STATUS"
+            fi
+          done
+          echo "GOBACK_ONLY_SUMMARY crashes=$RUST_CRASHES attempts=10"
+          exit 0
+      # Control experiment: does the C++ prism_gallery crash the same way on
+      # the same xvfb runner? Answers whether the teardown SIGSEGV belongs
+      # to prism::App teardown itself or only to the Rust host. The C++
+      # gallery runs with PRISM_GALLERY_TEST_GOBACK=1 so it exits through
+      # its own path (cpp/gallery/main.cpp:140-157: navigate, goBack,
+      # QCoreApplication::quit, then main's scope destroys the App — the
+      # full teardown). Killing it would only test "runs 12s without
+      # crashing", not the teardown. A 60s fallback timeout counts as
+      # "timeout", separate from crash/clean. Not perfectly symmetric with
+      # the Rust smoke (C++ visits pages 0/2/5, Rust walks 13); the Rust
+      # side has a matching 0→2→5-only mode (PRISM_GALLERY_SMOKE_GOBACK_ONLY)
+      # for the symmetric comparison.
+      # 对照实验: C++ prism_gallery 在同一 xvfb runner 上是否同样崩溃?
+      # 回答拆解 SIGSEGV 属于 prism::App 拆解本身还是仅 Rust 宿主。C++ 画廊
+      # 用 PRISM_GALLERY_TEST_GOBACK=1 运行, 走它自己的退出路径
+      # （cpp/gallery/main.cpp:140-157: 导航、goBack、QCoreApplication::quit,
+      # 然后 main 作用域析构 App——完整拆解）。kill 只能测"运行 12 秒不崩",
+      # 测不到拆解。60 秒兜底超时单独计 timeout, 与 crash/clean 分开。与
+      # Rust 冒烟不完全对等（C++ 走 0/2/5 三页, Rust 走 13 页）; Rust 侧有
+      # 对应的 0→2→5-only 模式（PRISM_GALLERY_SMOKE_GOBACK_ONLY）做对称比较。
+      # Same reasoning as the reporting step above: samples must not depend
+      # on the main step's outcome.
+      # 与上方报告步骤同理: 样本不得依赖主步骤成败。
+      - name: C++ gallery control experiment (Linux, report only)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S cpp -B .artifacts/cpp/gallery-control -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRISM_BUILD_TESTS=OFF
+          cmake --build .artifacts/cpp/gallery-control --target prism_gallery
+          CPP_GALLERY=".artifacts/cpp/gallery-control/prism_gallery"
+          export PRISM_GALLERY_TEST_GOBACK=1
+          CRASHES=0
+          TIMEOUTS=0
+          CLEAN=0
+          for attempt in $(seq 1 10); do
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              timeout 60 "$CPP_GALLERY" \
+              > ".artifacts/rust/prism-host/cpp-gallery-$attempt.out" 2>&1
+            CPP_STATUS=$?
+            if [ "$CPP_STATUS" -eq 124 ]; then
+              TIMEOUTS=$((TIMEOUTS + 1))
+              echo "CPP_ATTEMPT $attempt result=timeout"
+            elif [ "$CPP_STATUS" -ge 128 ]; then
+              CRASHES=$((CRASHES + 1))
+              echo "CPP_ATTEMPT $attempt result=crash status=$CPP_STATUS"
+              tail -40 ".artifacts/rust/prism-host/cpp-gallery-$attempt.out"
+            else
+              CLEAN=$((CLEAN + 1))
+              echo "CPP_ATTEMPT $attempt result=clean status=$CPP_STATUS"
+            fi
+          done
+          echo "CPP_CONTROL_SUMMARY crashes=$CRASHES timeouts=$TIMEOUTS clean=$CLEAN attempts=10"
+          exit 0
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
