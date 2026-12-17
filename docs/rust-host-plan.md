@@ -310,8 +310,12 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     （`spreadRatio`）；Windows 同一阶段为 0 行。这是产品 QML 在引擎拆解时
     读到已销毁的对象，gallery 只是把它暴露出来；不在 Rust 宿主任务范围内修，
     `prismqml/` 未动。gallery 冒烟现照 `basic.rs` 的做法在 `drop(app)` 前把
-    告警阶段切到拆解阶段并打印 `GALLERY_SHUTDOWN warnings=N` 观测行
-    （不参与判定），供后续按平台追踪。
+    告警阶段切到拆解阶段，并在 `drop(app)` **之后**读取计数差值，打印
+    `GALLERY_SHUTDOWN warnings=N` 观测行（不参与判定）。**口径**：N 为拆解
+    期间（`drop(app)` 调用内）新增的告警数，即 `warning_count()` 在 drop 后
+    与 drop 前的差值；计数器是进程级 `std::atomic`（`g_warningCount`），
+    drop 后读取安全。本机 Windows 实测 N=124（全部来自拆解阶段，见下），
+    Linux/macOS 预期约 142；供后续按平台追踪。
 
 ## 七、构建与运行
 
