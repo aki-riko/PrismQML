@@ -68,6 +68,11 @@ def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
     assert "gallery.exe" in text
     assert "GALLERY_SMOKE_PASS" in text
     assert "gallery-smoke.out" in text
+    # The Qt teardown may crash after the PASS marker (measured on the
+    # Linux/macOS runners), so the marker — not the exit code — is the gate.
+    # Qt 拆解可能在 PASS 标记后崩溃（Linux/macOS runner 实测），因此门禁以
+    # 标记为准而不是退出码。
+    assert "GALLERY_SMOKE_TEARDOWN" in text
 
 
 def _desktop_text() -> str:
@@ -135,6 +140,11 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
         gallery_start : text.index("name: Upload selfcheck logs", gallery_start)
     ]
     assert "xvfb-run" in gallery_block
+    # The Qt teardown may crash after the PASS marker (measured on both
+    # runners), so the marker — not the exit code — is the gate.
+    # Qt 拆解可能在 PASS 标记后崩溃（两台 runner 实测），门禁以标记为准。
+    assert "PIPESTATUS" in gallery_block
+    assert "GALLERY_SMOKE_TEARDOWN" in gallery_block
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():
