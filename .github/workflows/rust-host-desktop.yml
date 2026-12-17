@@ -217,32 +217,25 @@ jobs:
             .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
             RUN_STATUS=${PIPESTATUS[0]}
           fi
-          # Attribution of the observed teardown crash (exit 139 after the
-          # PASS marker, both runners): the smoke now drops the App before
-          # exiting and prints GALLERY_SHUTDOWN ok. The gate requires that
-          # line; among non-zero exit codes only the signal deaths 139
-          # (SIGSEGV) and 134 (SIGABRT) are tolerated, everything else fails
-          # even when the PASS marker is present.
-          # 拆解崩溃归因（两平台 PASS 标记后退出 139）：冒烟现改为先 drop
-          # App 再退出并打印 GALLERY_SHUTDOWN ok。门禁要求该行存在；非零
-          # 退出码只容忍信号崩溃 139（SIGSEGV）与 134（SIGABRT），其余即使
-          # 已有 PASS 标记也失败。
+          # The teardown crash (exit 139 after the PASS marker on both
+          # runners) was root-caused to process::exit skipping Rust
+          # destructors; the smoke now drops the App first and prints
+          # GALLERY_SHUTDOWN ok. The gate therefore requires exit code 0
+          # plus both marker lines — no signal-crash whitelist, so a crash
+          # after the markers (atexit/static destruction) still fails.
+          # 拆解崩溃（两平台 PASS 标记后退出 139）已归因为 process::exit
+          # 跳过 Rust 析构；冒烟现先 drop App 再打印 GALLERY_SHUTDOWN ok。
+          # 门禁因此要求退出码 0 且两行标记都在——不留信号崩溃白名单，
+          # 标记之后的崩溃（atexit/静态析构）仍会失败。
+          if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "gallery smoke failed with exit code $RUN_STATUS"
+            exit 1
+          fi
           grep -q "GALLERY_SMOKE_PASS" "$LOG"
           grep -q "GALLERY_SHUTDOWN ok" "$LOG" || {
             echo "gallery smoke missing GALLERY_SHUTDOWN ok"
             exit 1
           }
-          if [ "$RUN_STATUS" -ne 0 ]; then
-            case "$RUN_STATUS" in
-              139|134)
-                echo "GALLERY_SMOKE_TEARDOWN exit=$RUN_STATUS signal-crash tolerated"
-                ;;
-              *)
-                echo "gallery smoke failed with exit code $RUN_STATUS"
-                exit 1
-                ;;
-            esac
-          fi
       # One-shot backtrace of the teardown crash when it still happens: the
       # main step already failed the job, this only captures the stack for
       # attribution (if: failure() + the crash being signal-shaped).
