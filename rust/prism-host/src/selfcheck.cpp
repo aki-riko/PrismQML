@@ -58,16 +58,11 @@ const char *const kContextObjects[] = {
 
 constexpr int kSettleAfterFirstFrameMs = 1500;
 constexpr int kSettleAfterClickMs = 300;
-// Delay between issuing the allowed close and sampling its outcome, then the
-// budget the sampling itself may spend waiting for the visibility change (see
-// waitForWindowHidden). The macOS runner once sampled 1.6s after the allowed
-// close and still read visible=1; 4s keeps a genuinely stuck close a failure
-// instead of an ordinary one.
-// 放行关闭到采样其结果之间的间隔，以及采样本身等待可见性变化的预算
-// （见 waitForWindowHidden）。macOS runner 曾在放行后 1.6s 采样仍读到 visible=1；
-// 4s 仍能真正把卡死的关闭判为失败而不会把偶发当常态。
+// Delay between issuing the allowed close and sampling its outcome. The wait
+// itself lives with the closing checks (see selfcheck_closing.cpp).
+// 放行关闭到采样其结果之间的间隔。等待本身与关闭检查同处
+// （见 selfcheck_closing.cpp）。
 constexpr int kSettleAfterCloseMs = 800;
-constexpr int kCloseWaitBudgetMs = 4000;
 constexpr int kProbeTimeoutMs = 20000;
 constexpr int kPixelSampleStep = 8;
 constexpr int kMinDistinctColors = 32;
@@ -93,23 +88,6 @@ QQuickItem *findItem(QQuickItem *root, const QString &name);
 
 void settleEvents() {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-}
-
-// Pump the event loop until the window reports invisible, within a wall-clock
-// budget. The accepted close only reaches QWindowPrivate::setVisible() after the
-// QML collapse transition finished, the frame waiter armed and disarmed and
-// WindowsCoreCloseLifecycle.completeAcceptedClose() called host.close(), and the
-// duration of that chain depends on rendered frames, so no fixed settle interval
-// can be the condition. QPointer guards against the close deleting the window.
-// 泵事件循环直到窗口报告不可见，受墙钟预算约束。已接受的关闭要等收紧过渡收尾、
-// 帧等待器布防与解除、以及 completeAcceptedClose() 调用 host.close() 之后才会走到
-// QWindowPrivate::setVisible()；这条链的长度取决于真实渲染帧数，因此固定间隔不能当条件。
-// QPointer 防止关闭删除窗口后继续解引用。
-void waitForWindowHidden(const QPointer<QQuickWindow> &guarded, int budgetMs) {
-    QElapsedTimer clock;
-    clock.start();
-    while (guarded && guarded->isVisible() && clock.elapsed() < budgetMs)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
 }
 
 // Verify the example's Window feature calls reached the QML root.
@@ -344,73 +322,6 @@ void checkCallbacks(ProbeState &state, prism::App &app,
           QStringLiteral("hits=%1").arg(g_pauseHits));
     check(state, "resume callback invoked", g_resumeHits > 0,
           QStringLiteral("hits=%1").arg(g_resumeHits));
-}
-
-// First close request panics and must fail closed; the second is ignored;
-// the third is allowed.
-// 第一次关闭请求 panic 必须 fail-closed；第二次被取消；第三次放行。
-void checkClosing(ProbeState &state, prism::Window &window,
-                  const QPointer<QQuickWindow> &guarded) {
-    QObject *root = window.rootObject();
-    check(state, "closing root object", root != nullptr,
-          root ? QString::fromLatin1(root->metaObject()->className())
-               : QStringLiteral("missing"));
-    if (!root)
-        return;
-
-    // requestClose() only starts an accepted close when closeRequestAccepted
-    // stays true, so the property is the decision itself; visibility alone
-    // would still read true while the close animation runs.
-    // requestClose() 仅在 closeRequestAccepted 保持 true 时开始已接受的关闭，
-    // 该属性就是关闭决定本身；只看可见性在收尾动画期间仍会读到 true。
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    const bool panicRefused = !root->property("closeRequestAccepted").toBool();
-    check(state, "closing panic fails closed",
-          g_closingIgnoreHits == 1 && panicRefused && guarded && guarded->isVisible(),
-          guarded ? QStringLiteral("hits=%1 accepted=%2 visible=%3")
-                        .arg(g_closingIgnoreHits)
-                        .arg(!panicRefused)
-                        .arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
-
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    check(state, "closing ignore invoked", g_closingIgnoreHits == 2,
-          QStringLiteral("hits=%1").arg(g_closingIgnoreHits));
-    check(state, "window visible after ignore", guarded && guarded->isVisible(),
-          guarded ? QStringLiteral("visible=%1").arg(guarded->isVisible())
-                  : QStringLiteral("window deleted"));
-
-    QMetaObject::invokeMethod(root, "requestClose");
-    settleEvents();
-    check(state, "closing allow invoked", g_closingAllowHits == 1,
-          QStringLiteral("hits=%1").arg(g_closingAllowHits));
-}
-
-// Reports how long the allowed close actually took before sampling visibility,
-// so a slow macOS close stays visible in the log instead of only as a failure.
-// The clock starts when the allowed close is issued, not here.
-// 报告放行关闭到采样可见性之间的真实耗时，让 macOS 上的慢关闭留在日志里而不是只表现为失败。
-// 计时从放行关闭那一刻启动, 不是在这里。
-void checkClosingAfterAllow(ProbeState &state,
-                            const QPointer<QQuickWindow> &guarded,
-                            const QElapsedTimer &allowClock) {
-    waitForWindowHidden(guarded, kCloseWaitBudgetMs);
-    const qint64 elapsedMs = allowClock.isValid() ? allowClock.elapsed() : -1;
-    const bool closed = !guarded || !guarded->isVisible();
-    check(state, "window closed after allow", closed,
-          guarded ? QStringLiteral("visible=%1 waited=%2ms")
-                         .arg(guarded->isVisible()).arg(elapsedMs)
-                  : QStringLiteral("window deleted waited=%1ms").arg(elapsedMs));
-}
-
-void check(ProbeState &state, const char *name, bool ok, const QString &detail) {
-    if (!ok)
-        ++state.failures;
-    std::printf("CHECK %-28s %s  %s\n", name, ok ? "PASS" : "FAIL",
-                detail.toLocal8Bit().constData());
-    std::fflush(stdout);
 }
 
 QQuickItem *findItem(QQuickItem *root, const QString &name) {
