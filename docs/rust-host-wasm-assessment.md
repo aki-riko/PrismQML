@@ -147,7 +147,7 @@
   一轮 `df=0`、一轮先点击页面取得焦点后 `df=1`）：共 20 次**均未复现**，
   每轮 `verdict=OPEN`，`isOpen` 在 14–25 ms 完成置位并保持为 1，窗口
   `visible/active/focused/exposed` 全为 1；按“未能复现”处理。取证探针与
-  判读方法见提交 f290c882（分支 `claude/wasm-first-load-abd1f4`）；
+  判读方法见提交 f290c882（原分支 `claude/wasm-first-load-abd1f4` 已删除，见下文）；
 - **托盘菜单真实输入关闭（用户本机 Chrome/Edge 手测，非自动化）**：
   使用第 24 轮产物，菜单出现后按 **Esc 立即关闭**；菜单出现后**先移动鼠标、
   再点击外部**也立即关闭。这两种真实输入路径均实测通过；点在弹层透明
@@ -220,9 +220,11 @@
   探针 f290c882（`probe_firstload.cpp/.h`：页面带 `?fl=1` 时自动重载 10 轮，
   每轮记录 `isOpen/_openRequested/isClosing/表面恢复标志`、原生窗口
   `visible/active/focused/exposed`、`_popupWindow` 同一性、1 s 快照与窗口
-  事件/焦点时序，输出 `verdict=OPEN/CLOSED/ABNORMAL_OPEN0_ACTIVE/...`）保存在
-  分支 `claude/wasm-first-load-abd1f4`，以后再次出现时可直接复用；不带
-  `?fl=1` 时探针不工作，不影响同一产物上的其它手测；
+  事件/焦点时序，输出 `verdict=OPEN/CLOSED/ABNORMAL_OPEN0_ACTIVE/...`）原保存在
+  分支 `claude/wasm-first-load-abd1f4`；该分支已按维护者要求删除，f290c882
+  （探针）与 b550792d（记录）不再被任何分支引用，未合入 main。异常态再次出现时
+  需按上述字段重写探针，或在 reflog 过期前用 `git branch <名称> b550792d` 恢复；
+  不带 `?fl=1` 时探针不工作，不影响同一产物上的其它手测；
 - **SQLite 的产品内持久化依赖 `pagehide`/`visibilitychange` 兜底**：没有公开的
   `syncPersistentStorage()`；验证时探针显式 `FS.syncfs`，产品路径只观察到
   `visibilitychange` 兜底成功，浏览器异常退出（崩溃/断电）时是否丢失未验证；

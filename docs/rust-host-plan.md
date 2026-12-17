@@ -32,6 +32,35 @@
 - Rust 宿主天然是独立原生进程/库，不走 `pip install prismqml` 的分发形态；
   它不会替换 Python 或 C++ 宿主。
 
+### 1.3 当前状态（合并提交 f87f8b2d）
+
+结论：**Windows 已可用；Linux/macOS 桌面、WASM、Android 模拟器、iOS 模拟器
+均在 CI 上跑通；尚未发布，真机未验证。** 下表各平台结论均出自 main 上
+f87f8b2d 的 CI 原文。
+
+| 平台 | 验证到什么程度 | 证据（f87f8b2d） | 平台文档 |
+|------|----------------|------------------|----------|
+| Windows | 真实窗口自检（每次连续 3 次）、Mica 像素与 Python 宿主一致、R1–R4-C 全部能力 | selfcheck run 49851709363；Build All 49851709693 | 本文 |
+| Linux / macOS | 编译、全部 cargo test、真实窗口自检（Linux 经 xvfb） | run 49851709373 | `rust-host-platform-desktop.md` |
+| WASM | 编译、链接、headless Chrome 真实加载，`check=overall result=OK` | run 49851709285 | `rust-host-platform-wasm.md` |
+| Android | x86_64 模拟器实跑 `total=4 passed=4`；arm64-v8a 只验证构建 | run 49851709469 | `rust-host-platform-android.md` |
+| iOS | 模拟器（x86_64 切片）实跑 `total=5 ok=5` | run 49851709684 | `rust-host-platform-ios.md` |
+
+还不能称为正式可用的部分：
+
+1. **真机未验证**：Android 与 iOS 只在模拟器上实跑，arm64-v8a APK 从未在设备上运行。
+2. **未发布**：crate 为 `0.1.0`、`publish = false`，只能从仓库源码构建，需自备 Qt SDK；
+   没有面向使用者的入门文档，平台文档只记录接入与踩坑。
+3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
+   不是可分发应用模板；签名、图标、包配置均未产品化。
+4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，
+   且回调内 panic 会中止页面（wasm 构建 `panic = "abort"`）；macOS 上字体链按 QML
+   整串族名解析为 `.AppleSystemUIFont`，自检对该条告警做了 macOS 专属豁免（维护者决定）。
+5. **Gallery 未接 Rust**：C++ 宿主有 `prism_gallery`（`cpp/gallery/main.cpp`），
+   Rust 宿主构建 `prism` 时一律 `PRISM_BUILD_GALLERY=OFF`，没有对应的 Rust 示例。
+   所需 API（`add_translated_page`、`NavPosition::Bottom` 功能项、`set_caption_action`、
+   `set_translated_splash`、`on_bottom_item_clicked`、`go_back`）Rust 侧均已暴露。
+
 ## 二、已验证：R0 探针
 
 ### 2.1 位置与内容
@@ -187,16 +216,21 @@ Rust 应用
 R2/R3 的周期是 Rust 侧 API 暴露与验收，不是服务实现。R1–R4-C 已完成，
 R 系列计划收尾；后续以真实窗口与真实进程验收为准。
 
+跨平台阶段（R 系列之后）：Linux/macOS、WASM、Android、iOS 四个平台分支已于
+f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
+
 ## 六、风险与未验证项
 
 1. **cxx-qt 0.10 的组合已在 Windows 覆盖 R1–R4-C**：复用路线下的绑定风险已在
-   `prism::SqlListModel` 等类型上逐阶段实测；Android 已能交叉编译宿主库（仅库，
-   bin/测试链接受 cxx-qt 无 ABI 后缀的 `-lQt6*` 限制），iOS 模拟器库已由 CI 验证
-   （run 48799203909）。WASM 已完成编译、链接与浏览器运行时复验（第六节/评估文档），ConfigManager/IDBFS 持久化已验证，体积优化已产品化（217aa128）。
+   `prism::SqlListModel` 等类型上逐阶段实测。其余平台的现状见 1.3 节：Android
+   经 Rust staticlib + CMake/androiddeployqt 出 APK 并在 x86_64 模拟器实跑（Rust 侧
+   bin/测试仍受 cxx-qt 无 ABI 后缀的 `-lQt6*` 限制，探针因此放在 lib 内），iOS 模拟器
+   探针实跑通过，WASM 示例在 headless Chrome 实跑通过。各平台接入细节与踩坑见
+   `docs/rust-host-platform-*.md`。
 2. **Windows 原生部分**（Mica/DWM/`WM_NCCALCSIZE`/托盘/单实例）由 `prism` 直接提供；
    Rust 侧只做 API 暴露，但仍必须真实窗口验收，不能只靠单元测试。
-3. **Android / iOS / WASM**：Android（arm64-v8a 库与 APK）与 iOS 模拟器库均已由 CI
-   验证。WASM 探针已走通编译、链接与浏览器运行：stage1/2 OK，prism 链接探针可
+3. **Android / iOS / WASM**：Android（x86_64 模拟器实跑，arm64-v8a 仅构建）与 iOS
+   模拟器均已由 CI 实跑验证（1.3 节），真机未验证。WASM 探针已走通编译、链接与浏览器运行：stage1/2 OK，prism 链接探针可
    显示，PrismQML 组件与 SQLite 会话内读写可用，ConfigManager/IDBFS 持久化
    已验证，体积优化已产品化（brotli 约 8.75 MB，含 f2d824f0 移除非 Basic 样式
    impl 插件）；托盘在 wasm 下 `isAvailable=0`，调用方据此判断；`showMenu()`
@@ -287,7 +321,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Android arm64 交叉编译（库）：rlib 31.8MB / staticlib 68.7MB，CI android job 已接入；
 - [x] iOS 模拟器交叉编译：CI run 48799203909 通过，产出 `libprism_host.rlib`（CI Qt 6.10.3 的 `qyieldcpu.h` 在 macOS 26.4+ SDK 上触发 QTBUG-145239，iOS job 就地应用 Qt 上游修复 a76004f；CI Qt 升到 6.11.1 后移除）；
 - [x] WASM 工具链探针：run 48977019714（提交 26c1a253）三阶段结论——Qt Quick OK、cxx-qt 0.10 OK、`cpp/` configure OK 且仅 Updater 一处编译错误；详见 `docs/rust-host-wasm-assessment.md` 第六节；
-- [x] WASM 实际支持：编译、链接与浏览器运行、ConfigManager 与 IDBFS 持久化已验证（5ab1e24f、96557a31 + 6fd2efbb），体积优化已产品化（217aa128，brotli 8.82 MB）；支持范围：单线程 wasm、IDBFS 持久化、Controls 样式仅 Basic、托盘 `isAvailable()==false`（调用方据此判断）、`showMenu()` 打开的菜单可被 Esc 关闭且鼠标移动后点击外部可关闭（用户真实输入实测）；已修复：点击菜单项后关闭期间文本左移 28px（556f46d5：探针托盘项可勾选，点击取消勾选后勾选槽收起；改为可勾选行常驻勾选槽，用户 wasm 手测确认，非 wasm 专属）、非 Basic `*styleimplplugin` 已移除（f2d824f0，符号门禁 OK，brotli 约 −80 KB）；首载偶发 `isOpen=0` 但窗口 focused/active 经两轮 20 次受控取证未能复现（探针留在分支 `claude/wasm-first-load-abd1f4`）；点在弹层透明阴影边距上不关闭已修复（64a989db：菜单在指针处打开、指针压在窗口边缘时按下的局部坐标落在 item 矩形外，没有任何 item 收到按下；边距关闭区域外扩 1px，仅 wasm 生效，用户 wasm 手测 5/5）；Particles 已确认未链入；
+- [x] WASM 实际支持：编译、链接与浏览器运行、ConfigManager 与 IDBFS 持久化已验证（5ab1e24f、96557a31 + 6fd2efbb），体积优化已产品化（217aa128，brotli 8.82 MB）；支持范围：单线程 wasm、IDBFS 持久化、Controls 样式仅 Basic、托盘 `isAvailable()==false`（调用方据此判断）、`showMenu()` 打开的菜单可被 Esc 关闭且鼠标移动后点击外部可关闭（用户真实输入实测）；已修复：点击菜单项后关闭期间文本左移 28px（556f46d5：探针托盘项可勾选，点击取消勾选后勾选槽收起；改为可勾选行常驻勾选槽，用户 wasm 手测确认，非 wasm 专属）、非 Basic `*styleimplplugin` 已移除（f2d824f0，符号门禁 OK，brotli 约 −80 KB）；首载偶发 `isOpen=0` 但窗口 focused/active 经两轮 20 次受控取证未能复现（探针分支 `claude/wasm-first-load-abd1f4` 已删除、未合入 main，见评估文档）；点在弹层透明阴影边距上不关闭已修复（64a989db：菜单在指针处打开、指针压在窗口边缘时按下的局部坐标落在 item 矩形外，没有任何 item 收到按下；边距关闭区域外扩 1px，仅 wasm 生效，用户 wasm 手测 5/5）；Particles 已确认未链入；
 - [x] 真实窗口自检进入 CI 门禁（`rust-host-selfcheck.yml` 推送命中 `rust/**`、`cpp/**`、`prismqml/PrismQML/**` 时自动运行，每次连续 3 次；3 轮 9 次全部通过后启用）；
 - [x] Mica 窗内区域逐像素 0 差异：标题栏 x700–1600/y80–138、导航栏 x85–165/y540–1150，中心色 #f3f3f3（窗外边距带受背景变化影响，仅作次要信息）；
 - [x] `svg` / `acrylic` / `qrcode` provider 真实验收（R3）；
@@ -295,5 +329,12 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
 - [x] SqlListModel / TableListModel（R4-C）：模型由 Rust 创建并按值注册给 QML；1000 行、OFFSET/keyset 跨页、真实窗口委托与滚动；退出后数据库可删除；
 - [x] 跨平台构建（Android）：arm64-v8a 宿主库与 APK 由 CI 验证；
+- [x] Android 运行：x86_64 模拟器实跑 APK，`check=summary result=OK total=4 passed=4`（f87f8b2d，run 49851709469）；arm64-v8a 只构建；
 - [x] 跨平台构建（iOS）：模拟器宿主静态库由 CI 验证；
+- [x] iOS 运行：模拟器实跑探针，`summary total=5 ok=5 result=OK`（f87f8b2d，run 49851709684）；首帧后 QML Timer 与动画约 0.7–1.9 秒才起步，保持 Qt 默认渲染循环；
+- [x] Linux / macOS 桌面：编译、cargo test 与真实窗口自检（f87f8b2d，run 49851709373）；
+- [x] WASM Rust 示例：headless Chrome 实跑 `check=overall result=OK`（f87f8b2d，run 49851709285）；
+- [ ] Android / iOS 真机运行；
+- [ ] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）；
+- [ ] 发布形态（crate 发布、入门文档、移动端应用模板）；
 - [x] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；托盘菜单已由用户真实输入验证 Esc 关闭与鼠标移动后外部点击关闭；点击菜单项后文本左移已修复（556f46d5），非 Basic `*styleimplplugin` 已移除（f2d824f0），首载异常态 20 次未能复现，点击透明阴影边距关闭已修复（64a989db，5/5 实测）；Particles 已确认未链入。
