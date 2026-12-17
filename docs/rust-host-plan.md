@@ -316,7 +316,7 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     `prismqml/` 未动。观测行口径：N 为 `drop(app)` 调用期间新增的告警数
     （drop 后与 drop 前 `warning_count()` 的差值）；计数器是进程级
     `std::atomic`（`g_warningCount`），drop 后读取安全。观测行不参与判定。
-13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（偶发，未归因，Linux 专属）**：
+13. **Linux xvfb 下画廊拆解阶段的 SIGSEGV（偶发，已修复，Linux 专属）**：
     run 49963615373（e982119d）的 ubuntu job 在 `GALLERY_SMOKE_PASS` 之后
     崩溃（139，core dumped）。日志顺序：PASS 行 → 拆解期 TypeError →
     `Segmentation fault`；**主步骤没有打印** `GALLERY_SHUTDOWN warnings=N`
@@ -342,6 +342,31 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     与 Rust 对称模式都干净，无法区分）。当前 Linux 门禁：PASS 标记 +
     退出码 0，保持严格；取证步骤结构（core 读取 failure() 门控、三组
     对照 always() 只报告）保留，后续 run 崩时自动产出栈与对照数据。
+    **根因与修复（2026-12-17，dca4285a，已关闭）**：两份 core + gdb 栈完全
+    一致：`QQmlApplicationEngine::~QQmlApplicationEngine` → `QJSEngine::~QJSEngine`
+    → `QV4::ExecutionEngine::~ExecutionEngine` → `QV4::MemoryManager::~MemoryManager`
+    （`sweep(true)`）→ `QObjectWrapper::destroyObject` →
+    `QQuickShaderEffect::~QQuickShaderEffect` → `QQuickItem::~QQuickItem` →
+    `setParentItem(nullptr)` → `removeChild` → `QQmlNotifier::emitNotify` →
+    `QQmlBinding::evaluate` → libQt6Qml 内空指针 SIGSEGV。根因是
+    `App::~App` 先析构 `m_engine`，而 `Window::~Window` 只对根窗口
+    `deleteLater()`，引擎终结时根窗口与 QML 对象树仍存活；QV4 终结 sweep 按
+    `!o->parent()` 删除无 QObject 父对象的 `QQuickShaderEffect`（来自
+    `LazyPageCircleTransition.qml:491-499` 的 `pageLayerEffect` 经 `:176`
+    `sourceItem.layer.effect` 动态实例化，`QQuickItemLayer::activateEffect()`
+    只设 `parentItem`），其析构移除父子项发出属性通知并重入某个 QML 绑定。
+    同 CI 对照：修复前 `prism_gallery` 6/120 崩（round 2 4/60），`qtminimal`
+    0/120、`prismminimal` 0/60 干净；栈与数据见 run 49976042430。修复：
+    `App::~App` 保留持久化等待与托盘清理后，在 `m_engine` 析构前
+    `m_windows.clear(); QCoreApplication::sendPostedEvents(nullptr,
+    QEvent::DeferredDelete);` 同步销毁 QML 窗口（与 Python 宿主
+    `_shutdown_app_runtime` 顺序一致；不改 `~Window` 延迟删除语义、QML、视觉与
+    API；Rust 宿主经 `prism::App` 析构一并生效）。验证：run 49990910713 修复后
+    `prism_gallery` 60/60、`qtminimal` 60/60、`prismminimal` 60/60 全部干净、
+    0 crash、0 core；Windows 自检 run 49990910613、Rust host desktop run
+    49990910749、Build All run 49990910617 均全绿。临时取证工作流已删除。
+    遗留：`rust-host-desktop.yml` 自身 core 捕获步骤仍按旧
+    `/tmp/core.gallery-*` 查找且排在 always() 对照步骤之前，未随本次修复改动。
 
 
 ## 七、构建与运行
