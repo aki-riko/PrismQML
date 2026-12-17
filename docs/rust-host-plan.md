@@ -32,23 +32,27 @@
 - Rust 宿主天然是独立原生进程/库，不走 `pip install prismqml` 的分发形态；
   它不会替换 Python 或 C++ 宿主。
 
-### 1.3 当前状态（合并提交 f87f8b2d）
+### 1.3 当前状态（main ac396d44）
 
 结论：**Windows 已可用；Linux/macOS 桌面、WASM、Android 模拟器、iOS 模拟器
-均在 CI 上跑通；尚未发布，真机未验证。** 下表各平台结论均出自 main 上
-f87f8b2d 的 CI 原文。
+均在 CI 上跑通，Android arm64-v8a 已在真机手动实跑通过；尚未发布，iOS 真机
+未验证。** 下表 CI 结论均出自 main 上 ac396d44 的 CI 原文（8 个工作流全部
+success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取消，
+重跑后 success）。
 
-| 平台 | 验证到什么程度 | 证据（f87f8b2d） | 平台文档 |
+| 平台 | 验证到什么程度 | 证据（ac396d44） | 平台文档 |
 |------|----------------|------------------|----------|
-| Windows | 真实窗口自检（每次连续 3 次）、Mica 像素与 Python 宿主一致、R1–R4-C 全部能力 | selfcheck run 49851709363；Build All 49851709693 | 本文 |
-| Linux / macOS | 编译、全部 cargo test、真实窗口自检（Linux 经 xvfb） | run 49851709373 | `rust-host-platform-desktop.md` |
-| WASM | 编译、链接、headless Chrome 真实加载，`check=overall result=OK` | run 49851709285 | `rust-host-platform-wasm.md` |
-| Android | x86_64 模拟器实跑 `total=4 passed=4`；arm64-v8a 只验证构建 | run 49851709469 | `rust-host-platform-android.md` |
-| iOS | 模拟器（x86_64 切片）实跑 `total=5 ok=5` | run 49851709684 | `rust-host-platform-ios.md` |
+| Windows | 真实窗口自检（每次连续 3 次）、gallery 冒烟、Mica 像素与 Python 宿主一致、R1–R4-C 全部能力 | selfcheck run 50004136601；Build All 50004136594 | 本文 |
+| Linux / macOS | 编译、全部 cargo test、真实窗口自检与 gallery 冒烟（Linux 经 xvfb）；拆解期偶发 SIGSEGV 已修复（第六节第 13 条） | run 50004136611 | `rust-host-platform-desktop.md` |
+| WASM | 编译、链接、headless Chrome 真实加载，`check=overall result=OK` | run 50004136663；工具链探针 50004136789 | `rust-host-platform-wasm.md` |
+| Android | x86_64 模拟器实跑 `total=4 passed=4`（CI 门禁）；arm64-v8a 真机实跑 3/3 `total=4 passed=4`（手动，非门禁） | run 50004136676 | `rust-host-platform-android.md` |
+| iOS | 模拟器（x86_64 切片）实跑 `total=5 ok=5` | run 50004136655 | `rust-host-platform-ios.md` |
 
 还不能称为正式可用的部分：
 
-1. **真机未验证**：Android 与 iOS 只在模拟器上实跑，arm64-v8a APK 从未在设备上运行。
+1. **iOS 真机未验证**：没有 iOS 设备，iOS 只在模拟器上实跑；Android 真机
+   只验证了一台 arm64-v8a 设备（OnePlus PKG110，Android 17），且为手动验证，
+   CI 无真机门禁，后续提交不会自动复验。
 2. **未发布**：crate 为 `0.1.0`、`publish = false`，只能从仓库源码构建，需自备 Qt SDK；
    没有面向使用者的入门文档，平台文档只记录接入与踩坑。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
@@ -424,7 +428,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] Logger / Store / SingleInstance（R4-A）：类型读写、watch/watchAll、batch、reset、panic 拦截；双进程 `is_running` 与通知回调，两进程均退出；
 - [x] SystemTray / Updater（R4-B）：真实托盘信号/菜单回调与状态读回，结束 hide；本机 mock 覆盖 updateAvailable / upToDate / checkFailed / 下载进度与完成 / 错误摘要；
 - [x] SqlListModel / TableListModel（R4-C）：模型由 Rust 创建并按值注册给 QML；1000 行、OFFSET/keyset 跨页、真实窗口委托与滚动；退出后数据库可删除；
-- [x] 跨平台构建（Android）：arm64-v8a 宿主库与 APK 由 CI 验证；
+- [x] 跨平台构建（Android）：arm64-v8a 宿主库与 APK 由 CI 验证；arm64-v8a 真机（OnePlus PKG110，Android 17）手动冷启动 3 次均 `total=4 passed=4`、0 crash（2026-12-17，APK 来自 run 50004136676）；
 - [x] Android 运行：x86_64 模拟器实跑 APK，`check=summary result=OK total=4 passed=4`（f87f8b2d，run 49851709469）；arm64-v8a 只构建；
 - [x] 跨平台构建（iOS）：模拟器宿主静态库由 CI 验证；
 - [x] iOS 运行：模拟器实跑探针，`summary total=5 ok=5 result=OK`（f87f8b2d，run 49851709684）；首帧后 QML Timer 与动画约 0.7–1.9 秒才起步，保持 Qt 默认渲染循环；

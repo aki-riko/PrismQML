@@ -129,8 +129,8 @@ RUST_HOST_ANDROID check=summary result=OK total=3 passed=3
 | 平台/形态 | 状态 | 证据 |
 |---|---|---|
 | x86_64 模拟器实跑 | ✅ 通过 | run 49810449977：`check=app/page/qml/window result=OK`、`summary result=OK total=4 passed=4`，job success |
-| arm64-v8a 构建 | ✅ 通过（只验证构建，未实跑） | 同 run 的 arm64 matrix 分支打出 APK 并上传 artifact |
-| 真机（模拟器以外） | 未验证 | — |
+| arm64-v8a 构建 | ✅ 通过 | 同 run 的 arm64 matrix 分支打出 APK 并上传 artifact |
+| arm64-v8a 真机实跑 | ✅ 通过（2026-12-17，手动） | main ac396d44 的 run 50004136676 产出的 arm64-v8a APK，一次性 debug 密钥签名后装到 OnePlus PKG110（Android 17 / API 37，`ro.product.cpu.abilist=arm64-v8a`）；冷启动 3 次均 `check=app/qml/window/page result=OK`、`summary result=OK total=4 passed=4`，每次启动后约 4 秒出 summary，crash 缓冲区 0 行，前台 Activity 为 `QtActivity`；截图可见标题栏、"Rust host on Android" 页面与底部导航。非门禁：CI 无真机，此结论不随后续提交自动复验 |
 | `armeabi-v7a` | 未验证 | — |
 
 ### 3.2 这一路踩过的坑（现象 → 根因 → 证据）
