@@ -365,8 +365,16 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     `prism_gallery` 60/60、`qtminimal` 60/60、`prismminimal` 60/60 全部干净、
     0 crash、0 core；Windows 自检 run 49990910613、Rust host desktop run
     49990910749、Build All run 49990910617 均全绿。临时取证工作流已删除。
-    遗留：`rust-host-desktop.yml` 自身 core 捕获步骤仍按旧
-    `/tmp/core.gallery-*` 查找且排在 always() 对照步骤之前，未随本次修复改动。
+    `rust-host-desktop.yml` 自身取证脚本同步修正（2e06c418）：`core_pattern`
+    改 `/tmp/core.%e.%p`，按 `/tmp/core.gallery.*`（Rust gallery）与
+    `/tmp/core.prism_gallery.*`（C++ 对照）匹配并选对应二进制跑 gdb；core
+    读取移到 always() 对照实验之后并改 always()（仍 exit 0 只报告，门禁不变）；
+    对照/C++ 对照步骤补 `ulimit -c unlimited`；C++ 对照循环改 `if` 包裹避免
+    `bash -e` 在崩溃时提前退出；合同测试同步锁定。验证：run 49997531837
+    （ubuntu/macos 均 success，Linux 日志 `CORE_PATTERN=/tmp/core.%e.%p`、
+    `CORE_MISSING` 两标签、`CORE_PRESENT size=0`，10 次 gdb/10 次 Rust
+    GOBACK_ONLY/10 次 C++ 对照均 clean）、Build All run 49997531890 九 job
+    success。
 
 
 ## 七、构建与运行
