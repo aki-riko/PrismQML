@@ -85,18 +85,28 @@ jobs:
           $log = ".artifacts/rust/prism-host/gallery-smoke.out"
           & $exe *>&1 | Tee-Object -FilePath $log
           $runStatus = $LASTEXITCODE
-          # The example prints GALLERY_SMOKE_PASS on success and exits 0, but
-          # its Qt teardown can still crash after the marker (observed on the
-          # Linux/macOS runners: exit 139 after the PASS line). The marker is
-          # the authoritative gate; the crash is reported for visibility.
-          # 示例成功时打印 GALLERY_SMOKE_PASS 并以 0 退出, 但其 Qt 拆解仍可能
-          # 在标记之后崩溃（Linux/macOS runner 实测: PASS 行后退出 139）。
-          # 以 PASS 标记为权威判定; 崩溃仅报告可见。
+          # Attribution of the teardown crash observed on the Linux/macOS
+          # runners (exit 139 after the PASS marker): the smoke now drops
+          # the App before exiting and prints GALLERY_SHUTDOWN ok. The gate
+          # requires that line; among non-zero exit codes only the signal
+          # deaths 139 (SIGSEGV) and 134 (SIGABRT) are tolerated, everything
+          # else fails even when the PASS marker is present.
+          # 拆解崩溃归因（Linux/macOS runner 实测 PASS 标记后退出 139）：冒烟
+          # 现改为先 drop App 再退出并打印 GALLERY_SHUTDOWN ok。门禁要求该行
+          # 存在；非零退出码只容忍信号崩溃 139（SIGSEGV）与 134（SIGABRT），
+          # 其余即使已有 PASS 标记也失败。
           if (-not (Select-String -Path $log -Pattern "GALLERY_SMOKE_PASS" -SimpleMatch)) {
             throw "gallery smoke missing GALLERY_SMOKE_PASS"
           }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_SHUTDOWN ok" -SimpleMatch)) {
+            throw "gallery smoke missing GALLERY_SHUTDOWN ok"
+          }
           if ($runStatus -ne 0) {
-            Write-Host "GALLERY_SMOKE_TEARDOWN exit=$runStatus (after PASS marker)"
+            if ($runStatus -eq 139 -or $runStatus -eq 134) {
+              Write-Host "GALLERY_SMOKE_TEARDOWN exit=$runStatus signal-crash tolerated"
+            } else {
+              throw "gallery smoke failed with exit code $runStatus"
+            }
           }
           Write-Host "GALLERY_SMOKE_OK"
       - name: Upload selfcheck logs

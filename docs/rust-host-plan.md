@@ -288,6 +288,17 @@ f87f8b2d 合入 main，当前状态与剩余缺口见 1.3 节。
     说明 childItems 不按位置排序。它足以证明第 10 页委托已创建、分页加载在
     QML 侧生效，但**不能证明该委托位于可见区域**。若需要可见区域证据，应按
     委托的 y 坐标与视口求交后再断言。
+11. **Rust 画廊冒烟的拆解崩溃（归因中，未验证）**：0bb425e5 的首轮 CI 里，
+    Linux/macOS 两台 runner 的 gallery 冒烟都打印 `GALLERY_SMOKE_PASS`
+    之后在进程退出阶段崩溃（139，SIGSEGV；Windows 不复现）。当时
+    `run_smoke` 在 App 仍存活时直接 `std::process::exit`，跳过 Rust 析构，
+    Qt 全局对象先于 QML 引擎被拆（`basic.rs` 的先 `drop(app)` 再 exit 在同样
+    runner 上是绿的）。修复提交改为：冒烟返回退出码 → 调用方 `drop(app)` →
+    打印 `GALLERY_SHUTDOWN ok` → exit；CI 门禁要求 PASS 与 SHUTDOWN 两行都在，
+    非零退出码只容忍 139/134，其余失败；Linux 失败时另有 gdb 取栈步骤。
+    **未验证项**：修复后的 Linux/macOS run 是否还崩、C++ `prism_gallery` 在
+    同环境是否同样崩（对照实验未做）、崩溃栈落在哪一侧。栈与对照结论出来前，
+    该项按"Rust 侧拆解顺序问题已修、是否仍有残留"跟踪。
 
 ## 七、构建与运行
 
@@ -344,7 +355,8 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 - [x] WASM Rust 示例：headless Chrome 实跑 `check=overall result=OK`（f87f8b2d，run 49851709285）；
 - [ ] Android / iOS 真机运行；
 - [x] Rust Gallery 示例（对应 `cpp/gallery/main.cpp`）：`rust/prism-host/examples/gallery.rs`，
-      Windows 真实窗口与 Linux/macOS 桌面 CI 冒烟输出 `GALLERY_SMOKE_PASS`（run 号待补）；
-      `PRISM_GRAB` 抓图未实现（见 1.3 节第 5 条）；
+      Windows 真实窗口 CI 冒烟 `GALLERY_SMOKE_PASS`（run 49958807665，0bb425e5；
+      3a9a0822 复验 run 49960094039）；Linux/macOS 拆解崩溃已按第六节第 11 条
+      修复，复验 run 进行中；`PRISM_GRAB` 抓图未实现（见 1.3 节第 5 条）；
 - [ ] 发布形态（crate 发布、入门文档、移动端应用模板）；
 - [x] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；托盘菜单已由用户真实输入验证 Esc 关闭与鼠标移动后外部点击关闭；点击菜单项后文本左移已修复（556f46d5），非 Basic `*styleimplplugin` 已移除（f2d824f0），首载异常态 20 次未能复现，点击透明阴影边距关闭已修复（64a989db，5/5 实测）；Particles 已确认未链入。

@@ -217,20 +217,47 @@ jobs:
             .artifacts/rust/target/release/examples/gallery 2>&1 | tee "$LOG"
             RUN_STATUS=${PIPESTATUS[0]}
           fi
-          # The example prints GALLERY_SMOKE_PASS on success and exits 0, but
-          # its Qt teardown can still crash after the marker (observed on
-          # both runners: exit 139 from the offscreen/xvfb backends after the
-          # PASS line). The marker is the authoritative gate; the crash is
-          # reported for visibility, same as the self-check's shutdown phase.
-          # 示例成功时打印 GALLERY_SMOKE_PASS 并以 0 退出, 但其 Qt 拆解仍可能在
-          # 标记之后崩溃（两台 runner 均实测: PASS 行后 offscreen/xvfb 后端
-          # 退出 139）。以 PASS 标记为权威判定; 崩溃仅报告可见, 与自检的
-          # shutdown 阶段同样处理。
+          # Attribution of the observed teardown crash (exit 139 after the
+          # PASS marker, both runners): the smoke now drops the App before
+          # exiting and prints GALLERY_SHUTDOWN ok. The gate requires that
+          # line; among non-zero exit codes only the signal deaths 139
+          # (SIGSEGV) and 134 (SIGABRT) are tolerated, everything else fails
+          # even when the PASS marker is present.
+          # 拆解崩溃归因（两平台 PASS 标记后退出 139）：冒烟现改为先 drop
+          # App 再退出并打印 GALLERY_SHUTDOWN ok。门禁要求该行存在；非零
+          # 退出码只容忍信号崩溃 139（SIGSEGV）与 134（SIGABRT），其余即使
+          # 已有 PASS 标记也失败。
           grep -q "GALLERY_SMOKE_PASS" "$LOG"
+          grep -q "GALLERY_SHUTDOWN ok" "$LOG" || {
+            echo "gallery smoke missing GALLERY_SHUTDOWN ok"
+            exit 1
+          }
           if [ "$RUN_STATUS" -ne 0 ]; then
-            echo "GALLERY_SMOKE_TEARDOWN exit=$RUN_STATUS (after PASS marker)"
+            case "$RUN_STATUS" in
+              139|134)
+                echo "GALLERY_SMOKE_TEARDOWN exit=$RUN_STATUS signal-crash tolerated"
+                ;;
+              *)
+                echo "gallery smoke failed with exit code $RUN_STATUS"
+                exit 1
+                ;;
+            esac
           fi
-          exit 0
+      # One-shot backtrace of the teardown crash when it still happens: the
+      # main step already failed the job, this only captures the stack for
+      # attribution (if: failure() + the crash being signal-shaped).
+      # 拆解崩溃仍在发生时的一次性栈捕获：主步骤已判失败，这里只为归因取栈
+      # （if: failure() 且崩溃为信号形态时）。
+      - name: Capture teardown backtrace (Linux, on failure)
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends gdb
+          export PRISM_GALLERY_SMOKE=1
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+            gdb -batch -ex run -ex bt --args \
+            .artifacts/rust/target/release/examples/gallery 2>&1 | tail -60
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4

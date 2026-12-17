@@ -238,20 +238,33 @@ fn main() {
         drop(app);
         std::process::exit(code);
     }
-    run_smoke(&mut window, &pages_dir);
+    // The smoke result travels back as a code instead of exiting inside
+    // run_smoke: process::exit skips Rust destructors, so dropping the App
+    // (QApplication, QML engine, window) must happen first or Qt globals are
+    // torn down while the engine is still alive — the teardown crash observed
+    // on the Linux/macOS runners (exit 139 after the PASS marker).
+    // 冒烟结果以退出码返回而不是在 run_smoke 内退出：process::exit 不跑 Rust
+    // 析构，必须先 drop App（QApplication、QML 引擎、窗口），否则引擎还活着
+    // 时 Qt 全局对象被拆——Linux/macOS runner 上 PASS 标记后 139 的拆解崩溃
+    // 即由此而来。
+    let code = run_smoke(&mut window, &pages_dir);
     drop(app);
+    println!("GALLERY_SHUTDOWN ok");
+    std::process::exit(code);
 }
 
 /// CI smoke mode (PRISM_GALLERY_SMOKE=1): after the window is shown, walk
 /// every page and verify navigation, then run the C++ gallery's
 /// PRISM_GALLERY_TEST_GOBACK sequence (0→2→5, goBack twice back to 0, the
 /// third goBack returns false), check for QML/Qt warnings throughout, and
-/// exit with GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL.
+/// print GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL. Returns the process exit
+/// code; the caller drops the App and exits (see main).
 /// CI 冒烟模式（PRISM_GALLERY_SMOKE=1）：窗口显示后逐页遍历并确认导航
 /// 生效，再按 C++ 版 PRISM_GALLERY_TEST_GOBACK 序列验证 goBack
 /// （0→2→5，两次 goBack 回到 0，第三次返回 false），期间检查 QML/Qt
-/// 告警，最后打印 GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL 并退出。
-fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) {
+/// 告警，打印 GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL。返回进程退出码；
+/// 由调用方 drop App 后退出（见 main）。
+fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
     logger::set_level(logger::Level::Warning);
     // Count Qt/QML warnings from here on; the raw lines go to
     // <artifact>/gallery-smoke/warnings.log like the self-check's log.
@@ -383,16 +396,16 @@ fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) {
     match failure {
         Some(reason) => {
             println!("GALLERY_SMOKE_FAIL reason={reason} warnings={warnings}");
-            std::process::exit(1);
+            1
         }
         None if warnings != 0 => {
             println!("GALLERY_SMOKE_FAIL reason=warnings warnings={warnings}");
-            std::process::exit(1);
+            1
         }
         None => {
             println!("GOBACK_TEST_PASS");
             println!("GALLERY_SMOKE_PASS warnings=0");
-            std::process::exit(0);
+            0
         }
     }
 }

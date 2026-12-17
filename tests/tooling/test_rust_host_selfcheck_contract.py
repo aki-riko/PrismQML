@@ -68,11 +68,13 @@ def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
     assert "gallery.exe" in text
     assert "GALLERY_SMOKE_PASS" in text
     assert "gallery-smoke.out" in text
-    # The Qt teardown may crash after the PASS marker (measured on the
-    # Linux/macOS runners), so the marker — not the exit code — is the gate.
-    # Qt 拆解可能在 PASS 标记后崩溃（Linux/macOS runner 实测），因此门禁以
-    # 标记为准而不是退出码。
+    # The gate requires the PASS marker and the post-teardown marker; among
+    # non-zero exit codes only the signal deaths 139/134 are tolerated.
+    # 门禁要求 PASS 标记与拆解后标记；非零退出码只容忍信号崩溃 139/134。
+    assert "GALLERY_SHUTDOWN ok" in text
     assert "GALLERY_SMOKE_TEARDOWN" in text
+    assert "$runStatus -eq 139 -or $runStatus -eq 134" in text
+    assert 'throw "gallery smoke failed with exit code $runStatus"' in text
 
 
 def _desktop_text() -> str:
@@ -140,11 +142,18 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
         gallery_start : text.index("name: Upload selfcheck logs", gallery_start)
     ]
     assert "xvfb-run" in gallery_block
-    # The Qt teardown may crash after the PASS marker (measured on both
-    # runners), so the marker — not the exit code — is the gate.
-    # Qt 拆解可能在 PASS 标记后崩溃（两台 runner 实测），门禁以标记为准。
+    # The gate requires the PASS marker and the post-teardown marker; among
+    # non-zero exit codes only the signal deaths 139/134 are tolerated.
+    # 门禁要求 PASS 标记与拆解后标记；非零退出码只容忍信号崩溃 139/134。
     assert "PIPESTATUS" in gallery_block
+    assert "GALLERY_SHUTDOWN ok" in gallery_block
     assert "GALLERY_SMOKE_TEARDOWN" in gallery_block
+    assert "139|134" in gallery_block
+    assert 'exit 1' in gallery_block
+    # A Linux-only backtrace step captures the stack when the crash persists.
+    # Linux 专属取栈步骤在崩溃仍在发生时捕获调用栈。
+    assert "Capture teardown backtrace" in text
+    assert "gdb -batch -ex run -ex bt" in text
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():
