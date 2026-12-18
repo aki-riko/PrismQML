@@ -180,6 +180,14 @@ fn check_logger_and_store() {
     println!("CHECK store watch panic contained PASS");
 }
 
+// Stage-2 queued page creation acceptance lives beside this example so the file
+// stays inside the AGENTS.md 5.1 line limit. Cargo compiles it as part of the
+// `basic` example target through this declaration.
+// 阶段二排队建页验收放在本示例旁边，使该文件留在 AGENTS.md 5.1 行数上限之内。
+// Cargo 经此声明把它编进 `basic` 示例目标。
+#[path = "page_queue_check.rs"]
+mod page_queue_check;
+
 #[cxx_qt::bridge]
 mod consumer {
     unsafe extern "C++" {
@@ -548,6 +556,17 @@ fn main() {
     // Attribution experiment: self-check window phase is done.
     // 归因实验：自检窗口阶段结束。
     prismqml::selfcheck::set_warning_phase(1);
+
+    // Stage 2: a page queued for creation must really come into existence.
+    // 阶段二：排队的页面必须真的存在。
+    let page_failures = page_queue_check::check_queued_page_creation(
+        &mut window,
+        child_index,
+    );
+    if page_failures != 0 {
+        eprintln!("HOST_SELFCHECK_FAIL queued page creation checks failed");
+    }
+
     // The window handle borrows App; release it before creating the tray.
     // 窗口句柄借用 App；创建托盘前先释放。
     drop(window);
@@ -620,7 +639,12 @@ fn main() {
         "SHUTDOWN warnings={}",
         prismqml::selfcheck::warning_count()
     );
-    let final_code = if exit_code == 0 && tray_failures == 0 && db_removed && icon_failures == 0 {
+    let final_code = if exit_code == 0
+        && tray_failures == 0
+        && db_removed
+        && icon_failures == 0
+        && page_failures == 0
+    {
         0
     } else {
         1
