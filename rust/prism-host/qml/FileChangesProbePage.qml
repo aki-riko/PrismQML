@@ -33,10 +33,18 @@ Rectangle {
     property string probeTitle: "file-changes-probe"
 
     // Aggregated row mirrors for QmlObject readers. The unit separator keeps
-    // values distinguishable.
+    // values distinguishable. probeStagedTypes/probeCheckboxStates pin the
+    // typed-cell contract: staged must arrive as a real boolean (typeof) and
+    // a false cell must render unchecked in CheckBox.checked - a string
+    // "false" would be truthy.
     // 供 QmlObject 读取器的行聚合镜像。单元分隔符保证取值可区分。
+    // probeStagedTypes / probeCheckboxStates 钉住带类型单元契约：staged 必须
+    // 是真布尔（typeof），且 false 单元在 CheckBox.checked 里呈未勾选——
+    // 字符串 "false" 会是真值。
     property string probeTextsJoined: ""
     property string probeCountText: ""
+    property string probeStagedTypes: ""
+    property string probeCheckboxStates: ""
 
     // ==================== Public Methods 公开方法 ====================
     // Refresh the mirrored properties from the model's current rows.
@@ -47,16 +55,28 @@ Rectangle {
         if (count <= 0) {
             probeTextsJoined = "";
             probeCountText = "0";
+            probeStagedTypes = "";
+            probeCheckboxStates = "";
             return;
         }
         var viaModel = [];
+        var types = [];
+        var checks = [];
         for (var r = 0; r < count; ++r) {
             var item = fileChangeModel.getRow(r);
             viaModel.push(String(item.path) + " [" + String(item.status)
                 + "] staged=" + String(item.staged));
+            types.push(typeof item.staged);
+            // CheckBox binding semantics: checked is exactly the truthiness
+            // of the bound value, so mirror it without instantiating one.
+            // CheckBox 绑定语义：checked 就是被绑值的真值，直接镜像而无需
+            // 实例化控件。
+            checks.push(item.staged ? "true" : "false");
         }
         probeTextsJoined = viaModel.join("\u0001");
         probeCountText = String(count);
+        probeStagedTypes = types.join("\u0001");
+        probeCheckboxStates = checks.join("\u0001");
     }
 
     // ==================== Content 内容 ====================

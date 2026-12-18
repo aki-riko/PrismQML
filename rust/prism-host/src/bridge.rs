@@ -114,30 +114,50 @@ pub(crate) mod ffi {
         // 通用列表模型的不透明句柄表 id 来源；只经下方的 C++ 入口创建与销毁。
         fn prism_list_model_new(callback: Box<ListModelCallback>) -> usize;
         fn prism_list_model_destroy(handle: usize);
+        // Typed cells cross as parallel (kind, payload) vectors: kind codes
+        // match StoreValue (0 null, 1 bool, 2 int32, 3 float64, 4 string) and
+        // payloads carry the formatted value; cxx 0.10 rejects nested Vec
+        // generics, hence two flat vectors instead of one typed vector.
+        // 带类型单元以平行的 (kind, 负载) 向量跨界：kind 编码与 StoreValue
+        // 一致（0 空、1 布尔、2 int32、3 float64、4 字符串），负载携带格式化
+        // 值；cxx 0.10 不接受嵌套 Vec 泛型，故用两个平铺向量。
         unsafe fn prism_list_model_insert_row(
             handle: usize,
             row: usize,
-            cells: Vec<String>,
+            kinds: Vec<i32>,
+            payloads: Vec<String>,
         );
         unsafe fn prism_list_model_remove_row(handle: usize, row: usize);
         unsafe fn prism_list_model_set_cell(
             handle: usize,
             row: usize,
             column: usize,
-            value: String,
+            kind: i32,
+            payload: String,
         );
-        // Rows arrive as a flattened (rowCount, cellCount-per-row is implicit:
-        // every row has the same column count as role_names) payload plus one
-        // concatenated cell vector; cxx 0.10 rejects nested Vec generics.
-        // 行数据以展负载送达（行数列 + 拼接单元格向量；每行列数与
-        // role_names 相同）；cxx 0.10 不接受嵌套 Vec 泛型。
+        // Rows arrive as a flattened payload (row count plus cells in
+        // row-major order; every row has the same column count as
+        // role_names) with kinds as a parallel vector.
+        // 行数据以展平负载送达（行数加按行主序的单元格；每行列数与
+        // role_names 相同），kind 以平行向量送达。
         unsafe fn prism_list_model_reset_rows(
             handle: usize,
             row_count: usize,
-            cells: Vec<String>,
+            kinds: Vec<i32>,
+            payloads: Vec<String>,
         );
         fn prism_list_model_row_count(handle: usize) -> usize;
-        fn prism_list_model_cell(handle: usize, row: usize, column: usize) -> String;
+        // Writes (kind, payload) through out pointers; cxx has no tuple
+        // return in this version. Codes documented at insert_row above.
+        // 经出参指针写出 (kind, 负载)；本版本 cxx 无元组返回。编码见上方
+        // insert_row 注释。
+        unsafe fn prism_list_model_cell(
+            handle: usize,
+            row: usize,
+            column: usize,
+            kind: *mut i32,
+            payload: *mut String,
+        );
 
         // (The application-root-QML / context-property / window-control /
         // QApplication declarations live in bridge_root.rs; cxx merges both
@@ -590,11 +610,37 @@ pub(crate) mod ffi {
         type ListModelCallback;
         fn lm_role_names(self: &ListModelCallback) -> Vec<String>;
         fn lm_row_count(self: &ListModelCallback) -> usize;
-        fn lm_cell(self: &ListModelCallback, row: usize, column: usize) -> String;
-        fn lm_insert_row(self: &ListModelCallback, row: usize, cells: &Vec<String>);
+        // Writes (kind, payload) through out pointers; kind codes documented
+        // at the extern "C++" insert_row declaration.
+        // 经出参指针写出 (kind, 负载)；kind 编码见 extern "C++" 侧
+        // insert_row 声明处。
+        fn lm_cell(
+            self: &ListModelCallback,
+            row: usize,
+            column: usize,
+            kind: &mut i32,
+            payload: &mut String,
+        );
+        fn lm_insert_row(
+            self: &ListModelCallback,
+            row: usize,
+            kinds: &Vec<i32>,
+            payloads: &Vec<String>,
+        );
         fn lm_remove_row(self: &ListModelCallback, row: usize);
-        fn lm_set_cell(self: &ListModelCallback, row: usize, column: usize, value: &str);
-        fn lm_reset_rows(self: &ListModelCallback, row_count: usize, cells: &Vec<String>);
+        fn lm_set_cell(
+            self: &ListModelCallback,
+            row: usize,
+            column: usize,
+            kind: i32,
+            payload: &str,
+        );
+        fn lm_reset_rows(
+            self: &ListModelCallback,
+            row_count: usize,
+            kinds: &Vec<i32>,
+            payloads: &Vec<String>,
+        );
 
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);

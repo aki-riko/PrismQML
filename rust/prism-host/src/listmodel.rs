@@ -21,6 +21,51 @@ use std::cell::RefCell;
 use crate::callbacks::run_guarded_with;
 use crate::ffi;
 
+/// One typed cell value crossing the FFI boundary.
+/// 跨越 FFI 边界的一个带类型单元格值。
+#[derive(Clone, Debug, PartialEq)]
+pub enum CellValue {
+    /// QML sees `null`. QML 侧为 `null`。
+    Null,
+    /// QML sees a boolean (`CheckBox.checked`, truthiness work as expected).
+    /// QML 侧为布尔（`CheckBox.checked`、真值判断如预期工作）。
+    Bool(bool),
+    /// QML sees a 32-bit integer. QML 侧为 32 位整数。
+    Int(i32),
+    /// QML sees a double. QML 侧为双精度。
+    Double(f64),
+    /// QML sees a string. QML 侧为字符串。
+    String(String),
+}
+
+impl CellValue {
+    /// Kind code matching `StoreValue::from_parts` (shim_services.cpp's
+    /// partsOf). Payload carries everything except Null/String-as-is.
+    /// kind 编码与 StoreValue::from_parts（shim_services.cpp 的 partsOf）一致；
+    /// Null 与 String 之外负载携带其余值。
+    pub(crate) fn to_ffi(&self) -> (i32, String) {
+        match self {
+            Self::Null => (0, String::new()),
+            Self::Bool(value) => (1, (*value).to_string()),
+            Self::Int(value) => (2, value.to_string()),
+            Self::Double(value) => (3, value.to_string()),
+            Self::String(value) => (4, value.clone()),
+        }
+    }
+
+    /// Inverse of [`to_ffi`](Self::to_ffi); unknown kinds degrade to Null.
+    /// [`to_ffi`](Self::to_ffi) 的逆；未知 kind 退化为 Null。
+    pub(crate) fn from_ffi(kind: i32, payload: &str) -> Self {
+        match kind {
+            1 => Self::Bool(payload == "true" || payload == "1"),
+            2 => Self::Int(payload.parse().unwrap_or_default()),
+            3 => Self::Double(payload.parse().unwrap_or_default()),
+            4 => Self::String(payload.to_owned()),
+            _ => Self::Null,
+        }
+    }
+}
+
 /// Implement this trait to back a [`ListModel`] with your own data.
 /// 实现此 trait，用自己的数据支撑一个 [`ListModel`]。
 ///
@@ -38,28 +83,48 @@ pub trait ListModelBackend {
     /// 当前行数。
     fn row_count(&self) -> usize;
 
-    /// Value of one cell, addressed by `(row, column)` indices.
-    /// 一个单元格的值，以 `(行, 列)` 索引寻址。
-    fn cell(&self, row: usize, column: usize) -> String;
+    /// Value of one cell, addressed by `(row, column)` indices. Default: the
+    /// string form of [`cell_text`](Self::cell_text) - override either side
+    /// when migrating.
+    /// 一个单元格的值，以 `(行, 列)` 索引寻址。默认实现：
+    /// [`cell_text`](Self::cell_text) 的字符串形态——迁移时覆盖任一侧即可。
+    fn cell(&self, row: usize, column: usize) -> CellValue {
+        CellValue::String(self.cell_text(row, column))
+    }
 
-    /// Insert a full row (one string per column) at `row`; called from inside
-    /// the model's `begin/endInsertRows` pair.
-    /// 在 `row` 处插入一整行（每列一个字符串）；在模型的 begin/endInsertRows
-    /// 对内被调用。
-    fn insert_row(&mut self, row: usize, cells: Vec<String>);
+    /// String form of one cell (legacy shape; the default `cell` builds on
+    /// it). Override when you want non-string cells.
+    /// 一个单元格的字符串形态（遗留形状；默认的 `cell` 构建于其上）。需要
+    /// 非字符串单元时覆盖它。
+    fn cell_text(&self, row: usize, column: usize) -> String {
+        match self.cell(row, column) {
+            CellValue::Null => String::new(),
+            CellValue::Bool(value) => value.to_string(),
+            CellValue::Int(value) => value.to_string(),
+            CellValue::Double(value) => value.to_string(),
+            CellValue::String(value) => value,
+        }
+    }
 
-    /// Remove the row at `row`; called from inside `begin/endRemoveRows`.
+    /// Insert a full row at `row`; called from inside the model's
+    /// begin/endInsertRows pair. Default: wrap each cell's string form into
+    /// [`CellValue::String`].
+    /// 在 `row` 处插入一整行；在模型的 begin/endInsertRows 对内被调用。默认
+    /// 实现：把每列字符串包成 [`CellValue::String`]。
+    fn insert_row(&mut self, row: usize, cells: Vec<CellValue>);
+
+    /// Remove the row at `row`; called from inside begin/endRemoveRows.
     /// 移除 `row` 处的行；在 begin/endRemoveRows 内被调用。
     fn remove_row(&mut self, row: usize);
 
     /// Replace the value of one cell; followed by `dataChanged` in QML.
     /// 替换一个单元格的值；随后 QML 收到 `dataChanged`。
-    fn set_cell(&mut self, row: usize, column: usize, value: String);
+    fn set_cell(&mut self, row: usize, column: usize, value: CellValue);
 
-    /// Replace every row; called from inside `begin/endResetModel`. Default:
+    /// Replace every row; called from inside begin/endResetModel. Default:
     /// clear then insert each row in order.
     /// 替换全部行；在 begin/endResetModel 内被调用。默认实现：清空后逐行插入。
-    fn reset_rows(&mut self, rows: Vec<Vec<String>>) {
+    fn reset_rows(&mut self, rows: Vec<Vec<CellValue>>) {
         let count = self.row_count();
         for row in (0..count).rev() {
             self.remove_row(row);
@@ -147,6 +212,10 @@ impl ListModelCallback {
 
     // ---- cxx bridge entry points (declared in bridge.rs extern "Rust") ----
     // ---- cxx 桥接入口（在 bridge.rs 的 extern "Rust" 中声明） ----------------
+    // Typed cells cross as parallel (kind, payload) vectors; cxx 0.10 rejects
+    // nested generics, so kinds are i32 and payloads are strings.
+    // 带类型单元以平行的 (kind, 负载) 向量跨界；cxx 0.10 不接受嵌套泛型，
+    // 故 kind 为 i32、负载为字符串。
     pub fn lm_role_names(&self) -> Vec<String> {
         self.with("listModel.roleNames", |backend| backend.role_names())
             .unwrap_or_default()
@@ -156,39 +225,58 @@ impl ListModelCallback {
         self.with("listModel.rowCount", |b| b.row_count()).unwrap_or(0)
     }
 
-    pub fn lm_cell(&self, row: usize, column: usize) -> String {
-        self.with("listModel.cell", |b| b.cell(row, column))
-            .unwrap_or_default()
+    pub fn lm_cell(&self, row: usize, column: usize, kind: &mut i32, payload: &mut String) {
+        let value = self
+            .with("listModel.cell", |b| b.cell(row, column))
+            .unwrap_or(CellValue::Null);
+        let (cell_kind, cell_payload) = value.to_ffi();
+        *kind = cell_kind;
+        *payload = cell_payload;
     }
 
-    pub fn lm_insert_row(&self, row: usize, cells: &Vec<String>) {
-        let owned: Vec<String> = cells.clone();
-        self.with_mut("listModel.insertRow", move |b| b.insert_row(row, owned));
+    pub fn lm_insert_row(&self, row: usize, kinds: &Vec<i32>, payloads: &Vec<String>) {
+        let cells: Vec<CellValue> = kinds
+            .iter()
+            .zip(payloads.iter())
+            .map(|(kind, payload)| CellValue::from_ffi(*kind, payload))
+            .collect();
+        self.with_mut("listModel.insertRow", move |b| b.insert_row(row, cells));
     }
 
     pub fn lm_remove_row(&self, row: usize) {
         self.with_mut("listModel.removeRow", move |b| b.remove_row(row));
     }
 
-    pub fn lm_set_cell(&self, row: usize, column: usize, value: &str) {
-        let owned = value.to_owned();
+    pub fn lm_set_cell(&self, row: usize, column: usize, kind: i32, payload: &str) {
+        let value = CellValue::from_ffi(kind, payload);
         self.with_mut("listModel.setCell", move |b| {
-            b.set_cell(row, column, owned)
+            b.set_cell(row, column, value)
         });
     }
 
     // Flat payload: row count plus cells concatenated in row-major order;
-    // every row carries the same column count (the role list length).
+    // every row carries the same column count (the role list length). Kinds
+    // arrive as a parallel vector of the same length.
     // 展平负载：行数加按行主序拼接的单元格；每行列数相同（角色列表长度）。
-    pub fn lm_reset_rows(&self, row_count: usize, cells: &Vec<String>) {
-        let flat: Vec<String> = cells.clone();
+    // kind 以等长的平行向量送达。
+    pub fn lm_reset_rows(
+        &self,
+        row_count: usize,
+        kinds: &Vec<i32>,
+        payloads: &Vec<String>,
+    ) {
+        let cells: Vec<CellValue> = kinds
+            .iter()
+            .zip(payloads.iter())
+            .map(|(kind, payload)| CellValue::from_ffi(*kind, payload))
+            .collect();
         self.with_mut("listModel.resetRows", move |backend| {
             let columns = backend.role_names().len();
-            let mut rows: Vec<Vec<String>> = Vec::with_capacity(row_count);
+            let mut rows: Vec<Vec<CellValue>> = Vec::with_capacity(row_count);
             for index in 0..row_count {
                 let start = index * columns;
-                let end = (start + columns).min(flat.len());
-                rows.push(flat[start..end].to_vec());
+                let end = (start + columns).min(cells.len());
+                rows.push(cells[start..end].to_vec());
             }
             backend.reset_rows(rows);
         });
@@ -233,8 +321,8 @@ impl ListModelEntry {
 
     /// One cell's value through the guarded callback.
     /// 经守护回调读一个单元格。
-    pub fn cell(&self, row: usize, column: usize) -> String {
-        self.with(|b| b.cell(row, column)).unwrap_or_default()
+    pub fn cell(&self, row: usize, column: usize) -> CellValue {
+        self.with(|b| b.cell(row, column)).unwrap_or(CellValue::Null)
     }
 
     /// Insert a row through the guarded callback; false when the call degraded
@@ -243,7 +331,10 @@ impl ListModelEntry {
     /// 经守护回调插入一行；降级（重入借用或后端 panic）时为 false——可观测的
     /// 重入契约。
     pub fn insert_row(&self, row: usize, cells: &[&str]) -> bool {
-        let owned: Vec<String> = cells.iter().map(|cell| (*cell).to_owned()).collect();
+        let owned: Vec<CellValue> = cells
+            .iter()
+            .map(|cell| CellValue::String((*cell).to_owned()))
+            .collect();
         self.with_mut(move |b| b.insert_row(row, owned)).is_some()
     }
 
@@ -274,18 +365,40 @@ impl ListModelEntry {
 /// the returned handle stays valid for mutation calls while the model lives.
 /// A destroyed model makes every method fail observably (defaults / no-ops),
 /// matching the [`crate::QmlObject`] contract.
+/// Neither `Send` nor `Sync`: like `App`/`Config`, the handle pins itself to
+/// the GUI thread, so a mutator can never run on a second thread while Qt is
+/// mid-`beginInsertRows`. Pinned by the compile-fail doctests below.
 /// 一个活动的 Rust 驱动列表模型，经宿主共享句柄表寻址。用
 /// [`crate::App::register_list_model`] 构造：它接收后端、创建 C++
 /// QAbstractListModel、注册为 QML context property 并把对象所有权交给引擎——
 /// 返回的句柄在模型存活期间保持可用于变更调用。模型销毁后每个方法都可观测地
 /// 失败（默认值/空操作），与 [`crate::QmlObject`] 契约一致。
+/// 既非 Send 也非 Sync：与 App/Config 相同，句柄把自己钉在 GUI 线程上，变更
+/// 方法永远不可能在 Qt 处于 beginInsertRows 中途时于第二个线程运行。下方
+/// compile-fail doctest 钉住这一点。
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prismqml::ListModel>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<prismqml::ListModel>();
+/// ```
 pub struct ListModel {
     id: usize,
+    // Rc is !Send + !Sync, so the handle cannot leave the App's GUI thread.
+    // Rc 是 !Send + !Sync，句柄不能离开 App 所在的 GUI 线程。
+    _not_send_sync: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl ListModel {
     pub(crate) fn new(id: usize) -> Self {
-        Self { id }
+        Self {
+            id,
+            _not_send_sync: std::marker::PhantomData,
+        }
     }
 
     /// The handle-table id, for diagnostics. Not an address: only crate
@@ -301,23 +414,31 @@ impl ListModel {
         ffi::prism_list_model_row_count(self.id)
     }
 
-    /// Value of one cell; empty string when out of range or the model is gone.
-    /// 一个单元格的值；越界或模型已失效时为空串。
-    pub fn cell(&self, row: usize, column: usize) -> String {
-        ffi::prism_list_model_cell(self.id, row, column)
+    /// Value of one cell; Null when out of range or the model is gone.
+    /// 一个单元格的值；越界或模型已失效时为 Null。
+    pub fn cell(&self, row: usize, column: usize) -> CellValue {
+        let mut kind: i32 = 0;
+        let mut payload = String::new();
+        // Safety: same handle-table contract as insert_row below; both out
+        // parameters are owned locals living for the whole call.
+        // 安全性：与下方 insert_row 相同的句柄表契约；两个出参都是覆盖整个
+        // 调用存续期的自有局部量。
+        unsafe { ffi::prism_list_model_cell(self.id, row, column, &mut kind, &mut payload) };
+        CellValue::from_ffi(kind, &payload)
     }
 
     /// Insert a full row at `row` (clamped into range by the model); QML
     /// ListView sees rowsInserted.
     /// 在 `row` 处插入一整行（由模型夹紧到范围内）；QML ListView 收到
     /// rowsInserted。
-    pub fn insert_row(&self, row: usize, cells: &[&str]) {
-        let owned: Vec<String> = cells.iter().map(|cell| (*cell).to_owned()).collect();
+    pub fn insert_row(&self, row: usize, cells: &[CellValue]) {
+        let (kinds, payloads): (Vec<i32>, Vec<String>) =
+            cells.iter().map(|cell| cell.to_ffi()).unzip();
         // Safety: the id resolves through the shim's QPointer table; a dead
         // model degrades to a no-op inside the C++ entry.
         // 安全性：id 经 shim 的 QPointer 句柄表解析；失效模型在 C++ 入口内
         // 退化为空操作。
-        unsafe { ffi::prism_list_model_insert_row(self.id, row, owned) };
+        unsafe { ffi::prism_list_model_insert_row(self.id, row, kinds, payloads) };
     }
 
     /// Remove the row at `row`; out-of-range indices are no-ops.
@@ -331,31 +452,37 @@ impl ListModel {
     /// Replace one cell's value; QML delegates bound to that role refresh
     /// via dataChanged.
     /// 替换一个单元格的值；绑定该角色的 QML 委托经 dataChanged 刷新。
-    pub fn set_cell(&self, row: usize, column: usize, value: &str) {
+    pub fn set_cell(&self, row: usize, column: usize, value: &CellValue) {
+        let (kind, payload) = value.to_ffi();
         // Safety: same handle-table contract as insert_row above.
         // 安全性：与 insert_row 相同的句柄表契约。
-        unsafe {
-            ffi::prism_list_model_set_cell(self.id, row, column, value.to_owned())
-        };
+        unsafe { ffi::prism_list_model_set_cell(self.id, row, column, kind, payload) };
     }
 
     /// Replace every row with the given values (role order = columns).
     /// 用给定值替换全部行（角色顺序即列顺序）。
-    pub fn reset_rows(&self, rows: &[Vec<&str>]) {
-        let flat: Vec<String> = rows
-            .iter()
-            .flat_map(|row| row.iter().map(|cell| (*cell).to_owned()))
-            .collect();
+    pub fn reset_rows(&self, rows: &[Vec<CellValue>]) {
+        let mut kinds: Vec<i32> = Vec::new();
+        let mut payloads: Vec<String> = Vec::new();
+        for row in rows {
+            for cell in row {
+                let (kind, payload) = cell.to_ffi();
+                kinds.push(kind);
+                payloads.push(payload);
+            }
+        }
         // Safety: same handle-table contract as insert_row above.
         // 安全性：与 insert_row 相同的句柄表契约。
-        unsafe { ffi::prism_list_model_reset_rows(self.id, rows.len(), flat) };
+        unsafe { ffi::prism_list_model_reset_rows(self.id, rows.len(), kinds, payloads) };
     }
 
-    /// Destroy the model now instead of waiting for the engine (self-checks
-    /// and embedded lifecycle management; registered models are normally
-    /// owned by the engine and deleted with it).
-    /// 立即销毁模型而不是等引擎（自检与嵌入式生命周期管理；已注册模型通常
-    /// 由引擎拥有并随其删除）。
+    /// Destroy the model now instead of waiting for the engine. Stage-1's
+    /// API rule keeps delete/destroy off the public surface: registered
+    /// models are owned by the engine and deleted with it, so this entry
+    /// exists for self-checks only.
+    /// 立即销毁模型而不是等引擎。阶段 1 的 API 规则使 delete/destroy 不进公开
+    /// 面：已注册模型由引擎拥有并随其删除，故此入口仅供自检使用。
+    #[cfg(feature = "selfcheck")]
     pub fn destroy(&self) {
         ffi::prism_list_model_destroy(self.id);
     }
@@ -383,7 +510,7 @@ mod nested_borrow_tests {
         fn row_count(&self) -> usize {
             self.rows.borrow().len()
         }
-        fn cell(&self, row: usize, column: usize) -> String {
+        fn cell_text(&self, row: usize, column: usize) -> String {
             let rows = self.rows.borrow();
             if column == 0 {
                 rows.get(row).cloned().unwrap_or_default()
@@ -391,11 +518,15 @@ mod nested_borrow_tests {
                 String::new()
             }
         }
-        fn insert_row(&mut self, row: usize, cells: Vec<String>) {
+        fn insert_row(&mut self, row: usize, cells: Vec<CellValue>) {
             match self.rows.try_borrow_mut() {
                 Ok(mut rows) => {
                     let target = row.min(rows.len());
-                    rows.insert(target, cells.first().cloned().unwrap_or_default());
+                    let first = match cells.first() {
+                        Some(CellValue::String(value)) => value.clone(),
+                        _ => String::new(),
+                    };
+                    rows.insert(target, first);
                     self.nested_succeeded.set(Some(true));
                 }
                 Err(_) => self.nested_succeeded.set(Some(false)),
@@ -406,13 +537,20 @@ mod nested_borrow_tests {
                 self.rows.borrow_mut().remove(row);
             }
         }
-        fn set_cell(&mut self, row: usize, column: usize, value: String) {
+        fn set_cell(&mut self, row: usize, column: usize, value: CellValue) {
             if column != 0 {
                 return;
             }
+            let text = match value {
+                CellValue::String(text) => text,
+                CellValue::Null => String::new(),
+                CellValue::Bool(flag) => flag.to_string(),
+                CellValue::Int(number) => number.to_string(),
+                CellValue::Double(number) => number.to_string(),
+            };
             let mut rows = self.rows.borrow_mut();
             if let Some(entry) = rows.get_mut(row) {
-                *entry = value;
+                *entry = text;
             }
         }
     }
@@ -437,7 +575,7 @@ mod nested_borrow_tests {
         let entry = ListModelEntry::new(probe.clone());
         assert_eq!(entry.insert_row(0, &["first"]), true);
         assert_eq!(entry.row_count(), 1);
-        assert_eq!(entry.cell(0, 0), "first");
+        assert_eq!(entry.cell(0, 0), CellValue::String("first".to_owned()));
         // The inner probe ran (whatever its borrow outcome) and left the
         // recorded flag set; a panicking backend would have degraded to None
         // from run_guarded_with and insert_row would report false.

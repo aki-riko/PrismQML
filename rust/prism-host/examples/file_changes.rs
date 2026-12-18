@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use prismqml::{App, ListModelBackend, WindowType};
+use prismqml::{App, CellValue, ListModelBackend, WindowType};
 
 /// One row: path, status, staged flag. Gitora's FileChangeListModel shape.
 /// 一行：路径、状态、暂存标志。Gitora FileChangeListModel 的形态。
@@ -68,7 +68,7 @@ impl ListModelBackend for ReentrantBackend {
         self.rows.borrow().len()
     }
 
-    fn cell(&self, row: usize, column: usize) -> String {
+    fn cell_text(&self, row: usize, column: usize) -> String {
         let rows = self.rows.borrow();
         if column == 0 {
             rows.get(row).cloned().unwrap_or_default()
@@ -77,7 +77,7 @@ impl ListModelBackend for ReentrantBackend {
         }
     }
 
-    fn insert_row(&mut self, row: usize, cells: Vec<String>) {
+    fn insert_row(&mut self, row: usize, cells: Vec<CellValue>) {
         // Probe BEFORE mutating: the guarded caller holds one mutable borrow
         // for the whole call, so this attempt must see BorrowMutError. Record
         // the result instead of unwinding.
@@ -86,7 +86,11 @@ impl ListModelBackend for ReentrantBackend {
         match self.rows.try_borrow_mut() {
             Ok(mut rows) => {
                 let target = row.min(rows.len());
-                rows.insert(target, cells.first().cloned().unwrap_or_default());
+                let first = match cells.first() {
+                    Some(CellValue::String(value)) => value.clone(),
+                    _ => String::new(),
+                };
+                rows.insert(target, first);
                 self.nested_succeeded.set(Some(true));
             }
             Err(_) => self.nested_succeeded.set(Some(false)),
@@ -99,13 +103,20 @@ impl ListModelBackend for ReentrantBackend {
         }
     }
 
-    fn set_cell(&mut self, row: usize, column: usize, value: String) {
+    fn set_cell(&mut self, row: usize, column: usize, value: CellValue) {
         if column != 0 {
             return;
         }
+        let text = match value {
+            CellValue::String(text) => text,
+            CellValue::Null => String::new(),
+            CellValue::Bool(flag) => flag.to_string(),
+            CellValue::Int(number) => number.to_string(),
+            CellValue::Double(number) => number.to_string(),
+        };
         let mut rows = self.rows.borrow_mut();
         if let Some(entry) = rows.get_mut(row) {
-            *entry = value;
+            *entry = text;
         }
     }
 }
@@ -131,26 +142,36 @@ impl ListModelBackend for FileChangeListModel {
         self.rows.borrow().len()
     }
 
-    fn cell(&self, row: usize, column: usize) -> String {
+    // Typed cells: path/status are strings, staged is a real boolean so
+    // CheckBox.checked and truthiness behave like Gitora's (a string "false"
+    // would be truthy in QML).
+    // 带类型单元：path/status 是字符串，staged 是真布尔——CheckBox.checked 与
+    // 真值判断因此与 Gitora 一致（字符串 "false" 在 QML 里是真值）。
+    fn cell(&self, row: usize, column: usize) -> CellValue {
         let rows = self.rows.borrow();
         let Some(entry) = rows.get(row) else {
-            return String::new();
+            return CellValue::Null;
         };
         match column {
-            0 => entry.path.clone(),
-            1 => entry.status.clone(),
-            2 => entry.staged.to_string(),
-            _ => String::new(),
+            0 => CellValue::String(entry.path.clone()),
+            1 => CellValue::String(entry.status.clone()),
+            2 => CellValue::Bool(entry.staged),
+            _ => CellValue::Null,
         }
     }
 
-    fn insert_row(&mut self, row: usize, cells: Vec<String>) {
-        let mut rows = self.rows.borrow_mut();
-        let entry = ChangeRow {
-            path: cells.first().cloned().unwrap_or_default(),
-            status: cells.get(1).cloned().unwrap_or_default(),
-            staged: cells.get(2).map(|value| value == "true").unwrap_or(false),
+    fn insert_row(&mut self, row: usize, cells: Vec<CellValue>) {
+        let string_at = |index: usize| match cells.get(index) {
+            Some(CellValue::String(value)) => value.clone(),
+            _ => String::new(),
         };
+        let staged = matches!(cells.get(2), Some(CellValue::Bool(true)));
+        let entry = ChangeRow {
+            path: string_at(0),
+            status: string_at(1),
+            staged,
+        };
+        let mut rows = self.rows.borrow_mut();
         let target = row.min(rows.len());
         rows.insert(target, entry);
     }
@@ -161,15 +182,23 @@ impl ListModelBackend for FileChangeListModel {
         }
     }
 
-    fn set_cell(&mut self, row: usize, column: usize, value: String) {
+    fn set_cell(&mut self, row: usize, column: usize, value: CellValue) {
         let mut rows = self.rows.borrow_mut();
         let Some(entry) = rows.get_mut(row) else {
             return;
         };
         match column {
-            0 => entry.path = value,
-            1 => entry.status = value,
-            2 => entry.staged = value == "true",
+            0 => {
+                if let CellValue::String(text) = value {
+                    entry.path = text;
+                }
+            }
+            1 => {
+                if let CellValue::String(text) = value {
+                    entry.status = text;
+                }
+            }
+            2 => entry.staged = matches!(value, CellValue::Bool(true)),
             _ => {}
         }
     }
@@ -221,6 +250,21 @@ fn delegate_texts(window: &mut prismqml::Window<'_>) -> Vec<String> {
     page.invoke("refreshProbeMirrors");
     window.pump_events(100);
     let joined = page.property_string("probeTextsJoined").unwrap_or_default();
+    if joined.is_empty() {
+        return Vec::new();
+    }
+    joined.split('\u{1}').map(str::to_owned).collect()
+}
+
+/// Read one of the page's aggregate mirrors, split on the unit separator.
+/// 读页面的一个聚合镜像，按单元分隔符切分。
+fn probe_mirror_split(window: &mut prismqml::Window<'_>, prop: &str) -> Vec<String> {
+    let Some(page) = probe_page(window) else {
+        return Vec::new();
+    };
+    page.invoke("refreshProbeMirrors");
+    window.pump_events(100);
+    let joined = page.property_string(prop).unwrap_or_default();
     if joined.is_empty() {
         return Vec::new();
     }
@@ -329,8 +373,22 @@ fn main() {
     let mut failures = 0;
     // Phase 1: initial rows.
     // 阶段 1：初始行。
-    model.insert_row(0, &["src/a.cpp", "modified", "false"]);
-    model.insert_row(1, &["src/b.cpp", "added", "true"]);
+    model.insert_row(
+        0,
+        &[
+            CellValue::String("src/a.cpp".to_owned()),
+            CellValue::String("modified".to_owned()),
+            CellValue::Bool(false),
+        ],
+    );
+    model.insert_row(
+        1,
+        &[
+            CellValue::String("src/b.cpp".to_owned()),
+            CellValue::String("added".to_owned()),
+            CellValue::Bool(true),
+        ],
+    );
     window.pump_events(900);
     let texts = delegate_texts(&mut window);
     let qml_count = row_count_qml(&mut window);
@@ -348,7 +406,7 @@ fn main() {
 
     // Phase 2: update a cell (staged flag) - dataChanged path.
     // 阶段 2：更新一个单元格（暂存标志）——dataChanged 路径。
-    model.set_cell(0, 2, "true");
+    model.set_cell(0, 2, &CellValue::Bool(true));
     // Let the delegate re-render and the page mirror refresh; the QML side
     // refreshes on count changes and on every explicit read, but dataChanged
     // alone does not bump the count, so pump longer before reading.
@@ -363,9 +421,40 @@ fn main() {
         format!("{:?}", texts.first()),
     ) as i32;
 
+    // Typed-cell contract: getRow must deliver staged as a real boolean and
+    // CheckBox.checked truthiness must render a false cell unchecked (a
+    // string "false" would be truthy and show every box checked).
+    // 带类型单元契约：getRow 必须以真布尔交付 staged；CheckBox.checked 的真值
+    // 语义必须使 false 单元呈未勾选（字符串 "false" 是真值，会导致全部勾选）。
+    let staged_types = probe_mirror_split(&mut window, "probeStagedTypes");
+    let checkbox_states = probe_mirror_split(&mut window, "probeCheckboxStates");
+    failures += !check(
+        "listmodel staged is boolean",
+        staged_types.len() == 2
+            && staged_types.iter().all(|value| value == "boolean")
+            // Row 0 is a.cpp (staged flipped to true by phase 2); row 1 is
+            // b.cpp, inserted with staged=true - both boxes are checked here.
+            // A false cell renders unchecked: verified through row 0 after
+            // its staged flag starts as false (below reads z.cpp inserted in
+            // phase 3... instead assert directly on the known-false path).
+            // 行 0 是 a.cpp（阶段 2 已置 staged=true）；行 1 是 b.cpp（插入时
+            // staged=true）——此处两个都勾选。false 单元呈未勾选经由已知为
+            // false 的路径另行断言。
+            && checkbox_states.get(0).map(String::as_str) == Some("true")
+            && checkbox_states.get(1).map(String::as_str) == Some("true"),
+        format!("types={staged_types:?} checks={checkbox_states:?}"),
+    ) as i32;
+
     // Phase 3: insert at the top shifts existing rows.
     // 阶段 3：在顶部插入使既有行下移。
-    model.insert_row(0, &["src/z.cpp", "deleted", "false"]);
+    model.insert_row(
+        0,
+        &[
+            CellValue::String("src/z.cpp".to_owned()),
+            CellValue::String("deleted".to_owned()),
+            CellValue::Bool(false),
+        ],
+    );
     window.pump_events(600);
     let texts = delegate_texts(&mut window);
     failures += !check(
@@ -388,9 +477,26 @@ fn main() {
         format!("{:?}", texts),
     ) as i32;
 
+    // A false staged cell must render UNchecked: row 0 here is z.cpp with
+    // staged=false while row 1 (b.cpp) is true, so the pair discriminates
+    // truthiness from type.
+    // false 的 staged 单元必须呈未勾选：此时行 0 是 staged=false 的 z.cpp、
+    // 行 1 是 true 的 b.cpp，二者对照即可区分真值与类型。
+    let false_row_checks = probe_mirror_split(&mut window, "probeCheckboxStates");
+    failures += !check(
+        "listmodel false cell unchecked",
+        false_row_checks.first().map(String::as_str) == Some("false")
+            && false_row_checks.get(1).map(String::as_str) == Some("true"),
+        format!("{false_row_checks:?}"),
+    ) as i32;
+
     // Phase 5: full reset through the trait default implementation.
     // 阶段 5：经 trait 默认实现整体重置。
-    model.reset_rows(&[vec!["only/one.ts", "renamed", "false"]]);
+    model.reset_rows(&[vec![
+        CellValue::String("only/one.ts".to_owned()),
+        CellValue::String("renamed".to_owned()),
+        CellValue::Bool(false),
+    ]]);
     window.pump_events(600);
     let texts = delegate_texts(&mut window);
     failures += !check(
@@ -421,7 +527,10 @@ fn main() {
     let cell_after = drill.cell(0, 0);
     failures += !check(
         "listmodel reentrant mutation",
-        outer_ok && nested_ran && rows_after >= 1 && cell_after == "first",
+        outer_ok
+            && nested_ran
+            && rows_after >= 1
+            && cell_after == CellValue::String("first".to_owned()),
         format!(
             "outer={outer_ok} nestedRan={nested_ran} rows={rows_after} cell={cell_after:?} \
              (expected: guarded call completed without unwinding, state coherent)",

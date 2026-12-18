@@ -49,13 +49,19 @@ public:
     // 0-based like Qt's.
     // 全部在模型所属 GUI 线程执行；边界在此复核，过期的 Rust 侧索引退化为
     // 空操作而不是 Qt 告警。索引从 0 起，与 Qt 一致。
-    void insertRowAt(std::size_t row, rust::Vec<rust::String> cells);
+    // Typed cells cross as parallel (kinds, payloads) vectors; kind codes:
+    // 0 null, 1 bool, 2 int32, 3 float64, 4 string (matching StoreValue).
+    // 带类型单元以平行 (kinds, payloads) 向量跨界；kind 编码：0 空、1 布尔、
+    // 2 int32、3 float64、4 字符串（与 StoreValue 一致）。
+    void insertRowAt(std::size_t row, rust::Vec<std::int32_t> kinds,
+                     rust::Vec<rust::String> payloads);
     void removeRowAt(std::size_t row);
-    void updateCellAt(std::size_t row, std::size_t column,
-                      rust::String value);
+    void updateCellAt(std::size_t row, std::size_t column, std::int32_t kind,
+                      rust::String payload);
     // Flat row-major payload; see prism_list_model_reset_rows for the shape.
     // 行主序展平负载；形态见 prism_list_model_reset_rows。
-    void resetRows(std::size_t rowCount, rust::Vec<rust::String> cells);
+    void resetRows(std::size_t rowCount, rust::Vec<std::int32_t> kinds,
+                   rust::Vec<rust::String> payloads);
 
     // Row values keyed by role name, mirroring prism::TableListModel::getRow
     // so QML probes can read a row without walking QModelIndexes. Declared
@@ -70,7 +76,10 @@ public:
     // cxx 桥接入口使用的非虚便捷方法（无需 QModelIndex）；定义在
     // shim_listmodel.cpp。
     std::size_t currentRowCount() const;
-    rust::String cellText(std::size_t row, std::size_t column) const;
+    // Typed read-through: writes (kind, payload) through the out parameters.
+    // 带类型读通：经出参写出 (kind, 负载)。
+    void cellKindPayload(std::size_t row, std::size_t column, std::int32_t *kind,
+                         rust::String *payload) const;
 
 signals:
     // Emitted per changed cell after dataChanged; declared here because a
@@ -93,25 +102,33 @@ std::size_t prism_list_model_new(rust::Box<ListModelCallback> callback);
 // Read-only accessors over a live handle; dead handles return defaults.
 // 活动句柄上的只读访问器；失效句柄返回默认值。
 std::size_t prism_list_model_row_count(std::size_t handle);
-rust::String prism_list_model_cell(std::size_t handle, std::size_t row,
-                                   std::size_t column);
+// Writes the (kind, payload) pair through the out parameters; kind codes are
+// documented at insertRowAt (cxx has no tuple return in this version).
+// 经出参写出 (kind, 负载) 对；kind 编码见 insertRowAt（本版本 cxx 无元组返回）。
+void prism_list_model_cell(std::size_t handle, std::size_t row,
+                           std::size_t column, std::int32_t *kind,
+                           rust::String *payload);
 
 // Mutators over a live handle; out-of-range indices are no-ops. Each one
 // wraps its Qt structure-change notification around the Rust callback.
 // 活动句柄上的变更方法；越界索引为空操作。每个都把 Rust 回调包在对应的
 // Qt 结构变化通知之内。
 void prism_list_model_insert_row(std::size_t handle, std::size_t row,
-                                 rust::Vec<rust::String> cells);
+                                 rust::Vec<std::int32_t> kinds,
+                                 rust::Vec<rust::String> payloads);
 void prism_list_model_remove_row(std::size_t handle, std::size_t row);
 void prism_list_model_set_cell(std::size_t handle, std::size_t row,
-                               std::size_t column, rust::String value);
+                               std::size_t column, std::int32_t kind,
+                               rust::String payload);
 // Flat row-major payload: rowCount plus all cells concatenated in order;
-// every row carries role_names().len() cells. cxx rejects nested Vec generics,
-// hence the flat shape.
+// every row carries role_names().len() cells, with kinds as a parallel
+// vector. cxx rejects nested Vec generics, hence the flat shape.
 // 行主序展平负载：行数加按序拼接的全部单元格；每行
-// role_names().len() 个单元格。cxx 不接受嵌套 Vec 泛型，故采用展平形态。
+// role_names().len() 个单元格，kind 以平行向量送达。cxx 不接受嵌套
+// Vec 泛型，故采用展平形态。
 void prism_list_model_reset_rows(std::size_t handle, std::size_t rowCount,
-                                 rust::Vec<rust::String> cells);
+                                 rust::Vec<std::int32_t> kinds,
+                                 rust::Vec<rust::String> payloads);
 
 // Registers the model behind `handle` as a QML context property; ownership
 // transfers to the engine (same contract as prism_app_register_table_model).

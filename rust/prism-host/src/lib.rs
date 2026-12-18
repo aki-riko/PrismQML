@@ -77,7 +77,7 @@ mod selfcheck_icons;
 
 pub use app::{quit, App};
 pub use config::ConfigManager;
-pub use listmodel::{ListModel, ListModelBackend};
+pub use listmodel::{CellValue, ListModel, ListModelBackend};
 // Reentrancy exercise path for self-check examples: lets an example register
 // a backend whose own callbacks mutate too, exercising the documented
 // BorrowMutError degradation that App::register_list_model does not expose.
