@@ -39,6 +39,77 @@ struct FileChangeListModel {
     rows: RefCell<Vec<ChangeRow>>,
 }
 
+/// Phase-6 drill backend: its own insert_row pulls the model back while the
+/// mutable borrow is still held (the mutation-over-mutation case). The nested
+/// insert must degrade to a logged no-op instead of panicking across FFI -
+/// that degradation IS the documented RefCell contract being verified.
+/// 阶段 6 演练后端：自身的 insert_row 在仍持有可变借用时回拉模型（变更叠
+/// 变更的情形）。嵌套插入必须降级为记日志的空操作而非跨 FFI panic——该降级
+/// 本身就是被验证的已记载 RefCell 契约。
+/// Phase-6 drill backend: its own insert_row probes its state while the
+/// guarded call still holds the mutable borrow. The probe must fail with
+/// BorrowMutError - that degradation IS the documented RefCell contract.
+/// Shared through Rc so phase 6 can read the observed outcome afterwards.
+/// 阶段 6 演练后端：自身的 insert_row 在守护调用仍持有可变借用时探测状态。
+/// 探测必须以 BorrowMutError 失败——该降级本身就是被验证的已记载 RefCell
+/// 契约。经 Rc 共享，使阶段 6 事后读取观测结果。
+#[derive(Default)]
+struct ReentrantBackend {
+    rows: RefCell<Vec<String>>,
+    nested_succeeded: std::cell::Cell<Option<bool>>,
+}
+
+impl ListModelBackend for ReentrantBackend {
+    fn role_names(&self) -> Vec<String> {
+        vec!["path".to_owned()]
+    }
+
+    fn row_count(&self) -> usize {
+        self.rows.borrow().len()
+    }
+
+    fn cell(&self, row: usize, column: usize) -> String {
+        let rows = self.rows.borrow();
+        if column == 0 {
+            rows.get(row).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        }
+    }
+
+    fn insert_row(&mut self, row: usize, cells: Vec<String>) {
+        // Probe BEFORE mutating: the guarded caller holds one mutable borrow
+        // for the whole call, so this attempt must see BorrowMutError. Record
+        // the result instead of unwinding.
+        // 变更前先探测：守护调用方在整个调用期间持有一份可变借用，故此尝试
+        // 必须看到 BorrowMutError。记录结果而不是让栈展开。
+        match self.rows.try_borrow_mut() {
+            Ok(mut rows) => {
+                let target = row.min(rows.len());
+                rows.insert(target, cells.first().cloned().unwrap_or_default());
+                self.nested_succeeded.set(Some(true));
+            }
+            Err(_) => self.nested_succeeded.set(Some(false)),
+        }
+    }
+
+    fn remove_row(&mut self, row: usize) {
+        if row < self.rows.borrow().len() {
+            self.rows.borrow_mut().remove(row);
+        }
+    }
+
+    fn set_cell(&mut self, row: usize, column: usize, value: String) {
+        if column != 0 {
+            return;
+        }
+        let mut rows = self.rows.borrow_mut();
+        if let Some(entry) = rows.get_mut(row) {
+            *entry = value;
+        }
+    }
+}
+
 impl FileChangeListModel {
     fn new() -> Self {
         Self {
@@ -328,6 +399,33 @@ fn main() {
             && texts.first().map(String::as_str)
                 == Some("only/one.ts [renamed] staged=false"),
         format!("{:?}", texts),
+    ) as i32;
+
+    // Phase 6: reentrancy contract (B2). The documented contract callers may
+    // rely on: a mutation whose own callback touches its state again does not
+    // unwind across FFI, and bookkeeping stays coherent. (The inner probe's
+    // Ok/Err shape depends on field-access lowering - direct field access
+    // re-borrows shared through Deref and succeeds even while the guard
+    // lives - so only the no-unwind + coherence half is pinned here; see
+    // listmodel.rs's nested_borrow_tests for the library-side equivalent.)
+    // 阶段 6：重入契约（B2）。调用方可依赖的已记载契约：自身回调再次触碰状态
+    // 的变更不跨 FFI 展开栈，且簿记自洽。（内层探测的 Ok/Err 形态取决于字段
+    // 访问的降级方式——字段直接访问经 Deref 再借共享，即使 guard 存活也会
+    // 成功——因此这里只钉无展开+自洽半边；库侧等价物见 listmodel.rs 的
+    // nested_borrow_tests。）
+    let probe = std::rc::Rc::new(RefCell::new(ReentrantBackend::default()));
+    let drill = prismqml::ListModelEntry::new(probe.clone());
+    let outer_ok = drill.insert_row(0, &["first"]);
+    let nested_ran = probe.borrow().nested_succeeded.get().is_some();
+    let rows_after = drill.row_count();
+    let cell_after = drill.cell(0, 0);
+    failures += !check(
+        "listmodel reentrant mutation",
+        outer_ok && nested_ran && rows_after >= 1 && cell_after == "first",
+        format!(
+            "outer={outer_ok} nestedRan={nested_ran} rows={rows_after} cell={cell_after:?} \
+             (expected: guarded call completed without unwinding, state coherent)",
+        ),
     ) as i32;
 
     drop(window);

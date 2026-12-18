@@ -124,19 +124,35 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stage = ".artifacts/rust/package/PrismGallery/app"
-          $grab = ".artifacts/rust/package/smoke-grab.png"
-          Remove-Item -Force $grab -ErrorAction SilentlyContinue
-          $env:PRISM_GRAB = (Resolve-Path .).Path + "\" + $grab
-          # The staged app dir IS the QML import root: prism resolves
-          # <import>/PrismQML and the template ships the module there.
-          # 暂存 app 目录就是 QML import 根：prism 解析 <import>/PrismQML，
-          # 模板把模块放在那里。
-          $env:PRISMQML_QML_DIR = (Resolve-Path $stage).Path
-          $env:PATH = "$((Resolve-Path $stage).Path);$env:PATH"
-          & "$stage\gallery.exe" *>&1 | Tee-Object -FilePath ".artifacts/rust/package/smoke.log"
-          if (-not (Select-String -Path ".artifacts/rust/package/smoke.log" -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
-            throw "smoke missing GALLERY_GRAB saved"
+          # Self-containment proof: copy the package to RUNNER_TEMP and rename
+          # the checkout's QML tree so the compile-time source-tree default
+          # cannot be hit; the exe must resolve <exe dir>\qml on its own. No
+          # PRISMQML_QML_DIR is set.
+          # 自包含证明：把包拷到 RUNNER_TEMP 并把 checkout 的 QML 树改名，使
+          # 编译期源码树默认值不可能命中；exe 必须自行解析 <exe 目录>\qml。
+          # 不设 PRISMQML_QML_DIR。
+          $isolated = Join-Path $env:RUNNER_TEMP "package-isolated"
+          if (Test-Path $isolated) { Remove-Item -Recurse -Force $isolated }
+          New-Item -ItemType Directory -Force -Path $isolated | Out-Null
+          Copy-Item -Recurse ".artifacts/rust/package/PrismGallery/app" (Join-Path $isolated "app")
+          $qmlTree = "prismqml\PrismQML"
+          $qmlHidden = "$qmlTree.smoke-hidden"
+          if (Test-Path $qmlTree) { Rename-Item $qmlTree $qmlHidden }
+          try {
+            $stage = Join-Path $isolated "app"
+            $grab = Join-Path $isolated "smoke-grab.png"
+            $log = Join-Path $isolated "smoke.log"
+            Remove-Item -Force $grab, $log -ErrorAction SilentlyContinue
+            $env:PRISM_GRAB = $grab
+            $env:PATH = "$stage;$env:PATH"
+            & "$stage\gallery.exe" *>&1 | Tee-Object -FilePath $log
+            if (-not (Select-String -Path $log -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
+              throw "smoke missing GALLERY_GRAB saved (package not self-contained?)"
+            }
+            Copy-Item $grab ".artifacts/rust/package/smoke-grab.png" -Force
+            Copy-Item $log ".artifacts/rust/package/smoke.log" -Force
+          } finally {
+            if (Test-Path $qmlHidden) { Rename-Item $qmlHidden $qmlTree }
           }
           Add-Type -AssemblyName System.Drawing
           $png = [System.Drawing.Image]::FromFile((Resolve-Path $grab))
@@ -155,18 +171,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          stage=".artifacts/rust/package/PrismGallery/app"
+          # Self-containment proof: copy the staged payload to RUNNER_TEMP and
+          # move the checkout's QML tree aside, so the compile-time source-tree
+          # default cannot be hit. No PRISMQML_QML_DIR is exported: the app must
+          # derive its import path from <exe dir>/qml (macOS:
+          # Contents/Resources/qml) on its own.
+          # 自包含证明：把暂存负载拷到 RUNNER_TEMP 并把 checkout 的 QML 树移开，
+          # 使编译期源码树默认值不可能命中。不导出 PRISMQML_QML_DIR：应用必须
+          # 自行从 <exe 目录>/qml（macOS 为 Contents/Resources/qml）推算 import 路径。
+          isolated="$RUNNER_TEMP/package-isolated"
+          rm -rf "$isolated"; mkdir -p "$isolated"
+          cp -R ".artifacts/rust/package/PrismGallery/app" "$isolated/app"
+          qml_tree="prismqml/PrismQML"; qml_hidden="$qml_tree.smoke-hidden"
+          moved=0
+          finish() {
+            if [ "$moved" = "1" ] && [ -e "$qml_hidden" ]; then mv "$qml_hidden" "$qml_tree"; fi
+            rm -rf "$isolated"
+          }
+          trap finish EXIT
+          if [ -e "$qml_tree" ]; then mv "$qml_tree" "$qml_hidden"; moved=1; fi
           grab=".artifacts/rust/package/smoke-grab.png"
-          rm -f "$grab"
+          log=".artifacts/rust/package/smoke.log"
+          rm -f "$grab" "$log"
           export PRISM_GRAB="$PWD/$grab"
-          export PRISMQML_QML_DIR="$PWD/$stage"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
-              "$stage/gallery" > .artifacts/rust/package/smoke.log 2>&1 || { cat .artifacts/rust/package/smoke.log; exit 1; }
+              "$isolated/app/gallery" > "$log" 2>&1 || { cat "$log"; exit 1; }
           else
-            "$stage/gallery" > .artifacts/rust/package/smoke.log 2>&1 || { cat .artifacts/rust/package/smoke.log; exit 1; }
+            "$isolated/app/gallery" > "$log" 2>&1 || { cat "$log"; exit 1; }
           fi
-          grep -q "GALLERY_GRAB saved" .artifacts/rust/package/smoke.log
+          grep -q "GALLERY_GRAB saved" "$log"
           python - "$grab" <<'PY'
           import struct, sys, zlib
           path = sys.argv[1]

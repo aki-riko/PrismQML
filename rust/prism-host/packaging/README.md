@@ -45,6 +45,7 @@ bash packaging/linux/build_linux.sh
 | `APP_NAME` / `APP_VERSION` / `APP_EXECUTABLE` | 覆盖 `package_common.sh` 里的默认值 |
 | `QT_HOST_PATH` | Qt SDK 根；`windeployqt`/`macdeployqt` 从这里找 |
 | `PRISM_ARTIFACT_ROOT` | 产物根，默认仓库 `.artifacts/`；产物固定落 `<root>/rust/package/<APP_NAME>/` |
+| `PRISM_CRASH_RUNTIME_DIR` | 可选：指向存在的目录时把其内容拷为包内 `crash/`（阶段 4 的 sentry-native 运行时占位，目录名以该阶段最终约定为准）；未设置或目录不存在时跳过并打印提示 |
 
 ## 各平台产物与取舍说明
 
@@ -58,8 +59,8 @@ bash packaging/linux/build_linux.sh
 
 ### macOS — macdeployqt + dmg
 
-- `macdeployqt` 收集 Qt framework 并修正 rpath；`.app` 外壳由
-  `packaging/macos/Info.plist.in` 提供（含 `PRISMQML_QML_DIR` 注入点）。
+- `macdeployqt` 收集 Qt framework 并修正 rpath；`.app` 外壳的 Info.plist 由
+  `build_mac.sh` 内联生成（不再需要单独的 `Info.plist.in`，也不注入环境变量）。
 - dmg 用 `create-dmg`（有 brew 包），失败时脚本回退提示手动 `hdiutil`。
 - 产物：`<artifact>/rust/package/<app>/<app>-<version>.dmg`。
 
@@ -69,16 +70,21 @@ bash packaging/linux/build_linux.sh
   tar.gz 零额外二进制、任何分发器都能解包重排。
 - 产物：`<artifact>/rust/package/<app>/<app>-<version>-linux-x86_64.tar.gz`。
 
-## PrismQML QML 模块为什么必须手工拷
+## PrismQML QML 模块为什么必须手工拷（以及为什么不需要环境变量）
 
 `App::new(import_path = None)` 解析顺序是
-`PRISMQML_QML_DIR` 环境变量 → 编译期注入的源码树路径（`cpp/src/Registry.cpp`
-的 `resolveImportPath`）。分发包里没有源码树，所以：
+`PRISMQML_QML_DIR` 环境变量 → 显式传入的 fallback → 编译期注入的源码树路径
+（`cpp/src/Registry.cpp` 的 `resolveImportPath`）。分发包里没有源码树，所以：
 
-1. 打包脚本把 `prismqml/PrismQML/`（含 qmldir、i18n/*.json）整目录拷进包内；
+1. 打包脚本把 `prismqml/PrismQML/`（含 qmldir、i18n/*.json）整目录拷进包内
+   `qml/PrismQML/`（macOS 为 `Contents/Resources/qml/PrismQML/`）；
 2. `windeployqt`/`macdeployqt` **不会**带它——它们只认 Qt 模块；
-3. 启动时设 `PRISMQML_QML_DIR=<包内>/PrismQML`（macOS 在 Info.plist 的
-   `LSEnvironment` 里注入，Windows/Linux 在启动脚本/快捷方式里设）。
+3. 应用侧不依赖环境变量：示例（`examples/gallery.rs` 的 `resolved_import_path`）
+   从 `current_exe()` 推导 `<exe 目录>/qml`（macOS 为 `Contents/Resources/qml`）
+   并显式传给 `App::new(Some(path), …)`；`resolveImportPath` 会在其后拼
+   `/PrismQML`。`PRISMQML_QML_DIR` 仍生效，仅作调试覆盖用。
+4. 包是自包含的：CI 冒烟会把包拷到 `RUNNER_TEMP` 并把 checkout 的
+   `prismqml/PrismQML` 改名后运行，证明不靠源码树也能加载。
 
 ## 冒烟验证
 
@@ -86,12 +92,11 @@ bash packaging/linux/build_linux.sh
 `rust-host-selfcheck.yml` 相同判据）：
 
 ```bash
-PRISM_GRAB=/tmp/grab.png PRISMQML_QML_DIR="$STAGE/app" \
-  "$STAGE/app/$APP_EXECUTABLE"; test -s /tmp/grab.png
+PRISM_GRAB=/tmp/grab.png "$STAGE/app/$APP_EXECUTABLE"; test -s /tmp/grab.png
 ```
 
 CI workflow `.github/workflows/rust-host-package.yml` 在三个平台上自动做这件事
-并上传 artifact（不发布）。
+（含上面的自包含隔离验证）并上传 artifact（不发布）。
 
 ## 签名
 

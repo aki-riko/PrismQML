@@ -60,13 +60,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-; launch.bat sets PRISMQML_QML_DIR; see build_win.ps1.
-; launch.bat 负责设 PRISMQML_QML_DIR；见 build_win.ps1。
-Name: "{group}\{#MyAppComponent}"; Filename: "{app}\launch.bat"
-Name: "{autodesktop}\{#MyAppComponent}"; Filename: "{app}\launch.bat"; Tasks: desktopicon
+; The exe derives its QML import path from <exe dir>/qml on its own; no
+; launcher wrapper is needed (see build_win.ps1).
+; exe 自行从 <exe 目录>/qml 推算 QML import 路径；无需启动器包装（见
+; build_win.ps1）。
+Name: "{group}\{#MyAppComponent}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppComponent}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\launch.bat"; Description: "{cm:LaunchProgram,{#MyAppComponent}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppComponent}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 <|fim_middle|>

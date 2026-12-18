@@ -20,27 +20,39 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 ARTIFACT_ROOT="${PRISM_ARTIFACT_ROOT:-$REPO_ROOT/.artifacts}"
 STAGE_DIR="$ARTIFACT_ROOT/rust/package/$APP_NAME"
 
-# Stage the platform-independent payload into "$STAGE_DIR/app".
-# $1 = directory holding the built release executable. Ships:
-# - the release executable,
-# - the PrismQML QML module (windeployqt/macdeployqt do not know about it;
-#   ship it whole - qmldir and i18n/*.json live inside),
-# - gallery page QML and the compiled gallery resource.
-# 把平台无关的内容暂存进 "$STAGE_DIR/app"。$1 = release 可执行文件所在目录。
-# 装入：release 可执行文件、PrismQML QML 模块（windeployqt/macdeployqt 不认识
-# 它，必须整目录随包——qmldir 与 i18n/*.json 都在里面）、gallery 页面 QML 与
-# 编译后的 gallery 资源。运行时 PRISMQML_QML_DIR 指向模块的父目录。
+# Layout shipped under "$STAGE_DIR/app" (all paths relative to the exe):
+#   qml/PrismQML/   - the QML module; the app derives its import path from
+#                     <exe dir>/qml (macOS: Contents/Resources/qml), which is
+#                     what resolveImportPath appends "/PrismQML" to.
+#   pages/          - gallery page QML
+#   gallery.rcc     - compiled gallery image resource
+#   crash/          - OPTIONAL sentry-native runtime, copied only when
+#                     PRISM_CRASH_RUNTIME_DIR points at an existing directory
+#                     (stage-4 placeholder; name pending that stage's decision)
+# 随包布局（均相对 exe）：qml/PrismQML/ —— QML 模块，应用从 <exe 目录>/qml
+# 推算 import 路径（macOS 为 Contents/Resources/qml），resolveImportPath 会在
+# 其后拼 "/PrismQML"；pages/ —— gallery 页面；gallery.rcc —— 编译后的图片资源；
+# crash/ —— 可选的 sentry-native 运行时，仅当 PRISM_CRASH_RUNTIME_DIR 指向存在
+# 的目录时复制（阶段 4 占位，目录名以该阶段最终约定为准）。
 stage_payload() {
     local exe_dir="$1"
     rm -rf "$STAGE_DIR"
-    mkdir -p "$STAGE_DIR/app/pages"
+    mkdir -p "$STAGE_DIR/app/qml" "$STAGE_DIR/app/pages"
     if [ -f "$exe_dir/$APP_EXECUTABLE.exe" ]; then
         cp "$exe_dir/$APP_EXECUTABLE.exe" "$STAGE_DIR/app/"
     else
         cp "$exe_dir/$APP_EXECUTABLE" "$STAGE_DIR/app/$APP_EXECUTABLE"
         chmod +x "$STAGE_DIR/app/$APP_EXECUTABLE"
     fi
-    cp -R "$REPO_ROOT/prismqml/PrismQML" "$STAGE_DIR/app/PrismQML"
+    cp -R "$REPO_ROOT/prismqml/PrismQML" "$STAGE_DIR/app/qml/PrismQML"
     cp -R "$REPO_ROOT/examples/pages/." "$STAGE_DIR/app/pages/"
     cp "$REPO_ROOT/examples/resources/gallery.rcc" "$STAGE_DIR/app/"
+    # Optional crash-runtime step (stage-4 placeholder).
+    # 可选的崩溃运行时步骤（阶段 4 占位）。
+    if [ -n "${PRISM_CRASH_RUNTIME_DIR:-}" ] && [ -d "${PRISM_CRASH_RUNTIME_DIR:-}" ]; then
+        cp -R "${PRISM_CRASH_RUNTIME_DIR%/}" "$STAGE_DIR/app/crash"
+        echo "crash runtime copied from $PRISM_CRASH_RUNTIME_DIR"
+    else
+        echo "PRISM_CRASH_RUNTIME_DIR unset or missing; skipping crash/ (optional)"
+    fi
 }

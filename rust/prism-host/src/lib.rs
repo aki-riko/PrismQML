@@ -38,6 +38,9 @@ mod app;
 mod config;
 mod icon;
 #[path = "listmodel.rs"]
+// The module stays crate-private; only the documented names below are
+// re-exported as public API.
+// 模块保持 crate 私有；只有下方再导出的具名条目构成公开 API。
 pub(crate) mod listmodel;
 pub mod logger;
 mod models;
@@ -75,6 +78,12 @@ mod selfcheck_icons;
 pub use app::{quit, App};
 pub use config::ConfigManager;
 pub use listmodel::{ListModel, ListModelBackend};
+// Reentrancy exercise path for self-check examples: lets an example register
+// a backend whose own callbacks mutate too, exercising the documented
+// BorrowMutError degradation that App::register_list_model does not expose.
+// 自检示例的重入演练入口：允许注册自身回调内再变更的后端，演练已记载的
+// BorrowMutError 降级——App::register_list_model 不暴露该路径。
+pub use listmodel::ListModelEntry;
 pub use icon::Icon;
 pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};

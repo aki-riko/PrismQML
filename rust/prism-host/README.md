@@ -169,9 +169,12 @@ APP_NAME=MyApp APP_EXECUTABLE=my-app bash rust/prism-host/packaging/linux/build_
 
 - **PrismQML QML 模块必须手工随包**。`windeployqt` / `macdeployqt` 只收集 Qt
   自己的模块；`App::new(import_path = None)` 又解析编译期源码树路径。分发包里
-  把 `prismqml/PrismQML/`（含 qmldir 与 i18n/*.json）整目录拷进包内，并在运行
-  前设 `PRISMQML_QML_DIR` 指向**它的父目录**——`resolveImportPath` 会自行拼上
+  把 `prismqml/PrismQML/`（含 qmldir 与 i18n/*.json）整目录拷进包内 `qml/`
+  子目录（macOS 为 `Contents/Resources/qml/`），应用从 `current_exe()` 推导
+  `<exe 目录>/qml` 并显式传给 `App::new(Some(path), …)`——参考
+  `examples/gallery.rs` 的 `resolved_import_path`；`resolveImportPath` 会自行拼上
   `/PrismQML`（`cpp/src/Registry.cpp`），指错一层是最常见的失败原因。
+  `PRISMQML_QML_DIR` 仅作调试覆盖，正常分发包不设它。
 - **产物一律未签名**。Windows 的 `[Code]` 段、macOS 的 codesign/notarize 都
   需要下游按自己的证书补；`packaging/README.md` 末尾列了三平台的做法。
 
@@ -539,8 +542,10 @@ router / config / updater_runtime）/ debug 版真实窗口 `basic.exe` 全部�
 ## import path 警告
 
 `App::new(import_path = None)` 使用 `prism` 编译期写入的**源码树绝对路径**
-（`PRISM_QML_DIR_DEFAULT`），因此产物只能在构建机上运行。分发时必须传入
-明确的 `import_path`，或设置 `PRISMQML_QML_DIR`。
+（`PRISM_QML_DIR_DEFAULT`），因此产物只能在构建机上运行。分发时要么传入明确的
+`import_path`（打包场景推荐：从 `current_exe()` 推导 `<exe 目录>/qml`，见
+`examples/gallery.rs` 与 `packaging/README.md`），要么设置 `PRISMQML_QML_DIR`
+（仅作调试覆盖）。
 
 ## 自检
 

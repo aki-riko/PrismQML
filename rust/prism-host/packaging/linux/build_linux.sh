@@ -34,10 +34,13 @@ fi
 
 cat > "$STAGE_DIR/app/README-RUNTIME.txt" <<NOTE
 Runtime environment for $APP_NAME $APP_VERSION:
-- export PRISMQML_QML_DIR=$STAGE_DIR/app   # parent of the PrismQML module
+- No environment variables are required: the app derives its QML import path
+  from <exe dir>/qml (shipped under app/qml/PrismQML). PRISMQML_QML_DIR still
+  overrides it when set.
 - Qt plugins: QT_PLUGIN_PATH=<qt>/plugins if the system Qt lacks them.
 运行环境：
-- export PRISMQML_QML_DIR=<暂存 app 目录，即 PrismQML 模块的父目录>
+- 无需环境变量：应用自行从 <exe 目录>/qml 推算 QML import 路径（随包于
+  app/qml/PrismQML）。设置 PRISMQML_QML_DIR 时仍可覆盖。
 - 系统 Qt 缺插件时设 QT_PLUGIN_PATH=<qt>/plugins
 NOTE
 

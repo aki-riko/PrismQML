@@ -30,12 +30,23 @@ EXE_DIR="${APP_EXE_DIR:-$ARTIFACT_ROOT/rust/target/release}"
 [ -f "$EXE_DIR/$APP_EXECUTABLE" ] || { echo "release executable not found: $EXE_DIR/$APP_EXECUTABLE" >&2; exit 1; }
 
 # ---- Stage payload + wrap into a .app bundle -------------------------------
-# 暂存负载并包成 .app
+# Bundle layout: the exe goes to Contents/MacOS; qml/, pages/, gallery.rcc and
+# the optional crash/ go to Contents/Resources, because the app derives its
+# QML import path from <exe dir>/../Resources/qml (see resolved_import_path in
+# examples/gallery.rs). No LSEnvironment injection is needed.
+# .app 布局：exe 放 Contents/MacOS；qml/、pages/、gallery.rcc 与可选 crash/
+# 放 Contents/Resources——应用从 <exe 目录>/../Resources/qml 推算 QML import
+# 路径（见 examples/gallery.rs 的 resolved_import_path）。无需 LSEnvironment
+# 注入。
 stage_payload "$EXE_DIR"
 APP_BUNDLE="$STAGE_DIR/$APP_NAME.app"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-cp "$STAGE_DIR/app/"* "$APP_BUNDLE/Contents/MacOS/" 2>/dev/null || true
-mv "$APP_BUNDLE/Contents/MacOS/$APP_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+mv "$STAGE_DIR/app/$APP_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+for item in qml pages gallery.rcc crash; do
+    if [ -e "$STAGE_DIR/app/$item" ]; then
+        cp -R "$STAGE_DIR/app/$item" "$APP_BUNDLE/Contents/Resources/"
+    fi
+done
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,12 +58,6 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>$APP_NAME</string>
     <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
     <key>NSHighResolutionCapable</key><true/>
-    <!-- resolveImportPath reads this; point it at the module's PARENT dir. -->
-    <!-- resolveImportPath 读取此键；指向模块的父目录。 -->
-    <key>LSEnvironment</key>
-    <dict>
-        <key>PRISMQML_QML_DIR</key><string>$APP_BUNDLE/Contents/MacOS</string>
-    </dict>
 </dict>
 </plist>
 PLIST

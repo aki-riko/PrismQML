@@ -46,27 +46,28 @@ $Exe = Join-Path $ExeDir "$AppExecutable.exe"
 if (-not (Test-Path $Exe)) { throw "release executable not found: $Exe (run cargo build --release first)" }
 
 # ---- Stage payload (mirror of package_common.sh stage_payload) -------------
-# 暂存负载（package_common.sh 的 stage_payload 等价物）
+# Layout relative to the exe: qml/PrismQML (the app derives its import path
+# from <exe dir>/qml), pages/, gallery.rcc, optional crash/.
+# 相对 exe 的布局：qml/PrismQML（应用从 <exe 目录>/qml 推算 import 路径）、
+# pages/、gallery.rcc、可选 crash/。
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $AppDir "qml") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $AppDir "pages") | Out-Null
 Copy-Item $Exe $AppDir
-Copy-Item -Recurse (Join-Path $RepoRoot "prismqml\PrismQML") (Join-Path $AppDir "PrismQML")
+Copy-Item -Recurse (Join-Path $RepoRoot "prismqml\PrismQML") (Join-Path $AppDir "qml\PrismQML")
 Copy-Item -Recurse (Join-Path $RepoRoot "examples\pages\*") (Join-Path $AppDir "pages")
 Copy-Item (Join-Path $RepoRoot "examples\resources\gallery.rcc") $AppDir
 
-# A launcher that sets PRISMQML_QML_DIR (parent of the bundled PrismQML
-# module) before exec-ing the real executable, so resolveImportPath works
-# without the source tree. The .iss points its icons/Run entry here.
-# 启动器：先设 PRISMQML_QML_DIR（随包 PrismQML 模块的父目录）再拉起真正的
-# 可执行文件，使 resolveImportPath 无需源码树也能解析。iss 的图标与 Run
-# 条目指向它。
-$Launcher = @"
-@echo off
-set "PRISMQML_QML_DIR=%~dp0"
-"%~dp0$AppExecutable.exe" %*
-"@
-Set-Content -Path (Join-Path $AppDir "launch.bat") -Value $Launcher -Encoding ASCII
+# Optional crash-runtime step (stage-4 placeholder; the directory name may be
+# renamed when stage 4 settles its convention).
+# 可选的崩溃运行时步骤（阶段 4 占位；阶段 4 敲定约定后目录名可能更改）。
+if ($env:PRISM_CRASH_RUNTIME_DIR -and (Test-Path $env:PRISM_CRASH_RUNTIME_DIR)) {
+    Copy-Item -Recurse $env:PRISM_CRASH_RUNTIME_DIR (Join-Path $AppDir "crash")
+    Write-Host "crash runtime copied from $env:PRISM_CRASH_RUNTIME_DIR"
+} else {
+    Write-Host "PRISM_CRASH_RUNTIME_DIR unset or missing; skipping crash/ (optional)"
+}
 
 # ---- Collect the Qt runtime with windeployqt -------------------------------
 # windeployqt does not know the PrismQML module; it only collects Qt's own
