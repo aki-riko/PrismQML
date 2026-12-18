@@ -36,8 +36,16 @@ void prism_task_notify_finished(std::uint64_t id);
 // thread. ``priority`` mirrors Python PoolTaskOptions.priority.
 // 为 ``id`` 创建一个 pending 控制块。``kind``：0=线程池，1=独立线程。
 // ``priority`` 镜像 Python PoolTaskOptions.priority。
+// ``dropPayload`` reclaims the leaked payload through its concrete Rust type
+// when the entry is destroyed; it may be null only for entries created before
+// this parameter existed (none exist — v1.0 keeps no compat aliases).
+// ``dropPayload`` 在条目销毁时经具体 Rust 类型回收泄漏的 payload；仅为此参数
+// 出现之前创建的条目允许为空（不存在——v1.0 不保留兼容别名）。
+typedef void (*prism_task_drop)(const void *payload);
+
 void prism_task_create(std::uint64_t id, int kind, int priority,
-                       std::uintptr_t payload, std::uintptr_t trampoline);
+                       std::uintptr_t payload, std::uintptr_t trampoline,
+                       std::uintptr_t dropPayload);
 
 // Submit the control created for ``id`` on the backend chosen at create
 // time. ``policy``: 0 = queue, 1 = require available. Returns false when
@@ -95,6 +103,12 @@ void prism_task_shutdown(int timeoutMs, int &outRequested, int &outStopped,
 // Number of controls still registered (diagnostics/tests).
 // 仍注册的 control 数量（诊断/测试用）。
 int prism_task_active_count();
+
+// Drop every registered entry, releasing each one's payload through its
+// registered drop function. Called from the App-teardown guard so long-lived
+// handle tables do not outlive the application. 丢弃全部已注册条目，经各自登记
+// 的回收函数释放每个 payload。由 App 拆除守卫调用，使长存句柄表不越过应用存活。
+void prism_task_clear_entries();
 
 // Post the coalesced GUI-thread completion wake-up (called from worker
 // threads after a task settles). 投递合并的 GUI 线程完成唤醒（任务结算后由

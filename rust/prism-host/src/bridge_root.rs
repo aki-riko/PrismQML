@@ -219,6 +219,7 @@ pub(crate) mod ffi_root {
             priority: i32,
             payload: usize,
             trampoline: usize,
+            drop_payload: usize,
         );
 
         #[namespace = "prism_shim"]
@@ -258,6 +259,9 @@ pub(crate) mod ffi_root {
 
         #[namespace = "prism_shim"]
         fn prism_task_post_wakeup();
+
+        #[namespace = "prism_shim"]
+        fn prism_task_clear_entries();
     }
 }
 

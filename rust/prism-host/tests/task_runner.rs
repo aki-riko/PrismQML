@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const MODES: [&str; 9] = [
+const MODES: [&str; 10] = [
     "success",
     "failure",
     "cancel-running",
@@ -23,6 +23,7 @@ const MODES: [&str; 9] = [
     "thread-backend",
     "exit-guard",
     "rejection",
+    "drop-count",
 ];
 
 fn artifact_dir() -> PathBuf {

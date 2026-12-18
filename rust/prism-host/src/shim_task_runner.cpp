@@ -33,11 +33,17 @@ void prism_host_task_drain();
 namespace {
 
 struct TaskEntry {
+    ~TaskEntry();
     std::shared_ptr<prism::TaskControl> control;
     int kind = 0;
     int priority = 0;
     const void *payload = nullptr;
     prism_shim::prism_task_trampoline trampoline = nullptr;
+    // Reclaims the Rust-side payload once the entry dies; every settlement
+    // path ends here, so registering it reclaims the payload on all of them.
+    // 条目死亡后回收 Rust 侧 payload；全部结算路径都终结于此，因此登记它即在
+    // 所有路径上回收。
+    prism_shim::prism_task_drop dropPayload = nullptr;
     // Mirrors Python TaskContext: the running closure polls this flag and
     // may stop cooperatively. 镜像 Python TaskContext：运行中的闭包轮询此
     // 标志并可协作停止。
@@ -87,19 +93,37 @@ namespace prism_shim {
 
 void prism_task_post_wakeup() { postCompletionWakeUp(); }
 
+} // namespace prism_shim
+
+namespace {
+
+TaskEntry::~TaskEntry() {
+    if (dropPayload != nullptr && payload != nullptr)
+        dropPayload(payload);
+}
+
+} // namespace
+
+namespace prism_shim {
+
 void prism_task_create(std::uint64_t id, int kind, int priority,
                        std::uintptr_t payloadAddress,
-                       std::uintptr_t trampolineAddress) {
-    // The Rust side passes both as raw addresses; reinterpret them back.
-    // Rust 侧以裸地址传入两者；在此解释回指针。
+                       std::uintptr_t trampolineAddress,
+                       std::uintptr_t dropPayloadAddress) {
+    // The Rust side passes all three as raw addresses; reinterpret them back.
+    // Rust 侧以裸地址传入三者；在此解释回指针。
     const void *payload = reinterpret_cast<const void *>(payloadAddress);
-    auto trampoline = reinterpret_cast<prism_shim::prism_task_trampoline>(trampolineAddress);
+    auto trampoline =
+        reinterpret_cast<prism_shim::prism_task_trampoline>(trampolineAddress);
+    auto dropPayload =
+        reinterpret_cast<prism_shim::prism_task_drop>(dropPayloadAddress);
     std::lock_guard<std::recursive_mutex> lock(tableMutex());
     auto entry = std::make_shared<TaskEntry>();
     entry->kind = kind;
     entry->priority = priority;
     entry->payload = payload;
     entry->trampoline = trampoline;
+    entry->dropPayload = dropPayload;
     entry->control = prism::TaskControl::createEmpty();
     // The C++ task function invokes the Rust trampoline on the worker thread
     // and then notifies the GUI-thread completion queue. The typed value
@@ -233,5 +257,16 @@ void prism_task_shutdown(int timeoutMs, int &outRequested, int &outStopped,
 }
 
 int prism_task_active_count() { return prism::taskRunner::activeCount(); }
+
+void prism_task_clear_entries() {
+    QHash<std::uint64_t, std::shared_ptr<TaskEntry>> detached;
+    {
+        std::lock_guard<std::recursive_mutex> lock(tableMutex());
+        detached = table();
+        table().clear();
+    }
+    // Detached entries die here; ~TaskEntry reclaims each payload.
+    // 脱管条目在此销毁；~TaskEntry 回收每个 payload。
+}
 
 } // namespace prism_shim

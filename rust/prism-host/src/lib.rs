@@ -173,6 +173,14 @@ pub mod selfcheck {
         crate::ffi::prism_host_gallery_register_resources(&cxx_qt_lib::QString::from(rcc_path))
     }
 
+    /// Release every registered task-pool shim entry, reclaiming each
+    /// payload through its registered drop function (test support).
+    /// 释放全部已注册的任务池 shim 条目，经各自登记的回收函数回收每份 payload
+    /// （测试支持）。
+    pub fn drop_all_task_entries() {
+        crate::task_runner::clear_task_entries_for_tests();
+    }
+
     /// Run the icon facade acceptance checks (real icon path, light/dark icon
     /// color, resource-root round-trip). Returns the failure count.
     /// 运行图标门面验收：真实图标路径、明暗图标色、资源根往返。返回失败数。

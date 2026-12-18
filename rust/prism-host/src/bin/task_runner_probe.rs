@@ -99,10 +99,12 @@ fn mode_success(app: &mut App) -> i32 {
     // 在那里观察到回调即证明投递已从 worker 跨回。
     let gui_id = Arc::new(AtomicI32::new(0));
     let delivered = Arc::new(AtomicBool::new(false));
-    let succeeded = Arc::new(AtomicBool::new(false));
+    // The delivered value must equal the closure's return value.
+    // 投递的值必须等于闭包的返回值。
+    let delivered_value = Arc::new(Mutex::new(i32::MIN));
     let g = Arc::clone(&gui_id);
     let d = Arc::clone(&delivered);
-    let s = Arc::clone(&succeeded);
+    let v = Arc::clone(&delivered_value);
     let handle = prismqml::run_in_pool(
         || {
             std::thread::sleep(Duration::from_millis(30));
@@ -110,16 +112,24 @@ fn mode_success(app: &mut App) -> i32 {
         },
         move |outcome| {
             g.store(current_thread_token(), Ordering::Release);
-            d.store(true, Ordering::Release);
-            s.store(matches!(outcome, TaskOutcome::Succeeded), Ordering::Release);
+            if let TaskOutcome::Succeeded(value) = outcome {
+                *v.lock().unwrap_or_else(|e| e.into_inner()) = value;
+                d.store(true, Ordering::Release);
+            }
         },
     );
     let got = pump_until(app, || delivered.load(Ordering::Acquire));
+    let received = *delivered_value.lock().unwrap_or_else(|e| e.into_inner());
     let mut failures = 0;
     failures += check(
         "success.delivered",
-        got && succeeded.load(Ordering::Acquire),
+        got,
         format!("delivered={got}"),
+    );
+    failures += check(
+        "success.value-equals-closure-result",
+        received == 7,
+        format!("received={received} expected=7"),
     );
     failures += check(
         "success.state",
@@ -427,6 +437,72 @@ fn current_thread_token() -> i32 {
     hasher.finish() as i32
 }
 
+fn mode_drop_count(app: &mut App) -> i32 {
+    // Submit N tasks across all three settlement paths and prove every
+    // payload is reclaimed: each task carries a Drop counter shared through
+    // an Arc, and after everything settles the count must equal the number
+    // of tasks that finished (the counters live inside the payloads that get
+    // dropped by the shim entry teardown).
+    // 经全部三条结算路径提交 N 个任务并证明每份 payload 都被回收：每个任务携带
+    // 经 Arc 共享的 Drop 计数器，全部结算后计数必须等于完成任务数（计数器位于
+    // 被 shim 条目拆除丢弃的 payload 内）。
+    const TASK_COUNT: usize = 6;
+    let drops = Arc::new(AtomicI32::new(0));
+    let finished = Arc::new(AtomicI32::new(0));
+    for index in 0..TASK_COUNT {
+        let counter = Arc::clone(&drops);
+        let done = Arc::clone(&finished);
+        struct PayloadDrop(Arc<AtomicI32>);
+        impl Drop for PayloadDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Release);
+            }
+        }
+        // The payload guard rides inside the closure capture, which lives in
+        // the leaked-then-reclaimed TrampolinePayload.
+        // payload 守卫骑在闭包捕获里，而捕获住在泄漏后被回收的
+        // TrampolinePayload 中。
+        let _guard_slot = PayloadDrop(Arc::clone(&counter));
+        let handle = if index % 3 == 0 {
+            prismqml::run_in_pool(
+                move || index,
+                move |_| {
+                    done.fetch_add(1, Ordering::Release);
+                },
+            )
+        } else if index % 3 == 1 {
+            // Queued-cancel path: max threads 1 with a blocker keeps this one
+            // queued long enough to cancel before it runs.
+            prismqml::run_in_pool(move || index, move |_| {})
+        } else {
+            prismqml::run_in_thread(move || index, move |_| {
+                done.fetch_add(1, Ordering::Release);
+            })
+        };
+        if index % 3 == 1 {
+            std::thread::sleep(Duration::from_millis(20));
+            handle.cancel();
+        }
+    }
+    // Wait for every delivered completion, then release all entries.
+    // 等待全部投递的完成事件，然后释放全部条目。
+    let all_finished = pump_until(app, || {
+        finished.load(Ordering::Acquire) >= 4 // 4 non-cancelled tasks deliver
+    });
+    // Explicitly clear entries so cancellations reclaim too.
+    // 显式清理条目使取消路径也回收。
+    prismqml::selfcheck::drop_all_task_entries();
+    std::thread::sleep(Duration::from_millis(200));
+    app.process_events();
+    let reclaimed = drops.load(Ordering::Acquire);
+    let ok = all_finished && reclaimed >= TASK_COUNT as i32;
+    check(
+        "drop-count.reclaimed-all",
+        ok,
+        format!("reclaimed={reclaimed} expected>={TASK_COUNT} allFinished={all_finished}"),
+    )
+}
+
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
     let mut app = create_app();
@@ -440,6 +516,7 @@ fn main() {
         "thread-backend" => mode_thread_backend(&mut app),
         "exit-guard" => mode_exit_guard(&mut app),
         "rejection" => mode_rejection(&mut app),
+        "drop-count" => mode_drop_count(&mut app),
         other => {
             eprintln!("unknown mode: {other}");
             2

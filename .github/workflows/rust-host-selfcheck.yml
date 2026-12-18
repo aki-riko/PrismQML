@@ -184,7 +184,8 @@ jobs:
         run: |
           $exe = ".artifacts/rust/target/release/task_runner_probe.exe"
           $modes = @("success","failure","cancel-running","cancel-queued",
-                     "panic","progress","thread-backend","exit-guard","rejection")
+                     "panic","progress","thread-backend","exit-guard","rejection",
+                     "drop-count")
           foreach ($mode in $modes) {
             $log = ".artifacts/rust/prism-host/task-probe-$mode.out"
             & $exe $mode *>&1 | Tee-Object -FilePath $log

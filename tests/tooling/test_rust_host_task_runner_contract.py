@@ -73,9 +73,10 @@ def test_shim_never_carries_generic_results():
     # shim 只搬运调度、状态、取消与文本。
     assert "QVariant" in shim  # progress marker only 仅进度标记
     assert "template" not in shim, "shim must stay template-free"
-    # The Rust facade keeps the outcome in an Arc<Mutex<...>> slot.
-    # Rust 门面把终态留在 Arc<Mutex<...>> 槽里。
-    assert "Arc<Mutex<Option<TaskOutcome>>>" in facade
+    # The Rust facade keeps the typed outcome in an Arc<Mutex<...>> slot
+    # (generic over T after the review correction).
+    # Rust 门面把类型化终态留在 Arc<Mutex<...>> 槽里（审查修正后对 T 泛型）。
+    assert "Arc<Mutex<Option<TaskOutcome<T>>>>" in facade
     # Public handle API exposes Option-returning queries, no raw addresses.
     # 公开句柄 API 提供 Option 查询，没有裸地址。
     assert "pub fn state(&self) -> Option<TaskState>" in facade

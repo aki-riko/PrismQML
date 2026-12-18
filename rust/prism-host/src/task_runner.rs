@@ -45,11 +45,13 @@ static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(0);
 
 /// 一个存活任务：完成回调与 worker 写入的终态槽。One live task: the completion
 /// callback plus the terminal-outcome slot written by the worker.
+/// One queued completion, type-erased: the typed slot and the callback are
+/// bundled into a single `FnOnce` so the GUI-thread table needs no `Any`
+/// erasure of `T` (review correction to decision ①). 一条排队的完成事件，
+/// 已类型擦除：类型化槽与回调捆绑成单个 `FnOnce`，GUI 线程表因此无需对 `T`
+/// 做 `Any` 擦除（决策①的审查修正版）。
 struct TaskRecord {
-    on_done: Box<dyn FnOnce(TaskOutcome) + Send>,
-    /// worker 写入、GUI 线程排空时读回的终态槽。The terminal-outcome slot the
-    /// worker writes and the GUI-thread drain reads back.
-    outcome_slot: Arc<Mutex<Option<TaskOutcome>>>,
+    deliver: Box<dyn FnOnce() + Send>,
 }
 
 thread_local! {
@@ -123,14 +125,15 @@ pub struct TaskFailure {
 }
 
 /// 任务收尾后交给 `on_done` 的终态。The terminal payload delivered to
-/// `on_done`. The [`TaskOutcome::Succeeded`] variant carries no value: the
-/// typed result stays in the closure's own captured state, never crossing
-/// FFI (phase-3 review decision ①). 成功变体不携带值：类型化结果留在闭包自己
-/// 捕获的状态里，从不过 FFI（阶段 3 批复决策①）。
+/// `on_done`. The typed `Succeeded(T)` value never crosses FFI: the trampoline
+/// stores it into a Rust-owned slot and the GUI-thread drain hands it to the
+/// callback (phase-3 review decision ①, as corrected in review). 类型化的
+/// `Succeeded(T)` 值不过 FFI：跳板把它存进 Rust 自有的槽，GUI 线程排空时交给
+/// 回调（阶段 3 批复决策①，审查后修正版）。
 #[derive(Debug)]
-pub enum TaskOutcome {
-    /// 成功。Succeeded.
-    Succeeded,
+pub enum TaskOutcome<T> {
+    /// 成功，携带任务返回值。Succeeded, carrying the task return value.
+    Succeeded(T),
     /// 失败，携带渲染后的异常文本。Failed, carrying the rendered text.
     Failed(TaskFailure),
     /// 协作取消。Cooperative cancellation.
@@ -261,7 +264,7 @@ pub(crate) use crate::bridge_root::ffi_root as ffi;
 /// 与其他宿主回调一样被 `catch_unwind` 兜住（`callbacks.rs`）。
 pub fn run_in_pool<T, F>(
     closure: F,
-    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
 ) -> TaskHandle
 where
     T: Send + 'static,
@@ -279,7 +282,7 @@ where
 /// 仍在运行的独立线程会在 Windows 上中止）。
 pub fn run_in_thread<T, F>(
     closure: F,
-    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
 ) -> TaskHandle
 where
     T: Send + 'static,
@@ -292,7 +295,7 @@ where
 /// generalised entry behind `run_in_pool`/`run_in_thread`.
 pub fn submit<T, F>(
     closure: F,
-    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
     backend: TaskBackend,
     policy: SubmitPolicy,
     priority: i32,
@@ -306,7 +309,7 @@ where
 
 fn submit_task<T, F>(
     closure: F,
-    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
     backend: TaskBackend,
     policy: SubmitPolicy,
     priority: i32,
@@ -316,43 +319,44 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed) + 1;
-    // The typed value lives in the record's outcome slot only: FFI carries
-    // scheduling, state and failure text, never the generic result (phase-3
-    // decision ①). 类型化值只存在于 record 的终态槽：FFI 只承载调度、状态与
-    // 失败文本，从不承载泛型结果（阶段 3 决策①）。
-    let outcome_slot: Arc<Mutex<Option<TaskOutcome>>> = Arc::new(Mutex::new(None));
+    // The typed value lives in this slot only: FFI carries scheduling, state
+    // and failure text, never the generic result (phase-3 decision ①).
+    // 类型化值只存在此槽中：FFI 只承载调度、状态与失败文本，从不承载泛型
+    // 结果（阶段 3 决策①）。
+    let outcome_slot: Arc<Mutex<Option<TaskOutcome<T>>>> = Arc::new(Mutex::new(None));
     let worker_slot = Arc::clone(&outcome_slot);
     // Safety contract for the trampoline: installed once at create; runs on
     // the worker thread the control schedules; its captures are Arc-shared so
     // the worker owns its writes. 跳板的 safety 契约：create 时装入一次；在
     // control 调度的 worker 线程上运行；其捕获经 Arc 共享，worker 拥有自己的
-    // 写入。
-    let trampoline_payload: TrampolinePayload<F> = TrampolinePayload {
+    // 写入。The payload is heap-allocated and handed to the shim entry, which
+    // calls the registered drop function when the entry is destroyed — every
+    // settlement path (success, queued cancel, rejection) ends there, so the
+    // payload never leaks (review correction). payload 堆上分配并交给 shim
+    // 条目，条目销毁时调用登记的回收函数——成功/排队取消/拒绝三条结算路径都
+    // 终结于此，因此 payload 不再泄漏（审查修正）。
+    let boxed_payload: Box<TrampolinePayload<F, T>> = Box::new(TrampolinePayload {
         closure: Some(closure),
         outcome_slot: worker_slot,
-    };
-    // Safety: the payload is leaked so the pointer stays valid until the
-    // backend stops; the trampoline reads it exactly once per submission.
-    // 安全性：payload 被泄漏，指针在后端停止前保持有效；跳板对每次提交恰好
-    // 读取一次。
-    let payload_ptr: *const TrampolinePayload<F> = Box::leak(Box::new(trampoline_payload));
-    let trampoline: TaskTrampolineC = unsafe {
-        std::mem::transmute::<
-            unsafe extern "C" fn(*const TrampolinePayload<F>) -> cxx_qt_lib::QVariant,
-            TaskTrampolineC,
-        >(trampoline_impl::<F, T>)
-    };
+    });
+    let payload_ptr: *const TrampolinePayload<F, T> = Box::into_raw(boxed_payload);
+    // The trampoline takes the type-erased pointer and converts internally;
+    // no transmute of function signatures needed (review nicety).
+    // 跳板接收类型擦除指针并在内部转换；无需转译函数签名（审查顺手项）。
+    let trampoline: TaskTrampolineC = trampoline_impl::<F, T>;
+    // Reclaim the payload through its concrete type when the shim entry dies.
+    // shim 条目销毁时经具体类型回收 payload。
+    let drop_payload: TaskDropC = drop_payload_impl::<F, T>;
 
     let kind = match backend {
         TaskBackend::Pool => 0,
         TaskBackend::Thread => 1,
     };
-    // Safety: fresh id; the shim inserts the entry, stores the leaked
-    // payload pointer and invokes the trampoline on the worker thread.
-    // 安全性：新鲜 id；shim 插入条目、存下泄漏的 payload 指针并在 worker 线程
-    // 上调用跳板。
-    // Safety: both pointers travel as raw addresses (cxx integer pass-through).
-    // 安全性：两个指针以裸地址过界（cxx 整数直传）。
+    // Safety: fresh id; the shim inserts the entry, stores the raw payload
+    // pointer plus the drop function and invokes the trampoline on the worker
+    // thread. Both pointers travel as raw addresses (cxx integer
+    // pass-through). 安全性：新鲜 id；shim 插入条目、存下裸 payload 指针与回收
+    // 函数并在 worker 线程上调用跳板。两个指针以裸地址过界（cxx 整数直传）。
     unsafe {
         ffi::prism_task_create(
             id,
@@ -360,20 +364,24 @@ where
             priority,
             payload_ptr as *const () as usize,
             (trampoline as *const ()) as usize,
+            (drop_payload as *const ()) as usize,
         )
     };
 
-    // The worker writes the terminal outcome into the shared slot; the
-    // record holds the same Arc so the GUI-thread drain can read it back.
-    // worker 把终态写入共享槽；record 持有同一个 Arc 供 GUI 线程排空时读回。
+    // Bundle the typed slot with the callback so the GUI-thread table stores
+    // one type-erased delivery closure per task.
+    // 把类型化槽与回调捆绑，使 GUI 线程表每任务只存一个类型擦除投递闭包。
+    let deliver: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let outcome = outcome_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or(TaskOutcome::Cancelled);
+        let name = format!("task.onDone#{id}");
+        crate::callbacks::run_guarded(&name, || on_done(outcome));
+    });
     TASKS.with(|tasks| {
-        tasks.borrow_mut().insert(
-            id,
-            TaskRecord {
-                on_done: Box::new(on_done),
-                outcome_slot,
-            },
-        );
+        tasks.borrow_mut().insert(id, TaskRecord { deliver });
     });
 
     let submitted =
@@ -395,37 +403,39 @@ where
 }
 
 /// The type-erased payload the C trampoline receives. C 跳板接收的类型擦除载荷。
-struct TrampolinePayload<F> {
+struct TrampolinePayload<F, T> {
     closure: Option<F>,
     /// worker 写入终态、GUI 线程排空时读回的共享槽。The shared slot the worker
     /// writes and the GUI-thread drain reads back.
-    outcome_slot: Arc<Mutex<Option<TaskOutcome>>>,
+    outcome_slot: Arc<Mutex<Option<TaskOutcome<T>>>>,
 }
 
 /// The concrete C trampoline; transmuted to [`TaskTrampolineC`] per task type
 /// because the shim stores one undifferentiated function pointer. 具体的 C
 /// 跳板；因 shim 只存一个无差别函数指针，按任务类型 transmute 成
 /// [`TaskTrampolineC`]。
-unsafe extern "C" fn trampoline_impl<F, T>(
-    payload: *const TrampolinePayload<F>,
-) -> cxx_qt_lib::QVariant
+/// C ABI trampoline: takes the type-erased payload pointer and converts it
+/// internally, so no function-signature transmute is needed (review nicety).
+/// C ABI 跳板：接收类型擦除的 payload 指针并在内部转换，因此无需转译函数签名
+/// （审查顺手项）。
+unsafe extern "C" fn trampoline_impl<F, T>(raw: *const ()) -> cxx_qt_lib::QVariant
 where
     F: FnOnce() -> T + Send,
     T: Send + 'static,
 {
-    // Safety: the payload pointer was leaked at submit and lives until the
-    // shim entry is destroyed after the backend stopped.
-    // 安全性：payload 指针在提交时泄漏，存活至后端停止后 shim 条目销毁。
-    let payload = unsafe { &mut *(payload as *mut TrampolinePayload<F>) };
+    // Safety: the raw pointer is the `TrampolinePayload<F, T>` allocated at
+    // submit; it stays valid until the shim entry calls the registered drop
+    // function after the backend stopped.
+    // 安全性：裸指针即提交时分配的 `TrampolinePayload<F, T>`；在后端停止、shim
+    // 条目调用登记的回收函数之前保持有效。
+    let payload: &mut TrampolinePayload<F, T> =
+        unsafe { &mut *(raw as *mut TrampolinePayload<F, T>) };
     // Safety: this installation runs exactly once; ptr::replace leaves None
     // behind so an erroneous second call is observable, not UB.
     // 安全性：本次安装恰好运行一次；ptr::replace 留下 None，因此错误的第二次
     // 调用可观察而不是 UB。
     let closure = match unsafe {
-        std::ptr::replace(
-            std::ptr::addr_of_mut!((*payload).closure) as *mut Option<F>,
-            None,
-        )
+        std::ptr::replace(std::ptr::addr_of_mut!(payload.closure), None)
     } {
         Some(closure) => closure,
         None => return { let flag = false; cxx_qt_lib::QVariant::from(&flag) },
@@ -433,16 +443,14 @@ where
     let result = catch_unwind(AssertUnwindSafe(closure));
     match result {
         Ok(_typed_value) => {
-            // The typed value deliberately drops here: it never crosses FFI
-            // (phase-3 decision ①); only the success marker does.
-            // 类型化值在此有意丢弃：从不过 FFI（阶段 3 决策①）；只有成功标记过界。
-            let _ = &_typed_value;
-            // Success marker only: the typed value never crosses FFI.
-            // 仅成功标记：类型化值不过 FFI。
+            // The typed value lands in the Rust-owned slot; it never crosses
+            // FFI, and the GUI-thread drain hands it to the callback.
+            // 类型化值落入 Rust 自有槽；从不过 FFI，由 GUI 线程排空交给回调。
             *payload
                 .outcome_slot
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(TaskOutcome::Succeeded);
+                .unwrap_or_else(|e| e.into_inner()) =
+                Some(TaskOutcome::Succeeded(_typed_value));
             { let flag = true; cxx_qt_lib::QVariant::from(&flag) }
         }
         Err(panic_info) => {
@@ -459,6 +467,26 @@ where
 
 /// Render a caught panic payload the same way `callbacks.rs` does.
 /// 按 `callbacks.rs` 同样的方式渲染捕获的 panic 载荷。
+/// C ABI drop function: reclaims the typed payload through its concrete
+/// layout when the shim entry is destroyed. Covers every settlement path —
+/// success, queued cancellation and rejection all end at entry destruction.
+/// C ABI 回收函数：shim 条目销毁时经具体布局回收类型化 payload。覆盖全部结算
+/// 路径——成功、排队取消与拒绝都终结于条目销毁。
+type TaskDropC = unsafe extern "C" fn(*const ());
+
+unsafe extern "C" fn drop_payload_impl<F, T>(_raw: *const ())
+where
+    F: Send,
+    T: Send,
+{
+    // Safety: the raw pointer is the live `Box<TrampolinePayload<F, T>>`
+    // handed to the shim at create; ownership transfers back here exactly
+    // once, at entry destruction.
+    // 安全性：裸指针是 create 时交给 shim 的活动
+    // `Box<TrampolinePayload<F, T>>`；所有权在条目销毁时恰好一次转回此处。
+    drop(unsafe { Box::from_raw(_raw as *mut TrampolinePayload<F, T>) });
+}
+
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     payload
         .downcast_ref::<&str>()
@@ -509,17 +537,21 @@ pub(crate) fn drain_completions() {
         std::mem::take(&mut *guard)
     };
     queue.posted.store(false, Ordering::Release);
-    for id in ids {
-        let record = TASKS.with(|tasks| tasks.borrow_mut().remove(&id));
-        let Some(record) = record else { continue };
-        let outcome = record
-            .outcome_slot
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
-            .unwrap_or(TaskOutcome::Cancelled);
-        let name = format!("task.onDone#{id}");
-        crate::callbacks::run_guarded(&name, || (record.on_done)(outcome));
+    for _id in ids {
+        // Pop one queued completion in FIFO order; the bundled closure reads
+        // the typed slot and invokes the host callback under run_guarded.
+        // 按 FIFO 弹出一条排队的完成事件；捆绑闭包读类型化槽并在 run_guarded
+        // 下调用宿主回调。
+        let record = TASKS.with(|tasks| {
+            let mut table = tasks.borrow_mut();
+            let next = table.keys().next().copied();
+            match next {
+                Some(key) => table.remove(&key),
+                None => None,
+            }
+        });
+        let Some(record) = record else { break };
+        (record.deliver)();
     }
 }
 
@@ -539,6 +571,22 @@ pub(crate) fn shutdown_on_app_drop() {
             report.pending
         );
     }
+    // Release every shim entry (and therefore every leaked-style payload)
+    // once the guard has stopped what it could.
+    // 守卫尽最大努力停止之后，释放每个 shim 条目（进而释放每份 payload）。
+    // The generated binding is already an unsafe fn; no extra block needed.
+    // 生成的绑定本身已是 unsafe fn；无需额外块。
+    ffi::prism_task_clear_entries();
+}
+
+/// Test-only: release every shim entry now (the App-teardown guard calls the
+/// same path). Exposed for probes that assert payload reclamation mid-run.
+/// 仅测试：现在释放每个 shim 条目（App 拆除守卫走同一路径）。供断言运行中
+/// payload 回收的探针使用。
+pub(crate) fn clear_task_entries_for_tests() {
+    // The generated binding is already an unsafe fn; no extra block needed.
+    // 生成的绑定本身已是 unsafe fn；无需额外块。
+    ffi::prism_task_clear_entries();
 }
 
 // ==================== Pool knobs ====================
