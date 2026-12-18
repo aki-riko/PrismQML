@@ -20,16 +20,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../package_common.sh"
 
 # Locate the release executable: cargo's target-dir setting is resolved
-# against the directory above .cargo/, i.e. $REPO_ROOT here. Example binaries
-# land under target/release/examples/. APP_EXE_DIR overrides for other
-# layouts (for example a custom CARGO_TARGET_DIR build).
+# against the directory above .cargo/, i.e. $ARTIFACT_ROOT here (which also
+# honors PRISM_ARTIFACT_ROOT). Example binaries land under
+# target/release/examples/. APP_EXE_DIR overrides for other layouts (for
+# example a custom CARGO_TARGET_DIR build).
 # 定位 release 可执行文件：cargo 的 target-dir 相对 .cargo/ 的上级目录（此处即
-# $REPO_ROOT）解析。example 产物在 target/release/examples/ 下。其他布局（如
-# 自定义 CARGO_TARGET_DIR 构建）由 APP_EXE_DIR 覆盖。
+# $ARTIFACT_ROOT，同样尊重 PRISM_ARTIFACT_ROOT）解析。example 产物在
+# target/release/examples/ 下。其他布局（如自定义 CARGO_TARGET_DIR 构建）由
+# APP_EXE_DIR 覆盖。
 if [ -n "${APP_EXE_DIR:-}" ]; then
     EXE_DIR="$APP_EXE_DIR"
 else
-    EXE_DIR="$REPO_ROOT/.artifacts/rust/target/release"
+    EXE_DIR="$ARTIFACT_ROOT/rust/target/release"
 fi
 if [ ! -f "$EXE_DIR/$APP_EXECUTABLE" ] && [ -f "$EXE_DIR/examples/$APP_EXECUTABLE" ]; then
     EXE_DIR="$EXE_DIR/examples"
