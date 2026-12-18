@@ -338,9 +338,6 @@ fn main() {
                 // 画廊示例的 bridge 声明以此宏门控（见 selfcheck_attachment.h）；
                 // 在 crate 的 C++ 一侧同样定义，保证两边一致。
                 cc.define("PRISM_HOST_SELFCHECK", None);
-            }
-            if ios_probe_enabled {
-                cc.define("PRISM_HOST_IOS_PROBE", None);
                 cc.file("src/selfcheck.cpp");
                 cc.file("src/selfcheck_closing.cpp");
                 cc.file("src/selfcheck_models.cpp");
@@ -354,6 +351,13 @@ fn main() {
                 cc.file("src/shim_updater_runtime.cpp");
             } else {
                 cc.file("src/selfcheck_stub.cpp");
+            }
+            if ios_probe_enabled {
+                // Mirror of the Rust `ios-probe` feature: gates the
+                // prism_host_resolve_object declaration and definition.
+                // Rust `ios-probe` feature 的镜像：门控
+                // prism_host_resolve_object 的声明与定义。
+                cc.define("PRISM_HOST_IOS_PROBE", None);
             }
             cc.file("examples/consumer_factory.cpp");
         })
