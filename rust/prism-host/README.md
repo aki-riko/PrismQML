@@ -201,6 +201,53 @@ unsafe {
 - 注册后引擎接管所有权；调用方不得再删除对象。
 - 库自身不再定义任何 QObject；`HostBackend` 已移到示例，作为下游用法示范。
 
+## 应用自有根 QML（仿 Gitora 迁移路径）
+
+自带 `main.qml` 的应用（根对象是 `QtObject`，内部创建 `Fluent.Windows`，把
+覆盖层挂到 `window.contentItem`）不需要 `create_window`：
+
+```rust
+let mut app = prismqml::App::new(None, Some(config), Some(false))?;
+
+// 值类型上下文属性必须在加载根之前注册（QML 在加载期解析它们）。
+app.register_context_map("AppInfo", &[("app.name", "my-app")])?;   // 返回 bool
+app.register_context_string_list("AppIconsDir", &["/icons"])?;
+app.register_context_string("FluentIconsDir", "/icons/fluent")?;
+app.register_context_bool("AppTraceEnabled", true)?;
+app.register_context_i32("AppBuildNumber", 1)?;
+app.register_context_f64("AppScaleFactor", 1.0)?;
+
+// 经 engine()->load() 加载根文档，拿到根对象句柄。
+let root = app.load_root(r"D:\app\main.qml")?;          // Result<RootObject, String>
+let window = root.find_child_by_name(root.as_raw(), "mainWindow"); // 按 objectName 递归查找
+root.invoke(window_or_root, "activateWindow")?;         // 无参元对象调用
+root.invoke_string(root.as_raw(), "setTitle", "x");     // 字符串/整数/布尔参数同理
+app.set_property_string(root.as_raw(), "marker", "r"); // 属性读写（bool/i32/f64/String）
+
+// 对自定义根窗口用同一组 Python Window 兼容控制。
+let mut control = app.window_control(root.as_raw());
+control.activate();
+control.show_maximized();
+```
+
+- `RootObject` 句柄只携带裸地址：App 存活且对象未销毁期间有效；两次句柄调用
+  之间 App 的其他方法照常可用（不互相阻塞借用）。
+- `invoke*` 经 `QMetaObject::invokeMethod` 以单个 `QVariant` 参数匹配任意单参数
+  QML 方法；方法不存在或调用失败返回 `false`。返回值本身经属性 getter 读取
+  （QML 方法可先写属性）。
+- 同名上下文属性已持有其他类型时再次注册返回 `false`，不悄悄改类型。
+- `window_control` 每次调用都重新在句柄之下遍历 QObject 子对象定位
+  `QQuickWindow`，因此 QtObject 根内含 `Fluent.Windows` 时无需任何 C++ 转换，
+  取句柄时窗口尚未创建也可以。`close` 直接接受关闭；该路径暂无 Rust 侧
+  `on_closing` 回调。
+- 外壳的 `windowTitle` 属性会同步到原生 `QWindow::title`
+  （`WindowsCore.qml` 的 `title: windowTitle`），改名走该属性即可。
+- QApplication 级：`process_events`、`set_application_name` /
+  `set_application_version` / `set_organization_name` /
+  `set_application_display_name` 与对应回读（`application_name` 等）。
+- 真实窗口验收见 `examples/root_probe.rs` + `qml/AppRootProbe.qml`（R5 自检，
+  CI 门禁 `ROOT_SELFCHECK_OK`）。
+
 ## API 最小集合
 
 | Rust | 对应 `prism` |
@@ -255,6 +302,11 @@ unsafe {
 | `Icon::path` / `get_path` / `is_valid` / `resolve_color` / `set_resource_root` | `prism::Icon` |
 | `Window::on_current_page_changed` | 新增 C++ 公共回调 API（对标 Python `currentIndexChanged`） |
 | `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
+| `App::load_root(url)` → `RootObject`（`find_child_by_name` / `child_at` / `child_count` / `object_name` / `invoke*` / `property_*`） | `App::engine()->load()` + `QObject::children()` + `QMetaObject::invokeMethod` + `QObject::property` |
+| `App::set_property_bool/i32/f64/string` | `QObject::setProperty` |
+| `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
+| `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
+| `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
 
 ### 托盘（R4-B）
 
