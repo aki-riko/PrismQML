@@ -48,7 +48,7 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --example root_probe --features selfcheck
+          --example basic --example gallery --example root_probe --example file_changes --features selfcheck
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -171,6 +171,27 @@ jobs:
             throw "root probe emitted a FAIL check"
           }
           Write-Host "ROOT_PROBE_OK"
+      # Stage-5 list-model probe: drives insert / remove / update / reset from
+      # Rust against a real-window ListView and fails on any FAIL line.
+      # 阶段 5 列表模型探针：从 Rust 驱动增、删、改、重置并对真实窗口 ListView
+      # 断言；任何 FAIL 行即失败。
+      - name: Run file changes list-model probe
+        shell: pwsh
+        run: |
+          $env:PRISMQML_QML_DIR = (Resolve-Path "prismqml").Path
+          $exe = ".artifacts/rust/target/release/examples/file_changes.exe"
+          $log = ".artifacts/rust/prism-host/file-changes-probe.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "file changes probe failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Select-String -Path $log -Pattern "FILE_CHANGES_PROBE_OK" -SimpleMatch)) {
+            throw "file changes probe missing FILE_CHANGES_PROBE_OK"
+          }
+          if (Select-String -Path $log -Pattern "\sFAIL\s" -Quiet) {
+            throw "file changes probe emitted a FAIL check"
+          }
+          Write-Host "FILE_CHANGES_PROBE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4

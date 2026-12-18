@@ -48,7 +48,7 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "runs-on: windows-latest" in text
     assert 'version: "6.10.3"' in text
     assert "setup-python: false" in text
-    assert "--example basic --example gallery --example root_probe --features selfcheck" in text
+    assert "--example basic --example gallery --example root_probe --example file_changes --features selfcheck" in text
     assert 'PRISM_HOST_SELFCHECK_SKIP = "tray,models"' in text
     assert 'PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"' in text
     assert "for ($attempt = 1; $attempt -le 3; $attempt++)" in text
@@ -164,7 +164,7 @@ def test_desktop_workflow_runs_tests_and_selfcheck_with_expected_skips():
         "--features selfcheck --test router",
         "--features selfcheck --test config",
         "--features selfcheck --test updater_runtime",
-        "--example basic --example gallery --example root_probe --features selfcheck",
+        "--example basic --example gallery --example root_probe --example file_changes --features selfcheck",
     ):
         assert command in text, command
     assert 'PRISM_HOST_SELFCHECK_SKIP="tray,models"' in text
@@ -315,3 +315,62 @@ def test_theme_manager_font_family_chain_is_untouched():
         "sans-serif",
     ):
         assert fragment in chain, fragment
+
+
+def test_file_changes_probe_is_wired_into_both_gates():
+    """Stage-5 list-model probe must be built and run by both gates.
+    阶段 5 列表模型探针必须被两条门禁构建并运行。"""
+    for workflow in (WORKFLOW, DESKTOP_WORKFLOW):
+        text = workflow.read_text(encoding="utf-8")
+        assert "--example file_changes" in text or "examples/file_changes" in text, workflow
+        assert "FILE_CHANGES_PROBE_OK" in text, workflow
+        # The probe reads its QML page through PRISMQML_QML_DIR; without it
+        # the window shell resolves the compile-time source tree instead.
+        # 探针经 PRISMQML_QML_DIR 读取 QML 页面；缺失时窗口壳会解析编译期源码树。
+        assert "PRISMQML_QML_DIR" in text, workflow
+
+
+def test_list_model_sources_are_registered_in_build_rs():
+    """The generic list model's C++ files must be compiled through cc and its
+    header through moc; an unregistered file links but never runs.
+    通用列表模型的 C++ 文件必须经 cc 编译、头文件经 moc；未登记的文件能链接
+    却永远不会运行。"""
+    build_rs = (
+        PROJECT_ROOT / "rust" / "prism-host" / "build.rs"
+    ).read_text(encoding="utf-8")
+    assert 'cc.file("src/shim_listmodel.cpp");' in build_rs
+    assert 'builder.cpp_file(manifest_dir.join("src/list_model_backend.h"));' in build_rs
+    assert "cargo:rerun-if-changed=src/shim_listmodel.cpp" in build_rs
+    assert "cargo:rerun-if-changed=src/list_model_backend.h" in build_rs
+
+
+def test_packaging_templates_exist_for_all_three_platforms():
+    """Downstream copies packaging/ and edits only app name, icon and version;
+    all three platform scripts plus their shared helper must ship.
+    下游拷贝 packaging/ 后只改应用名、图标与版本；三平台脚本与共享助手必须齐备。"""
+    packaging = PROJECT_ROOT / "rust" / "prism-host" / "packaging"
+    for relative in (
+        "package_common.sh",
+        "windows/build_win.ps1",
+        "windows/installer.iss",
+        "macos/build_mac.sh",
+        "linux/build_linux.sh",
+        "README.md",
+    ):
+        assert (packaging / relative).is_file(), relative
+
+
+def test_package_workflow_uploads_without_publishing():
+    """The package workflow builds installers on three platforms, uploads
+    them as artifacts and never publishes a release.
+    打包 workflow 在三平台构建安装包、上传 artifact 且从不发布 release。"""
+    workflow = (
+        PROJECT_ROOT / ".github" / "workflows" / "rust-host-package.yml"
+    ).read_text(encoding="utf-8")
+    assert "windows-latest, macos-26, ubuntu-latest" in workflow
+    assert "actions/upload-artifact@v4" in workflow
+    assert "if-no-files-found: error" in workflow
+    assert "GALLERY_GRAB saved" in workflow
+    # No publish step: the crate release stays in release.yml.
+    # 无发布步骤：crate 发布仍留在 release.yml。
+    assert "cargo publish" not in workflow
