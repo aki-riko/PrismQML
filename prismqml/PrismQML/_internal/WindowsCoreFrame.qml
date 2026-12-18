@@ -187,6 +187,23 @@ Item {
                                 enableDoubleClickMaximize: true
                             }
 
+                            // Optional pane toggle control 可选面板开关按钮
+                            TitleBarActionButton {
+                                id: leftPaneToggleButton
+
+                                objectName: "leftPaneToggleButton"
+                                visible: control._leftPaneToggleVisible
+                                targetWindow: control
+                                icon: Enums.icon.navigation
+                                buttonWidth: Enums.window.titleBarBackButtonSize
+                                buttonHeight: Enums.window.titleBarBackButtonSize
+                                buttonRadius: Enums.radius.small
+                                anchors.left: parent.left
+                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                onClicked: control.toggleNavigationPane()
+                            }
+
                             // Optional back control 可选返回按钮
                             TitleBarActionButton {
                                 id: leftTitleBackButton
@@ -199,8 +216,10 @@ Item {
                                 buttonWidth: Enums.window.titleBarBackButtonSize
                                 buttonHeight: Enums.window.titleBarBackButtonSize
                                 buttonRadius: Enums.radius.small
-                                anchors.left: parent.left
-                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.left: leftPaneToggleButton.visible
+                                    ? leftPaneToggleButton.right : parent.left
+                                anchors.leftMargin: leftPaneToggleButton.visible
+                                    ? Enums.spacing.xs : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 onClicked: control.titleBarBackRequested()
                             }
@@ -210,8 +229,11 @@ Item {
                                 id: leftTitleIcon
 
                                 anchors.left: leftTitleBackButton.visible
-                                    ? leftTitleBackButton.right : parent.left
+                                    ? leftTitleBackButton.right
+                                    : (leftPaneToggleButton.visible
+                                        ? leftPaneToggleButton.right : parent.left)
                                 anchors.leftMargin: leftTitleBackButton.visible
+                                    || leftPaneToggleButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 source: control.windowIcon
@@ -226,12 +248,18 @@ Item {
                                 anchors.left: leftTitleIcon.visible
                                     ? leftTitleIcon.right
                                     : (leftTitleBackButton.visible
-                                        ? leftTitleBackButton.right : parent.left)
+                                        ? leftTitleBackButton.right
+                                        : (leftPaneToggleButton.visible
+                                            ? leftPaneToggleButton.right : parent.left))
                                 anchors.leftMargin: leftTitleIcon.visible
                                     || leftTitleBackButton.visible
+                                    || leftPaneToggleButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
+                                anchors.right: parent.right
+                                anchors.rightMargin: Enums.spacing.m
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: control.windowTitle
+                                elide: Text.ElideRight
                                 font.family: Enums.fontFamily
                                 font.pixelSize: Enums.typography.body
                                 color: Enums.textColor.primary

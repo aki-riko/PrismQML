@@ -55,6 +55,8 @@ NavigationWindowCore {
     // Collapse hides the navigation list and lets content fill the width.
     // 收起时隐藏导航列表并让内容区占满宽度。
     _leftPaneExpanded: navigationPaneExpanded
+    // Title-bar menu button toggles the pane. 标题栏菜单按钮切换面板展开状态。
+    _leftPaneToggleVisible: true
     titleBarBackButtonVisible: true
     titleBarBackButtonEnabled: pageHistory.canGoBack
     onTitleBarBackRequested: pageHistory.goBack()

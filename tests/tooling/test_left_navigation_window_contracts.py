@@ -129,6 +129,10 @@ def test_left_navigation_window_exposes_initial_pane_state():
     assert "(control._leftPaneExpanded ? verticalDivider.right : parent.left)" in frame
     assert "visible: control._isLeftLayout && control._leftPanelResizable" in frame
     assert "&& control._leftPaneExpanded" in frame
+    assert "_leftPaneToggleVisible: true" in source
+    assert "property bool _leftPaneToggleVisible: false" in core
+    assert 'objectName: "leftPaneToggleButton"' in frame
+    assert "onClicked: control.toggleNavigationPane()" in frame
 
 
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():

@@ -26,8 +26,9 @@ The `WindowType.LEFT_NAVIGATION` left navigation pane is expanded by default. Se
 property `navigationPaneExpanded` (default `true`) when initializing the window, or call
 `window.set_navigation_pane_expanded(False)` before `show()`, to start collapsed. At runtime,
 use the window methods `expandNavigationPane()` / `collapseNavigationPane()` /
-`toggleNavigationPane()`. Collapsing hides the navigation list and lets content fill the
-window width while the title bar stays unchanged.
+`toggleNavigationPane()`; the menu button at the far left of the pane's title bar toggles it as well.
+Collapsing hides the navigation list and lets content fill the window width while the title bar
+stays unchanged.
 
 Configure the application icon once on `App`; existing windows, future
 windows, the taskbar, and the default splash inherit it automatically. Use a

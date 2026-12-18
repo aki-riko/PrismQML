@@ -98,6 +98,9 @@ Window {
     // Left layout navigation pane expansion state (LeftNavigationWindow).
     // 左侧布局导航面板展开状态(LeftNavigationWindow 使用)。
     property bool _leftPaneExpanded: true
+    // Opt-in left-title-bar button that toggles the pane (LeftNavigationWindow).
+    // 左侧标题栏可选面板开关按钮(仅 LeftNavigationWindow 启用)。
+    property bool _leftPaneToggleVisible: false
     property bool _titleChromeReady: true
     property bool _resizeHandlesReady: false
     property bool _dwmInitializationDone: false
