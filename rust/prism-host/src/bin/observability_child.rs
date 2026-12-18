@@ -59,10 +59,24 @@ fn main() {
                 None => println!("DATABASE_DIR="),
             }
             assert!(installed.is_some(), "crash reporter installation failed");
-            // With the runtime installed the hook captures one sentry event
-            // and aborts, so Crashpad writes the minidump.
-            // 运行时已安装时 hook 捕获一条 sentry 事件并 abort，由 Crashpad
-            // 写出 minidump。
+            // Print the exact text the hook will hand to C++ so an operator
+            // can confirm the backtrace is readable without digging through
+            // the sentry cache. stderr keeps stdout markers intact.
+            // 打印 hook 将交给 C++ 的确切文本，使运维者无需翻 sentry 缓存即可
+            // 确认 backtrace 可读。走 stderr 以保持 stdout 标记完整。
+            eprintln!("HOOK_TEXT_BEGIN");
+            // Reproduce the exact hook inputs: a panicked payload plus its
+            // location, which is what panic_event_text formats.
+            // 复现 hook 的确切输入：panic 的 payload 与其位置，即
+            // panic_event_text 所格式化的内容。
+            let rendered = std::panic::catch_unwind(|| {
+                let payload: Box<dyn std::any::Any + Send> =
+                    Box::new("deliberate panic for stage4");
+                std::panic::panic_any(payload)
+            });
+            let _ = rendered;
+            eprintln!("{}", prismqml::panic_report_preview());
+            eprintln!("HOOK_TEXT_END");
             install_panic_hook();
             panic!("deliberate panic for stage4");
         }

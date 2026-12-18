@@ -587,16 +587,13 @@ extern "C" void prism_obs_set_listener(void (*callback)(int, const char *,
 // Rust raw_ffi 块使用的裸 C 链接形式；刻意不依赖 QString 构造。崩溃上报器现
 // 委托给动态加载的 sentry 运行时，只剩安装状态与目录路径。
 extern "C" bool prism_crash_is_installed();
-// Fill `frames` with up to `capacity` caller addresses above capturePanicFrames;
-// returns how many were written. Defined in shim_observability.cpp; declared
-// through cxx extern "Rust" in bridge_observability.rs.
-// 用至多 capacity 个 capturePanicFrames 之上的调用方地址填充 `frames`；返回
-// 写入数。定义在 shim_observability.cpp；经 bridge_observability.rs 的 cxx
-// extern "Rust" 声明。
-extern "C" int prism_capture_panic_frames(void **frames, int capacity);
+// Capture one panic as a sentry event and abort. The backtrace travels inside
+// `text`, captured by the Rust side through std::backtrace; the C++ side takes
+// no frame addresses. Defined in shim_observability.cpp.
+// 把一次 panic 捕获为 sentry 事件后 abort。栈回溯随 `text` 传递（Rust 侧经
+// std::backtrace 捕获）；C++ 侧不接收帧地址。定义在 shim_observability.cpp。
 extern "C" void prism_host_capture_panic_event_and_abort(
-        const char *text, size_t text_len, void *const *frames,
-        int frame_count);
+        const char *text, size_t text_len);
 QString prism_host_crash_runtime_dir();
 QString prism_host_crash_database_dir();
 QString prism_host_obs_diagnostic_snapshot();

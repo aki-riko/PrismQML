@@ -37,21 +37,16 @@ pub(crate) mod raw_ffi {
         /// 原生崩溃上报器（sentry 运行时）已启用时为 true；panic hook 仅在
         /// 成立时捕获事件。
         pub(crate) fn prism_crash_is_installed() -> bool;
-        /// Collect caller addresses above the panic hook for best-effort
-        /// symbolization in C++; returns how many were written.
-        /// 收集 panic hook 之上的调用方地址供 C++ 尽力符号化；返回写入数。
-        pub(crate) fn prism_capture_panic_frames(
-            frames: *mut super::super::observability::PanicFrameAddress,
-            capacity: i32,
-        ) -> i32;        /// Capture one panic as a sentry event then abort(); raw C ABI
+        /// Capture one panic as a sentry event then abort(); raw C ABI
         /// overload of the QString facade because cxx rejects unit pointers.
+        /// The backtrace travels inside `text`; the C++ side no longer takes
+        /// frame addresses.
         /// 把一次 panic 捕获为 sentry 事件后 abort()；QString 门面的裸 C ABI
-        /// 重载，因 cxx 不接受单位指针。
+        /// 重载，因 cxx 不接受单位指针。栈回溯随 `text` 传递；C++ 侧不再接收
+        /// 帧地址。
         pub(crate) fn prism_host_capture_panic_event_and_abort(
             text: *const c_char,
             text_len: usize,
-            frames: *mut *mut std::ffi::c_void,
-            frame_count: i32,
         );
     }
 }

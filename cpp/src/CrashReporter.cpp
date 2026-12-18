@@ -318,38 +318,6 @@ bool install(const Options &options) {
 
 namespace {
 
-// Render one instruction address as "module+offset". dli_fname/dli_sname
-// come from the dynamic loader tables: best effort, and this runs inside the
-// panic hook (heap already in play there), not a raw OS signal handler.
-// Windows keeps the symbol unresolved on purpose - the minidump carries the
-// stack; dbghelp resolution would need extra heap work during teardown.
-// 把一个指令地址渲染为"模块+偏移"。dli_fname/dli_sname 来自动态加载器表：
-// 尽力而为；运行在 panic hook 内（该处本就使用堆），不在裸 OS 信号处理器内。
-// Windows 刻意不解析符号——minidump 自带栈；dbghelp 解析需在拆解期做额外堆工作。
-#if defined(_WIN32)
-QString describeFrame(void *address) {
-    return QStringLiteral("0x")
-            + QString::number(
-                    reinterpret_cast<unsigned long long>(address), 16);
-}
-#else
-QString describeFrame(void *address) {
-    Dl_info info;
-    std::memset(&info, 0, sizeof(info));
-    if (dladdr(address, &info) != 0) {
-        const char *name = info.dli_sname != nullptr ? info.dli_sname : info.dli_fname;
-        if (name != nullptr && name[0] != '\0') {
-            const long long offset = reinterpret_cast<long long>(address)
-                    - reinterpret_cast<long long>(
-                            info.dli_saddr != nullptr ? info.dli_saddr : info.dli_fbase);
-            return QString::fromUtf8(name) + QStringLiteral("+0x")
-                    + QString::number(offset < 0 ? -offset : offset, 16);
-        }
-    }
-    return QString();
-}
-#endif
-
 }  // namespace
 
 
@@ -366,19 +334,11 @@ void *resolveRuntimeSymbol(const char *name) {
 #endif
 }
 
-void capturePanicEventAndAbort(const QString &text, void **frames, int frameCount) {
-    // Frames first: the capture path allocates, abort() ends everything.
-    // 先取帧：捕获路径会分配内存，abort() 结束一切。
-    QStringList rendered;
-    if (frames != nullptr) {
-        for (int index = 0; index < frameCount; ++index) {
-            const QString frame = describeFrame(frames[index]);
-            if (!frame.isEmpty())
-                rendered << frame;
-        }
-    }
-    // Minimal event: message text, platform marker, and one extra per frame.
-    // 最小事件：消息文本、平台标记，以及每帧一条附加信息。
+// The whole panic report arrives as one text blob: payload, location,
+// thread identity and the std::backtrace output captured on the Rust side.
+// 整份 panic 报告以单个文本块传入：payload、位置、线程身份与 Rust 侧捕获的
+// std::backtrace 输出。
+void capturePanicEventAndAbort(const QString &text) {
     if (!g_installedDir.isEmpty()) {
         using ValueNewObjectFn = void *(*)();
         using ValueNewStringFn = void *(*)(const char *);
@@ -407,12 +367,12 @@ void capturePanicEventAndAbort(const QString &text, void **frames, int frameCoun
                 void *platform = newValueString("rust_panic");
                 if (platform != nullptr)
                     setByKey(event, "platform", platform);
-                for (const QString &frame : rendered) {
-                    const QByteArray frameUtf8 = frame.toUtf8();
-                    void *item = newValueString(frameUtf8.constData());
-                    if (item != nullptr)
-                        setByKey(event, "crash_frames_json", item);
-                }
+                // One extra key carrying the full report text; the backtrace is
+                // already inside it.
+                // 一条附加键携带完整报告文本；栈回溯已在其内。
+                void *report = newValueString(textUtf8.constData());
+                if (report != nullptr)
+                    setByKey(event, "crash_report", report);
                 captureEvent(event);
             }
         }

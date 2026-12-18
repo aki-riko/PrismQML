@@ -67,79 +67,18 @@ bool prism_crash_install(int max_reports, int max_age_days,
     return installed;
 }
 
-// ==================== Panic frame capture panic 帧捕获 ====================
+// ==================== Panic event entry panic 事件入口 ====================
 
-// Windows returns zero on purpose: x64 MSVC omits frame pointers and no
-// full CFI walk is available here, so panic frames stay empty rather than
-// pretending precision. The minidump carries the authoritative stack; the
-// event text keeps payload, location and thread identity either way.
-// POSIX keeps the classic frame-pointer walk. Capacity is caller-bounded.
-// Windows 刻意返回零：x64 MSVC 无帧指针且此处没有完整 CFI 遍历，故 panic 帧
-// 留空而不假装精确。minidump 携带权威栈；事件文本无论如何保留 payload、位置
-// 与线程身份。POSIX 保留惯例帧指针遍历。容量由调用方限定。
-extern "C" int prism_capture_panic_frames(void **frames, int capacity) {
-    if (frames == nullptr || capacity <= 0)
-        return 0;
-#if defined(_WIN32)
-    // Scan the stack region for plausible code addresses instead of asking
-    // for one: the MSVC intrinsic is a pure builtin whose declared form is
-    // unusable here, and inline asm does not compile under clang-cl either.
-    // Best effort by design - the minidump carries the authoritative stack.
-    // 扫描栈区域寻找可信的代码地址而非索取单个：MSVC 内建是纯内建且其声明形态在
-    // 此处不可用，内联汇编在 clang-cl 下也不编译。设计上尽力而为——minidump
-    // 携带权威栈。
-    MEMORY_BASIC_INFORMATION region{};
-    if (VirtualQuery(&_probeAnchor, &region, sizeof(region)) == 0)
-        return 0;
-    const auto limit = reinterpret_cast<long long>(region.BaseAddress)
-            + static_cast<long long>(region.RegionSize)
-            - static_cast<long long>(capacity)
-                      * static_cast<long long>(sizeof(void *))
-            - static_cast<long long>(sizeof(unsigned long long));
-    unsigned long long cursor = reinterpret_cast<unsigned long long>(&region);
-    int written = 0;
-    while (cursor < static_cast<unsigned long long>(limit)
-            && written < capacity) {
-        const auto candidate =
-                *reinterpret_cast<unsigned long long *>(cursor);
-        MEMORY_BASIC_INFORMATION probe{};
-        if (candidate != 0
-                && VirtualQuery(reinterpret_cast<void *>(candidate), &probe,
-                                sizeof(probe)) != 0
-                && probe.State == MEM_COMMIT
-                && !(probe.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-            frames[written++] = reinterpret_cast<void *>(candidate);
-        }
-        cursor += sizeof(void *);
-    }
-    return written;
-#else
-    // The classic frame-pointer walk; both gcc and clang accept this asm.
-    // 惯例帧指针遍历；gcc 与 clang 都接受这段汇编。
-    void **frame = nullptr;
-    __asm__ volatile("mov %0, %%rbp" : "=r"(frame));
-    int written = 0;
-    while (written < capacity && frame != nullptr
-            && reinterpret_cast<unsigned long long>(frame)
-                 > reinterpret_cast<unsigned long long>(&frame)) {
-        void *next = *frame;
-        if (next == nullptr)
-            break;
-        frames[written++] = frame[1];
-        frame = next;
-    }
-    return written;
-#endif
-}
-// Raw C ABI entry for the Rust panic hook: cxx cannot express unit pointers,
-// so the facade crosses through this extern "C" overload.
-// Rust panic hook 用的裸 C ABI 入口：cxx 无法表达单位指针，门面经此
-// extern "C" 重载跨越。
+// The backtrace travels inside `text`, captured by the Rust side through
+// std::backtrace (unwind tables, symbolised, portable across every target).
+// No stack walk happens on the C++ side any more.
+// 栈回溯随 `text` 传递，由 Rust 侧经 std::backtrace 捕获（走 unwind 表、已符号
+// 化、全目标可移植）。C++ 侧不再做任何栈遍历。
 extern "C" void prism_host_capture_panic_event_and_abort(
-        const char *text, size_t text_len, void *const *frames, int frame_count) {
-    const QString textValue = QString::fromUtf8(text, static_cast<qsizetype>(text_len));
-    prism::crash::capturePanicEventAndAbort(textValue, const_cast<void **>(frames),
-                                            frame_count);
+        const char *text, size_t text_len) {
+    const QString textValue =
+            QString::fromUtf8(text, static_cast<qsizetype>(text_len));
+    prism::crash::capturePanicEventAndAbort(textValue);
 }
 
 QString prism_host_crash_runtime_dir() {

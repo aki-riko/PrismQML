@@ -93,7 +93,7 @@ pub use callbacks::{
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
 pub use observability::{
-    collected_warnings, current_log_level, diagnostic_snapshot,
+    collected_warnings, current_log_level, diagnostic_snapshot, panic_event_text, panic_report_preview,
     install_crash_reporter, install_panic_hook, install_qml_warning_listener,
     set_log_level, CrashInstall, CrashOptions, QmlListener, QmlMessage,
     QmlSeverity,

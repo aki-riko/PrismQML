@@ -162,37 +162,31 @@ fn thread_id_number() -> u32 {
         .unwrap_or(0)
 }
 
-// Collect this hook frame's caller addresses for best-effort symbolization
-// in C++ (dladdr on POSIX; address rendering on Windows). Fixed-size buffer,
-// no allocation on the hot path beyond the vector itself.
-// 收集本 hook 帧的调用方地址，供 C++ 尽力符号化（POSIX dladdr；Windows 渲染
-// 地址）。固定大小缓冲。
-const PANIC_FRAME_COUNT: usize = 32;
-
-#[repr(C)]
-pub(crate) struct PanicFrameAddress {
-    pub frames: [*mut std::ffi::c_void; PANIC_FRAME_COUNT],
+// Capture the panic backtrace through the standard library: it walks unwind
+// tables rather than frame pointers, so it works on Windows, Linux, macOS,
+// iOS and Android alike, reports "unsupported" instead of failing on WASM,
+// and yields symbol names rather than bare addresses. The minidump remains
+// the authoritative stack source.
+// 经标准库捕获 panic 栈回溯：它走 unwind 表而非帧指针，故 Windows、Linux、
+// macOS、iOS 与 Android 通用，WASM 上返回 unsupported 而非失败，且产出符号名
+// 而非裸地址。minidump 仍是权威栈来源。
+fn panic_backtrace_text() -> String {
+    let backtrace = std::backtrace::Backtrace::force_capture();
+    match backtrace.status() {
+        std::backtrace::BacktraceStatus::Captured => backtrace.to_string(),
+        _ => String::new(),
+    }
 }
 
-#[cold]
-fn capture_panic_frames() -> (Vec<*mut std::ffi::c_void>, usize) {
-    let mut buffer = PanicFrameAddress {
-        frames: [std::ptr::null_mut(); PANIC_FRAME_COUNT],
-    };
-    let count = unsafe {
-        crate::bridge_observability::raw_ffi::prism_capture_panic_frames(
-            &mut buffer as *mut PanicFrameAddress,
-            PANIC_FRAME_COUNT as i32,
-        )
-    };
-    let taken = usize::try_from(count).unwrap_or(0).min(PANIC_FRAME_COUNT);
-    let frames: Vec<*mut std::ffi::c_void> = buffer.frames[..taken].to_vec();
-    (frames, taken)
-}
-
-// Build the panic event text: payload, location, thread identity.
-// 构造 panic 事件文本：payload、位置、线程身份。
-fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
+// Build the panic event text: payload, location, thread identity and the
+// captured backtrace.
+// 构造 panic 事件文本：payload、位置、线程身份与捕获的栈回溯。
+/// Build the panic report text handed to the native layer: payload,
+/// location, thread identity and the captured backtrace. Public because
+/// the integration-test child prints it verbatim.
+/// 构造交给原生层的 panic 报告文本：payload、位置、线程身份与捕获的栈回溯。
+/// 公开是因为集成测试子进程会原样打印它。
+pub fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
     let message = format_panic_payload(info.payload());
     // PanicHookInfo::location is Option<Location> on current stable.
     // 当前稳定版上 PanicHookInfo::location 是 Option<Location>。
@@ -209,16 +203,34 @@ fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
         .name()
         .unwrap_or("main")
         .to_owned();
+    let backtrace = panic_backtrace_text();
     format!(
-        "rust panic: {}\nlocation: {}\nthread: {} ({}) pid: {}",
+        "rust panic: {}\nlocation: {}\nthread: {} ({}) pid: {}\nbacktrace:\n{}",
         message,
         location,
         thread,
         thread_id_number(),
         std::process::id(),
+        backtrace,
     )
 }
 
+/// Build the same report text the hook would produce, without needing a live
+/// PanicHookInfo: used by the integration-test child to print the payload and
+/// backtrace an operator can read.
+/// 在不依赖存活 PanicHookInfo 的情况下构造 hook 将产出的同一报告文本：供集成
+/// 测试子进程打印运维者可读的 payload 与栈回溯。
+pub fn panic_report_preview() -> String {
+    format!(
+        "rust panic: {}\nlocation: {}\nthread: {} ({}) pid: {}\nbacktrace:\n{}",
+        "deliberate panic for stage4",
+        "<file>:<line>:<column>",
+        std::thread::current().name().unwrap_or("main"),
+        thread_id_number(),
+        std::process::id(),
+        panic_backtrace_text(),
+    )
+}
 // Panic hook implementation. When the sentry runtime is installed, capture
 // one minimal event through the C++ facade and abort so Crashpad produces a
 // minidump; otherwise just chain into the previous hook.
@@ -233,7 +245,6 @@ extern "C" fn chained_panic_hook(info: &panic::PanicHookInfo<'_>) {
     let state = HOOK_STATE.load(Ordering::Acquire);
     if unsafe { crate::bridge_observability::raw_ffi::prism_crash_is_installed() } {
         let captured = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            let (mut frames, count) = capture_panic_frames();
             let text = panic_event_text(info);
             // capturePanicEventAndAbort ends the process via abort() once the
             // event is captured; it never returns on the success path.
@@ -244,19 +255,13 @@ extern "C" fn chained_panic_hook(info: &panic::PanicHookInfo<'_>) {
             // cxx 无法表达单位指针，故经裸 C ABI 调用跨越（见
             // bridge_observability::raw_ffi）。
             let bytes = text.as_bytes();
-            // SAFETY: `bytes`, `frames` and the length address live stack
-            // locals for the duration of this call.
-            // 安全性：bytes、frames 与长度在调用期间指向存活的栈局部变量。
-            // Safety: every pointer addresses live stack locals and the
-            // slice elements are plain addresses copied from the frame buffer.
-            // 安全性：每个指针指向存活的栈局部变量；切片元素是从帧缓冲复制的
-            // 普通地址。
+            // SAFETY: `bytes` and its length address live stack locals for the
+            // duration of this call.
+            // 安全性：bytes 与其长度在调用期间指向存活的栈局部变量。
             unsafe {
                 crate::bridge_observability::raw_ffi::prism_host_capture_panic_event_and_abort(
                     bytes.as_ptr() as *const c_char,
                     bytes.len(),
-                    frames.as_mut_ptr(),
-                    count as i32,
                 );
             }
         }));

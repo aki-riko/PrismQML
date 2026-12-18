@@ -55,18 +55,19 @@ QString runtimeDirectory();
 // 运行时文件缺失时记日志并返回 false，与 Python 一致。重复调用幂等返回 true。
 bool install(const Options &options = Options());
 
-// Capture a Rust panic as a sentry event (payload text plus a best-effort
-// backtrace rendered from the caller's frames via dladdr), then abort() so
-// the out-of-process handler produces a minidump. When the reporter is not
-// installed the capture is skipped but abort() still runs, honouring the
-// documented contract. Only Windows/Linux/macOS have a packaged runtime;
-// other platforms skip capturing and still abort (documented gap).
-// 把一次 Rust panic 捕获为 sentry 事件（payload 文本加调用方栈帧经 dladdr
-// 的尽力回溯），随后 abort() 让进程外 handler 产出 minidump。上报器缺席时
-// 跳过捕获但仍 abort，履行文档化契约。仅 Windows/Linux/macOS 有打包运行时；
-// 其余平台跳过捕获仍 abort（已记录的缺口）。
-void capturePanicEventAndAbort(const QString &text, void **frames,
-                               int frameCount);
+// Capture a Rust panic as one sentry event and abort() so the out-of-process
+// handler produces a minidump. `text` carries the complete report (payload,
+// location, thread identity and the std::backtrace output captured on the Rust
+// side); no frame walk happens here. When the reporter is not installed the
+// capture is skipped but abort() still runs, honouring the documented contract.
+// Only Windows/Linux/macOS have a packaged runtime; other platforms skip
+// capturing and still abort (documented gap).
+// 把一次 Rust panic 捕获为一条 sentry 事件后 abort()，使进程外 handler 产出
+// minidump。`text` 携带完整报告（payload、位置、线程身份与 Rust 侧捕获的
+// std::backtrace 输出）；此处不做栈遍历。上报器缺席时跳过捕获但仍 abort，
+// 履行文档化契约。仅 Windows/Linux/macOS 有打包运行时；其余平台跳过捕获仍
+// abort（已记录的缺口）。
+void capturePanicEventAndAbort(const QString &text);
 
 // Resolve one exported symbol of the loaded sentry runtime; nullptr when no
 // runtime is loaded. Internal helper for the capture path above.
