@@ -56,17 +56,22 @@ pub(crate) mod ffi {
 
         fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
 
+        // Handle-table forms (see bridge_root's QmlObject section): these
+        // return monotonically increasing ids, never raw addresses.
+        // 句柄表形式（见 bridge_root 的 QmlObject 一节）：返回单调递增 id，
+        // 绝不返回裸地址。
         fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
 
         fn prism_app_item_property_bool(
             app: &UniquePtr<App>,
-            item: usize,
+            handle: usize,
             prop: &QString,
         ) -> bool;
 
         fn prism_app_root_object(app: &UniquePtr<App>) -> usize;
 
-        fn prism_app_object_name(app: &UniquePtr<App>, object: usize) -> QString;
+        // (prism_app_object_name moved to bridge_root's handle form.)
+        // （prism_app_object_name 已移至 bridge_root 的句柄形式。）
 
         unsafe fn prism_app_register_object(
             app: Pin<&mut App>,

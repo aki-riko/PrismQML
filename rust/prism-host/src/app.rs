@@ -17,6 +17,7 @@ use cxx_qt_lib::QString;
 
 use crate::ffi;
 use crate::models::{SqlListModel, TableListModel};
+use crate::rootqml::QmlObject;
 use crate::system_tray::SystemTray;
 use crate::updater::Updater;
 use crate::window::{Window, WindowType};
@@ -80,10 +81,15 @@ impl App {
             return Err("prism::App construction failed".to_owned());
         }
 
-        Ok(Self {
+        let app = Self {
             inner,
             _not_send_sync: PhantomData,
-        })
+        };
+        // The handle table must know this App is alive before any QmlObject
+        // can resolve through it.
+        // 句柄表必须在本 App 存活时被通知，任何 QmlObject 才能经它解析。
+        crate::rootqml::mark_app_handles_alive(&app);
+        Ok(app)
     }
 
     /// Create a window owned by this App. The returned handle borrows the App,
@@ -266,21 +272,30 @@ impl App {
     }
 
     /// Locate the QQuickItem named `name` below the window content root. The
-    /// handle is a raw pointer: it stays valid while the App lives and the item
-    /// is not destroyed. The wasm demo uses it to verify lazily built pages.
-    /// 定位窗口 content 根之下名为 `name` 的 QQuickItem。句柄是裸指针：
-    /// 只要 App 存活且对象未销毁即有效。wasm 示例用它验证懒加载页面。
-    pub fn find_item(&self, name: &str) -> usize {
-        ffi::prism_app_find_item(&self.inner, &QString::from(name))
+    /// returned [`QmlObject`] is a handle-table id: it fails observably
+    /// (false / empty) after the item or the App is gone, and it cannot be
+    /// forged from an address. The wasm demo uses it to verify lazily built
+    /// pages.
+    /// 定位窗口 content 根之下名为 `name` 的 QQuickItem。返回的
+    /// [`QmlObject`] 是句柄表 id：对象或 App 消失后它可观测地失败
+    /// （false / 空），且不能由地址伪造。wasm 示例用它验证懒加载页面。
+    pub fn find_item(&self, name: &str) -> Option<QmlObject> {
+        let id = ffi::prism_app_find_item(&self.inner, &QString::from(name));
+        if id == 0 {
+            None
+        } else {
+            Some(QmlObject::new(id))
+        }
     }
 
     /// Read the bool property `prop` of the item handle from `find_item`.
-    /// 读取 `find_item` 句柄的布尔属性 `prop`。
-    pub fn item_property_bool(&self, item: usize, prop: &str) -> bool {
-        ffi::prism_app_item_property_bool(&self.inner, item, &QString::from(prop))
+    /// False when the handle is dead or the property is missing.
+    /// 读取 `find_item` 句柄的布尔属性 `prop`。句柄失效或属性缺失时为 false。
+    pub fn item_property_bool(&self, item: &QmlObject, prop: &str) -> bool {
+        ffi::prism_app_item_property_bool(&self.inner, item.id(), &QString::from(prop))
     }
 
-    /// Raw handle of the first created window's root object, or 0 when no
+    /// Handle of the first created window's root object, or `None` when no
     /// window has been built yet. The engine's `rootObjects()` cannot serve
     /// this: QQmlApplicationEngine documents it as "only contain objects
     /// loaded via load() or a convenience constructor", while prism::Window
@@ -295,15 +310,13 @@ impl App {
     /// 建根，从不进那个列表（问题 B，run 49502999368：root_object 恒为
     /// 0）。shim 改走 App::instance()->windows() 并读 Window::rootObject()。
     /// wasm 示例用它读取根对象名（`mainWindow`）以证明窗口存在。
-    pub fn root_object(&self) -> usize {
-        ffi::prism_app_root_object(&self.inner)
-    }
-
-    /// Read the `objectName` of a raw QObject handle from `root_object` or
-    /// `find_item`. Empty when the handle is 0.
-    /// 读取 `root_object` 或 `find_item` 裸句柄的 `objectName`；句柄为 0 时返回空串。
-    pub fn object_name(&self, object: usize) -> String {
-        ffi::prism_app_object_name(&self.inner, object).to_string()
+    pub fn root_object(&self) -> Option<QmlObject> {
+        let id = ffi::prism_app_root_object(&self.inner);
+        if id == 0 {
+            None
+        } else {
+            Some(QmlObject::new(id))
+        }
     }
 
     /// Register the app pause callback. The closure is owned by prism::App and
@@ -360,6 +373,16 @@ impl App {
             &QString::from(backend_name),
             second_app_rejected,
         )
+    }
+}
+
+impl Drop for App {
+    /// Clear the shim's handle table so every [`crate::QmlObject`] held by
+    /// the caller fails observably instead of resolving into freed memory.
+    /// 清空 shim 的句柄表，调用方持有的每个 [`crate::QmlObject`] 都改为可观测地
+    /// 失败，而不是解析进已释放的内存。
+    fn drop(&mut self) {
+        crate::rootqml::clear_app_handles();
     }
 }
 

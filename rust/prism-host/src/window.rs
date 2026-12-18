@@ -259,17 +259,25 @@ impl Window<'_> {
         ffi::prism_window_has_previous_page(self.pin())
     }
 
-    /// The window's root object address, or `0` before the window was built.
-    /// It belongs to the window handle: cast it back to `cxx_qt_lib::QObject`
-    /// (or any QML root class) while the window is alive. Used by hosts whose
-    /// final executable lives outside this crate (e.g. the iOS probe's Qt
-    /// executable), which cannot reach the private bridge module.
-    /// 窗口根对象地址；窗口尚未构建时为 `0`。所有权属于窗口句柄：窗口存活期间
-    /// 可将其转回 `cxx_qt_lib::QObject`（或任意 QML 根类）。供最终可执行体位于
-    /// 本 crate 之外的宿主使用（例如 iOS 探针的 Qt 可执行体），它们到不了私有
-    /// 桥接模块。
-    pub fn root_object(&mut self) -> usize {
-        ffi::prism_window_root_object(self.pin())
+    /// The window's root object as an opaque [`crate::QmlObject`] handle, or
+    /// `None` before the window was built. The handle is a table id backed by
+    /// a QPointer: it fails observably after the window or App is gone and
+    /// cannot be forged from an address. Hosts whose final executable lives
+    /// outside this crate (e.g. the iOS probe's Qt executable) keep using the
+    /// raw-address C exports (`prism_ios_probe_root`), which are not part of
+    /// the typed facade.
+    /// 窗口根对象的不透明 [`crate::QmlObject`] 句柄；窗口尚未构建时为 `None`。
+    /// 句柄是 QPointer 支撑的句柄表 id：窗口或 App 消失后它可观测地失败，且不
+    /// 能由地址伪造。最终可执行体位于本 crate 之外的宿主（例如 iOS 探针的 Qt
+    /// 可执行体）继续使用裸地址 C 导出（`prism_ios_probe_root`），它们不属于
+    /// 类型化门面。
+    pub fn root_object(&mut self) -> Option<crate::QmlObject> {
+        let id = ffi::prism_window_root_object(self.pin());
+        if id == 0 {
+            None
+        } else {
+            Some(crate::QmlObject::new(id))
+        }
     }
 
     pub fn is_valid(&mut self) -> bool {

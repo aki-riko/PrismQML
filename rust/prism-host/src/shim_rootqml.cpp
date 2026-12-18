@@ -14,7 +14,15 @@
 #include "prism/App.h"
 
 #include <QCoreApplication>
+#include <QThread>
+// The header forward-declares `class QObject;`, which would shadow the real
+// definition inside this TU; include it explicitly so member access resolves.
+// 头文件前向声明的 `class QObject;` 会遮蔽本 TU 内的真定义；显式包含使其成员
+// 访问得以解析。
+#include <QObject>
+#include <QMetaProperty>
 #include <QList>
+#include <QPointer>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -23,6 +31,7 @@
 #include <QQuickWindow>
 #include <QSize>
 #include <QVariant>
+#include <map>
 
 // applicationDisplayName lives on QGuiApplication, mirroring Python's
 // App.setApplicationDisplayName passthrough.
@@ -32,12 +41,84 @@
 
 namespace {
 
-// Raw QObject handle -> pointer. Addresses cross the cxx bridge as usize and
-// only ever come back from functions on this side.
-// 裸 QObject 句柄转回指针。地址以 usize 过桥，且只会由本侧函数返回。
-QObject *objectOf(std::size_t object) {
-    return reinterpret_cast<QObject *>(object);
+// ==================== Opaque handle table 不透明句柄表 ====================
+//
+// Every QObject address that crosses the cxx boundary is registered here as a
+// monotonically increasing id backed by a QPointer, so a destroyed object
+// becomes an observable failure instead of a dangling dereference. The Rust
+// side only ever holds ids; every prism_object_* entry resolves them through
+// this table before touching the object.
+// 每个过 cxx 边界的 QObject 地址都在此登记为单调递增 id，背后是 QPointer，
+// 因此对象销毁变成可观测的失败而不是悬空解引用。Rust 侧只持有 id；每个
+// prism_object_* 入口在触碰对象前都经本表解析。
+std::size_t g_nextHandleId = 0;
+std::map<std::size_t, QPointer<QObject>> g_objectHandles;
+
+std::size_t registerObjectHandle(QObject *object) {
+    if (!object)
+        return 0;
+    const std::size_t id = ++g_nextHandleId;
+    g_objectHandles.emplace(id, QPointer<QObject>(object));
+    return id;
 }
+
+// Resolve one handle id; nullptr when the id is unknown or the object was
+// destroyed (QPointer clears itself on destruction).
+// 解析一个句柄 id；id 未知或对象已销毁（QPointer 在析构时自行置空）时返回
+// nullptr。
+QObject *resolveHandle(std::size_t id) {
+    const auto entry = g_objectHandles.find(id);
+    if (entry == g_objectHandles.end())
+        return nullptr;
+    return entry->second.data();
+}
+
+void clearHandleTable() { g_objectHandles.clear(); }
+
+} // namespace
+
+// Public resolver for other translation units (prism_host_shim.cpp property
+// writers). Declared in prism_host_shim.h.
+// 供其他翻译单元使用的公开解析器（prism_host_shim.cpp 的属性写入）。在
+// prism_host_shim.h 中声明。
+QObject *prism_resolve_handle(std::size_t handle) { return resolveHandle(handle); }
+
+std::size_t prism_register_handle(QObject *object) {
+    return registerObjectHandle(object);
+}
+
+// Public free used by the R5 self-check: destroy() the object behind one
+// handle from the C++ side. The QML-side deferred destroy/deleteLater queue
+// does not land while the host pumps the engine by hand (measured on Windows
+// Qt 6.10.3), so the destroyed-handle check frees through this entry instead;
+// every handle call must then fail observably.
+// R5 自检使用的公开释放入口：从 C++ 侧销毁一个句柄背后的对象。宿主手工泵引擎时
+// QML 侧延迟的 destroy/deleteLater 队列不落地（Windows Qt 6.10.3 实测），因此
+// 销毁句柄检查改经此入口释放；此后每个句柄调用都必须可观测地失败。
+void prism_object_delete(std::size_t handle) {
+    QObject *target = resolveHandle(handle);
+    if (target)
+        delete target;
+}
+
+
+namespace {
+
+// App-alive flag: set when an App is created, cleared while the App
+// destructor runs (PrismHostGuard), so no handle call observes a torn-down
+// App. Every handle entry checks it first.
+// App 存活标志：App 创建时置位，App 析构运行期间清除（PrismHostGuard），任何
+// 句柄调用都观察不到拆解中的 App。每个句柄入口先检查它。
+bool g_appAlive = false;
+
+void setAppAlive(bool alive) { g_appAlive = alive; }
+
+bool appAlive() { return g_appAlive; }
+
+struct PrismHostGuard {
+    ~PrismHostGuard() { setAppAlive(false); }
+};
+PrismHostGuard g_prismHostGuard;
 
 QQmlContext *contextOf(std::size_t appAddress) {
     const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
@@ -58,31 +139,33 @@ bool invokeOne(QObject *object, const char *method, const QVariant *argument) {
     return QMetaObject::invokeMethod(object, method);
 }
 
-QVariant readProperty(std::size_t object, const QString &prop) {
-    QObject *target = objectOf(object);
+QVariant readProperty(std::size_t handle, const QString &prop) {
+    QObject *target = resolveHandle(handle);
     return target ? target->property(prop.toUtf8().constData()) : QVariant();
 }
 
-// Children to enumerate for one handle: `object` 0 enumerates every object
-// loaded via load(); an address enumerates that object's own children(),
+// Children to enumerate for one handle: handle 0 enumerates every object
+// loaded via load(); another id enumerates that object's own children(),
 // which covers the QObject children below a QtObject root (the Fluent.Windows
 // instance). childItems() is not used: the root may not be a QQuickItem.
-// 枚举某个句柄的子项：句柄为 0 时列出经 load() 加载的全部对象；传地址时只列该
-// 对象自己的 children()，覆盖 QtObject 根之下的 QObject 子对象（Fluent.Windows
+// 枚举某个句柄的子项：句柄 0 列出经 load() 加载的全部对象；其他 id 只列该对象
+// 自己的 children()，覆盖 QtObject 根之下的 QObject 子对象（Fluent.Windows
 // 实例）。不走 childItems()：根此时可能还不是 QQuickItem。
-QList<QObject *> childrenFor(std::size_t appAddress, std::size_t object) {
+QList<QObject *> childrenFor(std::size_t appAddress, std::size_t handle) {
     const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
-    if (object == 0) {
+    if (handle == 0) {
         QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
         return engine ? engine->rootObjects() : QList<QObject *>();
     }
-    QObject *parent = objectOf(object);
+    QObject *parent = resolveHandle(handle);
     return parent ? parent->children() : QList<QObject *>();
 }
 
 } // namespace
 
 bool prism_app_load_root(std::size_t appAddress, const QString &url) {
+    if (!g_appAlive)
+        return false;
     const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
     QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
     if (!engine)
@@ -97,12 +180,63 @@ bool prism_app_load_root(std::size_t appAddress, const QString &url) {
     return engine->rootObjects().size() > before;
 }
 
-std::size_t prism_app_child_at(std::size_t appAddress,
-                               std::size_t object, int index) {
-    const QList<QObject *> children = childrenFor(appAddress, object);
+// Child enumeration keyed by a handle-table id only (the App address is
+// implied by g_appAlive and the singleton engine); the Rust facade passes the
+// parent id, 0 meaning "every object loaded via load()".
+// 仅以句柄表 id 为键的子项枚举（App 地址由 g_appAlive 与单例引擎隐含）；Rust
+// 门面传父 id，0 表示「经 load() 加载的全部对象」。
+std::size_t prism_app_child_at_id(std::size_t parentHandle, int index) {
+    if (!g_appAlive)
+        return 0;
+    prism::App *live = prism::App::instance();
+    QQmlApplicationEngine *engine = live ? live->engine() : nullptr;
+    QObject *parent = parentHandle == 0 ? nullptr : resolveHandle(parentHandle);
+    if (parentHandle != 0 && !parent)
+        return 0;
+    const QList<QObject *> children =
+        parentHandle == 0
+            ? (engine ? engine->rootObjects() : QList<QObject *>())
+            : parent->children();
     if (index < 0 || index >= children.size())
         return 0;
-    return reinterpret_cast<std::size_t>(children.at(index));
+    return registerObjectHandle(children.at(index));
+}
+
+// Whether one handle still resolves to a live object.
+// 一个句柄是否仍解析到活动对象。
+bool prism_object_is_alive(std::size_t handle) {
+    return g_appAlive && resolveHandle(handle) != nullptr;
+}
+
+QString prism_object_object_name(std::size_t handle) {
+    if (!g_appAlive)
+        return QString();
+    QObject *target = resolveHandle(handle);
+    return target ? QString::fromUtf8(target->objectName().toUtf8()) : QString();
+}
+
+// The first object loaded via load(), registered as a handle id; 0 when the
+// engine has no root (load failed or produced nothing).
+// 经 load() 加载的首个对象，登记为句柄 id；引擎没有根对象（加载失败或无产出）
+// 时为 0。
+std::size_t prism_app_root_handle(std::size_t appAddress) {
+    const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
+    QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
+    const QList<QObject *> roots = engine ? engine->rootObjects() : QList<QObject *>();
+    return roots.isEmpty() ? 0 : registerObjectHandle(roots.first());
+}
+
+// Handle-table lifecycle for the typed facade: the Rust App sets the flag
+// after construction and clears the table from its Drop, so stale ids can
+// never resolve and a use-after-drop fails observably instead of reading
+// freed memory.
+// 类型化门面的句柄表生命周期：Rust App 构造后置位标志，Drop 时清空句柄表，
+// 因此过期 id 永不解析，drop 后的使用可观测地失败而不是读已释放内存。
+void prism_handles_set_app_alive(bool alive) { setAppAlive(alive); }
+
+void prism_handles_clear() {
+    clearHandleTable();
+    setAppAlive(false);
 }
 
 // Object property writes are shared by every target class (prism::Window
@@ -110,15 +244,19 @@ std::size_t prism_app_child_at(std::size_t appAddress,
 // the existing object_name accessor.
 // 对象属性写入对各目标类通用（prism::Window 根与自定义根相同），放在
 // prism_host_shim.cpp 中与既有 object_name 访问器相邻。
-bool prism_object_invoke_qarg(std::size_t object, const QString &name,
+bool prism_object_invoke_qarg(std::size_t handle, const QString &name,
                               bool hasArg, const QVariant *arg) {
-    return invokeOne(objectOf(object), name.toUtf8().constData(),
+    if (!g_appAlive)
+        return false;
+    return invokeOne(resolveHandle(handle), name.toUtf8().constData(),
                      hasArg ? arg : nullptr);
 }
 
-QVariant prism_object_property_qvariant(std::size_t object,
+QVariant prism_object_property_qvariant(std::size_t handle,
                                         const QString &prop) {
-    return readProperty(object, prop);
+    if (!g_appAlive)
+        return QVariant();
+    return readProperty(handle, prop);
 }
 
 // ==================== Value-typed context properties 值类型上下文属性 ====================
@@ -259,93 +397,103 @@ QVariantMap prism_app_context_map(std::size_t appAddress,
 // Python 的 WindowCompatMixin 所转发的同一组 QQuickWindow 调用，作用在一个根句柄
 // 之下找到的窗口上。QtObject 根不是任何 QML 类型的 C++ 基类，因此通过遍历 QObject
 // 子对象定位窗口——对任意宿主创建的根都适用，包括 Fluent.Windows 外壳。
-QQuickWindow *quickWindowBelow(std::size_t object) {
-    QObject *root = objectOf(object);
+// Walk one QObject subtree for the first QQuickWindow. Nested recursion uses
+// raw child addresses through walkForQuickWindow; only the public entry
+// resolves a handle id.
+// 在一个 QObject 子树中找第一个 QQuickWindow。嵌套递归经 walkForQuickWindow
+// 使用裸子对象地址；只有公开入口解析句柄 id。
+QQuickWindow *walkForQuickWindow(QObject *root) {
     if (!root)
         return nullptr;
     if (auto *quickWindow = qobject_cast<QQuickWindow *>(root))
         return quickWindow;
     for (QObject *child : root->children()) {
-        if (auto *nested = quickWindowBelow(reinterpret_cast<std::size_t>(child)))
+        if (auto *nested = walkForQuickWindow(child))
             return nested;
     }
     return nullptr;
 }
 
-void prism_quick_window_show(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+QQuickWindow *quickWindowBelow(std::size_t handle) {
+    if (!g_appAlive)
+        return nullptr;
+    return walkForQuickWindow(resolveHandle(handle));
+}
+
+void prism_quick_window_show(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->show();
 }
 
-void prism_quick_window_activate(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_activate(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->requestActivate();
 }
 
-void prism_quick_window_raise(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_raise(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->raise();
 }
 
-void prism_quick_window_hide(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_hide(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->hide();
 }
 
-bool prism_quick_window_close(std::size_t object) {
-    QQuickWindow *window = quickWindowBelow(object);
+bool prism_quick_window_close(std::size_t handle) {
+    QQuickWindow *window = quickWindowBelow(handle);
     return window ? window->close() : false;
 }
 
-void prism_quick_window_show_maximized(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_show_maximized(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->showMaximized();
 }
 
-void prism_quick_window_show_minimized(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_show_minimized(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->showMinimized();
 }
 
-void prism_quick_window_show_normal(std::size_t object) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_show_normal(std::size_t handle) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->showNormal();
 }
 
-bool prism_quick_window_is_visible(std::size_t object) {
-    QQuickWindow *window = quickWindowBelow(object);
+bool prism_quick_window_is_visible(std::size_t handle) {
+    QQuickWindow *window = quickWindowBelow(handle);
     return window && window->isVisible();
 }
 
-bool prism_quick_window_is_maximized(std::size_t object) {
-    QQuickWindow *window = quickWindowBelow(object);
+bool prism_quick_window_is_maximized(std::size_t handle) {
+    QQuickWindow *window = quickWindowBelow(handle);
     return window && window->visibility() == QWindow::Maximized;
 }
 
-bool prism_quick_window_is_minimized(std::size_t object) {
-    QQuickWindow *window = quickWindowBelow(object);
+bool prism_quick_window_is_minimized(std::size_t handle) {
+    QQuickWindow *window = quickWindowBelow(handle);
     return window && window->visibility() == QWindow::Minimized;
 }
 
-void prism_quick_window_set_minimum_size(std::size_t object, int width,
+void prism_quick_window_set_minimum_size(std::size_t handle, int width,
                                          int height) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->setMinimumSize(QSize(width, height));
 }
 
-void prism_quick_window_set_maximum_size(std::size_t object, int width,
+void prism_quick_window_set_maximum_size(std::size_t handle, int width,
                                          int height) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->setMaximumSize(QSize(width, height));
 }
 
-QString prism_quick_window_title(std::size_t object) {
-    QQuickWindow *window = quickWindowBelow(object);
+QString prism_quick_window_title(std::size_t handle) {
+    QQuickWindow *window = quickWindowBelow(handle);
     return window ? window->title() : QString();
 }
 
-void prism_quick_window_resize(std::size_t object, int width, int height) {
-    if (QQuickWindow *window = quickWindowBelow(object))
+void prism_quick_window_resize(std::size_t handle, int width, int height) {
+    if (QQuickWindow *window = quickWindowBelow(handle))
         window->resize(width, height);
 }
 

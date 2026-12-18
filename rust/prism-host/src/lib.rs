@@ -90,7 +90,7 @@ pub use callbacks::{
     BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback,
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
-pub use rootqml::{QuickWindowControl, RootObject};
+pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};
 

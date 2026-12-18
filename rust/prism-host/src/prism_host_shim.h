@@ -59,11 +59,15 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
 void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs);
+// Handle-table forms: these return monotonically increasing ids (0 when
+// nothing was found), never raw addresses. Implemented in prism_host_shim.cpp
+// on top of the shared table in shim_rootqml.cpp.
+// 句柄表形式：返回单调递增 id（未找到时为 0），绝不返回裸地址。实现位于
+// prism_host_shim.cpp，建立在 shim_rootqml.cpp 的共享句柄表上。
 std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QString &name);
-bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::size_t item,
-                                  const QString &prop);
+bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app,
+                                  std::size_t handle, const QString &prop);
 std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app);
-QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object);
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object);
 
@@ -75,10 +79,11 @@ bool prism_app_register_object(prism::App &app, const QString &name,
 // 经 App::engine()->load() 加载一个应用根文档（对应 C++/Python 的
 // engine().load(url)）。句柄是裸地址：只要 App 存活且对象未销毁即有效；
 // QtObject 根的窗口作为其 QObject 子对象位于它之下。
-bool prism_app_load_root(std::size_t app,
-                         const QString &url);
-std::size_t prism_app_child_at(std::size_t app,
-                               std::size_t object, int index);
+bool prism_app_load_root(std::size_t app, const QString &url);
+std::size_t prism_app_child_at_id(std::size_t parentHandle, int index);
+std::size_t prism_app_root_handle(std::size_t app);
+bool prism_object_is_alive(std::size_t handle);
+QString prism_object_object_name(std::size_t handle);
 
 // Value-typed context properties, registered before load_root like any other
 // context property. Registering a name that already holds another value type
@@ -113,22 +118,49 @@ QStringList prism_app_context_string_list(std::size_t app,
 QVariantMap prism_app_context_map(std::size_t app,
                                   const QString &name);
 
+// ==================== Opaque QObject handles 不透明 QObject 句柄 ====================
+//
+// Host functions hand out monotonically increasing ids backed by QPointer
+// entries in the handle table (shim_rootqml.cpp). Every entry below resolves
+// the id through the table first and fails observably (false / invalid
+// QVariant / no-op) when the App is gone or the object was destroyed — a
+// destroyed object is never a dangling dereference. The Rust facade wraps an
+// id in the opaque QmlObject type; raw addresses no longer cross this API.
+// 宿主函数发出单调递增 id，由句柄表（shim_rootqml.cpp）的 QPointer 条目支撑。
+// 下方每个入口先经句柄表解析 id，App 已销毁或对象已销毁时可观测地失败
+// （false / 无效 QVariant / 空操作）——销毁的对象绝不是悬空解引用。Rust 门面把
+// id 包进不透明 QmlObject 类型；裸地址不再过这套 API。
+//
+// Handle-table lifecycle: the Rust App sets the alive flag after construction
+// and calls prism_handles_clear() from its Drop (which also clears the flag).
+// 句柄表生命周期：Rust App 构造后置顶存活标志，Drop 时调
+// prism_handles_clear()（同时清标志）。
+QObject *prism_resolve_handle(std::size_t handle);
+std::size_t prism_register_handle(QObject *object);
+
+// Free the object behind one handle-table id (R5 self-check only).
+// 释放一个句柄表 id 背后的对象（仅 R5 自检使用）。
+void prism_object_delete(std::size_t handle);
+
+void prism_handles_set_app_alive(bool alive);
+void prism_handles_clear();
+
 // One meta-object call with an optional single QVariant argument; returns
 // whether the method was found and invoked. Also reads one object property
 // as a QVariant. Implemented in shim_rootqml.cpp.
 // 零个或一个 QVariant 参数的元对象调用；返回方法是否被找到并调用。另把一个对象
 // 属性读为 QVariant。实现位于 shim_rootqml.cpp。
-bool prism_object_invoke_qarg(std::size_t object, const QString &name,
+bool prism_object_invoke_qarg(std::size_t handle, const QString &name,
                               bool hasArg, const QVariant *arg);
-QVariant prism_object_property_qvariant(std::size_t object,
+QVariant prism_object_property_qvariant(std::size_t handle,
                                         const QString &prop);
-void prism_object_set_property_bool(std::size_t object, const QString &prop,
+void prism_object_set_property_bool(std::size_t handle, const QString &prop,
                                     bool value);
-void prism_object_set_property_int(std::size_t object, const QString &prop,
+void prism_object_set_property_int(std::size_t handle, const QString &prop,
                                    int value);
-void prism_object_set_property_real(std::size_t object, const QString &prop,
+void prism_object_set_property_real(std::size_t handle, const QString &prop,
                                     double value);
-void prism_object_set_property_string(std::size_t object, const QString &prop,
+void prism_object_set_property_string(std::size_t handle, const QString &prop,
                                       const QString &value);
 
 // Window control for an app-owned root window, mirroring Python's
@@ -138,22 +170,22 @@ void prism_object_set_property_string(std::size_t object, const QString &prop,
 // 自定义根窗口的窗口控制：对某个句柄之下找到的 QQuickWindow 转发 Python
 // WindowCompatMixin 的同组调用（实现位于 shim_rootqml.cpp）。close 直接接受
 // 关闭；此路径暂无 Rust 侧 on_closing 回调。
-void prism_quick_window_show(std::size_t object);
-void prism_quick_window_activate(std::size_t object);
-void prism_quick_window_raise(std::size_t object);
-void prism_quick_window_hide(std::size_t object);
-bool prism_quick_window_close(std::size_t object);
-void prism_quick_window_show_maximized(std::size_t object);
-void prism_quick_window_show_minimized(std::size_t object);
-void prism_quick_window_show_normal(std::size_t object);
-bool prism_quick_window_is_visible(std::size_t object);
-bool prism_quick_window_is_maximized(std::size_t object);
-bool prism_quick_window_is_minimized(std::size_t object);
+void prism_quick_window_show(std::size_t handle);
+void prism_quick_window_activate(std::size_t handle);
+void prism_quick_window_raise(std::size_t handle);
+void prism_quick_window_hide(std::size_t handle);
+bool prism_quick_window_close(std::size_t handle);
+void prism_quick_window_show_maximized(std::size_t handle);
+void prism_quick_window_show_minimized(std::size_t handle);
+void prism_quick_window_show_normal(std::size_t handle);
+bool prism_quick_window_is_visible(std::size_t handle);
+bool prism_quick_window_is_maximized(std::size_t handle);
+bool prism_quick_window_is_minimized(std::size_t handle);
 void prism_quick_window_set_minimum_size(std::size_t object, int width,
                                          int height);
 void prism_quick_window_set_maximum_size(std::size_t object, int width,
                                          int height);
-QString prism_quick_window_title(std::size_t object);
+QString prism_quick_window_title(std::size_t handle);
 void prism_quick_window_resize(std::size_t object, int width, int height);
 
 // QApplication-level values (mirrors of Python's App.processEvents and the

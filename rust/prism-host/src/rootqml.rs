@@ -3,11 +3,15 @@
 // This file is part of PrismQML, licensed under MIT.
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
-//! Application-owned root QML loading, value-typed context properties, and
-//! QApplication-level values. Handles are raw QObject addresses: valid while
-//! the App lives and the object is not destroyed.
-//! 应用根 QML 加载、值类型上下文属性与 QApplication 级取值。句柄是裸 QObject
-//! 地址：在 App 存活且对象未销毁期间有效。
+//! Opaque QML object handles, application-root-QML loading, value-typed
+//! context properties, and QApplication-level values. A [`QmlObject`] is a
+//! table id minted by the C++ shim (a QPointer entry per handle): it can only
+//! come from host functions, never from a raw address, and every call through
+//! it fails observably (false / None) after the App or the object is gone.
+//! 不透明 QML 对象句柄、应用根 QML 加载、值类型上下文属性与 QApplication 级
+//! 取值。[`QmlObject`] 是 C++ shim 签发的句柄表 id（每个句柄一条 QPointer）：
+//! 只能来自宿主函数、不能由裸地址构造，App 或对象销毁后每次调用都可观测地
+//! 失败（false / None）。
 
 use cxx_qt_lib::{QMapPair_QString_QVariant, QMap, QStringList, QString, QVariant};
 
@@ -18,11 +22,13 @@ use crate::bridge_root::ffi_root as _root_ffi;
 // UniquePtr<prism::App> generated in that module would duplicate cxx's
 // unique_ptr runtime symbols at link time (LNK2005 against bridge.rs).
 // Safety contract for every caller: the address stays valid while the App is
-// alive, and the GUI thread performs every call.
+// alive, and the GUI thread performs every call. The shim additionally checks
+// its own App-alive flag before touching anything.
 // 根桥接以裸地址接收 prism::App：该模块再生成一份 UniquePtr<prism::App> 会在
 // 链接期与 bridge.rs 的 cxx unique_ptr 运行时符号重复（LNK2005）。每个调用方的
-// 安全契约：App 存活期间地址有效，且所有调用都在 GUI 线程进行。
-fn app_address(app: &App) -> usize {
+// 安全契约：App 存活期间地址有效，且所有调用都在 GUI 线程进行。shim 在触碰
+// 任何对象前还会检查自己的 App 存活标志。
+pub(crate) fn app_address(app: &App) -> usize {
     // The shim reinterprets the address back into
     // `const std::unique_ptr<prism::App> *`; cxx passes usize verbatim.
     // shim 把地址重新解释回 `const std::unique_ptr<prism::App> *`；cxx 原样
@@ -30,175 +36,230 @@ fn app_address(app: &App) -> usize {
     std::ptr::addr_of!(app.inner) as usize
 }
 
-/// One loaded application root object. The handle borrows nothing: it stays
-/// valid while the App lives and the underlying QObject is not destroyed.
-/// 一个已加载的应用根对象。句柄不借用任何引用：只要 App 存活且底层 QObject
-/// 未被销毁就保持有效。
-pub struct RootObject {
-    // Raw App pointer like Window::window_ptr: the App must outlive every
-    // use of the handle, but Rust borrow checking must not force the caller
-    // to drop the handle before calling other App methods. All object work
-    // goes through plain addresses on the GUI thread.
-    // 与 Window::window_ptr 相同的裸 App 指针：App 必须比句柄的每次使用活得久，
-    // 但借用检查不得强迫调用方先丢句柄再调 App 的其他方法。所有对象操作都在
-    // GUI 线程上经纯地址进行。
-    app: *const App,
-    ptr: usize,
+/// One live QML/QObject handle. Constructible only by host functions
+/// ([`App::load_root`], [`QmlObject::find_child_by_name`],
+/// [`QmlObject::child_at`], [`App::root_object`], [`crate::Window::root_object`]);
+/// there is no public constructor from an address. The id resolves through
+/// the shim's QPointer-backed table on every call: a destroyed object makes
+/// every method fail (false / None) instead of dangling.
+/// 一个活动 QML/QObject 句柄。只能由宿主函数构造（[`App::load_root`]、
+/// [`QmlObject::find_child_by_name`]、[`QmlObject::child_at`]、
+/// [`App::root_object`]、[`crate::Window::root_object`]）；没有公开的按地址
+/// 构造器。id 在每次调用时经 shim 的 QPointer 句柄表解析：对象销毁后每个方法
+/// 都失败（false / None）而不是悬空。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QmlObject {
+    id: usize,
 }
 
-impl RootObject {
-    pub(crate) fn new(app: &App, ptr: usize) -> Self {
-        Self {
-            app: app as *const App,
-            ptr,
+impl QmlObject {
+    pub(crate) fn new(id: usize) -> Self {
+        Self { id }
+    }
+
+    /// The table id, for diagnostics and for passing to the shim-backed
+    /// methods below. Not a QObject address: constructing a `QmlObject` from
+    /// arbitrary integers is possible only through `new`, which is
+    /// crate-private.
+    /// 句柄表 id，供诊断与传给下方的 shim 门面方法。不是 QObject 地址：只有
+    /// crate 私有的 `new` 能构造 `QmlObject`，任意整数无法直接变成句柄。
+    pub fn id(&self) -> usize {
+        self.id
+    }
+
+    /// Free this object through the handle table (`QObject::delete`). Every
+    /// later call on this handle — or on any handle that reaches it through
+    /// the parent chain — fails observably (false / None) instead of touching
+    /// freed memory. The R5 self-check uses it to prove the destroyed-handle
+    /// contract; the QML-side deferred `destroy()` queue does not land while
+    /// the host drives the engine by hand (measured on Windows Qt 6.10.3).
+    /// 经句柄表释放本对象（`QObject::delete`）。此后本句柄——或经父链到达它的
+    /// 任何句柄——的每次调用都失败（false / None）而不是触碰已释放内存。R5 自检
+    /// 用它证明销毁句柄契约；宿主手工泵引擎时 QML 侧延迟的 `destroy()` 队列不
+    /// 落地（Windows Qt 6.10.3 实测）。
+    pub fn destroy(&self) {
+        if self.id == 0 {
+            return;
         }
+        // Safety: the shim resolves the id through its table and deletes at
+        // most once per id.
+        // 安全性：shim 经句柄表解析该 id，且每个 id 至多删除一次。
+        _root_ffi::prism_object_delete(self.id);
     }
 
-    /// The App this handle borrows. Safety contract: the App must outlive
-    /// this handle; dropping the App first invalidates every call below.
-    /// 本句柄借用的 App。安全契约：App 必须比本句柄活得久；先释放 App 会使
-    /// 下面每个调用失效。
-    fn app_ref(&self) -> &App {
-        // Safety: documented lifetime contract above; the pointer comes from
-        // App::load_root while the App is alive.
-        // 安全性：上方文档化的生命周期契约；指针来自 App 存活期间的
-        // App::load_root。
-        unsafe { &*self.app }
+    /// Whether the underlying object is still alive (the App is alive and the
+    /// QPointer has not cleared). False after the object was destroyed or the
+    /// App dropped.
+    /// 底层对象是否仍存活（App 存活且 QPointer 未置空）。对象销毁或 App drop
+    /// 后为 false。
+    pub fn is_alive(&self) -> bool {
+        if self.id == 0 {
+            return false;
+        }
+        // Safety: the shim only reads its handle table here.
+        // 安全性：shim 在此只读自己的句柄表。
+        unsafe { _root_ffi::prism_object_is_alive(self.id) }
     }
 
-    /// The raw address behind this handle, for [`App::window_control`].
-    /// 本句柄背后的裸地址，供 [`App::window_control`] 使用。
-    pub fn as_raw(&self) -> usize {
-        self.ptr
+    /// Recursively find a descendant by `objectName`, depth-first in
+    /// declaration order. `None` when nothing matches or the subtree is gone.
+    /// A Gitora-shaped QtObject root keeps its Fluent.Windows window among
+    /// its QObject children, so this reaches it without any C++ cast.
+    /// 按 `objectName` 深度优先递归查找后代（声明顺序）。未命中或子树已消失返回
+    /// `None`。Gitora 风格的 QtObject 根把 Fluent.Windows 窗口放在其 QObject
+    /// 子对象中，因此无需任何 C++ 转换即可经它到达该窗口。
+    pub fn find_child_by_name(&self, name: &str) -> Option<QmlObject> {
+        self.find_child_inner(name)
     }
 
-    /// Number of direct children at `object`: with object 0, every object
-    /// loaded via `load_root`; otherwise the children of that object
-    /// (`children()` only — no childItems(), see the C++ side).
-    /// `object` 处的直接子项数量：为 0 时是经 `load_root` 加载的全部对象；否则
-    /// 是该对象的子项（只走 `children()`——不走 childItems()，见 C++ 侧）。
-    pub fn child_count(&self, object: usize) -> i32 {
+    fn find_child_inner(&self, name: &str) -> Option<QmlObject> {
+        if self.object_name() == name {
+            return Some(*self);
+        }
+        let count = self.child_count();
+        for index in 0..count {
+            if let Some(child) = self.child_at(index) {
+                if let Some(hit) = child.find_child_inner(name) {
+                    return Some(hit);
+                }
+            }
+        }
+        None
+    }
+
+    /// Number of direct children; 0 when the object is gone.
+    /// 直接子项数量；对象已消失时为 0。
+    pub fn child_count(&self) -> i32 {
         let mut count = 0;
-        while _root_ffi::prism_app_child_at(app_address(self.app_ref()), object, count) != 0 {
+        while self.child_at(count).is_some() {
             count += 1;
         }
         count
     }
 
-    /// The child handle at `index`, or 0 when out of range.
-    /// `index` 处的子项句柄；越界时返回 0。
-    pub fn child_at(&self, object: usize, index: i32) -> usize {
-        _root_ffi::prism_app_child_at(app_address(self.app_ref()), object, index)
-    }
-
-    /// Recursively find a descendant by `objectName`, depth-first in
-    /// declaration order. Returns 0 when nothing matches. A Gitora-shaped
-    /// QtObject root keeps its Fluent.Windows window among its QObject
-    /// children, so this reaches it without any C++ cast.
-    /// 按 `objectName` 深度优先递归查找后代（声明顺序），未命中返回 0。Gitora
-    /// 风格的 QtObject 根把 Fluent.Windows 窗口放在其 QObject 子对象中，因此
-    /// 无需任何 C++ 转换即可经它到达该窗口。
-    pub fn find_child_by_name(&self, object: usize, name: &str) -> usize {
-        self.find_child_by_name_inner(object, name)
-    }
-
-    fn find_child_by_name_inner(&self, object: usize, name: &str) -> usize {
-        if object != 0 && self.object_name(object) == name {
-            return object;
+    /// The child handle at `index`, or `None` when out of range or the parent
+    /// is gone.
+    /// `index` 处的子对象句柄；越界或父对象已消失时为 `None`。
+    pub fn child_at(&self, index: i32) -> Option<QmlObject> {
+        let id = child_at_id(self.id, index);
+        if id == 0 {
+            None
+        } else {
+            Some(QmlObject::new(id))
         }
-        let count = self.child_count(object);
-        for index in 0..count {
-            let child = self.child_at(object, index);
-            if child == 0 {
-                continue;
-            }
-            let hit = self.find_child_by_name_inner(child, name);
-            if hit != 0 {
-                return hit;
-            }
-        }
-        0
     }
 
-    /// The `objectName` of one handle (empty for handle 0).
-    /// 某个句柄的 `objectName`（句柄 0 为空串）。
-    pub fn object_name(&self, object: usize) -> String {
-        self.app_ref().object_name(object)
+    /// The `objectName` of this object; empty when the object is gone.
+    /// 本对象的 `objectName`；对象已消失时为空串。
+    pub fn object_name(&self) -> String {
+        if self.id == 0 {
+            return String::new();
+        }
+        // The bridge declares this safe: the shim resolves via its table.
+        // 桥接将其声明为安全函数：shim 经句柄表解析。
+        _root_ffi::prism_object_object_name(self.id).to_string()
     }
 
     /// Invoke the meta-object method `name` with no arguments. False when the
-    /// method was not found or not invoked; the return value itself is read
-    /// through the property getters (QML methods can write a property first).
-    /// 以无参数调用元对象方法 `name`。方法未找到或调用失败时为 false；返回值本身
-    /// 经属性 getter 读取（QML 方法可先写属性再返回）。
-    pub fn invoke(&self, object: usize, name: &str) -> bool {
-        invoke_with_arg(object, name, None)
+    /// method was not found, not invoked, or the object/App is gone; the
+    /// return value itself is read through the property getters (QML methods
+    /// can write a property first).
+    /// 以无参数调用元对象方法 `name`。方法未找到、调用失败或对象/App 已消失时为
+    /// false；返回值本身经属性 getter 读取（QML 方法可先写属性）。
+    pub fn invoke(&self, name: &str) -> bool {
+        invoke_with_arg(self, name, None)
     }
 
     /// Invoke the meta-object method `name` with one string argument.
     /// 以一个字符串参数调用元对象方法 `name`。
-    pub fn invoke_string(&self, object: usize, name: &str, arg: &str) -> bool {
+    pub fn invoke_string(&self, name: &str, arg: &str) -> bool {
         let value = QVariant::from(&QString::from(arg));
-        invoke_with_arg(object, name, Some(&value))
+        invoke_with_arg(self, name, Some(&value))
     }
 
     /// Invoke the meta-object method `name` with one integer argument.
     /// 以一个整数参数调用元对象方法 `name`。
-    pub fn invoke_int(&self, object: usize, name: &str, arg: i32) -> bool {
+    pub fn invoke_int(&self, name: &str, arg: i32) -> bool {
         let value = QVariant::from(&arg);
-        invoke_with_arg(object, name, Some(&value))
+        invoke_with_arg(self, name, Some(&value))
     }
 
     /// Invoke the meta-object method `name` with one boolean argument.
     /// 以一个布尔参数调用元对象方法 `name`。
-    pub fn invoke_bool(&self, object: usize, name: &str, arg: bool) -> bool {
+    pub fn invoke_bool(&self, name: &str, arg: bool) -> bool {
         let value = QVariant::from(&arg);
-        invoke_with_arg(object, name, Some(&value))
+        invoke_with_arg(self, name, Some(&value))
     }
 
-    /// Read one object property as bool / i32 / f64 / String. A missing
-    /// property yields the type's default value; writes go through the App's
-    /// `set_property_*` methods on the same handle.
-    /// 把一个对象属性读为 bool / i32 / f64 / String。属性缺失时返回该类型的默认
-    /// 值；写入用同一句柄上 App 的 `set_property_*` 方法。
-    pub fn property_bool(&self, object: usize, prop: &str) -> bool {
-        read_property(object, prop).value_or_default::<bool>()
+    /// Read one object property as bool / i32 / f64 / String. `None` when the
+    /// object is gone, the App is dropped, or the property does not exist on
+    /// the object; writes go through [`App::set_property_*`] on the same
+    /// handle.
+    /// 把一个对象属性读为 bool / i32 / f64 / String。对象已消失、App 已 drop 或
+    /// 属性不存在时为 `None`；写入用同一句柄上 App 的 `set_property_*`。
+    pub fn property_bool(&self, prop: &str) -> Option<bool> {
+        read_property(self, prop).map(|v| v.value_or_default::<bool>())
     }
 
-    pub fn property_i32(&self, object: usize, prop: &str) -> i32 {
-        read_property(object, prop).value_or_default::<i32>()
+    pub fn property_i32(&self, prop: &str) -> Option<i32> {
+        read_property(self, prop).map(|v| v.value_or_default::<i32>())
     }
 
-    pub fn property_f64(&self, object: usize, prop: &str) -> f64 {
-        read_property(object, prop).value_or_default::<f64>()
+    pub fn property_f64(&self, prop: &str) -> Option<f64> {
+        read_property(self, prop).map(|v| v.value_or_default::<f64>())
     }
 
-    pub fn property_string(&self, object: usize, prop: &str) -> String {
-        read_property(object, prop)
-            .value_or_default::<QString>()
-            .to_string()
+    pub fn property_string(&self, prop: &str) -> Option<String> {
+        read_property(self, prop).map(|v| v.value_or_default::<QString>().to_string())
     }
 }
 
-fn read_property(object: usize, prop: &str) -> QVariant {
-    // Safety: the handle is a live QObject address this crate returned while
-    // the App lives; the shim only reads its property on the GUI thread.
-    // 安全性：句柄是 App 存活期间由本 crate 返回的活动 QObject 地址；shim 只在
-    // GUI 线程上读取其属性。
-    unsafe { _root_ffi::prism_object_property_qvariant(object, &QString::from(prop)) }
+fn read_property(object: &QmlObject, prop: &str) -> Option<QVariant> {
+    if object.id == 0 {
+        return None;
+    }
+    // Safety: the shim resolves the id through its QPointer table and never
+    // dereferences a dead entry.
+    // 安全性：shim 经其 QPointer 句柄表解析 id，绝不解引用已失效条目。
+    // Safety: the shim resolves the id through its QPointer table and never
+    // dereferences a dead entry.
+    // 安全性：shim 经其 QPointer 句柄表解析 id，绝不解引用已失效条目。
+    let variant =
+        unsafe { _root_ffi::prism_object_property_qvariant(object.id, &QString::from(prop)) };
+    if !variant.is_valid() {
+        return None;
+    }
+    Some(variant)
 }
 
-fn invoke_with_arg(object: usize, name: &str, arg: Option<&QVariant>) -> bool {
-    // Safety: as `read_property`; the optional QVariant is borrowed only for
-    // the synchronous call.
-    // 安全性：同 `read_property`；可选 QVariant 仅在同步调用期间被借用。
+fn invoke_with_arg(object: &QmlObject, name: &str, arg: Option<&QVariant>) -> bool {
+    if object.id == 0 {
+        return false;
+    }
+    // Safety: the shim resolves the id; the optional QVariant is borrowed only
+    // for the synchronous call.
+    // 安全性：shim 解析该 id；可选 QVariant 仅在同步调用期间被借用。
     let name = QString::from(name);
+    // Safety: the shim resolves the id; the optional QVariant is borrowed only
+    // for the synchronous call.
+    // 安全性：shim 解析该 id；可选 QVariant 仅在同步调用期间被借用。
     match arg {
-        // Safety: `value` outlives the call as a local.
-        // 安全性：`value` 作为局部变量在整个调用期间存活。
-        Some(value) => unsafe { _root_ffi::prism_object_invoke_qarg(object, &name, true, value) },
-        None => unsafe { _root_ffi::prism_object_invoke_qarg(object, &name, false, std::ptr::null()) },
+        Some(value) => unsafe {
+            _root_ffi::prism_object_invoke_qarg(object.id, &name, true, value)
+        },
+        None => unsafe {
+            _root_ffi::prism_object_invoke_qarg(object.id, &name, false, std::ptr::null())
+        },
     }
+}
+
+fn child_at_id(parent: usize, index: i32) -> usize {
+    if parent == 0 {
+        return 0;
+    }
+    // The bridge declares this safe: the shim resolves via its tables.
+    // 桥接将其声明为安全函数：shim 经句柄表解析。
+    _root_ffi::prism_app_child_at_id(parent, index)
 }
 
 impl App {
@@ -212,54 +273,61 @@ impl App {
     /// URL）并返回其首个根对象。对应 C++/Python 的 `app.engine().load(url)`
     /// ——供自带 `main.qml` 的应用使用，替代 `create_window`。值类型上下文属性
     /// 必须先注册：QML 在加载期解析它们。
-    pub fn load_root(&self, url: &str) -> Result<RootObject, String> {
+    pub fn load_root(&self, url: &str) -> Result<QmlObject, String> {
         if !_root_ffi::prism_app_load_root(app_address(self), &QString::from(url)) {
             return Err(format!("failed to load root QML: {url}"));
         }
-        let ptr = _root_ffi::prism_app_child_at(app_address(self), 0, 0);
-        if ptr == 0 {
+        let id = _root_ffi::prism_app_root_handle(app_address(self));
+        if id == 0 {
             return Err("root QML loaded without a root object".to_owned());
         }
-        Ok(RootObject::new(self, ptr))
+        Ok(QmlObject::new(id))
     }
 
-    /// Window control over an app-owned root window (the handle from
-    /// [`App::load_root`] or the window handle from
-    /// [`crate::Window::root_object`]). Mirrors the Python Window methods:
+    /// Window control over an app-owned root window (any [`QmlObject`] whose
+    /// subtree contains the QQuickWindow, e.g. the result of
+    /// [`App::load_root`]). Mirrors the Python Window methods:
     /// activate/raise/hide/close/show_maximized/show_minimized/show_normal/
     /// is_visible/is_maximized/is_minimized/set_minimum_size/
     /// set_maximum_size/window_title/resize. The window is located below the
     /// handle by walking QObject children on every call, so a QtObject root
     /// with a Fluent.Windows instance inside works without any cast, and the
-    /// window may still be created when the handle is taken.
-    /// 对应用自有根窗口（[`App::load_root`] 的句柄或 [`crate::Window::root_object`]
-    /// 的窗口句柄）的窗口控制，镜像 Python Window 的同组方法。每次调用都重新
-    /// 经遍历 QObject 子对象定位句柄之下的窗口，因此内含 Fluent.Windows 实例的
-    /// QtObject 根无需任何转换即可控制，且取句柄时窗口可以尚未创建。
-    pub fn window_control<'a>(&'a self, object: usize) -> QuickWindowControl<'a> {
-        QuickWindowControl { _app: self, object }
+    /// window may still be created when the handle is taken. After the window
+    /// or the App is gone every method fails observably (false / empty).
+    /// 对应用自有根窗口（子树内含 QQuickWindow 的任意 [`QmlObject`]，例如
+    /// [`App::load_root`] 的结果）的窗口控制，镜像 Python Window 的同组方法。
+    /// 每次调用都重新经遍历 QObject 子对象定位句柄之下的窗口，因此内含
+    /// Fluent.Windows 实例的 QtObject 根无需任何转换即可控制，且取句柄时窗口
+    /// 可以尚未创建。窗口或 App 消失后每个方法都可观测地失败（false / 空）。
+    pub fn window_control<'a>(&'a self, object: &QmlObject) -> QuickWindowControl<'a> {
+        QuickWindowControl { object: *object, _app: std::marker::PhantomData }
     }
 
-    /// Write one object property on a raw handle (results of
-    /// `RootObject::find_child_by_name` included). QML bindings on that
-    /// property re-evaluate like any other property write.
-    /// 在裸句柄上写入对象属性（含 `RootObject::find_child_by_name` 的结果）。
-    /// 该属性上的 QML 绑定与普通属性写入一样重新求值。
-    pub fn set_property_bool(&mut self, object: usize, prop: &str, value: bool) {
-        _root_ffi::prism_object_set_property_bool(object, &QString::from(prop), value);
+    /// Write one object property on a handle. A dead handle or dropped App is
+    /// a silent no-op (the QML binding simply never sees the write). QML
+    /// bindings on that property re-evaluate like any other property write.
+    /// 在句柄上写入对象属性。句柄已失效或 App 已 drop 时为静默空操作（QML 绑定
+    /// 根本看不到这次写入）。该属性上的 QML 绑定与普通属性写入一样重新求值。
+    pub fn set_property_bool(&mut self, object: &QmlObject, prop: &str, value: bool) {
+        // The bridge declares these safe: the shim resolves via its table.
+        // 桥接将其声明为安全函数：shim 经句柄表解析。
+        _root_ffi::prism_object_set_property_bool(object.id, &QString::from(prop), value);
     }
 
-    pub fn set_property_i32(&mut self, object: usize, prop: &str, value: i32) {
-        _root_ffi::prism_object_set_property_int(object, &QString::from(prop), value);
+    pub fn set_property_i32(&mut self, object: &QmlObject, prop: &str, value: i32) {
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_object_set_property_int(object.id, &QString::from(prop), value);
     }
 
-    pub fn set_property_f64(&mut self, object: usize, prop: &str, value: f64) {
-        _root_ffi::prism_object_set_property_real(object, &QString::from(prop), value);
+    pub fn set_property_f64(&mut self, object: &QmlObject, prop: &str, value: f64) {
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_object_set_property_real(object.id, &QString::from(prop), value);
     }
 
-    pub fn set_property_string(&mut self, object: usize, prop: &str, value: &str) {
+    pub fn set_property_string(&mut self, object: &QmlObject, prop: &str, value: &str) {
+        // Safety: as above. / 安全性：同上。
         _root_ffi::prism_object_set_property_string(
-            object,
+            object.id,
             &QString::from(prop),
             &QString::from(value),
         );
@@ -429,85 +497,120 @@ impl App {
     }
 }
 
+/// Crate-internal App lifecycle helpers for the handle table: called from
+/// `App::new` (mark alive) and `Drop for App` (clear the table). The bridge
+/// declares both safe.
+/// 句柄表的 crate 内部 App 生命周期助手：由 `App::new`（置存活）与
+/// `Drop for App`（清表）调用。桥接将两者声明为安全函数。
+pub(crate) fn mark_app_handles_alive(app: &App) {
+    let _ = app;
+    _root_ffi::prism_handles_set_app_alive(true);
+}
+
+pub(crate) fn clear_app_handles() {
+    _root_ffi::prism_handles_clear();
+}
+
 /// Window-control handle over an app-owned root window, returned by
-/// [`App::window_control`]. Every method resolves the QQuickWindow below the
-/// stored address on each call, so the window may be created after the handle
-/// is taken.
+/// [`App::window_control`]. Every method re-resolves the QQuickWindow below
+/// the stored handle id on each call, so the window may be created after the
+/// handle is taken; after the window or App is gone every method fails
+/// observably.
 /// [`App::window_control`] 返回的应用根窗口控制句柄。每个方法都在调用时重新解析
-/// 所存地址之下的 QQuickWindow，因此取句柄之后窗口再创建也有效。
+/// 所存句柄 id 之下的 QQuickWindow，因此取句柄之后窗口再创建也有效；窗口或 App
+/// 消失后每个方法都可观测地失败。
 pub struct QuickWindowControl<'a> {
-    _app: &'a App,
-    object: usize,
+    object: QmlObject,
+    _app: std::marker::PhantomData<&'a App>,
 }
 
 impl QuickWindowControl<'_> {
     pub fn show(&mut self) {
-        _root_ffi::prism_quick_window_show(self.object);
+        // The bridge declares these safe: dead entries are no-ops inside the
+        // shim.
+        // 桥接将其声明为安全函数：失效条目在 shim 内是空操作。
+        _root_ffi::prism_quick_window_show(self.object.id);
     }
 
     /// Activate the window and give it focus (`requestActivate`).
     /// 激活窗口并使其获得焦点（`requestActivate`）。
     pub fn activate(&mut self) {
-        _root_ffi::prism_quick_window_activate(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_activate(self.object.id);
     }
 
     /// Raise the window above its sibling windows (`raise_`).
     /// 把窗口提升到同级窗口之上（`raise_`）。
     pub fn raise(&mut self) {
-        _root_ffi::prism_quick_window_raise(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_raise(self.object.id);
     }
 
     pub fn hide(&mut self) {
-        _root_ffi::prism_quick_window_hide(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_hide(self.object.id);
     }
 
     /// Accept the close request; false when no window was found below the
-    /// handle or the close was refused. Mirrors Python's `Window.close`.
-    /// 接受关闭请求；句柄之下未找到窗口或关闭被拒时为 false。镜像 Python 的
-    /// `Window.close`。
+    /// handle, the handle is dead, or the close was refused. Mirrors Python's
+    /// `Window.close`.
+    /// 接受关闭请求；句柄之下未找到窗口、句柄已失效或关闭被拒时为 false。镜像
+    /// Python 的 `Window.close`。
     pub fn close(&mut self) -> bool {
-        _root_ffi::prism_quick_window_close(self.object)
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_close(self.object.id)
     }
 
     pub fn show_maximized(&mut self) {
-        _root_ffi::prism_quick_window_show_maximized(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_show_maximized(self.object.id);
     }
 
     pub fn show_minimized(&mut self) {
-        _root_ffi::prism_quick_window_show_minimized(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_show_minimized(self.object.id);
     }
 
     pub fn show_normal(&mut self) {
-        _root_ffi::prism_quick_window_show_normal(self.object);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_show_normal(self.object.id);
     }
 
     pub fn is_visible(&mut self) -> bool {
-        _root_ffi::prism_quick_window_is_visible(self.object)
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_is_visible(self.object.id)
     }
 
     pub fn is_maximized(&mut self) -> bool {
-        _root_ffi::prism_quick_window_is_maximized(self.object)
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_is_maximized(self.object.id)
     }
 
     pub fn is_minimized(&mut self) -> bool {
-        _root_ffi::prism_quick_window_is_minimized(self.object)
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_is_minimized(self.object.id)
     }
 
     pub fn set_minimum_size(&mut self, width: i32, height: i32) {
-        _root_ffi::prism_quick_window_set_minimum_size(self.object, width, height);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_set_minimum_size(self.object.id, width, height);
     }
 
     pub fn set_maximum_size(&mut self, width: i32, height: i32) {
-        _root_ffi::prism_quick_window_set_maximum_size(self.object, width, height);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_set_maximum_size(self.object.id, width, height);
     }
 
-    /// The window title; empty when no window was found below the handle.
-    /// 窗口标题；句柄之下未找到窗口时为空串。
+    /// The window title; empty when no window was found below the handle or
+    /// the handle is dead.
+    /// 窗口标题；句柄之下未找到窗口或句柄已失效时为空串。
     pub fn window_title(&mut self) -> String {
-        _root_ffi::prism_quick_window_title(self.object).to_string()
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_title(self.object.id).to_string()
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {
-        _root_ffi::prism_quick_window_resize(self.object, width, height);
+        // Safety: as above. / 安全性：同上。
+        _root_ffi::prism_quick_window_resize(self.object.id, width, height);
     }
 }

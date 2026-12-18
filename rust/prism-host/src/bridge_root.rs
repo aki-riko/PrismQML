@@ -81,13 +81,21 @@ pub(crate) mod ffi_root {
         // Application-owned root QML and its handle-based control group.
         // 应用根 QML 及其基于句柄的控制组。
         fn prism_app_load_root(app: usize, url: &QString) -> bool;
-        fn prism_app_child_at(app: usize, object: usize, index: i32) -> usize;
+        fn prism_app_child_at_id(parent: usize, index: i32) -> usize;
         // One meta-object call with an optional single QVariant argument. A
         // QVariant argument matches any single-argument QML method; an absent
         // one invokes the no-argument form. Returns whether the method was
         // found and invoked.
         // 零个或一个 QVariant 参数的元对象调用。QVariant 参数匹配任意单参数
         // QML 方法；缺省时调用无参形式。返回方法是否被找到并调用。
+        unsafe fn prism_object_is_alive(handle: usize) -> bool;
+        fn prism_object_object_name(handle: usize) -> QString;
+        fn prism_app_root_handle(app: usize) -> usize;
+        fn prism_handles_set_app_alive(alive: bool);
+        fn prism_handles_clear();
+        // Free the object behind one handle-table id (R5 self-check only).
+        // 释放一个句柄表 id 背后的对象（仅 R5 自检使用）。
+        fn prism_object_delete(handle: usize);
         unsafe fn prism_object_invoke_qarg(
             object: usize,
             name: &QString,

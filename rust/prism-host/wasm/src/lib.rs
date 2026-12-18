@@ -118,7 +118,7 @@ fn pump_until_pages_found(app: &App, names: &[&str]) -> bool {
     let deadline = Instant::now() + Duration::from_millis(PAGE_BUILD_BUDGET_MS);
     loop {
         app.pump_events(50);
-        if names.iter().all(|name| app.find_item(name) != 0) {
+        if names.iter().all(|name| app.find_item(name).is_some()) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -409,7 +409,10 @@ fn run_report() {
         }
     };
     let pages_ok = pump_until_pages_found(app, &[HOME_OBJECT, SECOND_OBJECT]);
-    let root_name = app.object_name(app.root_object());
+    let root_name = match app.root_object() {
+        Some(root) => root.object_name(),
+        None => String::new(),
+    };
     let (home, second, config_path) =
         (guard.home, guard.second, guard.config_path.clone());
     let mut ok = check(

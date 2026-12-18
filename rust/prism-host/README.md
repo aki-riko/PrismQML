@@ -220,24 +220,32 @@ assert(app.register_context_bool("AppTraceEnabled", true));
 assert(app.register_context_i32("AppBuildNumber", 1));
 assert(app.register_context_f64("AppScaleFactor", 1.0));
 
-// 经 engine()->load() 加载根文档，拿到根对象句柄。
-let root = app.load_root(r"D:\app\main.qml")?;          // Result<RootObject, String>
-let window = root.find_child_by_name(root.as_raw(), "mainWindow"); // 按 objectName 递归查找
-root.invoke(window_or_root, "activateWindow")?;         // 无参元对象调用
-root.invoke_string(root.as_raw(), "setTitle", "x");     // 字符串/整数/布尔参数同理
-app.set_property_string(root.as_raw(), "marker", "r"); // 属性读写（bool/i32/f64/String）
+// 经 engine()->load() 加载根文档，拿到不透明根句柄。
+let root: prismqml::QmlObject = app.load_root(r"D:\app\main.qml")?;
+let window = root.find_child_by_name("mainWindow");      // Option<QmlObject>，按 objectName 递归查找
+root.invoke("activateWindow");                           // 无参元对象调用 -> bool
+root.invoke_string("setTitle", "x");                     // 字符串/整数/布尔参数同理
+if let Some(holder) = window {
+    app.set_property_string(&holder, "marker", "r");     // 属性写入（bool/i32/f64/String）
+    assert_eq!(holder.property_string("marker").as_deref(), Some("r")); // 读取为 Option<T>
+}
 
 // 对自定义根窗口用同一组 Python Window 兼容控制。
-let mut control = app.window_control(root.as_raw());
+let mut control = app.window_control(&root);
 control.activate();
 control.show_maximized();
 ```
 
-- `RootObject` 句柄只携带裸地址：App 存活且对象未销毁期间有效；两次句柄调用
-  之间 App 的其他方法照常可用（不互相阻塞借用）。
+- `QmlObject` 是不透明句柄：只能由宿主函数构造（`load_root` / `find_child_by_name`
+  / `child_at` / `root_object`），外部无法从裸地址伪造。shim 侧每个句柄背后是
+  `QPointer<QObject>` 加单调递增 id；对象销毁或 App drop 后，该句柄的每次调用都
+  失败（`is_alive()` 为 false、`property_*` 为 `None`、`invoke*` 为 `false`）而
+  不是触碰已释放内存。`QmlObject::destroy()` 经句柄表直接释放对象，供自检与
+  嵌入式生命周期管理使用。
 - `invoke*` 经 `QMetaObject::invokeMethod` 以单个 `QVariant` 参数匹配任意单参数
   QML 方法；方法不存在或调用失败返回 `false`。返回值本身经属性 getter 读取
-  （QML 方法可先写属性）。
+  （QML 方法可先写属性）。注意：带必填参数的 QML 函数（如 `function f(a, b)`）
+  不匹配单参数调用，返回 `false`；可选参数（`function f(a)`）可以。
 - 同名上下文属性已持有其他类型时再次注册返回 `false`，不悄悄改类型。
 - `window_control` 每次调用都重新在句柄之下遍历 QObject 子对象定位
   `QQuickWindow`，因此 QtObject 根内含 `Fluent.Windows` 时无需任何 C++ 转换，
@@ -305,7 +313,7 @@ control.show_maximized();
 | `Icon::path` / `get_path` / `is_valid` / `resolve_color` / `set_resource_root` | `prism::Icon` |
 | `Window::on_current_page_changed` | 新增 C++ 公共回调 API（对标 Python `currentIndexChanged`） |
 | `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
-| `App::load_root(url)` → `RootObject`（`find_child_by_name` / `child_at` / `child_count` / `object_name` / `invoke*` / `property_*`） | `App::engine()->load()` + `QObject::children()` + `QMetaObject::invokeMethod` + `QObject::property` |
+| `App::load_root(url)` → `QmlObject`（`is_alive` / `destroy` / `find_child_by_name` / `child_at` / `child_count` / `object_name` / `invoke*` / `property_*`；`App::find_item` / `item_property_bool` / `root_object` 同返回 `Option<QmlObject>`） | `App::engine()->load()` + `QObject::children()` + `QMetaObject::invokeMethod` + `QObject::property`，句柄经 shim 句柄表的 `QPointer` 保活 |
 | `App::set_property_bool/i32/f64/string` | `QObject::setProperty` |
 | `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
 | `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |

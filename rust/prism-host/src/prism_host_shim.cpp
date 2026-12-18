@@ -143,12 +143,13 @@ std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QS
     QQuickWindow *window = windowRootOf(app);
     QQuickItem *item = window ? findItemByName(window->contentItem(), name)
                               : nullptr;
-    return reinterpret_cast<std::size_t>(item);
+    return prism_register_handle(item);
 }
 
-bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::size_t item,
-                                  const QString &prop) {
-    QQuickItem *quickItem = reinterpret_cast<QQuickItem *>(item);
+bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app,
+                                  std::size_t handle, const QString &prop) {
+    Q_UNUSED(app);
+    auto *quickItem = qobject_cast<QQuickItem *>(prism_resolve_handle(handle));
     if (!quickItem)
         return false;
     return quickItem->property(prop.toUtf8().constData()).toBool();
@@ -160,37 +161,35 @@ bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app, std::s
 // 转型直接读取根对象名。
 std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app) {
     QQuickWindow *window = windowRootOf(app);
-    return reinterpret_cast<std::size_t>(window);
+    return prism_register_handle(window);
 }
 
-QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object) {
-    Q_UNUSED(app);
-    auto *target = reinterpret_cast<QObject *>(object);
-    return target ? QString::fromUtf8(target->objectName().toUtf8())
-                  : QString();
-}
-
-void prism_object_set_property_bool(std::size_t object, const QString &prop, bool value) {
-    auto *target = reinterpret_cast<QObject *>(object);
+// Property writes take handle-table ids resolved through the shared table in
+// shim_rootqml.cpp; an unknown or destroyed handle is a silent no-op because
+// QML bindings simply never see the write.
+// 属性写入接收经 shim_rootqml.cpp 共享句柄表解析的 id；未知或已销毁的句柄是
+// 静默空操作，因为 QML 绑定根本看不到这次写入。
+void prism_object_set_property_bool(std::size_t handle, const QString &prop, bool value) {
+    auto *target = prism_resolve_handle(handle);
     if (target)
         target->setProperty(prop.toUtf8().constData(), value);
 }
 
-void prism_object_set_property_int(std::size_t object, const QString &prop, int value) {
-    auto *target = reinterpret_cast<QObject *>(object);
+void prism_object_set_property_int(std::size_t handle, const QString &prop, int value) {
+    auto *target = prism_resolve_handle(handle);
     if (target)
         target->setProperty(prop.toUtf8().constData(), value);
 }
 
-void prism_object_set_property_real(std::size_t object, const QString &prop, double value) {
-    auto *target = reinterpret_cast<QObject *>(object);
+void prism_object_set_property_real(std::size_t handle, const QString &prop, double value) {
+    auto *target = prism_resolve_handle(handle);
     if (target)
         target->setProperty(prop.toUtf8().constData(), value);
 }
 
-void prism_object_set_property_string(std::size_t object, const QString &prop,
+void prism_object_set_property_string(std::size_t handle, const QString &prop,
                                       const QString &value) {
-    auto *target = reinterpret_cast<QObject *>(object);
+    auto *target = prism_resolve_handle(handle);
     if (target)
         target->setProperty(prop.toUtf8().constData(), value);
 }
@@ -432,7 +431,7 @@ bool prism_window_has_item_named(prism::Window &window, const QString &name) {
 // 返回裸地址：cxx 没有 QObject* 桥接类型；所有权契约由窗口句柄承担，
 // 调用方自行把地址转回对象。
 std::size_t prism_window_root_object(prism::Window &window) {
-    return reinterpret_cast<std::size_t>(window.rootObject());
+    return prism_register_handle(window.rootObject());
 }
 
 void prism_close_event_ignore(prism::WindowCloseEvent &event) {
