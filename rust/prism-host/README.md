@@ -295,9 +295,8 @@ control.show_maximized();
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
 | `prismqml::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
-| `observability::install_crash_reporter(CrashOptions)` | `prism::crash::install`（显式安装；Windows SEH+向量处理器、POSIX sigaction） |
-| `observability::last_crash_record()` / `debug_record_path()` | `prism::crash::readLastRecord` / `recordPath` |
-| `observability::install_panic_hook()` | Rust panic hook → `prism::crash::writeRecord`（同格式 JSON 记录） |
+| `observability::install_crash_reporter(CrashOptions)` | `prism::crash::install`（显式安装；动态加载固定版本 sentry-native 运行时，逐条镜像 Python crash_reporter.py） |
+| `observability::install_panic_hook()` | Rust panic hook：已安装上报器时经 `prism::crash::capturePanicEventAndAbort` 捕获一条 sentry 事件后 abort（Crashpad 产出 minidump）；未安装时只链式调用原 hook |
 | `observability::install_qml_warning_listener(cb)` / `collected_warnings()` | `prism::obs::install` / `takeCollectedWarnings`（镜像 Python install_qt_message_handler） |
 | `observability::current_log_level()` / `set_log_level` | `prism::log::resolveLevel(PRISM_LOG_LEVEL)` / `setLevel` |
 | `observability::diagnostic_snapshot()` | `prism::obs::diagnosticSnapshot` |
@@ -421,24 +420,32 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
 
 - 全部权威逻辑在 C++ `prism` 库：`prism::crash`（CrashReporter）与
   `prism::obs`（QmlObserver），Rust 侧只是类型化门面加 panic hook 胶水。
-- 崩溃记录是唯一固定文件 `<AppLocalDataLocation>/crash/crash.json`（JSON，
-  字段见 `cpp/include/prism/CrashReporter.h`），原子写、新崩溃覆盖旧记录；
-  目录规则镜像 Python `install_crash_reporter` 的应用名判定（解释器名拒绝）。
-  测试/CI 用 `PRISM_CRASH_RECORD_DIR` 覆盖目录。
-- 安装均为显式调用，不在 App 构造时自动生效，Python/C++ 宿主行为不变。
-- 平台差异：
-  - Windows：`SetUnhandledExceptionFilter` + 向量异常处理器双路；实测
-    MSVC 的 `abort()` 经 `__fastfail` 同时绕过两者（入口探针验证），
-    Rust 集成测试因此用空指针故障代表原生崩溃路径；`raise(SIGABRT)`
-    在 POSIX 上照常产生 SIGABRT 记录。
-  - Linux/macOS/Android/iOS：sigaction 处理 SIGSEGV/SIGBUS/SIGFPE/SIGILL/
-    SIGABRT，处理后恢复默认处置并重发以保留 core dump；POSIX 回溯只到
-    地址级（符号化需要 dlopen，刻意不进信号处理器）。`timestamp_iso`
-    在 Windows 上是 UTC（localtime 不在异步信号安全清单内）。
-  - WASM：不适用（无未处理异常链）；仅 QML 告警收集与诊断快照可用。
-- panic hook 记录里的应用名/版本来自环境变量 `PRISM_OBS_APP_NAME` /
-  `PRISM_OBS_APP_VERSION`（hook 不能依赖拆解期的 Qt 字符串）。
-
+- 崩溃上报复用仓库固定的 sentry-native 运行时（pin 见
+  `scripts/crash_runtime_pin.json`，tag 0.17.5），与 Python 宿主同一套：
+  - 运行时动态加载（Windows `LoadLibraryW` / POSIX `dlopen`），prism 库无
+    链接期依赖；文件缺失记日志并返回 false，与 Python 一致。
+  - 运行时目录约定（供打包模板使用）：`<可执行文件目录>/crash/`；macOS
+    .app 内为 `Contents/Frameworks/crash/`。开发/测试覆盖用
+    `PRISM_CRASH_RUNTIME_DIR`（镜像 Python 的同名环境变量）。
+  - 转储目录为 `<AppLocalDataLocation>/<应用名>/crashpad`，应用名判定
+    （空名、python/pythonw、程序名回退拒绝）与限额（20 份 / 30 天 /
+    200MB、cache_keep=SENTRY_CACHE_KEEP_ALWAYS、auto_session_tracking 关、
+    退出时 sentry_close）逐条镜像 Python `crash_reporter.py`。
+  - Android/iOS/WASM：进程外 Crashpad 组合未随这些平台打包，`install`
+    直接返回 false 并记日志；仅 QML 告警收集与诊断快照可用。
+- panic hook：上报器已安装时把 panic（payload、位置、线程身份、尽力帧）
+  经 `sentry_capture_event` 捕获为一条最小事件后 `abort()`，由 Crashpad
+  产出 minidump；未安装时只链式调用原有 hook。Windows x64 无帧指针且
+  无完整 CFI 遍历，panic 帧刻意留空——minidump 携带权威栈。
+- “上次是否崩溃”读回 API 未提供（Python 也没有；JSON 记录方案已按协调
+  评审裁决作废）。如需要，后续基于转储目录的 minidump 存在性与时间戳
+  单独评审。
+- **C++ 宿主行为变更**（相对旧版 prism）：日志默认级别从 DEBUG 改为
+  INFO，并新增读取 `PRISM_LOG_LEVEL`（名称或数值，非法值告警回退
+  INFO）——对齐 AGENTS.md 4.7 与 Python logger 的解析时机（单例首次构造）。
+- `diagnostic_snapshot()` 是 Python 没有的新增能力；内容仅含级别名、
+  计数、运行时长与平台名，不含环境变量值或路径之外的用户数据。
+- 安装均为显式调用，不在 App 构造时自动生效，既有宿主行为不变。
 ## CI
 
 `.github/workflows/build-all.yml` 的 `rust_host` job 在 `windows-latest` 上运行：

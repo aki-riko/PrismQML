@@ -38,12 +38,11 @@ def test_cpp_authority_surface_exists():
     crash_header = _read(CRASH_H)
     for symbol in (
         "struct Options",
-        "struct Record",
-        "recordDirectory()",
-        "recordPath()",
-        "readLastRecord()",
-        "writeRecord(",
+        "databaseDirectory()",
+        "runtimeDirectory()",
         "install(const Options &options",
+        "capturePanicEventAndAbort(",
+        "resolveRuntimeSymbol(",
     ):
         assert symbol in crash_header, symbol
     observer_header = _read(OBSERVER_H)
@@ -75,9 +74,12 @@ def test_new_sources_registered_in_all_build_entry_points():
         "include/prism/CrashReporter.h",
         "include/prism/QmlObserver.h",
         "tests/test_observability.cpp",
-        "dbghelp",
     ):
         assert entry in cmake, entry
+    # The crash reporter loads sentry at runtime, so prism must NOT link any
+    # extra system library for it.
+    # 崩溃上报器在运行期加载 sentry，故 prism 不得为它链接额外系统库。
+    assert "dbghelp" not in cmake, "stale dbghelp link"
     build_rs = _read(BUILD_RS)
     assert "src/shim_observability.cpp" in build_rs, "build.rs shim registration"
     assert "src/bridge_observability.rs" in build_rs, "build.rs bridge registration"
@@ -92,16 +94,18 @@ def test_rust_facade_exports_public_api():
         "install_crash_reporter",
         "install_panic_hook",
         "install_qml_warning_listener",
-        "last_crash_record",
         "collected_warnings",
         "current_log_level",
         "diagnostic_snapshot",
         "set_log_level",
     ):
         assert symbol in lib, symbol
+    # The JSON record API was retired with the hand-written recorder; the
+    # coordinator ruling replaced it with the sentry database directory.
+    # JSON 记录 API 随手写记录器退役；协调评审裁决以 sentry 数据库目录替代。
+    assert "last_crash_record" not in lib, "retired JSON record API leaked"
     facade = _read(OBSERVABILITY_RS)
     assert "pub fn install_crash_reporter(options: CrashOptions)" in facade
-    assert "pub fn last_crash_record() -> Option<CrashRecord>" in facade
     # The safe API signatures must not contain usize.
     # 安全 API 签名不得包含 usize。
     for line in facade.splitlines():
@@ -121,12 +125,12 @@ def test_shim_implements_declared_facades():
     )
     for symbol in (
         "prism_crash_install",
-        "prism_host_crash_read_last",
-        "prism_host_free_string",
-        "prism_host_crash_write_record",
-        "prism_host_crash_record_path",
+        "prism_crash_is_installed",
+        "prism_capture_panic_frames",
+        "prism_host_capture_panic_event_and_abort",
+        "prism_host_crash_runtime_dir",
+        "prism_host_crash_database_dir",
         "prism_obs_set_listener",
-        "prism_host_obs_collect_for_record",
         "prism_host_obs_take_collected_warnings",
         "prism_host_obs_diagnostic_snapshot",
         "prism_host_log_resolve_level",
@@ -134,13 +138,16 @@ def test_shim_implements_declared_facades():
         assert symbol in shim, symbol
 
 
-def test_record_directory_override_is_test_only():
-    """PRISM_CRASH_RECORD_DIR is the probe-suite override; production keeps
-    QStandardPaths' AppLocalDataLocation.
-    PRISM_CRASH_RECORD_DIR 是探针套件覆盖；生产保持 QStandardPaths 的
-    AppLocalDataLocation。"""
+def test_runtime_directory_override_matches_python():
+    """PRISM_CRASH_RUNTIME_DIR mirrors Python's RUNTIME_DIR_ENV override and
+    the database directory follows QStandardPaths' AppLocalDataLocation.
+    PRISM_CRASH_RUNTIME_DIR 镜像 Python 的 RUNTIME_DIR_ENV 覆盖；数据库目录
+    遵循 QStandardPaths 的 AppLocalDataLocation。"""
     reporter = (REPO_ROOT / "cpp" / "src" / "CrashReporter.cpp").read_text(
         encoding="utf-8"
     )
-    assert "PRISM_CRASH_RECORD_DIR" in reporter
+    assert "PRISM_CRASH_RUNTIME_DIR" in reporter
     assert "AppLocalDataLocation" in reporter
+    # Runtime dynamic loading, not linking: LoadLibraryW/dlopen must appear.
+    # 运行期动态加载而非链接：必须出现 LoadLibraryW/dlopen。
+    assert "LoadLibraryW" in reporter and "dlopen" in reporter

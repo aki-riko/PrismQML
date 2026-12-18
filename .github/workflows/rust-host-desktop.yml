@@ -167,8 +167,12 @@ jobs:
             cargo test --manifest-path rust/prism-host/Cargo.toml --release \
               --features selfcheck --test updater_runtime
           fi
+      - name: Build pinned sentry crash runtime
+        run: python scripts/build_crash_runtime.py
       - name: Test observability probes
         shell: bash
+        env:
+          PRISM_CRASH_RUNTIME_DIR: .artifacts/cpp/sentry-native/runtime
         run: |
           # Crash/warning probes also spawn QApplication children; same
           # headless requirement as the steps above.

@@ -49,10 +49,14 @@ jobs:
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
           --example basic --example gallery --example root_probe --features selfcheck
-      # 崩溃/告警探针: 子进程真实崩溃后跨进程读回记录; 与真实窗口自检同门禁。
-      # Crash/warning probes: child processes crash for real and the record is
-      # read back across processes; same gate as the real-window selfcheck.
+      # 固定版本 sentry 运行时 + 崩溃/告警探针: 子进程真实崩溃后断言转储目录;
+      # Pinned sentry runtime + crash/warning probes: children crash for real
+      # and the dump directory is asserted; same gate as the selfcheck.
+      - name: Build pinned sentry crash runtime
+        run: python scripts/build_crash_runtime.py
       - name: Test observability probes
+        env:
+          PRISM_CRASH_RUNTIME_DIR: .artifacts/cpp/sentry-native/runtime
         run: >-
           cargo test --manifest-path rust/prism-host/Cargo.toml --release
           --features selfcheck --test observability

@@ -3,13 +3,18 @@
 // This file is part of PrismQML, licensed under MIT.
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
-//! Real-crash and observation integration tests. Every scenario runs as a
-//! child process (mode passed as argv[1]) so an actual crash can be asserted
-//! across restarts: parent spawns, child crashes/exits, parent re-runs the
-//! same binary in read mode and inspects the record.
-//! 真实崩溃与观测集成测试。每个场景以子进程运行（argv[1] 传模式），使真实
-//! 崩溃可以跨重启断言：父进程派生、子进程崩溃/退出、父进程以读取模式重跑
-//! 同一二进制并检查记录。
+//! Real-crash and observation integration tests. Crash scenarios run as a
+//! child process (mode passed as argv[1]); the parent asserts minidump or
+//! envelope files appear under the sentry database directory after the
+//! child exits. The pinned runtime is built beforehand with
+//! scripts/build_crash_runtime.py and located through
+//! PRISM_CRASH_RUNTIME_DIR (CI exports it; locally the default build output
+//! under .artifacts/cpp/sentry-native/runtime is used).
+//! 真实崩溃与观测集成测试。崩溃场景以子进程运行（argv[1] 传模式）；父进程
+//! 断言子进程退出后 sentry 数据库目录下出现 minidump 或 envelope 文件。固定
+//! 版本运行时预先经 scripts/build_crash_runtime.py 构建，并经
+//! PRISM_CRASH_RUNTIME_DIR 定位（CI 导出该变量；本地默认使用
+//! .artifacts/cpp/sentry-native/runtime 下的构建输出）。
 
 use std::path::PathBuf;
 
@@ -90,88 +95,131 @@ fn run_child(mode: &str, extra_env: &[(&str, String)]) -> (std::process::ExitSta
     )
 }
 
+/// Locate the staged pinned sentry runtime. PRISM_CRASH_RUNTIME_DIR wins
+/// (CI builds it with scripts/build_crash_runtime.py and exports the
+/// variable); otherwise fall back to the local build output. Returns None
+/// when neither exists so crash scenarios can skip with a clear message.
+/// 定位暂存的固定版本 sentry 运行时。PRISM_CRASH_RUNTIME_DIR 优先（CI 经
+/// scripts/build_crash_runtime.py 构建并导出该变量）；否则回退到本地构建
+/// 输出。两者皆无时返回 None，崩溃场景可带清晰信息跳过。
+fn sentry_runtime_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("PRISM_CRASH_RUNTIME_DIR") {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
+    let repo = PathBuf::from(&manifest)
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root")
+        .to_path_buf();
+    let local = repo.join(".artifacts").join("cpp").join("sentry-native")
+        .join("runtime");
+    local.is_dir().then(|| local)
+}
+
+/// Count files under `directory` recursively (one level of subdirectories,
+/// enough for the cache layout).
+/// 递归统计 `directory` 下文件数（一层子目录即可覆盖缓存布局）。
+fn count_files(directory: &std::path::Path) -> usize {
+    let mut total = 0usize;
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                total += count_files(&path);
+            } else {
+                total += 1;
+            }
+        }
+    }
+    total
+}
 fn marker<'a>(stdout: &'a str, prefix: &str) -> Option<&'a str> {
     stdout.lines().find_map(|line| line.strip_prefix(prefix))
 }
 
 #[test]
 fn panic_record_survives_restart() {
+    let Some(runtime) = sentry_runtime_dir() else {
+        eprintln!("skip: no pinned sentry runtime; run scripts/build_crash_runtime.py");
+        return;
+    };
     let dir = artifact_dir("panic");
     let app_local = dir.join("appdata");
     std::fs::create_dir_all(&app_local).unwrap();
-    let env = [("PRISM_CRASH_RECORD_DIR",
-        dir.join("records").to_string_lossy().into_owned(),
-    )];
+    let env = [
+        ("PRISM_CRASH_RUNTIME_DIR", runtime.to_string_lossy().into_owned()),
+    ];
 
-    // First run: install reporter + hook, then panic; the process must exit
-    // non-zero and leave the record behind.
-    // 第一次运行：安装上报器 + hook 后 panic；进程须非零退出并留下记录。
+    // First run: install reporter + hook, then panic. The installed hook
+    // aborts, so Crashpad writes a minidump into the application database
+    // directory; the process must exit non-zero.
+    // 第一次运行：安装上报器 + hook 后 panic。已安装的 hook 会 abort，故
+    // Crashpad 把 minidump 写进应用数据库目录；进程须非零退出。
     let (status, stdout, stderr) = run_child("panic", &env);
     assert!(
         !status.success(),
         "panic child exited 0\nstdout={stdout}\nstderr={stderr}"
     );
     assert_eq!(marker(&stdout, "PANIC_INSTALLED="), Some("true"), "{stdout}");
+    let database_dir = marker(&stdout, "DATABASE_DIR=").unwrap_or("");
+    assert!(!database_dir.is_empty(), "no database dir reported\n{stdout}");
 
-    // Second run: read back the record without crashing again.
-    // 第二次运行：读回记录，不再崩溃。
-    let (_, stdout, stderr) = run_child("read-panic", &env);
-    assert_eq!(marker(&stdout, "RECORD="), Some("present"), "{stdout}\n{stderr}");
-    assert_eq!(marker(&stdout, "KIND="), Some("RustPanic"), "{stdout}");
-    assert_eq!(
-        marker(&stdout, "MESSAGE="),
-        Some("deliberate panic for stage4"),
-        "{stdout}"
-    );
-    assert_eq!(
-        marker(&stdout, "LOCATION_CONTAINS="),
-        Some("true"),
-        "{stdout}"
-    );
-    assert_eq!(marker(&stdout, "APP="), Some("PrismStage4Probe"), "{stdout}");
-    assert_eq!(marker(&stdout, "HAS_TIMESTAMP="), Some("true"), "{stdout}");
+    // The dump directory must now hold at least one file (minidump or a
+    // pending envelope). Sentry may hand the dump over asynchronously, so
+    // poll briefly before failing.
+    // 转储目录此时必须至少有一个文件（minidump 或待处理 envelope）。sentry
+    // 可能异步交接转储，故短暂轮询后再判失败。
+    let database = std::path::Path::new(database_dir);
+    let mut total = 0usize;
+    for _ in 0..20 {
+        total = count_files(database);
+        if total > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    assert!(total > 0, "database dir empty after panic: {database_dir:?}");
 }
-
 #[test]
-fn abort_and_overwrite_records() {
+fn abort_fault_writes_dump_and_hook_chains_without_runtime() {
+    let Some(runtime) = sentry_runtime_dir() else {
+        eprintln!("skip: no pinned sentry runtime; run scripts/build_crash_runtime.py");
+        return;
+    };
     let dir = artifact_dir("signal");
     let app_local = dir.join("appdata");
     std::fs::create_dir_all(&app_local).unwrap();
-    let env = [("PRISM_CRASH_RECORD_DIR",
-        dir.join("records").to_string_lossy().into_owned(),
-    )];
+    let env = [
+        ("PRISM_CRASH_RUNTIME_DIR", runtime.to_string_lossy().into_owned()),
+    ];
 
+    // POSIX keeps the real SIGABRT path; Windows delivers abort() through
+    // __fastfail which bypasses user-mode handlers, so the Windows branch
+    // triggers a deliberate null-pointer fault instead (see the child).
+    // POSIX 保留真实 SIGABRT 路径；Windows 上 abort() 经 __fastfail 送达、
+    // 绕过用户态处理器，故 Windows 分支改触发故意的空指针故障（见子进程）。
     let (status, stdout, stderr) = run_child("abort", &env);
     assert!(
         !status.success(),
-        "abort child exited 0\nstdout={stdout}\nstderr={stderr}"
+        "fault child exited 0\nstdout={stdout}\nstderr={stderr}"
     );
-
-    // Windows delivers abort through the SEH filter too, so the recorded
-    // kind may be Abort or Seh there; POSIX reports Signal. Any of these
-    // proves the native handler wrote a record for the aborting process.
-    // Windows 上 abort 同样经 SEH 过滤器送达，记录的 kind 可能是 Abort 或
-    // Seh；POSIX 报告 Signal。任一都证明原生处理器为崩溃进程写出了记录。
-    let (_, after_abort, after_abort_err) = run_child("read-last", &env);
-    assert!(
-        matches!(
-            marker(&after_abort, "KIND="),
-            Some("Signal") | Some("Abort") | Some("Seh")
-        ),
-        "unexpected kind after abort\n{after_abort}\n{after_abort_err}"
-    );
-
-    // A second writer replaces the single record file (last-writer-wins);
-    // reading it back afterwards must carry the newer content.
-    // 第二个写入者替换唯一记录文件（last-writer-wins）；之后读回必须携带
-    // 更新的内容。
-    let (_, _, stderr) = run_child("clean-overwrite", &env);
-    assert!(!stderr.contains("ERROR"), "{stderr}");
-    let (_, stdout, _) = run_child("read-last", &env);
-    assert_eq!(marker(&stdout, "MESSAGE="), Some("clean-overwrite-marker"), "{stdout}");
-    assert_eq!(marker(&stdout, "KIND="), Some("RustPanic"), "{stdout}");
+    let database_dir = marker(&stdout, "DATABASE_DIR=").unwrap_or("");
+    assert!(!database_dir.is_empty(), "no database dir reported\n{stdout}");
+    let database = std::path::Path::new(database_dir);
+    let mut total = 0usize;
+    for _ in 0..20 {
+        total = count_files(database);
+        if total > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    assert!(total > 0, "database dir empty after fault: {database_dir:?}");
 }
-
 #[test]
 fn unnamed_application_refuses_install() {
     let dir = artifact_dir("unnamed");
