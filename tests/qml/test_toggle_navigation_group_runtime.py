@@ -68,6 +68,7 @@ Window {
     ToggleNavigationBar {
         id: bar
         anchors.fill: parent
+        defaultGroupsExpanded: false
         model: [
             {"text": "Home"},
             {"text": "Group A"},

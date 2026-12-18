@@ -9,8 +9,8 @@ import "../controls/inputs/Search"
 
 // WindowsLeftNavigation - WinUI NavigationView (PaneDisplayMode="Left")
 // 左侧常驻展开导航窗口 (WinUI NavigationView 的 Left 模式, Windows 设置同款布局)
-// Left: title bar (back + title) over an always-expanded pane; right: content.
-// 左侧: 标题栏(返回 + 标题)覆盖常驻展开的面板; 右侧: 内容区。
+// Left: title bar (back + title) over an expandable pane; right: content.
+// 左侧: 标题栏(返回 + 标题)覆盖可展开的面板; 右侧: 内容区。
 // The centred title-bar content carries the Windows Settings search box.
 // 标题栏居中内容承载 Windows 设置同款搜索框。
 NavigationWindowCore {
@@ -21,6 +21,10 @@ NavigationWindowCore {
     property var pageSources: []
     property string searchPlaceholder: { _tv; return Translator.tr("search") }
     property var searchEntries: []
+    // Whether the left navigation pane is expanded. Defaults to expanded and
+    // may be overridden when the window is initialized.
+    // 左导航栏是否展开。默认展开，可在窗口初始化时覆写。
+    property bool navigationPaneExpanded: true
 
     // ==================== Readonly State 只读状态 ====================
     readonly property int _tv: Translator._v
@@ -29,6 +33,11 @@ NavigationWindowCore {
 
     // ==================== Signals 信号 ====================
     signal searchEntrySelected(var entry)
+
+    // ==================== Public Methods 公开方法 ====================
+    function expandNavigationPane() { navigationPaneExpanded = true }
+    function collapseNavigationPane() { navigationPaneExpanded = false }
+    function toggleNavigationPane() { navigationPaneExpanded = !navigationPaneExpanded }
 
     windowTitle: ""
     // Use the left layout mode. 使用左侧布局模式。
@@ -43,6 +52,9 @@ NavigationWindowCore {
     panelDividerVisible: false
     // Divider drag handle resizes the pane at runtime. 分隔拖拽手柄可在运行时调整面板宽度。
     _leftPanelResizable: true
+    // Collapse hides the navigation list and lets content fill the width.
+    // 收起时隐藏导航列表并让内容区占满宽度。
+    _leftPaneExpanded: navigationPaneExpanded
     titleBarBackButtonVisible: true
     titleBarBackButtonEnabled: pageHistory.canGoBack
     onTitleBarBackRequested: pageHistory.goBack()
@@ -54,6 +66,7 @@ NavigationWindowCore {
             anchors.fill: parent
             model: window.navigationItems
             bottomItems: window.bottomNavigationItems
+            defaultGroupsExpanded: window.defaultGroupsExpanded
             neutralSelection: true
             smoothScroll: window.navigationSmoothScroll
             scrollDuration: window.navigationScrollDuration

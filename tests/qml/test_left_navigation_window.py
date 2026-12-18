@@ -318,3 +318,81 @@ def test_left_navigation_divider_handle_resizes_the_pane(monkeypatch, qapp):
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_expanded_state_is_configurable(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        assert window.property("navigationPaneExpanded") is True
+        assert _wait_for(lambda: window.property("navigationView") is not None)
+        navigation = window.property("navigationView")
+        pane = navigation.parentItem()
+        content = window.findChild(QQuickItem, "contentContainer")
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        back_button = window.findChild(QObject, "leftTitleBackButton")
+        assert pane is not None and content is not None
+        assert handle is not None and back_button is not None
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
+        expanded_x = content.x()
+        assert expanded_x > EXPANDED_PANE_WIDTH
+
+        window.setProperty("leftPanelWidth", 320)
+        assert _wait_for(lambda: content.x() > 320)
+        expanded_x = content.x()
+
+        assert QMetaObject.invokeMethod(window, "collapseNavigationPane")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is False)
+        assert _wait_for(lambda: content.x() == 0)
+        assert pane.isVisible() is False
+        assert handle.isVisible() is False
+        assert back_button.isVisible() is True
+
+        # The page follows the full-width content area. 页面跟随占满宽度的内容区。
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        page_a = window.findChild(QQuickItem, "pageA")
+        assert page_a is not None
+        assert page_a.mapToScene(QPointF(0, 0)).x() <= 1
+
+        assert QMetaObject.invokeMethod(window, "toggleNavigationPane")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is True)
+        assert _wait_for(lambda: content.x() == expanded_x)
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_can_start_collapsed_at_initialization(monkeypatch, qapp):
+    source = LEFT_NAVIGATION_SCENE_SOURCE.replace(
+        b"    navigationSmoothScroll: false\n",
+        b"    navigationSmoothScroll: false\n    navigationPaneExpanded: false\n",
+    )
+    assert source != LEFT_NAVIGATION_SCENE_SOURCE
+    engine, component, window, warnings = _create_scene(monkeypatch, source)
+    try:
+        assert window.property("navigationPaneExpanded") is False
+        assert _wait_for(lambda: window.property("navigationView") is not None)
+        navigation = window.property("navigationView")
+        pane = navigation.parentItem()
+        content = window.findChild(QQuickItem, "contentContainer")
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        back_button = window.findChild(QObject, "leftTitleBackButton")
+        assert pane is not None and content is not None
+        assert handle is not None and back_button is not None
+        assert _wait_for(lambda: content.x() == 0)
+        assert pane.isVisible() is False
+        assert handle.isVisible() is False
+        assert back_button.isVisible() is True
+
+        assert QMetaObject.invokeMethod(window, "expandNavigationPane")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is True)
+        assert _wait_for(lambda: content.x() > EXPANDED_PANE_WIDTH)
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)

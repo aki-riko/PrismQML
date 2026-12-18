@@ -22,6 +22,12 @@ window = app.create_window(WindowType.BAR)     # 紧凑侧边导航
 # window = app.create_window(WindowType.LEFT_NAVIGATION) # 左侧常驻展开导航
 ```
 
+`WindowType.LEFT_NAVIGATION` 的左导航栏默认展开，可在窗口初始化时设置 QML 属性
+`navigationPaneExpanded`（默认 `true`）或在 `show()` 前调用
+`window.set_navigation_pane_expanded(False)` 让窗口以收起状态启动。运行期可用窗口方法
+`expandNavigationPane()` / `collapseNavigationPane()` / `toggleNavigationPane()` 切换。收起后
+导航列表隐藏、内容区占满窗口宽度，标题栏保持不变。
+
 应用图标在 `App` 层配置一次即可；现有窗口、后续窗口、任务栏和默认启动画面会自动
 继承。只有需要单独覆盖某个窗口时，才调用该窗口的 `setWindowIcon()`。
 
@@ -39,6 +45,12 @@ window.show()
 ```python
 window.addPage(HiddenPage, "Page", "隐藏页面", position="bottom", visible=False)
 ```
+
+导航分组默认展开。可在创建窗口时设置 QML 属性 `defaultGroupsExpanded`（默认 `true`），或在
+`show()` 前调用 `window.set_default_groups_expanded(False)` 覆盖窗口初始化时的默认展开状态；
+逐组开合仍通过 `toggleGroup(modelIndex)` 或点击分组行完成。`WindowsSplit` 与
+`WindowsLeftNavigation` 会将该属性转发给各自的导航组件；直接使用 `NavigationView` 或
+`ToggleNavigationBar` 时也有同名公开属性。
 
 ## 窗口特性
 

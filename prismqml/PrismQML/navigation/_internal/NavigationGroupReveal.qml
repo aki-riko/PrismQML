@@ -96,8 +96,10 @@ QtObject {
         var item = host._safeModel[modelIndex]
         if (!item) return
         var before = host._displayRows
-        var next = NavigationTree.toggledGroups(host._expandedGroups, item.text)
-        var after = NavigationTree.buildRows(host._safeModel, next)
+        var next = NavigationTree.toggledGroups(
+            host._expandedGroups, item.text, host.defaultGroupsExpanded)
+        var after = NavigationTree.buildRows(
+            host._safeModel, next, host.defaultGroupsExpanded)
         // Where the indicator stands now, read before an interrupted pass lands.
         // 指示条此刻的位置, 须在被打断的上一轮落定前读取。
         var from = _carrier()

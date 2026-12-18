@@ -174,6 +174,7 @@ from ._window_init import initialize_splash_state, initialize_window_state
 from ._page_manager import PageManagerMixin
 from ._nav_slots import page_count, page_items, register_navigation_item
 from ._window_compat import WindowCompatMixin
+from ._window_navigation_state import WindowNavigationStateMixin
 from ._window_show import (
     ensure_initial_pages,
     invoke_optional_startup_hook,
@@ -182,7 +183,10 @@ from ._window_show import (
 )
 
 
-class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixin):
+class WindowCore(
+    QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixin,
+    WindowNavigationStateMixin,
+):
     """PrismQML窗口基类"""
 
     # 信号

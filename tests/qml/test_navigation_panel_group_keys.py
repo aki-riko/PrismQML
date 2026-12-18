@@ -69,6 +69,7 @@ Window {
         width: 300
         height: parent.height
         isExpanded: true
+        defaultGroupsExpanded: false
         showReturnButton: false
         indicatorAnimationEnabled: false
         groupAnimationEnabled: false
@@ -91,6 +92,7 @@ Window {
         width: 260
         height: parent.height
         fillWidth: true
+        defaultGroupsExpanded: false
         groupAnimationEnabled: false
         model: win.groupedModel
     }
