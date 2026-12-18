@@ -144,25 +144,18 @@ pub trait ListModelBackend {
 /// 守护回调，符合全 crate「panic 不跨 Qt 栈帧」规则。变更入口收 `&self`，
 /// 因为 Qt 经共享引用驱动变更；调用方按需给后端内部可变性（RefCell）。
 ///
-/// Reentrancy contract (documented, and the semantics are pinned by
-/// `nested_borrow_tests` below): the guarded call holds the backend's
-/// mutable borrow for its whole duration, and every mutator entry probes the
-/// cell with `try_borrow_mut`. A reentrant mutation therefore fails the
-/// borrow instead of panicking across FFI: [`with_mut`] logs it and yields
-/// `None`, degrading to defaults / a no-op while the outer mutation's
-/// bookkeeping stays intact. Nested *reads* take a shared borrow and always
-/// succeed - that is the "insert triggering a synchronous QML data pull"
-/// path, exercised end-to-end by `examples/file_changes.rs` (the page mirrors
-/// rows after every structural change). Backends that need to mutate during
-/// a callback should split state into an outer-mutated field and an inner
-/// `Cell`/`RefCell` they own.
-/// 重入契约（已记载，其语义由下方 nested_borrow_tests 钉住）：守护调用在其整个
-/// 存续期间持有后端可变借用，且每个变更入口都用 try_borrow_mut 探测该单元。
-/// 因此重入变更使借用失败而非跨 FFI panic：[`with_mut`] 记日志并产出 None，
-/// 降级为默认值/空操作，外层变更的簿记保持完好。嵌套*读取*取共享借用、总是
-/// 成功——即「插入触发同步 QML 数据拉取」路径，由 examples/file_changes.rs
-/// 端到端演练（页面在每次结构变更后镜像行）。需要在回调内变更后端的实现应把
-/// 状态拆成外层变更的字段与自持的内层 Cell/RefCell。
+/// Reentrancy contract (pinned by `nested_borrow_tests` below): a guarded
+/// call holds the backend's mutable borrow for its whole duration, so a
+/// reentrant mutation fails `try_borrow_mut` instead of unwinding across FFI
+/// - [`with_mut`] logs it and degrades to defaults / a no-op. Nested reads
+/// take a shared borrow and always succeed (the synchronous-QML-pull path;
+/// see examples/file_changes.rs). Backends mutating inside a callback should
+/// keep an inner Cell/RefCell of their own.
+/// 重入契约（由下方 nested_borrow_tests 钉住）：守护调用在整个存续期持有后端
+/// 可变借用，故重入变更使 try_borrow_mut 失败而非跨 FFI 展开——[`with_mut`]
+/// 记日志并降级为默认值/空操作。嵌套读取取共享借用、总成功（同步 QML 拉取
+/// 路径；见 examples/file_changes.rs）。需在回调内变更的后端应自持内层
+/// Cell/RefCell。
 #[doc(hidden)]
 pub struct ListModelCallback {
     backend: RefCell<Box<dyn ListModelBackend + 'static>>,

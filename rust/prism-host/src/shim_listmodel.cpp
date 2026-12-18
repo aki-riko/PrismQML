@@ -13,8 +13,13 @@
 
 // The generated bridge header first: it completes ListModelCallback, which
 // list_model_backend.h deliberately leaves incomplete (see its comment).
+// The list-model bridge fragment's own generated header carries the full
+// opaque struct + lm_* methods (it lives in its own TU after the source
+// split), so include it explicitly as well.
 // 先生成桥接头文件：它补全 ListModelCallback——list_model_backend.h 有意
-// 将其留为不完整类型（见该文件注释）。
+// 将其留为不完整类型（见该文件注释）。列表模型桥接片段自己的生成头承载完整
+// 的不透明 struct 与 lm_* 方法（源码拆分后它位于独立翻译单元），故也显式
+// 包含。
 #include "prismqml/src/bridge.cxxqt.h"
 
 #include "list_model_backend.h"
@@ -59,14 +64,11 @@ std::size_t prism_list_model_row_count(std::size_t handle) {
     return model ? static_cast<std::size_t>(model->currentRowCount()) : 0;
 }
 
-// Shared helper: convert one (kind, payload) pair to its QVariant using the
-// same kind codes as StoreValue::from_parts (shim_services.cpp's partsOf).
-// 共用辅助：按与 StoreValue::from_parts（shim_services.cpp 的 partsOf）相同的
-// kind 编码把一个 (kind, 负载) 对转换为 QVariant。
+// Converts a (kind, payload) cell to its QVariant using StoreValue's kind
+// codes. Takes pointers because rust::String::c_str is non-const here.
+// 按 StoreValue 的 kind 编码把 (kind, 负载) 单元转为 QVariant；收指针因本
+// cxx 版本 rust::String::c_str 非 const。
 namespace {
-// Takes raw pointers because rust::String::c_str is non-const in this cxx
-// version; the helper never stores them.
-// 收裸指针因本 cxx 版本的 rust::String::c_str 非 const；辅助函数不保存它们。
 QVariant variantFromCell(std::int32_t kind, const rust::String *payload) {
     switch (kind) {
     case 1: {

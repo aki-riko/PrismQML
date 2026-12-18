@@ -59,10 +59,8 @@ pub(crate) mod ffi {
 
         fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
 
-        // Handle-table forms (see bridge_root's QmlObject section): these
-        // return monotonically increasing ids, never raw addresses.
-        // 句柄表形式（见 bridge_root 的 QmlObject 一节）：返回单调递增 id，
-        // 绝不返回裸地址。
+        // Handle-table forms: monotonic ids, never raw addresses.
+        // 句柄表形式：单调 id，绝不裸地址。
         fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
 
         fn prism_app_item_property_bool(
@@ -109,28 +107,12 @@ pub(crate) mod ffi {
         include!("prism_host_shim.h");
 
         include!("list_model_backend.h");
-        // Opaque handle-table id source for the generic list model; created
-        // and destroyed only through the C++ entries below.
-        // 通用列表模型的不透明句柄表 id 来源；只经下方的 C++ 入口创建与销毁。
+        // Inline: cxx parses literal tokens only (include! never reaches the
+        // Rust side). Kind codes: 0 null, 1 bool, 2 i32, 3 f64, 4 string.
+        // 有意直写：cxx 只解析字面 token。kind 编码：0 空、1 布尔、2 i32、3 f64、4 串。
         fn prism_list_model_new(callback: Box<ListModelCallback>) -> usize;
-        // Self-check-only: without the feature no Rust caller reaches this
-        // entry and deny(warnings) would fail every non-selfcheck gate (the
-        // WASM/Android runs did exactly that, 50370396059 / 50370395774).
-        // The C++ definition in shim_listmodel.cpp stays unconditional, so
-        // gating only the declaration is enough - unused statics don't warn.
-        // 仅自检使用：无该 feature 时没有 Rust 调用方触达此入口，deny(warnings)
-        // 会挂掉每一条非自检门禁（WASM/Android 实测 50370396059 /
-        // 50370395774）。shim_listmodel.cpp 的 C++ 定义保持无条件，故只门控
-        // 声明即可——未使用的静态不会告警。
         #[cfg(feature = "selfcheck")]
         fn prism_list_model_destroy(handle: usize);
-        // Typed cells cross as parallel (kind, payload) vectors: kind codes
-        // match StoreValue (0 null, 1 bool, 2 int32, 3 float64, 4 string) and
-        // payloads carry the formatted value; cxx 0.10 rejects nested Vec
-        // generics, hence two flat vectors instead of one typed vector.
-        // 带类型单元以平行的 (kind, 负载) 向量跨界：kind 编码与 StoreValue
-        // 一致（0 空、1 布尔、2 int32、3 float64、4 字符串），负载携带格式化
-        // 值；cxx 0.10 不接受嵌套 Vec 泛型，故用两个平铺向量。
         unsafe fn prism_list_model_insert_row(
             handle: usize,
             row: usize,
@@ -145,11 +127,6 @@ pub(crate) mod ffi {
             kind: i32,
             payload: String,
         );
-        // Rows arrive as a flattened payload (row count plus cells in
-        // row-major order; every row has the same column count as
-        // role_names) with kinds as a parallel vector.
-        // 行数据以展平负载送达（行数加按行主序的单元格；每行列数与
-        // role_names 相同），kind 以平行向量送达。
         unsafe fn prism_list_model_reset_rows(
             handle: usize,
             row_count: usize,
@@ -157,10 +134,6 @@ pub(crate) mod ffi {
             payloads: Vec<String>,
         );
         fn prism_list_model_row_count(handle: usize) -> usize;
-        // Writes (kind, payload) through out pointers; cxx has no tuple
-        // return in this version. Codes documented at insert_row above.
-        // 经出参指针写出 (kind, 负载)；本版本 cxx 无元组返回。编码见上方
-        // insert_row 注释。
         unsafe fn prism_list_model_cell(
             handle: usize,
             row: usize,
@@ -169,11 +142,9 @@ pub(crate) mod ffi {
             payload: *mut String,
         );
 
-        // (The application-root-QML / context-property / window-control /
-        // QApplication declarations live in bridge_root.rs; cxx merges both
-        // bridge modules into one C++ translation unit.)
-        // （应用根 QML / 上下文属性 / 窗口控制 / QApplication 声明位于
-        // bridge_root.rs；cxx 把两个桥接模块合并进同一个 C++ 翻译单元。）
+        // App-root/QML/window-control/QApplication decls live in
+        // bridge_root.rs; cxx merges both modules into one C++ TU.
+        // 根 QML/窗口控制/QApplication 声明在 bridge_root.rs；cxx 合并为同一 C++ TU。
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
         fn prism_window_resize(window: Pin<&mut Window>, width: i32, height: i32);
         fn prism_window_set_splash(
@@ -255,11 +226,9 @@ pub(crate) mod ffi {
         // usize 而非 QObject*：iOS 探针在本 crate 之外把它转回根对象。
         fn prism_window_root_object(window: Pin<&mut Window>) -> usize;
 
-        // Grab the window's rendered scene and save it to path; false only
-        // when the root is not a QQuickWindow. The save result is not
-        // asserted: QImage::save fails on a null image (qtbase v6.11.1
-        // src/gui/image/qimage.cpp:3951-3957, qimagewriter.cpp:671-678),
-        // and cpp/gallery/main.cpp:126-138 prints its marker line anyway.
+        // Save the rendered scene to path; false only when the root is not
+        // a QQuickWindow. The save result is not asserted (see qtbase
+        // qimage.cpp:3951-3957); gallery main prints its marker anyway.
         // 抓取窗口渲染场景并存到 path；仅根不是 QQuickWindow 返回 false。
         // 不对 save 的结果下断言：QImage::save 对空图片报失败（qtbase
         // v6.11.1 src/gui/image/qimage.cpp:3951-3957、
@@ -267,25 +236,16 @@ pub(crate) mod ffi {
         // 标记行。
         fn prism_window_grab_save(window: Pin<&mut Window>, path: &QString) -> bool;
 
-        // Android probe: raw root object pointer as usize (0 = nullptr,
-        // before show()); cxx does not carry raw pointers. The android
-        // cfg gate keeps non-android builds warning-free (the declaration
-        // is dead code there).
-        // Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；
-        // cxx 不支持裸指针。android cfg 门控使非 android 构建零警告
-        // （否则该声明在其上是 dead code）。
+        // Android probe: raw root pointer as usize (cxx carries none); the
+        // android cfg gate keeps other builds warning-free.
+        // Android 探针：根指针以 usize（cxx 不支持裸指针）；cfg 门控保零警告。
         #[cfg(target_os = "android")]
         fn prism_window_root_ptr(window: Pin<&mut Window>) -> usize;
 
-        // Android probe page check: recursively look for a QQuickItem with
-        // the given objectName under the window root (mirrors
-        // prism::Window::findChildByName, WindowNavigation.cpp:381-398;
-        // that method is not exported through the Rust facade). The C++
-        // side walks childItems() only, not children().
-        // Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
-        // QQuickItem（镜像 prism::Window::findChildByName，
-        // WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。C++ 侧
-        // 只走 childItems() 而非 children()。
+        // Android probe: recursive objectName search mirroring
+        // prism::Window::findChildByName (WindowNavigation.cpp:381-398);
+        // C++ walks childItems() only, not children().
+        // Android 探针：镜像 findChildByName 的递归查找；C++ 只走 childItems()。
         #[cfg(target_os = "android")]
         fn prism_window_has_item_named(
             window: Pin<&mut Window>,
@@ -611,19 +571,10 @@ pub(crate) mod ffi {
         type SqlRouterCallback;
         fn call(self: &SqlRouterCallback, params: &QList_QVariant) -> Vec<String>;
 
-        // Generic list-model backend callbacks. Every method guards its
-        // user closure with catch_unwind internally. cxx resolves this type
-        // through `use crate::listmodel::ListModelCallback;` above the mod.
-        // 通用列表模型后端回调。每个方法内部都用 catch_unwind 守护用户闭包。
-        // cxx 经 mod 之上的 `use crate::listmodel::ListModelCallback;` 解析
-        // 该类型。
+        // Callbacks; each guards its closure with catch_unwind. 各自 catch_unwind 守护。
         type ListModelCallback;
         fn lm_role_names(self: &ListModelCallback) -> Vec<String>;
         fn lm_row_count(self: &ListModelCallback) -> usize;
-        // Writes (kind, payload) through out pointers; kind codes documented
-        // at the extern "C++" insert_row declaration.
-        // 经出参指针写出 (kind, 负载)；kind 编码见 extern "C++" 侧
-        // insert_row 声明处。
         fn lm_cell(
             self: &ListModelCallback,
             row: usize,

@@ -115,7 +115,11 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
     println!("cargo:rerun-if-changed=src/shim_listmodel.cpp");
     println!("cargo:rerun-if-changed=src/list_model_backend.h");
-    println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    // The bridge's list-model C++ declarations live in this header; without
+    // a trigger here, editing it leaves cxx's generated output stale.
+    // 桥接的列表模型 C++ 声明在该头文件中；缺少触发器时编辑它会让 cxx 的生成
+    // 产物陈旧。
+            println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
