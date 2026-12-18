@@ -187,12 +187,26 @@ bool install(const Options &options) {
     handle = reinterpret_cast<void *>(LoadLibraryW(
             reinterpret_cast<const wchar_t *>(libraryPath.utf16())));
 #else
-    handle = dlopen(libraryPath.toUtf8().constData(), RTLD_LOCAL);
+    // glibc requires exactly one binding mode; RTLD_NOW surfaces missing
+    // symbols at load time instead of at first call.
+    // glibc 要求 mode 恰好带一个绑定方式；RTLD_NOW 在加载期而非首次调用时
+    // 暴露缺失符号。
+    handle = dlopen(libraryPath.toUtf8().constData(), RTLD_NOW | RTLD_LOCAL);
 #endif
     if (handle != nullptr)
         g_libraryHandle = handle;
     if (handle == nullptr) {
-        log::error(QStringLiteral("[CrashReporter] 加载 %1 失败").arg(libraryPath));
+#if !defined(_WIN32)
+        const char *detail = dlerror();
+        log::error(QStringLiteral("[CrashReporter] 加载 %1 失败: %2")
+                           .arg(libraryPath)
+                           .arg(detail != nullptr ? QString::fromUtf8(detail)
+                                                    : QStringLiteral("unknown")));
+#else
+        log::error(QStringLiteral("[CrashReporter] 加载 %1 失败 ( GetLastError=%2 )")
+                           .arg(libraryPath)
+                           .arg(GetLastError()));
+#endif
         return false;
     }
 
