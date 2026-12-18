@@ -114,31 +114,7 @@ fn main() {
 
     let root = match app.load_root(&qml_path) {
         Ok(root) => root,
-        Err(first_error) => {
-            // Discriminating experiment: retry as a file URL. Whichever form
-            // works becomes the documented contract.
-            // 判别实验：改用 file URL 重试。哪种形式可用即成为文档契约。
-            let url_form = format!(
-                "file:///{}",
-                qml_path.replace('\\', "/").trim_start_matches('/')
-            );
-            match app.load_root(&url_form) {
-                Ok(_) => {
-                    println!("DEBUG url-form-wins {url_form}");
-                    fail("first attempt failed; second succeeded (investigate)")
-                }
-                Err(second_error) => {
-                    // Dump whatever errors the engine accumulated.
-                    // 转储引擎累积的错误。
-                    let dump = app.root_diagnostics(&qml_path);
-                    println!("DEBUG both forms failed");
-                    println!("DEBUG first={first_error}");
-                    println!("DEBUG second={second_error}");
-                    println!("DEBUG diagnostics={dump}");
-                    fail(&format!("load_root: {first_error}"))
-                }
-            }
-        }
+        Err(error) => fail(&format!("load_root: {error}")),
     };
     // The handle only carries raw addresses (RootObject), so the App stays
     // usable between handle calls.
@@ -256,10 +232,7 @@ fn main() {
     app.process_events();
     let title_now = {
         let mut control = app.window_control(root.as_raw());
-        let title = control.window_title();
-        println!("DEBUG qmlTitle={}", root.property_string(root.as_raw(), "probeTitle"));
-        println!("DEBUG nativeTitle={title}");
-        title
+        control.window_title()
     };
     failures += check(
         "min/max size accepted",

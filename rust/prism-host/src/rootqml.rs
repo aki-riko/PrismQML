@@ -207,13 +207,6 @@ impl App {
         Ok(RootObject::new(self, ptr))
     }
 
-    /// TEMP DIAGNOSTIC (remove before commit): engine errors for one file.
-    /// 临时诊断（提交前移除）：一个文件的引擎错误。
-    #[cfg(feature = "selfcheck")]
-    pub fn root_diagnostics(&self, path: &str) -> String {
-        ffi::prism_app_qml_errors(&self.inner, &QString::from(path)).to_string()
-    }
-
     /// Window control over an app-owned root window (the handle from
     /// [`App::load_root`] or the window handle from
     /// [`crate::Window::root_object`]). Mirrors the Python Window methods:

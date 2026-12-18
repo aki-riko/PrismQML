@@ -79,10 +79,6 @@ bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
                          const QString &url);
 std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
                                std::size_t object, int index);
-// TEMP DIAGNOSTIC (remove before commit): compile errors of one file.
-// 临时诊断（提交前移除）：一个文件的编译错误。
-QString prism_app_qml_errors(const std::unique_ptr<prism::App> &app,
-                             const QString &path);
 
 // Value-typed context properties, registered before load_root like any other
 // context property. Registering a name that already holds another value type

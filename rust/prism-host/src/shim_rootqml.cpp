@@ -14,7 +14,6 @@
 #include "prism/App.h"
 
 #include <QCoreApplication>
-#include <QFile>
 #include <QList>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
@@ -87,20 +86,14 @@ bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
     QQmlApplicationEngine *engine = app ? app->engine() : nullptr;
     if (!engine)
         return false;
+    // QQmlApplicationEngine::load returns void and reports failures through
+    // objectCreationFailed / an unchanged rootObjects() list; the caller
+    // verifies the loaded root with prism_app_child_at.
+    // QQmlApplicationEngine::load 无返回值，失败经 objectCreationFailed /
+    // rootObjects() 列表不变报告；调用方用 prism_app_child_at 验证已加载的根。
     const int before = engine->rootObjects().size();
     engine->load(url);
-    const int after = engine->rootObjects().size();
-    std::fprintf(stderr, "load-root trace: before=%d after=%d\n", before, after);
-    std::fflush(stderr);
-    if (after <= before) {
-        QFile file(url);
-        std::fprintf(stderr,
-                     "load-root diagnostic: url=%s exists=%d size=%lld roots=%d\n",
-                     qPrintable(url), int(file.exists()),
-                     static_cast<long long>(file.size()), after);
-        std::fflush(stderr);
-    }
-    return after > before;
+    return engine->rootObjects().size() > before;
 }
 
 std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
@@ -393,19 +386,4 @@ void prism_qapp_set_organization_name(const QString &name) {
 
 void prism_qapp_set_application_display_name(const QString &name) {
     QGuiApplication::setApplicationDisplayName(name);
-}
-// TEMP DIAGNOSTIC: compile one file with a standalone component against the
-// same engine and print every error.
-// 临时诊断：用独立组件对同一引擎编译一个文件并打印全部错误。
-QString prism_app_qml_errors(const std::unique_ptr<prism::App> &app,
-                             const QString &path) {
-    QQmlApplicationEngine *engine = app ? app->engine() : nullptr;
-    if (!engine)
-        return QStringLiteral("no engine");
-    QQmlComponent component(engine, QUrl::fromLocalFile(path));
-    QStringList lines;
-    for (const QQmlError &error : component.errors())
-        lines << error.toString();
-    lines << QStringLiteral("status=%1").arg(int(component.status()));
-    return lines.join(QLatin1Char('\n'));
 }

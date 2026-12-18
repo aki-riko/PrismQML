@@ -99,8 +99,6 @@ pub(crate) mod ffi {
         // 应用根 QML 及其基于句柄的控制组。
         fn prism_app_load_root(app: &UniquePtr<App>, url: &QString) -> bool;
         fn prism_app_child_at(app: &UniquePtr<App>, object: usize, index: i32) -> usize;
-        #[cfg(feature = "selfcheck")]
-        fn prism_app_qml_errors(app: &UniquePtr<App>, path: &QString) -> QString;
         // One meta-object call with an optional single QVariant argument. A
         // QVariant argument matches any single-argument QML method; an absent
         // one invokes the no-argument form. Returns whether the method was
