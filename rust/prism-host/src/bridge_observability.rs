@@ -13,76 +13,46 @@
 //! 每个桥接模块远低于 700 行上限；同时避免阶段 4 的声明与并行阶段编辑的
 //! 同一批文件冲突。
 //!
-//! The record read/write/listener surface uses plain extern "C" declarations
-//! outside the bridge (same pattern as bridge_root's host_probe_ffi): cxx
-//! cannot express struct or list-returning entries there, and free-function
-//! bindings from extern "Rust" blocks fail in this crate's codegen.
-//! 记录的读/写与 listener 面使用 bridge 之外的纯 extern "C" 声明（与
-//! bridge_root 的 host_probe_ffi 同模式）：cxx 无法在其中表达结构体或列表
-//! 返回条目，且本 crate 的代码生成不支持 extern "Rust" 块的自由函数绑定。
-
-use std::ffi::c_char;
-
-/// Caller-provided output buffers for `prism_host_crash_read_last`; string
-/// fields are NUL-terminated UTF-8, list fields receive malloc'd strings.
-/// Mirrors the struct in prism_host_shim.h verbatim.
-/// `prism_host_crash_read_last` 的调用方输出缓冲；字符串字段为 NUL 结尾
-/// UTF-8，列表字段收到 malloc 字符串。逐字镜像 prism_host_shim.h 的结构体。
-#[repr(C)]
-pub(crate) struct PrismCrashRecordOut {
-    pub kind: *mut c_char,
-    pub kind_cap: usize,
-    pub message: *mut c_char,
-    pub message_cap: usize,
-    pub location: *mut c_char,
-    pub location_cap: usize,
-    pub app: *mut c_char,
-    pub app_cap: usize,
-    pub app_version: *mut c_char,
-    pub app_version_cap: usize,
-    pub thread_name: *mut c_char,
-    pub thread_name_cap: usize,
-    pub timestamp_iso: *mut c_char,
-    pub timestamp_iso_cap: usize,
-    pub backtrace_out: *mut *mut c_char,
-    pub backtrace_len: *mut usize,
-    pub qml_warnings_out: *mut *mut c_char,
-    pub qml_warnings_len: *mut usize,
-    pub signal_number: *mut i32,
-    pub signal_code: *mut i32,
-    pub exception_code: *mut i64,
-    pub address: *mut i64,
-    pub pid: *mut i64,
-    pub tid: *mut i64,
-    pub timestamp_ms: *mut i64,
-    pub uptime_ms: *mut i64,
-}
+//! The listener surface uses plain extern "C" declarations outside the
+//! bridge (same pattern as bridge_root's host_probe_ffi): free-function
+//! bindings from extern "Rust" blocks fail in this crate's codegen. The
+//! panic-event callback goes through an extern "Rust" opaque type instead -
+//! that form works in this crate (see bridge.rs).
+//! listener 面使用 bridge 之外的纯 extern "C" 声明（与 bridge_root 的
+//! host_probe_ffi 同模式）：本 crate 的代码生成不支持 extern "Rust" 块的
+//! 自由函数绑定。panic 事件回调改经 extern "Rust" 不透明类型——该形式在
+//! 本 crate 可用（见 bridge.rs）。
 
 /// Plain C ABI surface over the shim facades.
 /// shim 门面上的纯 C ABI 面。
 pub(crate) mod raw_ffi {
-    pub(crate) use super::PrismCrashRecordOut;
     use std::ffi::c_char;
 
     extern "C" {
         /// Store the Rust listener trampoline and install prism::obs.
         /// 存储 Rust listener trampoline 并安装 prism::obs。
         pub(crate) fn prism_obs_set_listener(callback: usize);
-        /// Fill `out` from the last crash record; false when none exists.
-        /// 用上次崩溃记录填充 `out`；不存在时为 false。
-        pub(crate) fn prism_host_crash_read_last(
-            out: *mut PrismCrashRecordOut,
-        ) -> bool;
-        /// Free a string produced by the record reader.
-        /// 释放记录读取器产出的字符串。
-        pub(crate) fn prism_host_free_string(text: *mut c_char);
-        /// Write a pre-formatted JSON crash record (raw UTF-8 overload used
-        /// by the panic hook).
-        /// 写入预格式化的 JSON 崩溃记录（panic hook 使用的裸 UTF-8 重载）。
-        pub(crate) fn prism_host_crash_write_record(
-            kind: *const c_char,
-            json_text: *const c_char,
-        ) -> bool;
+        /// True when the native crash reporter (sentry runtime) is active;
+        /// the panic hook only captures events while this holds.
+        /// 原生崩溃上报器（sentry 运行时）已启用时为 true；panic hook 仅在
+        /// 成立时捕获事件。
+        pub(crate) fn prism_crash_is_installed() -> bool;
+        /// Collect caller addresses above the panic hook for best-effort
+        /// symbolization in C++; returns how many were written.
+        /// 收集 panic hook 之上的调用方地址供 C++ 尽力符号化；返回写入数。
+        pub(crate) fn prism_capture_panic_frames(
+            frames: *mut super::super::observability::PanicFrameAddress,
+            capacity: i32,
+        ) -> i32;        /// Capture one panic as a sentry event then abort(); raw C ABI
+        /// overload of the QString facade because cxx rejects unit pointers.
+        /// 把一次 panic 捕获为 sentry 事件后 abort()；QString 门面的裸 C ABI
+        /// 重载，因 cxx 不接受单位指针。
+        pub(crate) fn prism_host_capture_panic_event_and_abort(
+            text: *const c_char,
+            text_len: usize,
+            frames: *mut *mut std::ffi::c_void,
+            frame_count: i32,
+        );
     }
 }
 
@@ -97,15 +67,14 @@ pub(crate) mod ffi_obs {
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
 
-        fn prism_crash_install(
-            max_reports: i32,
-            max_age_days: i32,
-            max_size_mb: i64,
-        ) -> bool;
-        #[rust_name = "crash_record_path"]
-        fn prism_host_crash_record_path() -> QString;
-        #[rust_name = "obs_collect_for_record"]
-        fn prism_host_obs_collect_for_record() -> QString;
+        #[rust_name = "crash_install"]
+        fn prism_crash_install(max_reports: i32, max_age_days: i32, max_size_mb: i64)
+            -> bool;
+        #[rust_name = "crash_runtime_dir"]
+        fn prism_host_crash_runtime_dir() -> QString;
+        #[rust_name = "crash_database_dir"]
+        fn prism_host_crash_database_dir() -> QString;
+
         #[rust_name = "obs_take_collected_warnings"]
         fn prism_host_obs_take_collected_warnings() -> QStringList;
         #[rust_name = "obs_diagnostic_snapshot"]
@@ -120,4 +89,5 @@ pub(crate) mod ffi_obs {
         #[rust_name = "obs_set_log_level"]
         fn prism_log_set_level(level: i32);
     }
+
 }

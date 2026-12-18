@@ -93,10 +93,10 @@ pub use callbacks::{
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
 pub use observability::{
-    collected_warnings, current_log_level, debug_record_path, diagnostic_snapshot,
+    collected_warnings, current_log_level, diagnostic_snapshot,
     install_crash_reporter, install_panic_hook, install_qml_warning_listener,
-    last_crash_record, set_log_level, CrashInstall, CrashKind, CrashOptions,
-    CrashRecord, QmlListener, QmlMessage, QmlSeverity,
+    set_log_level, CrashInstall, CrashOptions, QmlListener, QmlMessage,
+    QmlSeverity,
 };
 pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};

@@ -4,26 +4,26 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 //! Crash reporting and observation entry points mirroring the Python host's
-//! core/crash_reporter.py + core/logger.py behaviour: an explicitly
-//! installed native crash reporter writing one canonical JSON record per
-//! application directory, a chained Rust panic hook producing the same
-//! format, Qt/QML warning forwarding with a Rust callback, log-level
-//! resolution through `PRISM_LOG_LEVEL`, and a diagnostic snapshot.
+//! core/crash_reporter.py + core/logger.py behaviour: an explicitly installed
+//! native crash reporter delegating to the pinned sentry-native runtime
+//! loaded by the C++ prism library, a chained Rust panic hook capturing panics
+//! as sentry events, Qt/QML warning forwarding with a Rust callback,
+//! log-level resolution through `PRISM_LOG_LEVEL`, and a diagnostic snapshot.
 //! 镜像 Python 宿主 core/crash_reporter.py + core/logger.py 行为的崩溃上报与
-//! 观测入口：显式安装的原生崩溃上报器（每个应用目录一份规范 JSON 记录）、
-//! 链式的 Rust panic hook（同格式）、带 Rust 回调的 Qt/QML 告警转发、经
-//! `PRISM_LOG_LEVEL` 的日志级别解析，以及诊断快照。
+//! 观测入口：显式安装的原生崩溃上报器（委托 C++ prism 库动态加载的固定版本
+//! sentry-native 运行时）、把 panic 捕获为 sentry 事件的链式 Rust panic hook、
+//! 带 Rust 回调的 Qt/QML 告警转发、经 `PRISM_LOG_LEVEL` 的日志级别解析，以及
+//! 诊断快照。
 //!
 //! All authoritative logic lives in the C++ `prism` library (prism::crash /
-//! prism::obs); this module is a typed facade plus the panic-hook glue, per
-//! the repository rule that shared capabilities sink into C++ once.
+//! prism::obs); this module is a typed facade plus the panic-hook glue.
 //! 全部权威逻辑位于 C++ `prism` 库（prism::crash / prism::obs）；本模块只是
-//! 类型化门面加 panic hook 胶水——遵循"共享能力优先下沉 C++"的仓库规则。
+//! 类型化门面加 panic hook 胶水。
 
 use std::ffi::{c_char, c_int, CStr};
 use std::panic;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use crate::bridge_observability::ffi_obs;
 
@@ -46,8 +46,8 @@ pub struct QmlMessage {
     pub severity: QmlSeverity,
     /// Project tag such as `QML` or `QML:JS` 项目标签（如 `QML`、`QML:JS`）
     pub tag: String,
-    /// Message text; carries the `[QtContext] ...` suffix at Warning and
-    /// above 消息文本；Warning 及以上含 `[QtContext] ...` 后缀
+    /// Message text; carries the `[QtContext] ...` suffix at Warning and above
+    /// 消息文本；Warning 及以上含 `[QtContext] ...` 后缀
     pub message: String,
     /// Qt message category 消息类别
     pub category: String,
@@ -68,72 +68,16 @@ pub type QmlListener = Box<dyn Fn(QmlMessage) + Send + Sync + 'static>;
 
 type ListenerRef<'a> = &'a (dyn Fn(QmlMessage) + Send + Sync + 'static);
 
-/// Crash kind recorded by the native layer; matches `CrashKind` on the
-/// bridge. The signal-handler path maps SIGABRT to `Abort` and everything
-/// else to `Signal`. 原生层记录的崩溃种类；与桥接上的 `CrashKind` 对齐。
-/// 信号处理器路径把 SIGABRT 映射为 `Abort`，其余为 `Signal`。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrashKind {
-    /// Unhandled Windows SEH exception 未处理的 Windows SEH 异常
-    Seh,
-    /// POSIX fatal signal 致命 POSIX 信号
-    Signal,
-    /// Process aborted via abort() 经 abort() 中止
-    Abort,
-    /// Rust panic written by the panic hook panic hook 写出的 Rust panic
-    RustPanic,
-}
-
-/// One parsed crash record read back from the previous run.
-/// 从上次运行读回的一份已解析崩溃记录。
-#[derive(Clone, Debug)]
-pub struct CrashRecord {
-    /// What crashed 崩溃种类
-    pub kind: CrashKind,
-    /// Panic payload / SEH description / signal description 崩溃消息文本
-    pub message: String,
-    /// Source location when known 源码位置（若有）
-    pub location: String,
-    /// Application name 应用名
-    pub app: String,
-    /// Application version 应用版本
-    pub app_version: String,
-    /// POSIX signal number, 0 when not applicable POSIX 信号编号（不适用为 0）
-    pub signal_number: i32,
-    /// Signal code (si_code), 0 when not applicable 信号代码
-    pub signal_code: i32,
-    /// Windows SEH exception code Windows SEH 异常码
-    pub exception_code: i64,
-    /// Fault address or program counter 故障地址或指令指针
-    pub address: i64,
-    /// Name/id of the crashing thread 崩溃线程名或标识
-    pub thread_name: String,
-    /// Process id 进程号
-    pub pid: i64,
-    /// Thread id 线程号
-    pub tid: i64,
-    /// Record time in epoch milliseconds 记录时间（纪元毫秒）
-    pub timestamp_ms: i64,
-    /// Local ISO-8601 record time 本地 ISO 记录时间
-    pub timestamp_iso: String,
-    /// Uptime at crash time in milliseconds 崩溃时运行毫秒数
-    pub uptime_ms: i64,
-    /// Best-effort captured frames 尽力捕获的栈帧
-    pub backtrace: Vec<String>,
-    /// QML warnings collected before the crash 崩溃前收集的 QML 告警
-    pub qml_warnings: Vec<String>,
-}
-
-/// Retention limits for stored crash records; defaults mirror Python's
-/// `DEFAULT_MAX_*` constants. 已存崩溃记录的保留限额；默认镜像 Python 的
-/// `DEFAULT_MAX_*` 常量。
+/// Cache retention limits passed to the sentry runtime; defaults mirror
+/// Python's `DEFAULT_MAX_*` constants. 缓存保留限额，传给 sentry 运行时；
+/// 默认镜像 Python 的 `DEFAULT_MAX_*` 常量。
 #[derive(Clone, Copy, Debug)]
 pub struct CrashOptions {
-    /// Maximum stored record count 最大保留份数
+    /// Maximum cached report count 最大缓存份数
     pub max_reports: i32,
-    /// Maximum record age in days 最大保留天数
+    /// Maximum cache age in days 最大缓存天数
     pub max_age_days: i32,
-    /// Maximum total size in megabytes 最大总大小（MB）
+    /// Maximum total cache size in megabytes 最大缓存总大小（MB）
     pub max_size_mb: i64,
 }
 
@@ -151,21 +95,27 @@ impl Default for CrashOptions {
 /// [`install_crash_reporter`] 的成功结果。
 #[derive(Clone, Debug)]
 pub struct CrashInstall {
-    /// Absolute path of the single crash record file 唯一崩溃记录文件绝对路径
-    pub record_path: String,
+    /// Per-application dump directory owned by the Crashpad handler
+    /// Crashpad handler 持有的应用专属转储目录
+    pub database_dir: String,
+    /// Directory the pinned sentry runtime was located in
+    /// 定位固定版本 sentry 运行时所用的目录
+    pub runtime_dir: String,
 }
 
 /// Install the process-wide native crash reporter through the C++ `prism`
-/// library. Explicit call only - nothing installs automatically, so existing
-/// hosts keep their behaviour. A second call logs a warning and reports the
-/// existing installation as successful (mirrors Python's idempotent
-/// install). Returns `None` when the application has no distinct name or no
-/// writable data location.
-/// 经 C++ `prism` 库安装进程级原生崩溃上报器。仅显式调用——不自动安装，现有
-/// 宿主行为不变。重复调用记一条告警并把既有安装当作成功回报（镜像 Python 的
-/// 幂等安装）。应用无专属名字或无可写数据目录时返回 `None`。
+/// library, which dynamically loads the pinned sentry-native runtime exactly
+/// like Python's ctypes path. Explicit call only. A second call logs a
+/// warning and reports the existing installation (mirrors Python's idempotent
+/// install). Returns `None` when the application has no distinct name, the
+/// platform has no packaged runtime (Android/iOS/WASM), or the runtime files
+/// are missing.
+/// 经 C++ `prism` 库安装进程级原生崩溃上报器，其与 Python ctypes 路径一致地
+/// 动态加载固定版本 sentry-native 运行时。仅显式调用。重复调用记一条告警并把
+/// 既有安装当作成功回报（镜像 Python 的幂等安装）。应用无专属名字、平台无打包
+/// 运行时（Android/iOS/WASM）或运行时文件缺失时返回 `None`。
 pub fn install_crash_reporter(options: CrashOptions) -> Option<CrashInstall> {
-    let installed = ffi_obs::prism_crash_install(
+    let installed = ffi_obs::crash_install(
         options.max_reports,
         options.max_age_days,
         options.max_size_mb,
@@ -173,158 +123,14 @@ pub fn install_crash_reporter(options: CrashOptions) -> Option<CrashInstall> {
     if !installed {
         return None;
     }
-    let record_path = ffi_obs::crash_record_path().to_string();
-    if record_path.is_empty() {
-        return None;
-    }
-    Some(CrashInstall { record_path })
+    Some(CrashInstall {
+        database_dir: ffi_obs::crash_database_dir().to_string(),
+        runtime_dir: ffi_obs::crash_runtime_dir().to_string(),
+    })
 }
 
-/// Absolute path of the single crash record file, empty when the application
-/// has no distinct name. Test/diagnostic helper.
-/// 唯一崩溃记录文件的绝对路径；应用无专属名字时为空。测试/诊断助手。
-pub fn debug_record_path() -> String {
-    ffi_obs::crash_record_path().to_string()
-}
-
-/// Read back the crash record left by the previous run; `None` when absent
-/// or unreadable. Never deletes the record.
-/// 读回上次运行留下的崩溃记录；不存在或不可读时为 `None`。绝不删除记录。
-pub fn last_crash_record() -> Option<CrashRecord> {
-    // c_char on Windows is i8; keep every buffer in that element type.
-    // Windows 上 c_char 是 i8；所有缓冲保持该元素类型。
-    let mut kind = vec![0i8; 32];
-    let mut message = vec![0i8; 4096];
-    let mut location = vec![0i8; 512];
-    let mut app = vec![0i8; 256];
-    let mut app_version = vec![0i8; 256];
-    let mut thread_name = vec![0i8; 256];
-    let mut timestamp_iso = vec![0i8; 64];
-    let mut backtrace_ptr: *mut c_char = std::ptr::null_mut();
-    let mut backtrace_len = 0usize;
-    let mut warnings_ptr: *mut c_char = std::ptr::null_mut();
-    let mut warnings_len = 0usize;
-    let mut signal_number = 0i32;
-    let mut signal_code = 0i32;
-    let mut exception_code = 0i64;
-    let mut address = 0i64;
-    let mut pid = 0i64;
-    let mut tid = 0i64;
-    let mut timestamp_ms = 0i64;
-    let mut uptime_ms = 0i64;
-    let mut out = crate::bridge_observability::raw_ffi::PrismCrashRecordOut {
-        kind: kind.as_mut_ptr(),
-        kind_cap: kind.len(),
-        message: message.as_mut_ptr(),
-        message_cap: message.len(),
-        location: location.as_mut_ptr(),
-        location_cap: location.len(),
-        app: app.as_mut_ptr(),
-        app_cap: app.len(),
-        app_version: app_version.as_mut_ptr(),
-        app_version_cap: app_version.len(),
-        thread_name: thread_name.as_mut_ptr(),
-        thread_name_cap: thread_name.len(),
-        timestamp_iso: timestamp_iso.as_mut_ptr(),
-        timestamp_iso_cap: timestamp_iso.len(),
-        backtrace_out: &mut backtrace_ptr,
-        backtrace_len: &mut backtrace_len,
-        qml_warnings_out: &mut warnings_ptr,
-        qml_warnings_len: &mut warnings_len,
-        signal_number: &mut signal_number,
-        signal_code: &mut signal_code,
-        exception_code: &mut exception_code,
-        address: &mut address,
-        pid: &mut pid,
-        tid: &mut tid,
-        timestamp_ms: &mut timestamp_ms,
-        uptime_ms: &mut uptime_ms,
-    };
-    if !unsafe { crate::bridge_observability::raw_ffi::prism_host_crash_read_last(&mut out) } {
-        return None;
-    }
-    // Safety: every pointer above addresses live stack locals; the two list
-    // pointers own malloc'd strings from this call. The shim NUL-terminates
-    // every string buffer it writes.
-    // 安全性：上述每个指针都指向存活栈局部变量；两个列表指针持有本次调用的
-    // malloc 字符串。shim 写入的每个字符串缓冲都以 NUL 结尾。
-    let record = CrashRecord {
-        kind: match c_str_to_str(&kind).as_str() {
-            "rust_panic" => CrashKind::RustPanic,
-            "seh" => CrashKind::Seh,
-            "abort" => CrashKind::Abort,
-            _ => CrashKind::Signal,
-        },
-        message: c_str_to_string(&message),
-        location: c_str_to_string(&location),
-        app: c_str_to_string(&app),
-        app_version: c_str_to_string(&app_version),
-        thread_name: c_str_to_string(&thread_name),
-        timestamp_iso: c_str_to_string(&timestamp_iso),
-        signal_number,
-        signal_code,
-        exception_code,
-        address,
-        pid,
-        tid,
-        timestamp_ms,
-        uptime_ms,
-        backtrace: join_lines(backtrace_ptr, backtrace_len),
-        qml_warnings: join_lines(warnings_ptr, warnings_len),
-    };
-    unsafe {
-        if !backtrace_ptr.is_null() {
-            crate::bridge_observability::raw_ffi::prism_host_free_string(backtrace_ptr);
-        }
-        if !warnings_ptr.is_null() {
-            crate::bridge_observability::raw_ffi::prism_host_free_string(warnings_ptr);
-        }
-    }
-    Some(record)
-}
-
-// Read a NUL-terminated UTF-8 buffer written by the shim.
-// 读取 shim 写入的 NUL 结尾 UTF-8 缓冲。
-unsafe fn c_str(buffer: &[c_char]) -> String {
-    let bytes: Vec<u8> = buffer.iter().map(|byte| *byte as u8).collect();
-    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
-}
-
-fn c_str_to_str(buffer: &[c_char]) -> String {
-    // SAFETY: caller guarantees NUL termination within `buffer`.
-    // 安全性：调用方保证缓冲内存在 NUL 结尾。
-    unsafe { c_str(buffer) }
-}
-
-fn c_str_to_string(buffer: &[c_char]) -> String {
-    c_str_to_str(buffer).to_owned()
-}
-
-fn join_lines(text: *mut c_char, length: usize) -> Vec<String> {
-    if text.is_null() || length == 0 {
-        return Vec::new();
-    }
-    // SAFETY: the pointer owns `length` malloc'd bytes from this call.
-    // 安全性：该指针持有本次调用的 length 个 malloc 字节。
-    unsafe {
-        let bytes = std::slice::from_raw_parts(text as *const u8, length);
-        let lossy = String::from_utf8_lossy(bytes);
-        lossy.lines().map(str::to_owned).collect()
-    }
-}
-
-// ==================== Panic hook panic 钩子 ====================
-
-// The hook state is intentionally leaked: the first hook installation takes
-// ownership of the previous hook's box forever, which keeps chained hooks
-// valid without any lifetime management.
-// hook 状态刻意泄漏：首次安装永久持有前一个 hook 的 box，使链式 hook 无需
-// 生命周期管理即保持有效。
-struct HookState {
-    previous: Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + 'static>,
-}
-
+// Extract human-readable text from an arbitrary panic payload.
+// 从任意 panic payload 提取可读文本。
 fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(text) = payload.downcast_ref::<&str>() {
         (*text).to_owned()
@@ -335,48 +141,67 @@ fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-fn escape_json_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+// The chained-hook state is intentionally leaked: installation takes
+// ownership of the previous hook's box forever, keeping the chain valid
+// without lifetime management.
+// 链式 hook 状态刻意泄漏：安装永久持有前一个 hook 的 box，使链条无需生命周期
+// 管理即保持有效。
+struct HookState {
+    previous: Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + 'static>,
 }
-
 // Debug formatting of ThreadId is the portable numeric form on current
-// stable toolchains ("ThreadId(N)" or a bare number).
+// stable toolchains ("ThreadId(N)" or a bare number). Used by the panic
+// event text below.
 // Debug 格式化在当前稳定工具链上是可移植的数字形式（"ThreadId(N)" 或裸数字）。
-fn thread_id_number() -> i64 {
+// 供下方 panic 事件文本使用。
+fn thread_id_number() -> u32 {
     format!("{:?}", std::thread::current().id())
         .trim_start_matches("ThreadId(")
         .trim_end_matches(')')
-        .parse::<i64>()
+        .parse::<u32>()
         .unwrap_or(0)
 }
 
-fn write_panic_record(info: &panic::PanicHookInfo<'_>) {
-    let kind = std::ffi::CString::new("rust_panic").expect("static kind");
+// Collect this hook frame's caller addresses for best-effort symbolization
+// in C++ (dladdr on POSIX; address rendering on Windows). Fixed-size buffer,
+// no allocation on the hot path beyond the vector itself.
+// 收集本 hook 帧的调用方地址，供 C++ 尽力符号化（POSIX dladdr；Windows 渲染
+// 地址）。固定大小缓冲。
+const PANIC_FRAME_COUNT: usize = 32;
+
+#[repr(C)]
+pub(crate) struct PanicFrameAddress {
+    pub frames: [*mut std::ffi::c_void; PANIC_FRAME_COUNT],
+}
+
+#[cold]
+fn capture_panic_frames() -> (Vec<*mut std::ffi::c_void>, usize) {
+    let mut buffer = PanicFrameAddress {
+        frames: [std::ptr::null_mut(); PANIC_FRAME_COUNT],
+    };
+    let count = unsafe {
+        crate::bridge_observability::raw_ffi::prism_capture_panic_frames(
+            &mut buffer as *mut PanicFrameAddress,
+            PANIC_FRAME_COUNT as i32,
+        )
+    };
+    let taken = usize::try_from(count).unwrap_or(0).min(PANIC_FRAME_COUNT);
+    let frames: Vec<*mut std::ffi::c_void> = buffer.frames[..taken].to_vec();
+    (frames, taken)
+}
+
+// Build the panic event text: payload, location, thread identity.
+// 构造 panic 事件文本：payload、位置、线程身份。
+fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
     let message = format_panic_payload(info.payload());
     // PanicHookInfo::location is Option<Location> on current stable.
     // 当前稳定版上 PanicHookInfo::location 是 Option<Location>。
     let location = match info.location() {
-        Some(panic_location) => format!(
+        Some(location) => format!(
             "{}:{}:{}",
-            panic_location.file(),
-            panic_location.line(),
-            panic_location.column()
+            location.file(),
+            location.line(),
+            location.column()
         ),
         None => String::new(),
     };
@@ -384,106 +209,82 @@ fn write_panic_record(info: &panic::PanicHookInfo<'_>) {
         .name()
         .unwrap_or("main")
         .to_owned();
-    let backtrace = std::backtrace::Backtrace::capture();
-    let frames: Vec<String> =
-        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
-            backtrace.to_string().lines().map(str::to_owned).collect()
-        } else {
-            Vec::new()
-        };
-    // Collected QML warnings ride along so a post-warning crash is
-    // self-contained; takeCollectedWarnings empties the buffer, matching
-    // its documented consumption semantics.
-    // 收集到的 QML 告警随记录同行，使"告警后崩溃"自包含；
-    // takeCollectedWarnings 清空缓冲，与其文档化消费语义一致。
-    let collected =
-        crate::bridge_observability::ffi_obs::obs_collect_for_record().to_string();
-    let qml_warnings: Vec<String> = collected
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let list = |items: &[String]| -> String {
-        items
-            .iter()
-            .map(|item| escape_json_string(item))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let json = format!(
-        "{{\"app\":{},\"app_version\":{},\"kind\":\"rust_panic\",\"signal\":0,\"code\":0,\\
-         \"exception_code\":0,\"address\":0,\"thread_name\":{},\"pid\":{},\"tid\":{},\\
-         \"timestamp_ms\":{},\"timestamp_iso\":\"\",\"uptime_ms\":0,\"message\":{},\\
-         \"location\":{},\"qml_warnings\":[{}],\"backtrace\":[{}]}}",
-        escape_json_string(&panic_app_name()),
-        escape_json_string(&panic_app_version()),
-        escape_json_string(&thread),
-        std::process::id(),
+    format!(
+        "rust panic: {}\nlocation: {}\nthread: {} ({}) pid: {}",
+        message,
+        location,
+        thread,
         thread_id_number(),
-        now_ms,
-        escape_json_string(&message),
-        escape_json_string(&location),
-        list(&qml_warnings),
-        list(&frames),
-    );
-    unsafe {
-        crate::bridge_observability::raw_ffi::prism_host_crash_write_record(
-            kind.as_ptr(),
-            json.as_ptr() as *const c_char,
-        )
-    };
+        std::process::id(),
+    )
 }
 
-// The panic hook cannot rely on Qt strings (the crash may happen during
-// teardown), so app identity comes from environment variables the host
-// process already carries; QCoreApplication is not guaranteed alive here.
-// panic hook 不能依赖 Qt 字符串（崩溃可能发生在拆解期间），应用身份取自宿主
-// 进程已携带的环境变量；此处不保证 QCoreApplication 仍存活。
-fn panic_app_name() -> String {
-    std::env::var("PRISM_OBS_APP_NAME").unwrap_or_default()
-}
-
-fn panic_app_version() -> String {
-    std::env::var("PRISM_OBS_APP_VERSION").unwrap_or_default()
-}
-
+// Panic hook implementation. When the sentry runtime is installed, capture
+// one minimal event through the C++ facade and abort so Crashpad produces a
+// minidump; otherwise just chain into the previous hook.
+// panic hook 实现。sentry 运行时已安装时经 C++ 门面捕获一条最小事件并 abort，
+// 使 Crashpad 产出 minidump；否则只链接进前一个 hook。
 extern "C" fn chained_panic_hook(info: &panic::PanicHookInfo<'_>) {
-    // A panicking hook must not unwind twice; guard with catch_unwind and
-    // fall through to the previous hook even when record writing fails.
-    // panic 中的 hook 不得二次展开；用 catch_unwind 兜住，记录写失败也要
-    // 继续调用前一个 hook。
+    // A panicking hook must not unwind twice; guard every step with
+    // catch_unwind and fall through to the previous hook even when capture
+    // fails before abort().
+    // panic 中的 hook 不得二次展开；每一步都用 catch_unwind 兜住，捕获在
+    // abort() 之前失败也要继续调用前一个 hook。
     let state = HOOK_STATE.load(Ordering::Acquire);
+    if unsafe { crate::bridge_observability::raw_ffi::prism_crash_is_installed() } {
+        let captured = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            let (mut frames, count) = capture_panic_frames();
+            let text = panic_event_text(info);
+            // capturePanicEventAndAbort ends the process via abort() once the
+            // event is captured; it never returns on the success path.
+            // capturePanicEventAndAbort 在捕获事件后经 abort() 结束进程；成功
+            // 路径不会返回。
+            // cxx cannot express unit pointers, so this crosses as a raw
+            // C ABI call (see bridge_observability::raw_ffi).
+            // cxx 无法表达单位指针，故经裸 C ABI 调用跨越（见
+            // bridge_observability::raw_ffi）。
+            let bytes = text.as_bytes();
+            // SAFETY: `bytes`, `frames` and the length address live stack
+            // locals for the duration of this call.
+            // 安全性：bytes、frames 与长度在调用期间指向存活的栈局部变量。
+            // Safety: every pointer addresses live stack locals and the
+            // slice elements are plain addresses copied from the frame buffer.
+            // 安全性：每个指针指向存活的栈局部变量；切片元素是从帧缓冲复制的
+            // 普通地址。
+            unsafe {
+                crate::bridge_observability::raw_ffi::prism_host_capture_panic_event_and_abort(
+                    bytes.as_ptr() as *const c_char,
+                    bytes.len(),
+                    frames.as_mut_ptr(),
+                    count as i32,
+                );
+            }
+        }));
+        if captured.is_ok() {
+            // Should be unreachable (abort ended the process); chain anyway.
+            // 理论上不可达（abort 已结束进程）；仍然链接以防万一。
+        }
+    }
     if state != 0 {
         // Safety: the box lives forever (see HookState leak note).
         // 安全性：该 box 永久存活（见 HookState 泄漏说明）。
         let state = unsafe { &*(state as *const HookState) };
         let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            write_panic_record(info);
+            (state.previous)(info);
         }));
-        let previous = &state.previous;
-        let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| previous(info)));
-        return;
     }
-    let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| write_panic_record(info)));
 }
 
 static HOOK_STATE: AtomicUsize = AtomicUsize::new(0);
 
-/// Install a chained Rust panic hook that writes a crash record in the same
-/// canonical format as the native reporter (`kind: "rust_panic"`, including
-/// payload, location, thread name and backtrace) before calling the previous
-/// hook. Explicit call only. Installing twice chains again; the record of
-/// the outermost hook wins because it writes last... actually each hook in
-/// the chain writes, and the innermost (first installed) writes first -
-/// documents last-writer-wins on the single record file.
-/// 安装链式 Rust panic hook：以与原生上报器相同的规范格式写出崩溃记录
-/// （`kind: "rust_panic"`，含 payload、位置、线程名与栈回溯），再调用先前
-/// 的 hook。仅显式调用。安装两次则再次链接；单一记录文件上后写者覆盖先写
-/// 者（文档化 last-writer-wins）。
+/// Install a chained Rust panic hook. When the native crash reporter is
+/// installed it captures the panic as one sentry event (payload, location,
+/// thread identity plus best-effort frames) and aborts so Crashpad produces
+/// a minidump; otherwise it only calls the previous hook. Explicit call
+/// only; installing twice chains again.
+/// 安装链式 Rust panic hook。原生崩溃上报器已安装时把 panic 捕获为一条
+/// sentry 事件（payload、位置、线程身份加尽力帧）并 abort，使 Crashpad 产出
+/// minidump；否则只调用前一个 hook。仅显式调用；安装两次则再次链接。
 pub fn install_panic_hook() {
     let previous = panic::take_hook();
     let boxed: Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + 'static> =

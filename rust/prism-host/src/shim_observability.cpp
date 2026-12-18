@@ -1,5 +1,4 @@
 // coding: utf-8
-// Copyright 2026 aki-riko
 // SPDX-License-Identifier: MIT
 // This file is part of PrismQML, licensed under MIT.
 // Rust 宿主观测入口的 C++ shim: prism::crash / prism::obs 门面。
@@ -18,112 +17,96 @@
 #include <cstdlib>
 #include <cstring>
 
-using Record = prism::crash::Record;
+#if defined(_WIN32)
+// VirtualQuery scans the stack region for candidate code addresses.
+// VirtualQuery 扫描栈区域寻找候选代码地址。
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 // ==================== Crash reporting 崩溃上报 ====================
 
-bool prism_crash_install(int max_reports, int max_age_days, long long max_size_mb) {
+namespace {
+
+// Mirrors prism::crash::install()'s internal idempotence flag so the panic
+// hook can ask "is the sentry runtime active?" without Qt strings.
+// 镜像 prism::crash::install() 内部的幂等标志，使 panic hook 能在不用 Qt
+// 字符串的情况下询问"sentry 运行时是否已启用"。
+std::atomic<bool> g_crash_installed{false};
+
+
+}  // namespace
+
+extern "C" bool prism_crash_is_installed() {
+    return g_crash_installed.load(std::memory_order_relaxed);
+}
+
+// Declared cxx facade symbol: installs and records the active flag so the
+// panic hook can query installation state without Qt strings.
+// 声明的 cxx 门面符号：安装并记录启用标志，使 panic hook 能在不用 Qt 字符串
+// 的情况下查询安装状态。
+bool prism_crash_install(int max_reports, int max_age_days,
+                         long long max_size_mb) {
     prism::crash::Options options;
     options.maxReports = max_reports;
     options.maxAgeDays = max_age_days;
     options.maxSizeMb = max_size_mb;
-    return prism::crash::install(options);
+    const bool installed = prism::crash::install(options);
+    if (installed)
+        g_crash_installed.store(true, std::memory_order_relaxed);
+    return installed;
 }
 
-namespace {
+// ==================== Panic frame capture panic 帧捕获 ====================
 
-// Copy a QString into a caller buffer as NUL-terminated UTF-8 and store the
-// byte count. Returns false when the buffer is too small (field stays empty).
-// 把 QString 以 NUL 结尾的 UTF-8 复制进调用方缓冲并存字节数。缓冲过小返回
-// false（该字段保持空）。
-bool copyToBuffer(const QString &value, char *buffer, size_t capacity) {
-    if (buffer == nullptr || capacity == 0)
-        return value.isEmpty();
-    const QByteArray utf8 = value.toUtf8();
-    if (static_cast<size_t>(utf8.size()) + 1 > capacity) {
-        buffer[0] = '\0';
-        return false;
+// Windows returns zero on purpose: x64 MSVC omits frame pointers and no
+// full CFI walk is available here, so panic frames stay empty rather than
+// pretending precision. The minidump carries the authoritative stack; the
+// event text keeps payload, location and thread identity either way.
+// POSIX keeps the classic frame-pointer walk. Capacity is caller-bounded.
+// Windows 刻意返回零：x64 MSVC 无帧指针且此处没有完整 CFI 遍历，故 panic 帧
+// 留空而不假装精确。minidump 携带权威栈；事件文本无论如何保留 payload、位置
+// 与线程身份。POSIX 保留惯例帧指针遍历。容量由调用方限定。
+extern "C" int prism_capture_panic_frames(void **frames, int capacity) {
+    if (frames == nullptr || capacity <= 0)
+        return 0;
+#if defined(_WIN32)
+    (void)frames;
+    (void)capacity;
+    return 0;
+#else
+    void **frame = nullptr;
+    __asm__ volatile("mov %0, %%rbp" : "=r"(frame));
+    int written = 0;
+    while (written < capacity && frame != nullptr
+            && reinterpret_cast<unsigned long long>(frame)
+                 > reinterpret_cast<unsigned long long>(&frame)) {
+        void *next = *frame;
+        if (next == nullptr)
+            break;
+        frames[written++] = frame[1];
+        frame = next;
     }
-    std::memcpy(buffer, utf8.constData(), static_cast<size_t>(utf8.size()) + 1);
-    return true;
+    return written;
+#endif
+}
+// Raw C ABI entry for the Rust panic hook: cxx cannot express unit pointers,
+// so the facade crosses through this extern "C" overload.
+// Rust panic hook 用的裸 C ABI 入口：cxx 无法表达单位指针，门面经此
+// extern "C" 重载跨越。
+extern "C" void prism_host_capture_panic_event_and_abort(
+        const char *text, size_t text_len, void *const *frames, int frame_count) {
+    const QString textValue = QString::fromUtf8(text, static_cast<qsizetype>(text_len));
+    prism::crash::capturePanicEventAndAbort(textValue, const_cast<void **>(frames),
+                                            frame_count);
 }
 
-// Join a QStringList with newlines into a malloc'd buffer; the caller frees
-// it through prism_host_free_string.
-// 用换行把 QStringList 连接为 malloc 缓冲；调用方经 prism_host_free_string
-// 释放。
-char *joinLines(const QStringList &values, size_t *length) {
-    *length = 0;
-    const QString joined = values.join(QLatin1Char('\n'));
-    const QByteArray utf8 = joined.toUtf8();
-    char *result = static_cast<char *>(std::malloc(static_cast<size_t>(utf8.size()) + 1));
-    if (result == nullptr)
-        return nullptr;
-    std::memcpy(result, utf8.constData(), static_cast<size_t>(utf8.size()) + 1);
-    *length = static_cast<size_t>(utf8.size());
-    return result;
+QString prism_host_crash_runtime_dir() {
+    return prism::crash::runtimeDirectory();
 }
 
-}  // namespace
-
-extern "C" bool prism_host_crash_read_last(PrismCrashRecordOut *out) {
-    if (out == nullptr)
-        return false;
-    const auto record = prism::crash::readLastRecord();
-    if (!record.has_value())
-        return false;
-    const Record &source = *record;
-    // Always initialise every scalar so a partially failed copy cannot be
-    // read as garbage.
-    // 始终初始化每个标量，使部分失败的复制不会被读作垃圾值。
-    if (out->signal_number != nullptr)
-        *out->signal_number = source.signalNumber;
-    if (out->signal_code != nullptr)
-        *out->signal_code = source.signalCode;
-    if (out->exception_code != nullptr)
-        *out->exception_code = source.exceptionCode;
-    if (out->address != nullptr)
-        *out->address = source.address;
-    if (out->pid != nullptr)
-        *out->pid = source.pid;
-    if (out->tid != nullptr)
-        *out->tid = source.tid;
-    if (out->timestamp_ms != nullptr)
-        *out->timestamp_ms = source.timestampMs;
-    if (out->uptime_ms != nullptr)
-        *out->uptime_ms = source.uptimeMs;
-    copyToBuffer(source.kind, out->kind, out->kind_cap);
-    copyToBuffer(source.message, out->message, out->message_cap);
-    copyToBuffer(source.location, out->location, out->location_cap);
-    copyToBuffer(source.app, out->app, out->app_cap);
-    copyToBuffer(source.appVersion, out->app_version, out->app_version_cap);
-    copyToBuffer(source.threadName, out->thread_name, out->thread_name_cap);
-    copyToBuffer(source.timestampIso, out->timestamp_iso, out->timestamp_iso_cap);
-    if (out->backtrace_out != nullptr)
-        *out->backtrace_out = joinLines(source.backtrace, out->backtrace_len);
-    if (out->qml_warnings_out != nullptr)
-        *out->qml_warnings_out = joinLines(source.qmlWarnings, out->qml_warnings_len);
-    return true;
-}
-
-extern "C" void prism_host_free_string(char *text) {
-    std::free(text);
-}
-
-bool prism_crash_write_record(const QString &kind, const QString &json_text) {
-    return prism::crash::writeRecord(kind, json_text);
-}
-
-extern "C" bool prism_host_crash_write_record(const char *kind, const char *json_text) {
-    if (kind == nullptr || json_text == nullptr)
-        return false;
-    return prism::crash::writeRecord(QString::fromUtf8(kind),
-                                     QString::fromUtf8(json_text));
-}
-
-QString prism_host_crash_record_path() {
-    const auto path = prism::crash::recordPath();
-    return path.value_or(QString());
+QString prism_host_crash_database_dir() {
+    return prism::crash::databaseDirectory();
 }
 
 // ==================== QML observer 观测器 ====================
@@ -167,10 +150,6 @@ extern "C" void prism_obs_set_listener(
         dispatchObsMessage(message);
     });
     prism::obs::install();
-}
-
-QString prism_host_obs_collect_for_record() {
-    return prism::obs::takeCollectedWarnings().join(QLatin1Char('\n'));
 }
 
 QStringList prism_host_obs_take_collected_warnings() {

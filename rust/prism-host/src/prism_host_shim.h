@@ -555,44 +555,11 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
 // prismqml/）以不同名字暴露同一头文件。
 #ifndef PRISM_HOST_SHIM_H
 #define PRISM_HOST_SHIM_H
-// Flat C ABI surface for one crash record and the observation facades. All
-// pointer parameters are caller-provided output buffers; string fields write
-// NUL-terminated UTF-8. Implemented in shim_observability.cpp on top of
-// prism::crash / prism::obs.
-// 单份崩溃记录与观测门面的扁平 C ABI。所有指针参数均为调用方提供的输出
-// 缓冲；字符串字段写入 NUL 结尾的 UTF-8。实现位于 shim_observability.cpp，
-// 建立在 prism::crash / prism::obs 之上。
-// The flat record layout mirrors bridge_observability.rs verbatim; any
-// change must update both sides.
-// 扁平记录布局逐字镜像 bridge_observability.rs；改动必须同步两侧。
-struct PrismCrashRecordOut {
-    char *kind;
-    size_t kind_cap;
-    char *message;
-    size_t message_cap;
-    char *location;
-    size_t location_cap;
-    char *app;
-    size_t app_cap;
-    char *app_version;
-    size_t app_version_cap;
-    char *thread_name;
-    size_t thread_name_cap;
-    char *timestamp_iso;
-    size_t timestamp_iso_cap;
-    char **backtrace_out;
-    size_t *backtrace_len;
-    char **qml_warnings_out;
-    size_t *qml_warnings_len;
-    int *signal_number;
-    int *signal_code;
-    long long *exception_code;
-    long long *address;
-    long long *pid;
-    long long *tid;
-    long long *timestamp_ms;
-    long long *uptime_ms;
-};
+// Facade declarations over prism::crash / prism::obs implemented in
+// shim_observability.cpp. The observation listener uses C linkage with raw
+// pointers so the Rust raw_ffi declaration matches exactly.
+// 建立在 shim_observability.cpp 上的 prism::crash / prism::obs 门面声明。
+// 观测 listener 使用 C 链接 + 裸指针，使 Rust raw_ffi 声明精确匹配。
 
 // Obs listener trampoline: severity, tag, rendered message (with the
 // [QtContext] suffix at Warning+), category, file, line, function.
@@ -614,18 +581,25 @@ extern "C" void prism_obs_set_listener(void (*callback)(int, const char *,
                                                         const char *,
                                                         const char *, int,
                                                         const char *));
-bool prism_crash_write_record(const QString &kind, const QString &json_text);
-// Raw-UTF-8 / C-linkage forms used by the Rust side, which declares them in
-// its raw_ffi extern "C" block; QString-construction-free on purpose.
-// Rust 侧使用的裸 UTF-8 / C 链接形式；Rust 在其 raw_ffi extern "C" 块中声明；
-// 刻意不依赖 QString 构造。
-extern "C" bool prism_host_crash_write_record(const char *kind,
-                                              const char *json_text);
-extern "C" bool prism_host_crash_read_last(PrismCrashRecordOut *out);
-extern "C" void prism_host_free_string(char *text);
-QString prism_host_crash_record_path();
+// Raw C-linkage forms used by the Rust raw_ffi block; no QString construction
+// on purpose. The crash reporter now delegates to a dynamically loaded
+// sentry runtime, so only installation state and directory paths remain.
+// Rust raw_ffi 块使用的裸 C 链接形式；刻意不依赖 QString 构造。崩溃上报器现
+// 委托给动态加载的 sentry 运行时，只剩安装状态与目录路径。
+extern "C" bool prism_crash_is_installed();
+// Fill `frames` with up to `capacity` caller addresses above capturePanicFrames;
+// returns how many were written. Defined in shim_observability.cpp; declared
+// through cxx extern "Rust" in bridge_observability.rs.
+// 用至多 capacity 个 capturePanicFrames 之上的调用方地址填充 `frames`；返回
+// 写入数。定义在 shim_observability.cpp；经 bridge_observability.rs 的 cxx
+// extern "Rust" 声明。
+extern "C" int prism_capture_panic_frames(void **frames, int capacity);
+extern "C" void prism_host_capture_panic_event_and_abort(
+        const char *text, size_t text_len, void *const *frames,
+        int frame_count);
+QString prism_host_crash_runtime_dir();
+QString prism_host_crash_database_dir();
 QString prism_host_obs_diagnostic_snapshot();
 QStringList prism_host_obs_take_collected_warnings();
-QString prism_host_obs_collect_for_record();
 int prism_host_log_resolve_level();
 #endif  // PRISM_HOST_SHIM_H

@@ -5,15 +5,26 @@
 
 //! Child process for the observability integration tests. The mode comes
 //! from argv[1]; the parent test inspects printed markers and the crash
-//! record written under PRISM_CRASH_RECORD_DIR (set by the parent).
-//! 观测集成测试的子进程。模式来自 argv[1]；父测试检查打印标记与写入
-//! PRISM_CRASH_RECORD_DIR 的崩溃记录。
+//! runtime directory resolved through PRISM_CRASH_RUNTIME_DIR (set by the
+//! parent together with PRISM_CRASH_DATABASE_DIR).
+//! 观测集成测试的子进程。模式来自 argv[1]；父测试检查打印标记，并经
+//! PRISM_CRASH_RUNTIME_DIR / PRISM_CRASH_DATABASE_DIR（父进程设置）解析
+//! 崩溃运行时目录。
 
 use prismqml::{
-    collected_warnings, current_log_level, debug_record_path,
-    diagnostic_snapshot, install_crash_reporter, install_panic_hook,
-    install_qml_warning_listener, last_crash_record, CrashOptions,
+    collected_warnings, current_log_level, diagnostic_snapshot,
+    install_crash_reporter, install_panic_hook, install_qml_warning_listener,
+    CrashOptions,
 };
+
+// Directory rules mirror Python's crash_reporter.py: the runtime location
+// is overridden by PRISM_CRASH_RUNTIME_DIR for tests, while the database
+// directory follows AppLocalDataLocation/crash and rejects interpreter-style
+// application names. The child reports both resolutions as markers.
+// 目录规则镜像 Python 的 crash_reporter.py：运行时位置由
+// PRISM_CRASH_RUNTIME_DIR 为测试覆盖；数据库目录遵循
+// AppLocalDataLocation/crash 并拒绝解释器风格的应用名。子进程把两者的
+// 解析结果作为标记输出。
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -38,15 +49,22 @@ fn main() {
 
     match mode.as_str() {
         "panic" => {
-            let installed = install_crash_reporter(CrashOptions::default()).is_some();
-            println!("PANIC_INSTALLED={installed}");
-            assert!(installed, "crash reporter installation failed");
+            let installed = install_crash_reporter(CrashOptions::default());
+            println!("PANIC_INSTALLED={}", installed.is_some());
+            match &installed {
+                Some(info) => {
+                    println!("DATABASE_DIR={}", info.database_dir);
+                    println!("RUNTIME_DIR={}", info.runtime_dir);
+                }
+                None => println!("DATABASE_DIR="),
+            }
+            assert!(installed.is_some(), "crash reporter installation failed");
+            // With the runtime installed the hook captures one sentry event
+            // and aborts, so Crashpad writes the minidump.
+            // 运行时已安装时 hook 捕获一条 sentry 事件并 abort，由 Crashpad
+            // 写出 minidump。
             install_panic_hook();
             panic!("deliberate panic for stage4");
-        }
-        "read-panic" => {
-            println!("RECORD_PATH_SET={}", !debug_record_path().is_empty());
-            report(&last_crash_record());
         }
         // POSIX keeps the real SIGABRT path. Windows delivers abort()
         // through __fastfail, which bypasses both the vectored handler
@@ -59,7 +77,13 @@ fn main() {
         // 探针验证），因此 Windows 分支改触发故意的空指针故障——与访问违例
         // 相同的原生写路径。
         "abort" => {
-            assert!(install_crash_reporter(CrashOptions::default()).is_some());
+            let installed = install_crash_reporter(CrashOptions::default());
+            println!("PANIC_INSTALLED={}", installed.is_some());
+            match &installed {
+                Some(info) => println!("DATABASE_DIR={}", info.database_dir),
+                None => println!("DATABASE_DIR="),
+            }
+            assert!(installed.is_some(), "abort child install failed");
             #[cfg(not(windows))]
             raise_sigabrt();
             #[cfg(windows)]
@@ -69,29 +93,28 @@ fn main() {
             eprintln!("abort mode: the fault did not terminate the process");
             std::process::exit(4);
         }
+        // Without the runtime files the hook only chains (documented
+        // contract), so catch_unwind still observes the panic.
+        // 无运行时文件时 hook 只链式转发（文档化契约），故 catch_unwind 仍能
+        // 观察到 panic。
         "clean-overwrite" => {
-            assert!(install_crash_reporter(CrashOptions::default()).is_some());
-            // install_panic_hook runs once here: chaining it inside every
-            // catch_unwind closure would recurse (take_hook returns our own
-            // hook, whose chain grows without bound until the stack dies).
-            // install_panic_hook 只在此调用一次：在每个 catch_unwind 闭包里
-            // 重复链接会递归（take_hook 取回我们自己的 hook，链无限增长直至
-            // 栈耗尽）。
+            std::env::set_var("PRISM_CRASH_RUNTIME_DIR", "/nonexistent-stage4");
+            println!("INSTALLED_WITHOUT_RUNTIME={}",
+                install_crash_reporter(CrashOptions::default()).is_some());
             install_panic_hook();
             let result = std::panic::catch_unwind(|| {
                 panic!("clean-overwrite-marker");
             });
             assert!(result.is_err(), "catch_unwind must observe the panic");
         }
-        "read-last" => report(&last_crash_record()),
         "install-unnamed" => {
             let install = install_crash_reporter(CrashOptions::default());
             if install.is_none() {
                 println!("INSTALL_REFUSED=yes");
             } else {
                 println!(
-                    "INSTALL_UNEXPECTED=yes path={}",
-                    install.expect("checked above").record_path
+                    "INSTALL_UNEXPECTED=yes db={}",
+                    install.expect("checked above").database_dir
                 );
             }
         }
@@ -102,24 +125,6 @@ fn main() {
         other => {
             eprintln!("unknown mode: {other}");
             std::process::exit(2);
-        }
-    }
-}
-
-fn report(record: &Option<prismqml::CrashRecord>) {
-    match record {
-        None => println!("RECORD=none"),
-        Some(record) => {
-            println!("RECORD=present");
-            println!("KIND={:?}", record.kind);
-            println!("MESSAGE={}", record.message);
-            println!(
-                "LOCATION_CONTAINS={}",
-                record.location.contains("observability")
-            );
-            println!("APP={}", record.app);
-            println!("HAS_TIMESTAMP={}", record.timestamp_ms > 0);
-            println!("BACKTRACE_LEN={}", record.backtrace.len());
         }
     }
 }
