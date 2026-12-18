@@ -83,6 +83,17 @@ void clearHandleTable() { g_objectHandles.clear(); }
 // prism_host_shim.h 中声明。
 QObject *prism_resolve_handle(std::size_t handle) { return resolveHandle(handle); }
 
+// Same lookup for hosts that store the handle-table id but still need the
+// QObject* — e.g. the iOS probe's Qt executable, whose C ABI consumer
+// reinterprets the exported value as a pointer. Returns nullptr for a dead
+// or unknown id, exactly like prism_resolve_handle.
+// 同样的查找，供保存句柄表 id 但仍需 QObject* 的宿主使用——例如 iOS 探针的
+// Qt 可执行体，其 C ABI 消费者把导出值按指针 reinterpret。id 已失效或未知时
+// 返回 nullptr，与 prism_resolve_handle 一致。
+extern "C" QObject *prism_host_resolve_object(std::size_t handle) {
+    return resolveHandle(handle);
+}
+
 std::size_t prism_register_handle(QObject *object) {
     return registerObjectHandle(object);
 }

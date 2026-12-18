@@ -136,6 +136,10 @@ QVariantMap prism_app_context_map(std::size_t app,
 // 句柄表生命周期：Rust App 构造后置顶存活标志，Drop 时调
 // prism_handles_clear()（同时清标志）。
 QObject *prism_resolve_handle(std::size_t handle);
+
+// C-ABI resolver for hosts outside the typed facade (iOS probe executable).
+// 类型化门面之外宿主使用的 C ABI 解析器（iOS 探针可执行体）。
+extern "C" QObject *prism_host_resolve_object(std::size_t handle);
 std::size_t prism_register_handle(QObject *object);
 
 // Self-check only: deliver pending DeferredDelete events (see
