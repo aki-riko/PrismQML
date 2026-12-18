@@ -131,25 +131,20 @@ impl Probe {
         window.show();
         // The C ABI export must hand main.cpp a real QObject* — it
         // reinterprets the exported value as a pointer everywhere (qmlEngine,
-        // setParent, frameSwapped connection), not just for the non-zero
-        // check. Resolve the handle-table id back to the pointer here, once,
-        // while the object is certainly alive; a dead id yields 0 and the Qt
-        // side already treats 0 as failure everywhere.
+        // setParent, findChild, frameSwapped connection), not just for the
+        // non-zero check. raw_qobject_for_probe resolves the handle-table id
+        // through the QPointer table while the object is certainly alive; a
+        // dead handle yields 0 and the Qt side already treats 0 as failure
+        // everywhere.
         // C ABI 导出必须交给 main.cpp 真正的 QObject*——它在所有位置都把导出值按
-        // 指针 reinterpret（qmlEngine、setParent、frameSwapped 连接），不只是做
-        // 非零判断。此处趁对象必然存活时把句柄表 id 解析回指针一次；id 已失效则
-        // 返回 0，Qt 侧各处都已把 0 当作失败处理。
-        let root_id = window.root_object().map_or(0, |handle| handle.id());
-        let root: usize = if root_id == 0 {
-            0
-        } else {
-            // Safety: the shim resolves the id through its QPointer table;
-            // the raw pointer is dereferenced immediately to obtain its
-            // address and is not retained beyond this expression.
-            // 安全性：shim 经其 QPointer 句柄表解析该 id；裸指针仅在本表达式内立即
-            // 取地址使用，不在表达式之外保留。
-            unsafe { crate::bridge_root::ffi_root::prism_host_resolve_object(root_id) as usize }
-        };
+        // 指针 reinterpret（qmlEngine、setParent、findChild、frameSwapped 连
+        // 接），不只是做非零判断。raw_qobject_for_probe 趁对象必然存活时经
+        // QPointer 句柄表解析句柄表 id；句柄失效则返回 0，Qt 侧各处都已把 0
+        // 当作失败处理。
+        let root: usize = window
+            .root_object()
+            .and_then(|handle| handle.raw_qobject_for_probe())
+            .unwrap_or(0);
         self.root = root;
         // 页面索引与根对象双条件即 window 检查；root 记录在此处，qml 检查
         // 由 root() 另行判定。
