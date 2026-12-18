@@ -43,6 +43,7 @@ mod rootqml;
 mod single_instance;
 mod store;
 mod system_tray;
+mod task_runner;
 mod theme;
 mod updater;
 mod window;
@@ -81,6 +82,11 @@ pub use store::{
 pub use system_tray::{
     ActionTriggeredCallback, MessageClickedCallback, MessageIcon, SystemTray,
     TrayActionOptions, TrayActivatedCallback,
+};
+pub use task_runner::{
+    run_in_pool, run_in_thread, shutdown_tasks, set_max_thread_count, submit, ShutdownReport,
+    SubmitPolicy, TaskBackend, TaskFailure, TaskHandle, TaskOutcome, TaskState,
+    TASK_EXIT_GUARD_TIMEOUT_MS,
 };
 pub use updater::{
     CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,

@@ -285,6 +285,29 @@ std::shared_ptr<TaskControl> TaskControl::create(TaskFn fn, ProgressFn progress)
     return control;
 }
 
+std::shared_ptr<TaskControl> TaskControl::createEmpty() {
+    // Constructed inside the member function so the private constructor is
+    // visible to make_shared's allocator. 在成员函数内构造，使私有构造函数
+    // 对 make_shared 的分配器可见。
+    auto control = std::shared_ptr<TaskControl>(new TaskControl(nullptr, nullptr));
+    control->m_self = control;
+    {
+        std::lock_guard<std::recursive_mutex> lock(registryMutex());
+        controlRegistry().append(control);
+    }
+    return control;
+}
+
+void TaskControl::setFunction(TaskFn fn) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_fn = std::move(fn);
+}
+
+void TaskControl::setProgressSink(ProgressFn sink) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_progress = std::move(sink);
+}
+
 std::shared_ptr<TaskControl> TaskControl::sharedSelf() const {
     if (!m_self.expired())
         return m_self.lock();
@@ -537,6 +560,11 @@ TaskShutdownReport shutdownTasks(int timeoutMs) {
 void clearRegistry() {
     std::lock_guard<std::recursive_mutex> lock(registryMutex());
     controlRegistry().clear();
+}
+
+int activeCount() {
+    std::lock_guard<std::recursive_mutex> lock(registryMutex());
+    return static_cast<int>(controlRegistry().size());
 }
 
 } // namespace taskRunner

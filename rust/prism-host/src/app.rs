@@ -378,10 +378,21 @@ impl App {
 
 impl Drop for App {
     /// Clear the shim's handle table so every [`crate::QmlObject`] held by
-    /// the caller fails observably instead of resolving into freed memory.
+    /// the caller fails observably instead of resolving into freed memory,
+    /// then run the bounded task-shutdown guard. The timeout mirrors Python
+    /// `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`: cancel everything
+    /// still running and wait behind one shared deadline; tasks that outlive
+    /// it only warn, they never hang the teardown. A dedicated QThread still
+    /// running at process teardown aborts on Windows (0xC0000409), which is
+    /// exactly what this guard prevents.
     /// 清空 shim 的句柄表，调用方持有的每个 [`crate::QmlObject`] 都改为可观测地
-    /// 失败，而不是解析进已释放的内存。
+    /// 失败，而不是解析进已释放的内存；随后执行有界任务收尾守卫。超时对齐
+    /// Python `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`：取消全部仍在
+    /// 运行的任务并在同一共享截止后等待；超出者仅告警，绝不挂住拆除。独立
+    /// QThread 在进程拆除时仍在运行会在 Windows 上中止（0xC0000409），此守卫
+    /// 正是为防止它而设。
     fn drop(&mut self) {
+        crate::task_runner::shutdown_on_app_drop();
         crate::rootqml::clear_app_handles();
     }
 }

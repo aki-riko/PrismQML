@@ -87,6 +87,21 @@ public:
     /// 为一个类型化任务闭包创建控制块。返回对象由活跃句柄注册表保活直到后端停止。
     static std::shared_ptr<TaskControl> create(TaskFn fn, ProgressFn progress);
 
+    /// Create an empty control whose function and progress sink are installed
+    /// later, before ``start``. Used by host shims that keep the typed closure
+    /// on their own side of the boundary (the Rust host stores it in a
+    /// Rust-owned slot). 创建一个空 control，其任务函数与进度汇在 ``start``
+    /// 之前装入。供把类型化闭包留在自己一侧的宿主 shim 使用（Rust 宿主把它存
+    /// 在 Rust 自有的槽里）。
+    static std::shared_ptr<TaskControl> createEmpty();
+
+    /// Install the task closure before submission. 提交前装入任务闭包。
+    void setFunction(TaskFn fn);
+
+    /// Install the progress sink invoked by ``reportProgress``.
+    /// 装入由 ``reportProgress`` 调用的进度汇。
+    void setProgressSink(ProgressFn sink);
+
     // Submit on the calling thread; normally the Qt application thread.
     // 在调用线程提交；通常是 Qt 应用线程。
     void start(int priority, SubmitPolicy policy, TaskBackendKind kind,
@@ -178,6 +193,10 @@ TaskShutdownReport shutdownTasks(int timeoutMs);
 /// Drop every registered control without waiting (test support).
 /// 丢弃全部已注册控制块且不等待（测试支持）。
 void clearRegistry();
+
+/// Number of controls still in the registry (Python len(_active_handles())).
+/// 注册表中仍存活的 control 数量（对应 Python len(_active_handles())）。
+int activeCount();
 
 } // namespace taskRunner
 

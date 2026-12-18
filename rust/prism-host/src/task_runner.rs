@@ -1,0 +1,574 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! Background task pool over `prism::TaskRunner` — the Rust mirror of the
+//! Python host's callable task API (`core/task_runner.py`). A [`TaskHandle`]
+//! is an opaque id minted by the C++ shim: no raw address reaches the safe
+//! API, there is no public delete, and every query returns `Option`.
+//! 基于 `prism::TaskRunner` 的后台任务池——Python 宿主可调用任务 API
+//! （`core/task_runner.py`）的 Rust 镜像。[`TaskHandle`] 是 C++ shim 签发的
+//! 不透明 id：safe API 不接触裸地址、没有公开 delete、每个查询返回 `Option`。
+//!
+//! The typed closure runs on a worker thread; its result never crosses FFI —
+//! it lands in a Rust-owned outcome slot captured by the trampoline, and the
+//! completion callback runs on the GUI thread once the event loop delivers
+//! the posted wake-up. Closures must be `Send + 'static`: cross-thread safety
+//! is enforced by the type system.
+//! 类型化闭包在 worker 线程上运行；其结果不过 FFI——落入跳板捕获的 Rust 自有
+//! 终态槽，完成回调在 Qt 事件循环投递唤醒后于 GUI 线程运行。闭包须为
+//! `Send + 'static`：跨线程安全由类型系统保证。
+//!
+//! ```compile_fail,E0277
+//! fn assert_send<T: Send>() {}
+//! assert_send::<prismqml::TaskHandle>();
+//! ```
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use cxx_qt_lib::QString;
+
+/// Source constant for Python `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`
+/// — long enough to drain a normal disk write, short enough to never hang a
+/// shutting-down process. Python
+/// `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000` 的出处常量——足以排空一次
+/// 正常写盘，又不至于让退出流程挂住。
+pub const TASK_EXIT_GUARD_TIMEOUT_MS: i32 = 5000;
+
+/// 进程级单调递增任务 id。The process-wide monotonic task id counter.
+static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(0);
+
+/// 一个存活任务：完成回调与 worker 写入的终态槽。One live task: the completion
+/// callback plus the terminal-outcome slot written by the worker.
+struct TaskRecord {
+    on_done: Box<dyn FnOnce(TaskOutcome) + Send>,
+    /// worker 写入、GUI 线程排空时读回的终态槽。The terminal-outcome slot the
+    /// worker writes and the GUI-thread drain reads back.
+    outcome_slot: Arc<Mutex<Option<TaskOutcome>>>,
+}
+
+thread_local! {
+    /// GUI 线程上的存活任务表。The live-task table on the GUI thread.
+    static TASKS: RefCell<HashMap<u64, TaskRecord>> = RefCell::new(HashMap::new());
+}
+
+/// 已完成任务的 GUI 线程唤醒队列。Worker threads push finished ids here and
+/// post one coalesced wake-up; the next event-loop turn drains it and invokes
+/// the completion callbacks. worker 把已完成 id 推入此处并投递一次合并唤醒；
+/// 事件循环下一轮排空并调用完成回调。
+struct CompletionQueue {
+    /// worker 线程推入、GUI 线程排空。Mutex (not RefCell): producers live on
+    /// other threads. worker 推入、GUI 排空；Mutex 而非 RefCell：生产者在其他线程。
+    pending: Mutex<Vec<u64>>,
+    posted: AtomicBool,
+}
+
+impl CompletionQueue {
+    const fn new() -> Self {
+        Self {
+            pending: Mutex::new(Vec::new()),
+            posted: AtomicBool::new(false),
+        }
+    }
+}
+
+fn completion_queue() -> &'static CompletionQueue {
+    static QUEUE: OnceLock<CompletionQueue> = OnceLock::new();
+    QUEUE.get_or_init(CompletionQueue::new)
+}
+
+/// 公开任务状态。Public background-task states, mirroring Python `TaskState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskState {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+/// 提交策略。Mirrors Python `PoolSubmitPolicy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmitPolicy {
+    Queue,
+    RequireAvailable,
+}
+
+/// 执行后端。Mirrors Python `run_in_pool` vs `run_in_thread`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskBackend {
+    Pool,
+    Thread,
+}
+
+/// 单次有界收尾的结果。Mirrors Python `TaskShutdownReport`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShutdownReport {
+    pub requested: usize,
+    pub stopped: usize,
+    pub pending: usize,
+}
+
+/// 结构化失败信息。Mirrors Python `TaskFailure`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskFailure {
+    /// 渲染后的失败文本（对应 Python `TaskFailure.traceback`）。The rendered
+    /// failure text (the Python `TaskFailure.traceback` counterpart).
+    pub message: String,
+}
+
+/// 任务收尾后交给 `on_done` 的终态。The terminal payload delivered to
+/// `on_done`. The [`TaskOutcome::Succeeded`] variant carries no value: the
+/// typed result stays in the closure's own captured state, never crossing
+/// FFI (phase-3 review decision ①). 成功变体不携带值：类型化结果留在闭包自己
+/// 捕获的状态里，从不过 FFI（阶段 3 批复决策①）。
+#[derive(Debug)]
+pub enum TaskOutcome {
+    /// 成功。Succeeded.
+    Succeeded,
+    /// 失败，携带渲染后的异常文本。Failed, carrying the rendered text.
+    Failed(TaskFailure),
+    /// 协作取消。Cooperative cancellation.
+    Cancelled,
+}
+
+/// 一个后台任务的不透明句柄。An opaque handle over one background task.
+/// Constructible only through [`run_in_pool`] / [`run_in_thread`] /
+/// [`submit`]; every method re-resolves the shim-side control by id, so a
+/// settled task keeps answering and an unknown id answers `None`/false
+/// instead of dangling.
+/// 只能经 [`run_in_pool`] / [`run_in_thread`] / [`submit`] 构造；每个方法都按
+/// id 重新解析 shim 侧控制块，已结算的任务继续应答，未知 id 应答 `None`/false
+/// 而非悬空。
+#[derive(Clone, Debug)]
+pub struct TaskHandle {
+    id: u64,
+}
+
+impl TaskHandle {
+    /// 句柄表 id，供诊断。The registry id, for diagnostics. Not a QObject
+    /// address; arbitrary integers become handles only through crate-private
+    /// paths. 不是 QObject 地址：任意整数只能经 crate 私有路径变成句柄。
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// 当前状态。The current state.
+    pub fn state(&self) -> Option<TaskState> {
+        // Safety: the state query re-resolves by id; -1 means unknown.
+        // 安全性：状态查询按 id 重解析；-1 表示未知。
+        match ffi::prism_task_state(self.id) {
+            0 => Some(TaskState::Pending),
+            1 => Some(TaskState::Running),
+            2 => Some(TaskState::Succeeded),
+            3 => Some(TaskState::Failed),
+            4 => Some(TaskState::Cancelled),
+            _ => None,
+        }
+    }
+
+    /// 是否已请求协作取消。Whether cooperative cancellation was requested.
+    pub fn cancel_requested(&self) -> bool {
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        ffi::prism_task_cancel_requested(self.id)
+    }
+
+    /// 请求一次协作取消；本次确实发起请求时返回 true。Request cooperative
+    /// cancellation once; true when this call requested it. Queued pool work
+    /// is removed and settles as cancelled without starting (Python
+    /// semantics); running work observes the flag cooperatively.
+    /// 排队中的池任务被移除并直接结算为取消而不启动（Python 语义）；运行中的
+    /// 工作协作式观察该标志。
+    pub fn cancel(&self) -> bool {
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        ffi::prism_task_cancel(self.id)
+    }
+
+    /// 等待后端停止。`timeout_ms` 为 `None` 时无限等待（Python `wait(None)`）。
+    /// Wait until the backend stopped. `None` waits forever.
+    pub fn wait(&self, timeout_ms: Option<i32>) -> bool {
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        ffi::prism_task_wait_backend(self.id, timeout_ms.unwrap_or(-1))
+    }
+
+    /// 最近发布的进度值；从未发布过时为 `None`。The latest published progress
+    /// value; `None` when nothing was published yet.
+    pub fn progress(&self) -> Option<QString> {
+        let mut has_value = false;
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        let value = ffi::prism_task_progress_text(self.id, &mut has_value);
+        if has_value {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    /// 结构化失败信息；任务未失败时为 `None`。Structured failure details;
+    /// `None` when the task did not fail.
+    pub fn failure(&self) -> Option<TaskFailure> {
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        let text = ffi::prism_task_failure_text(self.id);
+        if text.is_empty() {
+            None
+        } else {
+            Some(TaskFailure {
+                message: text.to_string(),
+            })
+        }
+    }
+
+    /// 在 worker 线程上发布一个进度值。Publish one progress value from inside
+    /// the running closure — the mirror of Python
+    /// `TaskContext.report_progress`. 运行中的闭包内调用即镜像 Python
+    /// `TaskContext.report_progress`。
+    pub fn report_progress(&self, value: &QString) {
+        // Safety: re-resolution contract. 安全性：重解析契约。
+        ffi::prism_task_report_progress(self.id, value);
+    }
+}
+
+// ==================== FFI declarations ====================
+
+/// The trampoline C signature stored in the shim entry. 存入 shim 条目的跳板
+/// C 签名。The bridge itself lives in `bridge_root`; this alias only names the
+/// signature the C++ side stores. 桥接本体在 `bridge_root`；此别名只命名 C++
+/// 侧存储的签名。
+pub type TaskTrampolineC = unsafe extern "C" fn(*const ()) -> cxx_qt_lib::QVariant;
+
+/// Re-export of the generated task-pool FFI from the root bridge module.
+/// 根桥接模块生成的任务池 FFI 再导出。
+pub(crate) use crate::bridge_root::ffi_root as ffi;
+
+// ==================== Submission ====================
+
+/// 把任务提交到受管 Qt 线程池。Run a callable on the managed pool — the Rust
+/// mirror of Python `run_in_pool`. The closure runs on a worker thread;
+/// `on_done` runs on the GUI thread once the event loop delivers the
+/// completion wake-up. Panics inside the closure become [`TaskOutcome::Failed`]
+/// with the panic payload rendered as the message; panics inside `on_done`
+/// are contained by `catch_unwind` exactly like every other host callback
+/// (`callbacks.rs`).
+/// 把可调用对象提交到受管线程池——Python `run_in_pool` 的 Rust 镜像。闭包在
+/// worker 线程上运行；事件循环投递完成唤醒后 `on_done` 在 GUI 线程运行。闭包内
+/// panic 转为带 panic 载荷文本的 [`TaskOutcome::Failed`]；`on_done` 内 panic
+/// 与其他宿主回调一样被 `catch_unwind` 兜住（`callbacks.rs`）。
+pub fn run_in_pool<T, F>(
+    closure: F,
+    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    submit_task(closure, on_done, TaskBackend::Pool, SubmitPolicy::Queue, 0)
+}
+
+/// 把任务提交到独立 QThread。Run a callable on one dedicated thread — the Rust
+/// mirror of Python `run_in_thread`. Python's config writer uses this backend;
+/// the exit guard covers it identically (a still-running dedicated thread at
+/// process teardown aborts on Windows without it).
+/// 把可调用对象提交到独立 QThread——Python `run_in_thread` 的 Rust 镜像。
+/// Python 的配置写入走此后端；退出守卫对它的覆盖完全一致（缺少它时进程拆除时
+/// 仍在运行的独立线程会在 Windows 上中止）。
+pub fn run_in_thread<T, F>(
+    closure: F,
+    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    submit_task(closure, on_done, TaskBackend::Thread, SubmitPolicy::Queue, 0)
+}
+
+/// 以显式策略与后端提交。Submit with an explicit policy and backend — the
+/// generalised entry behind `run_in_pool`/`run_in_thread`.
+pub fn submit<T, F>(
+    closure: F,
+    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    backend: TaskBackend,
+    policy: SubmitPolicy,
+    priority: i32,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    submit_task(closure, on_done, backend, policy, priority)
+}
+
+fn submit_task<T, F>(
+    closure: F,
+    on_done: impl FnOnce(TaskOutcome) + Send + 'static,
+    backend: TaskBackend,
+    policy: SubmitPolicy,
+    priority: i32,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    // The typed value lives in the record's outcome slot only: FFI carries
+    // scheduling, state and failure text, never the generic result (phase-3
+    // decision ①). 类型化值只存在于 record 的终态槽：FFI 只承载调度、状态与
+    // 失败文本，从不承载泛型结果（阶段 3 决策①）。
+    let outcome_slot: Arc<Mutex<Option<TaskOutcome>>> = Arc::new(Mutex::new(None));
+    let worker_slot = Arc::clone(&outcome_slot);
+    // Safety contract for the trampoline: installed once at create; runs on
+    // the worker thread the control schedules; its captures are Arc-shared so
+    // the worker owns its writes. 跳板的 safety 契约：create 时装入一次；在
+    // control 调度的 worker 线程上运行；其捕获经 Arc 共享，worker 拥有自己的
+    // 写入。
+    let trampoline_payload: TrampolinePayload<F> = TrampolinePayload {
+        closure: Some(closure),
+        outcome_slot: worker_slot,
+    };
+    // Safety: the payload is leaked so the pointer stays valid until the
+    // backend stops; the trampoline reads it exactly once per submission.
+    // 安全性：payload 被泄漏，指针在后端停止前保持有效；跳板对每次提交恰好
+    // 读取一次。
+    let payload_ptr: *const TrampolinePayload<F> = Box::leak(Box::new(trampoline_payload));
+    let trampoline: TaskTrampolineC = unsafe {
+        std::mem::transmute::<
+            unsafe extern "C" fn(*const TrampolinePayload<F>) -> cxx_qt_lib::QVariant,
+            TaskTrampolineC,
+        >(trampoline_impl::<F, T>)
+    };
+
+    let kind = match backend {
+        TaskBackend::Pool => 0,
+        TaskBackend::Thread => 1,
+    };
+    // Safety: fresh id; the shim inserts the entry, stores the leaked
+    // payload pointer and invokes the trampoline on the worker thread.
+    // 安全性：新鲜 id；shim 插入条目、存下泄漏的 payload 指针并在 worker 线程
+    // 上调用跳板。
+    // Safety: both pointers travel as raw addresses (cxx integer pass-through).
+    // 安全性：两个指针以裸地址过界（cxx 整数直传）。
+    unsafe {
+        ffi::prism_task_create(
+            id,
+            kind,
+            priority,
+            payload_ptr as *const () as usize,
+            (trampoline as *const ()) as usize,
+        )
+    };
+
+    // The worker writes the terminal outcome into the shared slot; the
+    // record holds the same Arc so the GUI-thread drain can read it back.
+    // worker 把终态写入共享槽；record 持有同一个 Arc 供 GUI 线程排空时读回。
+    TASKS.with(|tasks| {
+        tasks.borrow_mut().insert(
+            id,
+            TaskRecord {
+                on_done: Box::new(on_done),
+                outcome_slot,
+            },
+        );
+    });
+
+    let submitted =
+        // Safety: the entry exists by construction above. 安全性：entry 已按上述构造存在。
+        ffi::prism_task_submit(id, policy as i32);
+    if !submitted {
+        // REQUIRE_AVAILABLE rejected: the C++ side settles it as cancelled
+        // (Python TaskRejectedError mirror); deliver that terminal outcome.
+        // REQUIRE_AVAILABLE 被拒：C++ 侧结算为取消（Python TaskRejectedError
+        // 镜像）；投递该终态。
+        // The worker never ran: notify synchronously so the rejected task
+        // still delivers its terminal outcome on this thread.
+        // worker 从未运行：同步通知，被拒任务仍在本线程投递其终态。
+        notify_finished(id);
+        drain_completions();
+    }
+
+    TaskHandle { id }
+}
+
+/// The type-erased payload the C trampoline receives. C 跳板接收的类型擦除载荷。
+struct TrampolinePayload<F> {
+    closure: Option<F>,
+    /// worker 写入终态、GUI 线程排空时读回的共享槽。The shared slot the worker
+    /// writes and the GUI-thread drain reads back.
+    outcome_slot: Arc<Mutex<Option<TaskOutcome>>>,
+}
+
+/// The concrete C trampoline; transmuted to [`TaskTrampolineC`] per task type
+/// because the shim stores one undifferentiated function pointer. 具体的 C
+/// 跳板；因 shim 只存一个无差别函数指针，按任务类型 transmute 成
+/// [`TaskTrampolineC`]。
+unsafe extern "C" fn trampoline_impl<F, T>(
+    payload: *const TrampolinePayload<F>,
+) -> cxx_qt_lib::QVariant
+where
+    F: FnOnce() -> T + Send,
+    T: Send + 'static,
+{
+    // Safety: the payload pointer was leaked at submit and lives until the
+    // shim entry is destroyed after the backend stopped.
+    // 安全性：payload 指针在提交时泄漏，存活至后端停止后 shim 条目销毁。
+    let payload = unsafe { &mut *(payload as *mut TrampolinePayload<F>) };
+    // Safety: this installation runs exactly once; ptr::replace leaves None
+    // behind so an erroneous second call is observable, not UB.
+    // 安全性：本次安装恰好运行一次；ptr::replace 留下 None，因此错误的第二次
+    // 调用可观察而不是 UB。
+    let closure = match unsafe {
+        std::ptr::replace(
+            std::ptr::addr_of_mut!((*payload).closure) as *mut Option<F>,
+            None,
+        )
+    } {
+        Some(closure) => closure,
+        None => return { let flag = false; cxx_qt_lib::QVariant::from(&flag) },
+    };
+    let result = catch_unwind(AssertUnwindSafe(closure));
+    match result {
+        Ok(_typed_value) => {
+            // The typed value deliberately drops here: it never crosses FFI
+            // (phase-3 decision ①); only the success marker does.
+            // 类型化值在此有意丢弃：从不过 FFI（阶段 3 决策①）；只有成功标记过界。
+            let _ = &_typed_value;
+            // Success marker only: the typed value never crosses FFI.
+            // 仅成功标记：类型化值不过 FFI。
+            *payload
+                .outcome_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(TaskOutcome::Succeeded);
+            { let flag = true; cxx_qt_lib::QVariant::from(&flag) }
+        }
+        Err(panic_info) => {
+            let message = panic_message(panic_info);
+            *payload
+                .outcome_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) =
+                Some(TaskOutcome::Failed(TaskFailure { message }));
+            { let flag = false; cxx_qt_lib::QVariant::from(&flag) }
+        }
+    }
+}
+
+/// Render a caught panic payload the same way `callbacks.rs` does.
+/// 按 `callbacks.rs` 同样的方式渲染捕获的 panic 载荷。
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+        .to_owned()
+}
+
+/// C 导出：shim 在 worker 线程结算后回调，把 id 推入 GUI 完成队列。C export
+/// called back by the shim from the worker thread after settlement: push the
+/// id into the GUI completion queue.
+#[no_mangle]
+pub extern "C" fn prism_host_task_finished(id: u64) {
+    notify_finished(id);
+}
+
+/// C 导出：GUI 线程的排队唤醒到达时由 shim 调用，排空完成队列并调用登记的
+/// 回调。C export invoked by the shim when the queued GUI-thread wake-up
+/// arrives: drain the completion queue and invoke the registered callbacks.
+#[no_mangle]
+pub extern "C" fn prism_host_task_drain() {
+    drain_completions();
+}
+
+// ==================== Completion delivery ====================
+
+/// worker 线程结算后调用：把已完成 id 推入 GUI 队列并投递一次合并唤醒。Called
+/// from the worker thread after settlement: push the finished id into the GUI
+/// queue and post one coalesced wake-up.
+pub(crate) fn notify_finished(id: u64) {
+    let queue = completion_queue();
+    queue.pending.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+    if !queue.posted.swap(true, Ordering::AcqRel) {
+        // Safety: no captured state; the shim posts to the app thread.
+        // 安全性：无捕获状态；shim 向应用线程投递。
+        ffi::prism_task_post_wakeup();
+    }
+}
+
+/// 排空完成队列（GUI 线程）：读回终态槽并调用登记的回调。Drain the completion
+/// queue (GUI thread): read the terminal-outcome slots back and invoke the
+/// registered callbacks. Invoked from the shim's posted-event handler.
+pub(crate) fn drain_completions() {
+    let queue = completion_queue();
+    let ids: Vec<u64> = {
+        let mut guard = queue.pending.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    queue.posted.store(false, Ordering::Release);
+    for id in ids {
+        let record = TASKS.with(|tasks| tasks.borrow_mut().remove(&id));
+        let Some(record) = record else { continue };
+        let outcome = record
+            .outcome_slot
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+            .unwrap_or(TaskOutcome::Cancelled);
+        let name = format!("task.onDone#{id}");
+        crate::callbacks::run_guarded(&name, || (record.on_done)(outcome));
+    }
+}
+
+/// App-teardown guard: cancel everything still running and wait behind the
+/// Python exit-guard deadline. Mirrors Python `_task_exit_guard` (atexit →
+/// shutdown_tasks(5000), pending only warns). The Rust host calls this from
+/// `App::drop`; hosts may also call [`shutdown_tasks`] earlier themselves.
+/// App 拆除守卫：取消全部仍在运行的任务并在 Python 退出守卫截止后有界等待。
+/// 镜像 Python `_task_exit_guard`（atexit → shutdown_tasks(5000)，pending 仅
+/// 告警）。Rust 宿主在 `App::drop` 调用它；宿主也可自己提前调用
+/// [`shutdown_tasks`]。
+pub(crate) fn shutdown_on_app_drop() {
+    let report = shutdown_tasks(Some(TASK_EXIT_GUARD_TIMEOUT_MS));
+    if report.pending > 0 {
+        eprintln!(
+            "prism-host: {} background task(s) still running at exit",
+            report.pending
+        );
+    }
+}
+
+// ==================== Pool knobs ====================
+
+/// 设置进程级 worker 上限。Set the process-wide worker ceiling over the
+/// managed pool (never calling it mirrors Python's untouched `QThreadPool`
+/// default). 受管池的进程级 worker 上限（从不调用时镜像 Python 未改动的
+/// `QThreadPool` 默认值）。
+pub fn set_max_thread_count(count: i32) {
+    // Safety: plain integer knob. 安全性：普通整数旋钮。
+    ffi::prism_task_set_max_thread_count(count);
+}
+
+/// 取消全部存活任务并在同一共享截止后等待。Cancel every live task and wait
+/// behind one shared deadline — the mirror of Python `shutdown_tasks`.
+/// `timeout_ms` 为 `None` 时无限等待。`None` waits forever.
+pub fn shutdown_tasks(timeout_ms: Option<i32>) -> ShutdownReport {
+    let mut requested = 0i32;
+    let mut stopped = 0i32;
+    let mut pending = 0i32;
+    // Safety: the shim fills all three counters. 安全性：shim 填充全部三个计数。
+            ffi::prism_task_shutdown(
+            timeout_ms.unwrap_or(-1),
+            &mut requested,
+            &mut stopped,
+            &mut pending,
+        )
+    ;
+    ShutdownReport {
+        requested: requested as usize,
+        stopped: stopped as usize,
+        pending: pending as usize,
+    }
+}
