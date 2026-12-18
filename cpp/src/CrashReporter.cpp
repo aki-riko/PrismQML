@@ -127,8 +127,10 @@ QString runtimeDirectory() {
     // Inside a .app bundle the executable lives in Contents/MacOS/, so the
     // runtime directory is two levels up plus crash/.
     // .app 包内可执行文件在 Contents/MacOS/，运行时目录为上两级下的 crash/。
-    return QDir(executableDirectory()).absolutePath(
-            QStringLiteral("../../Frameworks/crash"));
+    // QDir::path() returns the clean absolute path of this directory; absolutePath(String) is a QObject-member overload that does not apply here.
+    // QDir::path() 返回本目录的整洁绝对路径；absolutePath(String) 是QObject 成员重载，此处不适用。
+    return QDir(QDir(executableDirectory()).filePath(
+                   QStringLiteral("../../Frameworks/crash"))).path();
 #else
     return QDir(executableDirectory()).filePath(QStringLiteral("crash"));
 #endif
@@ -218,28 +220,36 @@ bool install(const Options &options) {
         return dlsym(handle, name);
 #endif
     };
+    // clang rejects static_cast<void*(*)()>(void*); reinterpret_cast is the
+    // portable form on both MSVC and clang.
+    // clang 拒绝 static_cast<void*(*)()>(void*)；reinterpret_cast 在 MSVC 与
+    // clang 上均可移植。
+
     SentrySymbols symbols;
-    symbols.optionsNew = static_cast<void *(*)()>(resolve("sentry_options_new"));
+    symbols.optionsNew =
+            reinterpret_cast<void *(*)()>(resolve("sentry_options_new"));
 #if defined(_WIN32)
-    symbols.setPathUtf16 = static_cast<void (*)(void *, const wchar_t *)>(
+    symbols.setPathUtf16 = reinterpret_cast<void (*)(void *, const wchar_t *)>(
             resolve("sentry_options_set_database_pathw"));
     void *handlerSetter = resolve("sentry_options_set_handler_pathw");
 #else
-    symbols.setPathUtf8 = static_cast<void (*)(void *, const char *)>(
-            resolve("sentry_options_set_database_path"));
+    symbols.setPathUtf8 =
+            reinterpret_cast<void (*)(void *, const char *)>(
+                    resolve("sentry_options_set_database_path"));
     handlerSetter = resolve("sentry_options_set_handler_path");
 #endif
     void *keepSetter = resolve("sentry_options_set_cache_keep");
-    symbols.setSizeT = static_cast<void (*)(void *, size_t)>(
-            resolve("sentry_options_set_cache_max_items"));
-    symbols.setInt64 = static_cast<void (*)(void *, long long)>(
-            resolve("sentry_options_set_cache_max_age"));
+    symbols.setSizeT = reinterpret_cast<void (*)(void *, size_t)>(resolve(
+            "sentry_options_set_cache_max_items"));
+    symbols.setInt64 =
+            reinterpret_cast<void (*)(void *, long long)>(resolve(
+                    "sentry_options_set_cache_max_age"));
     void *sizeSetter = resolve("sentry_options_set_cache_max_size");
-    symbols.setBool = static_cast<void (*)(void *, int)>(
-            resolve("sentry_options_set_auto_session_tracking"));
-    symbols.init = static_cast<int (*)(void *)>(resolve("sentry_init"));
-    symbols.close = static_cast<void (*)()>(resolve("sentry_close"));
-    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
+    symbols.setBool =
+            reinterpret_cast<void (*)(void *, int)>(resolve(
+                    "sentry_options_set_auto_session_tracking"));
+    symbols.init = reinterpret_cast<int (*)(void *)>(resolve("sentry_init"));
+    symbols.close = reinterpret_cast<void (*)()>(resolve("sentry_close"));    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
             || symbols.setPathUtf8 == nullptr || handlerSetter == nullptr
             || keepSetter == nullptr || symbols.setSizeT == nullptr
             || symbols.setInt64 == nullptr || sizeSetter == nullptr
