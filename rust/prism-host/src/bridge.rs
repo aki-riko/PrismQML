@@ -43,14 +43,43 @@ pub(crate) mod ffi {
         #[namespace = "prism"]
         type SqlListModel;
 
+        fn prism_app_new(
+            import_path: &QString,
+            config_path: &QString,
+            persist: bool,
+            has_persist: bool,
+        ) -> UniquePtr<App>;
+
+        fn prism_app_create_window(app: Pin<&mut App>, kind: i32) -> usize;
+
+        fn prism_app_exec(app: Pin<&mut App>) -> i32;
+
+        fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
+
+        fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
+
+        fn prism_app_item_property_bool(
+            app: &UniquePtr<App>,
+            item: usize,
+            prop: &QString,
+        ) -> bool;
+
+        fn prism_app_root_object(app: &UniquePtr<App>) -> usize;
+
+        fn prism_app_object_name(app: &UniquePtr<App>, object: usize) -> QString;
+
+        unsafe fn prism_app_register_object(
+            app: Pin<&mut App>,
+            name: &QString,
+            object: Pin<&mut QObject>,
+        ) -> bool;
+
+
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
 
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
-
-        include!("cxx-qt-lib/qvariant.h");
-        type QVariant = cxx_qt_lib::QVariant;
 
         include!("cxx-qt-lib/qmap.h");
         type QMap_QString_QVariant =
@@ -71,134 +100,11 @@ pub(crate) mod ffi {
 
         include!("prism_host_shim.h");
 
-        fn prism_app_new(
-            import_path: &QString,
-            config_path: &QString,
-            persist: bool,
-            has_persist: bool,
-        ) -> UniquePtr<App>;
-
-        fn prism_app_create_window(app: Pin<&mut App>, kind: i32) -> usize;
-        fn prism_app_exec(app: Pin<&mut App>) -> i32;
-        fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
-        fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
-        fn prism_app_item_property_bool(
-            app: &UniquePtr<App>,
-            item: usize,
-            prop: &QString,
-        ) -> bool;
-        fn prism_app_root_object(app: &UniquePtr<App>) -> usize;
-        fn prism_app_object_name(app: &UniquePtr<App>, object: usize) -> QString;
-        unsafe fn prism_app_register_object(
-            app: Pin<&mut App>,
-            name: &QString,
-            object: Pin<&mut QObject>,
-        ) -> bool;
-
-        // Application-owned root QML and its handle-based control group.
-        // 应用根 QML 及其基于句柄的控制组。
-        fn prism_app_load_root(app: &UniquePtr<App>, url: &QString) -> bool;
-        fn prism_app_child_at(app: &UniquePtr<App>, object: usize, index: i32) -> usize;
-        // One meta-object call with an optional single QVariant argument. A
-        // QVariant argument matches any single-argument QML method; an absent
-        // one invokes the no-argument form. Returns whether the method was
-        // found and invoked.
-        // 零个或一个 QVariant 参数的元对象调用。QVariant 参数匹配任意单参数
-        // QML 方法；缺省时调用无参形式。返回方法是否被找到并调用。
-        unsafe fn prism_object_invoke_qarg(
-            object: usize,
-            name: &QString,
-            has_arg: bool,
-            arg: *const QVariant,
-        ) -> bool;
-        unsafe fn prism_object_property_qvariant(
-            object: usize,
-            prop: &QString,
-        ) -> QVariant;
-        fn prism_object_set_property_bool(object: usize, prop: &QString, value: bool);
-        fn prism_object_set_property_int(object: usize, prop: &QString, value: i32);
-        fn prism_object_set_property_real(object: usize, prop: &QString, value: f64);
-        fn prism_object_set_property_string(
-            object: usize,
-            prop: &QString,
-            value: &QString,
-        );
-        fn prism_app_register_context_string(
-            app: &UniquePtr<App>,
-            name: &QString,
-            value: &QString,
-        ) -> bool;
-        fn prism_app_register_context_bool(
-            app: &UniquePtr<App>,
-            name: &QString,
-            value: bool,
-        ) -> bool;
-        fn prism_app_register_context_int(
-            app: &UniquePtr<App>,
-            name: &QString,
-            value: i32,
-        ) -> bool;
-        fn prism_app_register_context_real(
-            app: &UniquePtr<App>,
-            name: &QString,
-            value: f64,
-        ) -> bool;
-        fn prism_app_register_context_string_list(
-            app: &UniquePtr<App>,
-            name: &QString,
-            values: &QStringList,
-        ) -> bool;
-        fn prism_app_register_context_map(
-            app: &UniquePtr<App>,
-            name: &QString,
-            values: &QMap_QString_QVariant,
-        ) -> bool;
-        fn prism_app_context_string(app: &UniquePtr<App>, name: &QString) -> QString;
-        fn prism_app_context_bool(app: &UniquePtr<App>, name: &QString) -> bool;
-        fn prism_app_context_int(app: &UniquePtr<App>, name: &QString) -> i32;
-        fn prism_app_context_real(app: &UniquePtr<App>, name: &QString) -> f64;
-        fn prism_app_context_string_list(
-            app: &UniquePtr<App>,
-            name: &QString,
-        ) -> QStringList;
-        fn prism_app_context_map(
-            app: &UniquePtr<App>,
-            name: &QString,
-        ) -> QMap_QString_QVariant;
-
-        // Window-control group over an app-owned root window handle. QQuickWindow
-        // stays opaque here: cxx-qt-lib already declares it (cxx-qt-lib/qwindow.h,
-        // pulled in by its qt_gui feature), and every function takes/returns plain
-        // values — the shim resolves the window below the handle itself.
-        // 自定义根窗口句柄上的窗口控制组。QQuickWindow 在此保持透明：cxx-qt-lib
-        // 已声明它（cxx-qt-lib/qwindow.h，其 qt_gui feature 引入），且所有函数只
-        // 收发普通值——shim 自行在句柄之下解析窗口。
-        fn prism_quick_window_show(object: usize);
-        fn prism_quick_window_activate(object: usize);
-        fn prism_quick_window_raise(object: usize);
-        fn prism_quick_window_hide(object: usize);
-        fn prism_quick_window_close(object: usize) -> bool;
-        fn prism_quick_window_show_maximized(object: usize);
-        fn prism_quick_window_show_minimized(object: usize);
-        fn prism_quick_window_show_normal(object: usize);
-        fn prism_quick_window_is_visible(object: usize) -> bool;
-        fn prism_quick_window_is_maximized(object: usize) -> bool;
-        fn prism_quick_window_is_minimized(object: usize) -> bool;
-        fn prism_quick_window_set_minimum_size(object: usize, width: i32, height: i32);
-        fn prism_quick_window_set_maximum_size(object: usize, width: i32, height: i32);
-        fn prism_quick_window_title(object: usize) -> QString;
-        fn prism_quick_window_resize(object: usize, width: i32, height: i32);
-
-        fn prism_qapp_application_name() -> QString;
-        fn prism_qapp_application_version() -> QString;
-        fn prism_qapp_organization_name() -> QString;
-        fn prism_qapp_application_display_name() -> QString;
-        fn prism_qapp_process_events();
-        fn prism_qapp_set_application_name(name: &QString);
-        fn prism_qapp_set_application_version(version: &QString);
-        fn prism_qapp_set_organization_name(name: &QString);
-        fn prism_qapp_set_application_display_name(name: &QString);
-
+        // (The application-root-QML / context-property / window-control /
+        // QApplication declarations live in bridge_root.rs; cxx merges both
+        // bridge modules into one C++ translation unit.)
+        // （应用根 QML / 上下文属性 / 窗口控制 / QApplication 声明位于
+        // bridge_root.rs；cxx 把两个桥接模块合并进同一个 C++ 翻译单元。）
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
         fn prism_window_resize(window: Pin<&mut Window>, width: i32, height: i32);
         fn prism_window_set_splash(

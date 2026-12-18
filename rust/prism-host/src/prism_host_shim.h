@@ -75,9 +75,9 @@ bool prism_app_register_object(prism::App &app, const QString &name,
 // 经 App::engine()->load() 加载一个应用根文档（对应 C++/Python 的
 // engine().load(url)）。句柄是裸地址：只要 App 存活且对象未销毁即有效；
 // QtObject 根的窗口作为其 QObject 子对象位于它之下。
-bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
+bool prism_app_load_root(std::size_t app,
                          const QString &url);
-std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
+std::size_t prism_app_child_at(std::size_t app,
                                std::size_t object, int index);
 
 // Value-typed context properties, registered before load_root like any other
@@ -85,32 +85,32 @@ std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
 // returns false instead of changing the type.
 // 值类型上下文属性；与任何上下文属性一样必须在 load_root 之前注册。同名已持有
 // 其他值类型时返回 false，而不是改类型。
-bool prism_app_register_context_string(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_string(std::size_t app,
                                        const QString &name,
                                        const QString &value);
-bool prism_app_register_context_bool(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_bool(std::size_t app,
                                      const QString &name, bool value);
-bool prism_app_register_context_int(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_int(std::size_t app,
                                     const QString &name, int value);
-bool prism_app_register_context_real(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_real(std::size_t app,
                                      const QString &name, double value);
-bool prism_app_register_context_string_list(
-    const std::unique_ptr<prism::App> &app, const QString &name,
-    const QStringList &values);
-bool prism_app_register_context_map(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_string_list(std::size_t app,
+                                            const QString &name,
+                                            const QStringList &values);
+bool prism_app_register_context_map(std::size_t app,
                                     const QString &name,
                                     const QVariantMap &values);
-QString prism_app_context_string(const std::unique_ptr<prism::App> &app,
+QString prism_app_context_string(std::size_t app,
                                  const QString &name);
-bool prism_app_context_bool(const std::unique_ptr<prism::App> &app,
+bool prism_app_context_bool(std::size_t app,
                             const QString &name);
-int prism_app_context_int(const std::unique_ptr<prism::App> &app,
+int prism_app_context_int(std::size_t app,
                           const QString &name);
-double prism_app_context_real(const std::unique_ptr<prism::App> &app,
+double prism_app_context_real(std::size_t app,
                               const QString &name);
-QStringList prism_app_context_string_list(const std::unique_ptr<prism::App> &app,
+QStringList prism_app_context_string_list(std::size_t app,
                                           const QString &name);
-QVariantMap prism_app_context_map(const std::unique_ptr<prism::App> &app,
+QVariantMap prism_app_context_map(std::size_t app,
                                   const QString &name);
 
 // One meta-object call with an optional single QVariant argument; returns

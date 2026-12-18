@@ -39,8 +39,9 @@ QObject *objectOf(std::size_t object) {
     return reinterpret_cast<QObject *>(object);
 }
 
-QQmlContext *contextOf(const std::unique_ptr<prism::App> &app) {
-    QQmlApplicationEngine *engine = app ? app->engine() : nullptr;
+QQmlContext *contextOf(std::size_t appAddress) {
+    const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
+    QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
     return engine ? engine->rootContext() : nullptr;
 }
 
@@ -69,10 +70,10 @@ QVariant readProperty(std::size_t object, const QString &prop) {
 // 枚举某个句柄的子项：句柄为 0 时列出经 load() 加载的全部对象；传地址时只列该
 // 对象自己的 children()，覆盖 QtObject 根之下的 QObject 子对象（Fluent.Windows
 // 实例）。不走 childItems()：根此时可能还不是 QQuickItem。
-QList<QObject *> childrenFor(const std::unique_ptr<prism::App> &app,
-                             std::size_t object) {
+QList<QObject *> childrenFor(std::size_t appAddress, std::size_t object) {
+    const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
     if (object == 0) {
-        QQmlApplicationEngine *engine = app ? app->engine() : nullptr;
+        QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
         return engine ? engine->rootObjects() : QList<QObject *>();
     }
     QObject *parent = objectOf(object);
@@ -81,9 +82,9 @@ QList<QObject *> childrenFor(const std::unique_ptr<prism::App> &app,
 
 } // namespace
 
-bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
-                         const QString &url) {
-    QQmlApplicationEngine *engine = app ? app->engine() : nullptr;
+bool prism_app_load_root(std::size_t appAddress, const QString &url) {
+    const auto *app = reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
+    QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
     if (!engine)
         return false;
     // QQmlApplicationEngine::load returns void and reports failures through
@@ -96,9 +97,9 @@ bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
     return engine->rootObjects().size() > before;
 }
 
-std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
+std::size_t prism_app_child_at(std::size_t appAddress,
                                std::size_t object, int index) {
-    const QList<QObject *> children = childrenFor(app, object);
+    const QList<QObject *> children = childrenFor(appAddress, object);
     if (index < 0 || index >= children.size())
         return 0;
     return reinterpret_cast<std::size_t>(children.at(index));
@@ -130,11 +131,11 @@ QVariant prism_object_property_qvariant(std::size_t object,
 // 同名同种类型的注册保持有效：用另一种类型再次注册时返回 false，而不是悄悄改
 // 类型。QML 直接读取上下文属性，因此不存在所有权转移——与
 // prism_app_register_object 不同，调用方的值会被复制进上下文。
-bool registerValueContext(const std::unique_ptr<prism::App> &app,
+bool registerValueContext(std::size_t appAddress,
                           const QString &name, const QVariant &value,
                           void (*setter)(QQmlContext *, const QString &,
                                          const QVariant &)) {
-    QQmlContext *context = contextOf(app);
+    QQmlContext *context = contextOf(appAddress);
     if (!context)
         return false;
     const QVariant current = context->contextProperty(name);
@@ -176,77 +177,77 @@ void setContextMap(QQmlContext *context, const QString &name,
     context->setContextProperty(name, value.value<QVariantMap>());
 }
 
-QVariant contextValue(const std::unique_ptr<prism::App> &app,
+QVariant contextValue(std::size_t appAddress,
                       const QString &name) {
-    QQmlContext *context = contextOf(app);
+    QQmlContext *context = contextOf(appAddress);
     return context ? context->contextProperty(name) : QVariant();
 }
 
 } // namespace
 
-bool prism_app_register_context_string(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_string(std::size_t appAddress,
                                        const QString &name,
                                        const QString &value) {
-    return registerValueContext(app, name, QVariant(value),
+    return registerValueContext(appAddress, name, QVariant(value),
                                 setContextString);
 }
 
-bool prism_app_register_context_bool(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_bool(std::size_t appAddress,
                                      const QString &name, bool value) {
-    return registerValueContext(app, name, QVariant(value), setContextBool);
+    return registerValueContext(appAddress, name, QVariant(value), setContextBool);
 }
 
-bool prism_app_register_context_int(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_int(std::size_t appAddress,
                                     const QString &name, int value) {
-    return registerValueContext(app, name, QVariant(value), setContextInt);
+    return registerValueContext(appAddress, name, QVariant(value), setContextInt);
 }
 
-bool prism_app_register_context_real(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_real(std::size_t appAddress,
                                      const QString &name, double value) {
-    return registerValueContext(app, name, QVariant(value), setContextReal);
+    return registerValueContext(appAddress, name, QVariant(value), setContextReal);
 }
 
-bool prism_app_register_context_string_list(
-    const std::unique_ptr<prism::App> &app, const QString &name,
-    const QStringList &values) {
-    return registerValueContext(app, name, QVariant(values),
+bool prism_app_register_context_string_list(std::size_t appAddress,
+                                            const QString &name,
+                                            const QStringList &values) {
+    return registerValueContext(appAddress, name, QVariant(values),
                                 setContextStringList);
 }
 
-bool prism_app_register_context_map(const std::unique_ptr<prism::App> &app,
+bool prism_app_register_context_map(std::size_t appAddress,
                                     const QString &name,
                                     const QVariantMap &values) {
-    return registerValueContext(app, name, QVariant(values), setContextMap);
+    return registerValueContext(appAddress, name, QVariant(values), setContextMap);
 }
 
-QString prism_app_context_string(const std::unique_ptr<prism::App> &app,
+QString prism_app_context_string(std::size_t appAddress,
                                  const QString &name) {
-    return contextValue(app, name).toString();
+    return contextValue(appAddress, name).toString();
 }
 
-bool prism_app_context_bool(const std::unique_ptr<prism::App> &app,
+bool prism_app_context_bool(std::size_t appAddress,
                             const QString &name) {
-    return contextValue(app, name).toBool();
+    return contextValue(appAddress, name).toBool();
 }
 
-int prism_app_context_int(const std::unique_ptr<prism::App> &app,
+int prism_app_context_int(std::size_t appAddress,
                           const QString &name) {
-    return contextValue(app, name).toInt();
+    return contextValue(appAddress, name).toInt();
 }
 
-double prism_app_context_real(const std::unique_ptr<prism::App> &app,
+double prism_app_context_real(std::size_t appAddress,
                               const QString &name) {
-    return contextValue(app, name).toDouble();
+    return contextValue(appAddress, name).toDouble();
 }
 
-QStringList prism_app_context_string_list(const std::unique_ptr<prism::App> &app,
+QStringList prism_app_context_string_list(std::size_t appAddress,
                                           const QString &name) {
-    return contextValue(app, name).value<QStringList>();
+    return contextValue(appAddress, name).value<QStringList>();
 }
 
-QVariantMap prism_app_context_map(const std::unique_ptr<prism::App> &app,
+QVariantMap prism_app_context_map(std::size_t appAddress,
                                   const QString &name) {
-    return contextValue(app, name).value<QVariantMap>();
+    return contextValue(appAddress, name).value<QVariantMap>();
 }
 
 // ==================== Window control for app-owned roots 自定义根窗口的控制 ====================

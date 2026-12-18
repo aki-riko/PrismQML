@@ -12,7 +12,23 @@
 use cxx_qt_lib::{QMapPair_QString_QVariant, QMap, QStringList, QString, QVariant};
 
 use crate::app::App;
-use crate::ffi;
+use crate::bridge_root::ffi_root as _root_ffi;
+
+// The root bridge takes the prism::App as a raw address: a second
+// UniquePtr<prism::App> generated in that module would duplicate cxx's
+// unique_ptr runtime symbols at link time (LNK2005 against bridge.rs).
+// Safety contract for every caller: the address stays valid while the App is
+// alive, and the GUI thread performs every call.
+// 根桥接以裸地址接收 prism::App：该模块再生成一份 UniquePtr<prism::App> 会在
+// 链接期与 bridge.rs 的 cxx unique_ptr 运行时符号重复（LNK2005）。每个调用方的
+// 安全契约：App 存活期间地址有效，且所有调用都在 GUI 线程进行。
+fn app_address(app: &App) -> usize {
+    // The shim reinterprets the address back into
+    // `const std::unique_ptr<prism::App> *`; cxx passes usize verbatim.
+    // shim 把地址重新解释回 `const std::unique_ptr<prism::App> *`；cxx 原样
+    // 传递 usize。
+    std::ptr::addr_of!(app.inner) as usize
+}
 
 /// One loaded application root object. The handle borrows nothing: it stays
 /// valid while the App lives and the underlying QObject is not destroyed.
@@ -63,7 +79,7 @@ impl RootObject {
     /// 是该对象的子项（只走 `children()`——不走 childItems()，见 C++ 侧）。
     pub fn child_count(&self, object: usize) -> i32 {
         let mut count = 0;
-        while ffi::prism_app_child_at(&self.app_ref().inner, object, count) != 0 {
+        while _root_ffi::prism_app_child_at(app_address(self.app_ref()), object, count) != 0 {
             count += 1;
         }
         count
@@ -72,7 +88,7 @@ impl RootObject {
     /// The child handle at `index`, or 0 when out of range.
     /// `index` 处的子项句柄；越界时返回 0。
     pub fn child_at(&self, object: usize, index: i32) -> usize {
-        ffi::prism_app_child_at(&self.app_ref().inner, object, index)
+        _root_ffi::prism_app_child_at(app_address(self.app_ref()), object, index)
     }
 
     /// Recursively find a descendant by `objectName`, depth-first in
@@ -169,7 +185,7 @@ fn read_property(object: usize, prop: &str) -> QVariant {
     // the App lives; the shim only reads its property on the GUI thread.
     // 安全性：句柄是 App 存活期间由本 crate 返回的活动 QObject 地址；shim 只在
     // GUI 线程上读取其属性。
-    unsafe { ffi::prism_object_property_qvariant(object, &QString::from(prop)) }
+    unsafe { _root_ffi::prism_object_property_qvariant(object, &QString::from(prop)) }
 }
 
 fn invoke_with_arg(object: usize, name: &str, arg: Option<&QVariant>) -> bool {
@@ -180,8 +196,8 @@ fn invoke_with_arg(object: usize, name: &str, arg: Option<&QVariant>) -> bool {
     match arg {
         // Safety: `value` outlives the call as a local.
         // 安全性：`value` 作为局部变量在整个调用期间存活。
-        Some(value) => unsafe { ffi::prism_object_invoke_qarg(object, &name, true, value) },
-        None => unsafe { ffi::prism_object_invoke_qarg(object, &name, false, std::ptr::null()) },
+        Some(value) => unsafe { _root_ffi::prism_object_invoke_qarg(object, &name, true, value) },
+        None => unsafe { _root_ffi::prism_object_invoke_qarg(object, &name, false, std::ptr::null()) },
     }
 }
 
@@ -197,10 +213,10 @@ impl App {
     /// ——供自带 `main.qml` 的应用使用，替代 `create_window`。值类型上下文属性
     /// 必须先注册：QML 在加载期解析它们。
     pub fn load_root(&self, url: &str) -> Result<RootObject, String> {
-        if !ffi::prism_app_load_root(&self.inner, &QString::from(url)) {
+        if !_root_ffi::prism_app_load_root(app_address(self), &QString::from(url)) {
             return Err(format!("failed to load root QML: {url}"));
         }
-        let ptr = ffi::prism_app_child_at(&self.inner, 0, 0);
+        let ptr = _root_ffi::prism_app_child_at(app_address(self), 0, 0);
         if ptr == 0 {
             return Err("root QML loaded without a root object".to_owned());
         }
@@ -230,19 +246,19 @@ impl App {
     /// 在裸句柄上写入对象属性（含 `RootObject::find_child_by_name` 的结果）。
     /// 该属性上的 QML 绑定与普通属性写入一样重新求值。
     pub fn set_property_bool(&mut self, object: usize, prop: &str, value: bool) {
-        ffi::prism_object_set_property_bool(object, &QString::from(prop), value);
+        _root_ffi::prism_object_set_property_bool(object, &QString::from(prop), value);
     }
 
     pub fn set_property_i32(&mut self, object: usize, prop: &str, value: i32) {
-        ffi::prism_object_set_property_int(object, &QString::from(prop), value);
+        _root_ffi::prism_object_set_property_int(object, &QString::from(prop), value);
     }
 
     pub fn set_property_f64(&mut self, object: usize, prop: &str, value: f64) {
-        ffi::prism_object_set_property_real(object, &QString::from(prop), value);
+        _root_ffi::prism_object_set_property_real(object, &QString::from(prop), value);
     }
 
     pub fn set_property_string(&mut self, object: usize, prop: &str, value: &str) {
-        ffi::prism_object_set_property_string(
+        _root_ffi::prism_object_set_property_string(
             object,
             &QString::from(prop),
             &QString::from(value),
@@ -260,8 +276,8 @@ impl App {
     /// （已加载的文档也可以：名称是惰性解析的）。`name` 已持有非字符串上下文属性
     /// 时为 false；另见 [`App::register_context_bool`] 等同族方法。
     pub fn register_context_string(&mut self, name: &str, value: &str) -> bool {
-        ffi::prism_app_register_context_string(
-            &self.inner,
+        _root_ffi::prism_app_register_context_string(
+            app_address(self),
             &QString::from(name),
             &QString::from(value),
         )
@@ -270,21 +286,21 @@ impl App {
     /// Register a boolean context property; see [`App::register_context_string`].
     /// 注册布尔上下文属性；参见 [`App::register_context_string`]。
     pub fn register_context_bool(&mut self, name: &str, value: bool) -> bool {
-        ffi::prism_app_register_context_bool(&self.inner, &QString::from(name), value)
+        _root_ffi::prism_app_register_context_bool(app_address(self), &QString::from(name), value)
     }
 
     /// Register an integer context property; see
     /// [`App::register_context_string`].
     /// 注册整数上下文属性；参见 [`App::register_context_string`]。
     pub fn register_context_i32(&mut self, name: &str, value: i32) -> bool {
-        ffi::prism_app_register_context_int(&self.inner, &QString::from(name), value)
+        _root_ffi::prism_app_register_context_int(app_address(self), &QString::from(name), value)
     }
 
     /// Register a floating-point context property; see
     /// [`App::register_context_string`].
     /// 注册浮点上下文属性；参见 [`App::register_context_string`]。
     pub fn register_context_f64(&mut self, name: &str, value: f64) -> bool {
-        ffi::prism_app_register_context_real(&self.inner, &QString::from(name), value)
+        _root_ffi::prism_app_register_context_real(app_address(self), &QString::from(name), value)
     }
 
     /// Register a string-list context property; see
@@ -292,8 +308,8 @@ impl App {
     /// 注册字符串列表上下文属性；参见 [`App::register_context_string`]。
     pub fn register_context_string_list(&mut self, name: &str, values: &[&str]) -> bool {
         let list: QStringList = values.iter().map(|item| QString::from(*item)).collect();
-        ffi::prism_app_register_context_string_list(
-            &self.inner,
+        _root_ffi::prism_app_register_context_string_list(
+            app_address(self),
             &QString::from(name),
             &list,
         )
@@ -309,7 +325,7 @@ impl App {
         for (key, value) in values {
             map.insert_clone(&QString::from(*key), &QVariant::from(&QString::from(*value)));
         }
-        ffi::prism_app_register_context_map(&self.inner, &QString::from(name), &map)
+        _root_ffi::prism_app_register_context_map(app_address(self), &QString::from(name), &map)
     }
 
     /// Read back one registered context property; see
@@ -318,25 +334,25 @@ impl App {
     /// 回读一个已注册的上下文属性；参见 [`App::register_context_string`]。未注册的
     /// 名称返回该类型的默认值。
     pub fn context_string(&self, name: &str) -> String {
-        ffi::prism_app_context_string(&self.inner, &QString::from(name)).to_string()
+        _root_ffi::prism_app_context_string(app_address(self), &QString::from(name)).to_string()
     }
 
     pub fn context_bool(&self, name: &str) -> bool {
-        ffi::prism_app_context_bool(&self.inner, &QString::from(name))
+        _root_ffi::prism_app_context_bool(app_address(self), &QString::from(name))
     }
 
     pub fn context_i32(&self, name: &str) -> i32 {
-        ffi::prism_app_context_int(&self.inner, &QString::from(name))
+        _root_ffi::prism_app_context_int(app_address(self), &QString::from(name))
     }
 
     pub fn context_f64(&self, name: &str) -> f64 {
-        ffi::prism_app_context_real(&self.inner, &QString::from(name))
+        _root_ffi::prism_app_context_real(app_address(self), &QString::from(name))
     }
 
     /// The registered string list; unregistered or empty yields no items.
     /// 已注册的字符串列表；未注册或为空时没有元素。
     pub fn context_string_list(&self, name: &str) -> Vec<String> {
-        ffi::prism_app_context_string_list(&self.inner, &QString::from(name))
+        _root_ffi::prism_app_context_string_list(app_address(self), &QString::from(name))
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -347,7 +363,7 @@ impl App {
     /// 已注册的 map 按 Qt 容器顺序输出为 `(键, 值)` 对；未注册或为空时没有条目。
     pub fn context_map(&self, name: &str) -> Vec<(String, String)> {
         let map: QMap<QMapPair_QString_QVariant> =
-            ffi::prism_app_context_map(&self.inner, &QString::from(name));
+            _root_ffi::prism_app_context_map(app_address(self), &QString::from(name));
         map.iter()
             .map(|(key, value)| {
                 (
@@ -364,7 +380,7 @@ impl App {
     /// Python's `App.processEvents()`.
     /// 不进事件循环地处理待处理的应用事件，对应 Python 的 `App.processEvents()`。
     pub fn process_events(&mut self) {
-        ffi::prism_qapp_process_events();
+        _root_ffi::prism_qapp_process_events();
     }
 
     /// Set the application name, like Python's `App.setApplicationName()`.
@@ -372,44 +388,44 @@ impl App {
     /// 设置应用名，对应 Python 的 `App.setApplicationName()`；用
     /// [`App::application_name`] 回读。
     pub fn set_application_name(&mut self, name: &str) {
-        ffi::prism_qapp_set_application_name(&QString::from(name));
+        _root_ffi::prism_qapp_set_application_name(&QString::from(name));
     }
 
     /// Set the application version; read it back with
     /// [`App::application_version`].
     /// 设置应用版本；用 [`App::application_version`] 回读。
     pub fn set_application_version(&mut self, version: &str) {
-        ffi::prism_qapp_set_application_version(&QString::from(version));
+        _root_ffi::prism_qapp_set_application_version(&QString::from(version));
     }
 
     /// Set the organization name; read it back with
     /// [`App::organization_name`].
     /// 设置组织名；用 [`App::organization_name`] 回读。
     pub fn set_organization_name(&mut self, name: &str) {
-        ffi::prism_qapp_set_organization_name(&QString::from(name));
+        _root_ffi::prism_qapp_set_organization_name(&QString::from(name));
     }
 
     /// Set the application display name; read it back with
     /// [`App::application_display_name`].
     /// 设置应用显示名；用 [`App::application_display_name`] 回读。
     pub fn set_application_display_name(&mut self, name: &str) {
-        ffi::prism_qapp_set_application_display_name(&QString::from(name));
+        _root_ffi::prism_qapp_set_application_display_name(&QString::from(name));
     }
 
     pub fn application_name(&self) -> String {
-        ffi::prism_qapp_application_name().to_string()
+        _root_ffi::prism_qapp_application_name().to_string()
     }
 
     pub fn application_version(&self) -> String {
-        ffi::prism_qapp_application_version().to_string()
+        _root_ffi::prism_qapp_application_version().to_string()
     }
 
     pub fn organization_name(&self) -> String {
-        ffi::prism_qapp_organization_name().to_string()
+        _root_ffi::prism_qapp_organization_name().to_string()
     }
 
     pub fn application_display_name(&self) -> String {
-        ffi::prism_qapp_application_display_name().to_string()
+        _root_ffi::prism_qapp_application_display_name().to_string()
     }
 }
 
@@ -426,23 +442,23 @@ pub struct QuickWindowControl<'a> {
 
 impl QuickWindowControl<'_> {
     pub fn show(&mut self) {
-        ffi::prism_quick_window_show(self.object);
+        _root_ffi::prism_quick_window_show(self.object);
     }
 
     /// Activate the window and give it focus (`requestActivate`).
     /// 激活窗口并使其获得焦点（`requestActivate`）。
     pub fn activate(&mut self) {
-        ffi::prism_quick_window_activate(self.object);
+        _root_ffi::prism_quick_window_activate(self.object);
     }
 
     /// Raise the window above its sibling windows (`raise_`).
     /// 把窗口提升到同级窗口之上（`raise_`）。
     pub fn raise(&mut self) {
-        ffi::prism_quick_window_raise(self.object);
+        _root_ffi::prism_quick_window_raise(self.object);
     }
 
     pub fn hide(&mut self) {
-        ffi::prism_quick_window_hide(self.object);
+        _root_ffi::prism_quick_window_hide(self.object);
     }
 
     /// Accept the close request; false when no window was found below the
@@ -450,48 +466,48 @@ impl QuickWindowControl<'_> {
     /// 接受关闭请求；句柄之下未找到窗口或关闭被拒时为 false。镜像 Python 的
     /// `Window.close`。
     pub fn close(&mut self) -> bool {
-        ffi::prism_quick_window_close(self.object)
+        _root_ffi::prism_quick_window_close(self.object)
     }
 
     pub fn show_maximized(&mut self) {
-        ffi::prism_quick_window_show_maximized(self.object);
+        _root_ffi::prism_quick_window_show_maximized(self.object);
     }
 
     pub fn show_minimized(&mut self) {
-        ffi::prism_quick_window_show_minimized(self.object);
+        _root_ffi::prism_quick_window_show_minimized(self.object);
     }
 
     pub fn show_normal(&mut self) {
-        ffi::prism_quick_window_show_normal(self.object);
+        _root_ffi::prism_quick_window_show_normal(self.object);
     }
 
     pub fn is_visible(&mut self) -> bool {
-        ffi::prism_quick_window_is_visible(self.object)
+        _root_ffi::prism_quick_window_is_visible(self.object)
     }
 
     pub fn is_maximized(&mut self) -> bool {
-        ffi::prism_quick_window_is_maximized(self.object)
+        _root_ffi::prism_quick_window_is_maximized(self.object)
     }
 
     pub fn is_minimized(&mut self) -> bool {
-        ffi::prism_quick_window_is_minimized(self.object)
+        _root_ffi::prism_quick_window_is_minimized(self.object)
     }
 
     pub fn set_minimum_size(&mut self, width: i32, height: i32) {
-        ffi::prism_quick_window_set_minimum_size(self.object, width, height);
+        _root_ffi::prism_quick_window_set_minimum_size(self.object, width, height);
     }
 
     pub fn set_maximum_size(&mut self, width: i32, height: i32) {
-        ffi::prism_quick_window_set_maximum_size(self.object, width, height);
+        _root_ffi::prism_quick_window_set_maximum_size(self.object, width, height);
     }
 
     /// The window title; empty when no window was found below the handle.
     /// 窗口标题；句柄之下未找到窗口时为空串。
     pub fn window_title(&mut self) -> String {
-        ffi::prism_quick_window_title(self.object).to_string()
+        _root_ffi::prism_quick_window_title(self.object).to_string()
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {
-        ffi::prism_quick_window_resize(self.object, width, height);
+        _root_ffi::prism_quick_window_resize(self.object, width, height);
     }
 }

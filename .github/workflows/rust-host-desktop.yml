@@ -170,7 +170,7 @@ jobs:
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --features selfcheck
+          --example basic --example gallery --example root_probe --features selfcheck
       # crates.io package gate: stage the crate with its vendored C++/QML
       # sources and let `cargo package` build the packed tarball in isolation,
       # proving the published crate compiles without the repository tree.
@@ -264,6 +264,39 @@ jobs:
             echo "gallery smoke missing GALLERY_SHUTDOWN ok"
             exit 1
           }
+      # R5 root-QML selfcheck: loads a Gitora-shaped application root through
+      # load_root and asserts value context properties, meta-object calls,
+      # property access and the window-control group. Same display setup as
+      # the real-window selfcheck above (Xvfb on Linux, offscreen fallback on
+      # macOS); any FAIL line or missing ROOT_SELFCHECK_OK fails the job.
+      # R5 根 QML 自检：经 load_root 加载仿 Gitora 的应用根，断言值类型上下文属
+      # 性、元对象调用、属性访问与窗口控制组。显示环境与上方真实窗口自检一致
+      # （Linux 用 Xvfb，macOS 回退 offscreen）；任何 FAIL 行或缺少
+      # ROOT_SELFCHECK_OK 即失败。
+      - name: Run root QML selfcheck
+        shell: bash
+        run: |
+          LOG=".artifacts/rust/prism-host/root-probe.out"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/root_probe 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          else
+            .artifacts/rust/target/release/examples/root_probe 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          fi
+          if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "root probe failed with exit code $RUN_STATUS"
+            exit 1
+          fi
+          grep -q "ROOT_SELFCHECK_OK" "$LOG" || {
+            echo "root probe missing ROOT_SELFCHECK_OK"
+            exit 1
+          }
+          if grep -q "FAIL" "$LOG"; then
+            echo "root probe emitted a FAIL check"
+            exit 1
+          fi
       # Reporting loops: the crash is intermittent (roughly one run in two),
       # so the comparison experiments must produce samples regardless of the
       # main step's outcome — otherwise the only runs that yield data are

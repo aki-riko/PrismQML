@@ -24,6 +24,12 @@
 #![allow(non_snake_case)]
 
 mod bridge;
+// Second cxx-qt bridge module (application root QML, context properties,
+// app-window control, QApplication values); cxx merges both into one C++ TU.
+// 第二个 cxx-qt 桥接模块（应用根 QML、上下文属性、自定义根窗口控制、
+// QApplication 取值）；cxx 把两者合并进同一个 C++ 翻译单元。
+#[path = "bridge_root.rs"]
+mod bridge_root;
 
 pub(crate) use bridge::ffi;
 

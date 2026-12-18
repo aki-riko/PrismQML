@@ -48,7 +48,7 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --features selfcheck
+          --example basic --example gallery --example root_probe --features selfcheck
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -147,6 +147,27 @@ jobs:
             throw "grabbed png looks solid (distinct sampled colors = $($colors.Count))"
           }
           Write-Host "GALLERY_GRAB_OK size=${pngWidth}x${pngHeight} distinctColors=$($colors.Count)"
+      # R5 root-QML selfcheck: loads a Gitora-shaped application root through
+      # load_root, asserts value context properties, meta-object calls,
+      # property access and the window-control group; fails on any FAIL line.
+      # R5 根 QML 自检：经 load_root 加载仿 Gitora 的应用根，断言值类型上下文
+      # 属性、元对象调用、属性访问与窗口控制组；任何 FAIL 行即失败。
+      - name: Run root QML selfcheck
+        shell: pwsh
+        run: |
+          $exe = ".artifacts/rust/target/release/examples/root_probe.exe"
+          $log = ".artifacts/rust/prism-host/root-probe.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "root probe failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Select-String -Path $log -Pattern "ROOT_SELFCHECK_OK" -SimpleMatch)) {
+            throw "root probe missing ROOT_SELFCHECK_OK"
+          }
+          if (Select-String -Path $log -Pattern "FAIL" -SimpleMatch) {
+            throw "root probe emitted a FAIL check"
+          }
+          Write-Host "ROOT_PROBE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -159,4 +180,5 @@ jobs:
             .artifacts/rust/prism-host/gallery-smoke/
             .artifacts/rust/prism-host/gallery-grab.out
             .artifacts/rust/prism-host/gallery-grab.png
+            .artifacts/rust/prism-host/root-probe.out
           if-no-files-found: warn
