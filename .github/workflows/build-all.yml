@@ -639,7 +639,7 @@ jobs:
           test "$(grep -c '^#if __has_builtin(__yield)' "$QYIELD")" = "0"
           # END qyieldcpu-patch
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
-            --target aarch64-apple-ios-sim --lib
+            --features ios-probe --target aarch64-apple-ios-sim --lib
       - name: Upload Rust host iOS simulator library
         uses: actions/upload-artifact@v4
         with:

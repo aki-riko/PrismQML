@@ -49,16 +49,18 @@ fn require_app() -> App {
 /// 从 `&mut Probe` 出发，无论经由 `RefCell` 重借还是直接读 `&'static mut`
 /// 字段，`create_window` 的返回生命周期都被压到本次 `&mut self` 的 `'1`，
 /// `'1: 'static` 不成立——自引用结构体在安全 Rust 写不出来。因此 `window`
-/// 不存句柄，只存 `root_object()` 返回的句柄表 id（`Option<QmlObject>` 的
-/// id，无生命周期）；对象由 prism::App 持有，窗口活到进程结束，id 全程有效。
+/// 不存句柄，只在构建时把 `root_object()` 的句柄表 id 经句柄表解析成根对象
+/// 的 QObject* 数值存下（C ABI 导出值，无生命周期）；对象由 prism::App 持有，
+/// 窗口活到进程结束，指针全程有效。
 /// Lifetime rationale (rustc-verified, not inferred): `Window<'a>` holds a
 /// `&'a mut App`; from `&mut Probe`, whether reborrowed through `RefCell` or
 /// read from a `&'static mut` field, `create_window`'s result lifetime is
 /// always the `'1` of this `&mut self`, and `'1: 'static` fails — a
 /// self-referential struct is not writable in safe Rust. So `window` stores
-/// no handle, only the `root_object()` table id (the id of its
-/// `Option<QmlObject>`, lifetime-free); the object is owned by prism::App and
-/// the window lives until process exit, so the id stays valid throughout.
+/// no handle: at build time the `root_object()` table id is resolved through
+/// the handle table into the root's QObject* as a number (the C ABI export
+/// value, lifetime-free); the object is owned by prism::App and the window
+/// lives until process exit, so the pointer stays valid throughout.
 struct Probe {
     /// 进程级 App（`Box::leak` 得 `'static` 借用）：prism::App 本就只允许
     /// 构造一次，探针进程也不会在 finish 后复用。
@@ -66,10 +68,13 @@ struct Probe {
     /// only be constructed once and the probe process is not reused after
     /// finish.
     app: &'static mut App,
-    /// 窗口根对象的句柄表 id；非 0 即 PrismQML 组件加载成功。不存 Window
-    /// 句柄，原因见结构体注释。
-    /// Handle-table id of the window root; non-zero means the PrismQML
-    /// component loaded. No Window handle is kept (see the struct doc).
+    /// 窗口根对象的 QObject* 数值（C ABI 导出值）；非 0 即 PrismQML 组件
+    /// 加载成功。main.cpp 把它当指针 reinterpret，故必须是真指针而不是句柄表
+    /// id。不存 Window 句柄，原因见结构体注释。
+    /// The window root's QObject* as a number (the C ABI export value);
+    /// non-zero means the PrismQML component loaded. main.cpp reinterprets
+    /// it as a pointer, so it must be a real pointer, not a handle-table id.
+    /// No Window handle is kept (see the struct doc).
     root: usize,
     /// 探针页对象是否已在根对象子树中找到（page 检查；由 C++ 侧
     /// prism_ios_probe_page 报告）。/ Whether the probe page object was
@@ -124,11 +129,22 @@ impl Probe {
             NavPosition::Top,
         );
         window.show();
-        // The C ABI export below still reports the raw table id to the Qt
-        // side (main.cpp reinterprets nothing; it only checks non-zero).
-        // 下方的 C ABI 导出仍向 Qt 侧报告裸句柄表 id（main.cpp 不再 reinterpret，
-        // 只判非零）。
-        let root = window.root_object().map_or(0, |handle| handle.id());
+        // The C ABI export must hand main.cpp a real QObject* — it
+        // reinterprets the exported value as a pointer everywhere (qmlEngine,
+        // setParent, findChild, frameSwapped connection), not just for the
+        // non-zero check. raw_qobject_for_probe resolves the handle-table id
+        // through the QPointer table while the object is certainly alive; a
+        // dead handle yields 0 and the Qt side already treats 0 as failure
+        // everywhere.
+        // C ABI 导出必须交给 main.cpp 真正的 QObject*——它在所有位置都把导出值按
+        // 指针 reinterpret（qmlEngine、setParent、findChild、frameSwapped 连
+        // 接），不只是做非零判断。raw_qobject_for_probe 趁对象必然存活时经
+        // QPointer 句柄表解析句柄表 id；句柄失效则返回 0，Qt 侧各处都已把 0
+        // 当作失败处理。
+        let root: usize = window
+            .root_object()
+            .and_then(|handle| handle.raw_qobject_for_probe())
+            .unwrap_or(0);
         self.root = root;
         // 页面索引与根对象双条件即 window 检查；root 记录在此处，qml 检查
         // 由 root() 另行判定。
@@ -297,6 +313,12 @@ extern "C" fn prism_ios_probe_window() -> bool {
     with_probe_or("window", false, |probe| probe.build_window())
 }
 
+/// iOS probe only: the C ABI root export. Gated with the `ios-probe`
+/// feature so regular builds do not carry it; main.cpp links only in the
+/// iOS probe build, which enables the feature.
+/// 仅 iOS 探针：C ABI 根导出。以 `ios-probe` feature 门控，常规构建不携带；
+/// main.cpp 只在启用该 feature 的 iOS 探针构建里链接。
+#[cfg(feature = "ios-probe")]
 #[no_mangle]
 extern "C" fn prism_ios_probe_root() -> usize {
     trace_thread("root");

@@ -100,6 +100,9 @@ pub(crate) mod ffi_root {
         // （crate C++ 一侧恰在本 cfg 开启时定义 PRISM_HOST_SELFCHECK）。
         #[cfg(feature = "selfcheck")]
         fn prism_selfcheck_flush_deferred_delete();
+
+        // iOS 探针解析器是纯 C ABI（shim 中的 extern "C"），不是 bridge 函数；
+        // 以下方 extern 块声明，避免生成的 bridge 寻找 cxxbridge 符号。
         unsafe fn prism_object_invoke_qarg(
             object: usize,
             name: &QString,
@@ -213,5 +216,20 @@ pub(crate) mod ffi_root {
         fn prism_qapp_set_application_version(version: &QString);
         fn prism_qapp_set_organization_name(name: &QString);
         fn prism_qapp_set_application_display_name(name: &QString);
+    }
+}
+
+// Plain-C handle resolver for the iOS probe executable (declared extern "C"
+// in shim_rootqml.cpp). Outside the bridge: the cxx bridge would otherwise
+// emit a cxxbridge symbol that nothing defines for this entry.
+// 供 iOS 探针可执行体使用的纯 C 句柄解析器（shim_rootqml.cpp 中以 extern "C"
+// 声明）。位于 bridge 之外：否则 cxx bridge 会为此条目生成无人定义的
+// cxxbridge 符号。
+#[cfg(feature = "ios-probe")]
+pub(crate) mod host_probe_ffi {
+    use super::ffi_root::QObject;
+
+    extern "C" {
+        pub(crate) fn prism_host_resolve_object(handle: usize) -> *const QObject;
     }
 }

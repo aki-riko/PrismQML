@@ -46,6 +46,11 @@ cmake = "0.1"
 # The real-window self-check is a test tool; keep it out of the default API.
 # 真实窗口自检属于测试工具，默认 API 不暴露。
 selfcheck = []
+# The iOS probe executable needs real QObject pointers across its C ABI, not
+# handle-table ids; the raw-pointer accessor stays gated behind this feature.
+# iOS 探针可执行体的 C ABI 需要真实 QObject 指针而非句柄表 id；裸指针访问器
+# 以此 feature 为门控。
+ios-probe = []
 
 # CI requires a warning-free Rust build; deny warnings for this package's
 # targets only, so third-party dependency warnings stay out of the policy.

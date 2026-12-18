@@ -86,6 +86,36 @@ impl QmlObject {
         _root_ffi::prism_selfcheck_flush_deferred_delete();
     }
 
+    /// The underlying QObject's address for probe hosts whose C ABI consumes
+    /// real pointers (iOS probe executable). `None` when the handle is empty
+    /// or the object behind it is gone. Not part of the typed facade: gated
+    /// behind the `ios-probe` feature like the selfcheck-only entries.
+    /// 底层 QObject 的地址，供 C ABI 消费真指针的探针宿主（iOS 探针可执行体）
+    /// 使用。句柄为空或背后对象已消失时为 `None`。不属于类型化门面：与仅自检
+    /// 入口一样以 `ios-probe` feature 门控。
+    #[cfg(feature = "ios-probe")]
+    pub fn raw_qobject_for_probe(&self) -> Option<usize> {
+        if self.id == 0 {
+            return None;
+        }
+        // The bridge declares this safe: the shim resolves the id through
+        // its QPointer table and returns either a live object or null.
+        // 桥接将其声明为安全函数：shim 经其 QPointer 句柄表解析该 id，返回存活
+        // 对象或空指针。
+        // Safety: the shim resolves the id through its QPointer table and
+        // returns either a live object or null; the pointer is only used to
+        // obtain its address within this expression.
+        // 安全性：shim 经其 QPointer 句柄表解析该 id，返回存活对象或空指针；
+        // 裸指针仅在本表达式内用于取地址。
+        let ptr =
+            unsafe { crate::bridge_root::host_probe_ffi::prism_host_resolve_object(self.id) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(ptr as usize)
+        }
+    }
+
     /// Whether the underlying object is still alive (the App is alive and the
     /// QPointer has not cleared). False after the object was destroyed or the
     /// App dropped.

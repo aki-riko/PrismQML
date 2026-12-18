@@ -143,7 +143,7 @@ std::size_t prism_app_find_item(const std::unique_ptr<prism::App> &app, const QS
     QQuickWindow *window = windowRootOf(app);
     QQuickItem *item = window ? findItemByName(window->contentItem(), name)
                               : nullptr;
-    return prism_register_handle(*item);
+    return prism_register_handle(item);
 }
 
 bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app,
@@ -161,7 +161,7 @@ bool prism_app_item_property_bool(const std::unique_ptr<prism::App> &app,
 // 转型直接读取根对象名。
 std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app) {
     QQuickWindow *window = windowRootOf(app);
-    return prism_register_handle(*window);
+    return prism_register_handle(window);
 }
 
 // Property writes take handle-table ids resolved through the shared table in
@@ -431,7 +431,7 @@ bool prism_window_has_item_named(prism::Window &window, const QString &name) {
 // 返回裸地址：cxx 没有 QObject* 桥接类型；所有权契约由窗口句柄承担，
 // 调用方自行把地址转回对象。
 std::size_t prism_window_root_object(prism::Window &window) {
-    return prism_register_handle(*window.rootObject());
+    return prism_register_handle(window.rootObject());
 }
 
 void prism_close_event_ignore(prism::WindowCloseEvent &event) {

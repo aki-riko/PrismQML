@@ -83,6 +83,12 @@ fn main() {
     // The heavy self-check is only compiled when the `selfcheck` feature is on.
     // 仅在 `selfcheck` feature 开启时编译重型自检代码。
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
+    // The iOS-probe handle resolver is gated with its Rust feature, same
+    // pattern as the selfcheck macro: the C++ side sees PRISM_HOST_IOS_PROBE
+    // exactly when the feature is on.
+    // iOS 探针句柄解析器与其 Rust feature 同门控，照搬自检宏的模式：feature
+    // 开启时 C++ 一侧恰好看到 PRISM_HOST_IOS_PROBE。
+    let ios_probe_enabled = env::var_os("CARGO_FEATURE_IOS_PROBE").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     println!("cargo:rerun-if-env-changed=PRISM_CPP_DIR");
@@ -353,6 +359,13 @@ fn main() {
                 cc.file("src/shim_updater_runtime.cpp");
             } else {
                 cc.file("src/selfcheck_stub.cpp");
+            }
+            if ios_probe_enabled {
+                // Mirror of the Rust `ios-probe` feature: gates the
+                // prism_host_resolve_object declaration and definition.
+                // Rust `ios-probe` feature 的镜像：门控
+                // prism_host_resolve_object 的声明与定义。
+                cc.define("PRISM_HOST_IOS_PROBE", None);
             }
             cc.file("examples/consumer_factory.cpp");
         })
