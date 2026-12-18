@@ -141,6 +141,23 @@ QHash<int, QByteArray> ListModelBackend::roleNames() const {
     return names;
 }
 
+QVariantMap ListModelBackend::getRow(int index) const {
+    QVariantMap row;
+    if (index < 0 || index >= static_cast<int>(m_callback->lm_row_count()))
+        return row;
+    const rust::Vec<rust::String> roleNames = m_callback->lm_role_names();
+    for (std::size_t column = 0; column < roleNames.size(); ++column) {
+        const rust::String &name = roleNames[column];
+        const rust::String value =
+            m_callback->lm_cell(static_cast<std::size_t>(index), column);
+        row.insert(
+            QString::fromUtf8(name.data(), static_cast<int>(name.size())),
+            QVariant(QString::fromUtf8(value.data(),
+                                      static_cast<int>(value.size()))));
+    }
+    return row;
+}
+
 // ==================== Rust-facing mutators ==================================
 
 void prism_list_model_insert_row(std::size_t handle, std::size_t row,

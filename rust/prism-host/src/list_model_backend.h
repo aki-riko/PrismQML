@@ -57,6 +57,14 @@ public:
     // 行主序展平负载；形态见 prism_list_model_reset_rows。
     void resetRows(std::size_t rowCount, rust::Vec<rust::String> cells);
 
+    // Row values keyed by role name, mirroring prism::TableListModel::getRow
+    // so QML probes can read a row without walking QModelIndexes. Declared
+    // Q_INVOKABLE because the class carries Q_OBJECT anyway.
+    // 以角色名为键的行值，镜像 prism::TableListModel::getRow，使 QML 探针无需
+    // 遍历 QModelIndex 即可读一行。声明为 Q_INVOKABLE，因为本类本就带
+    // Q_OBJECT。
+    Q_INVOKABLE QVariantMap getRow(int index) const;
+
     // Non-virtual conveniences used by the cxx bridge entries so they never
     // need a QModelIndex; defined in shim_listmodel.cpp.
     // cxx 桥接入口使用的非虚便捷方法（无需 QModelIndex）；定义在

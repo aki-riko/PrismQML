@@ -80,6 +80,17 @@ required-features = ["selfcheck"]
 name = "root_probe"
 required-features = ["selfcheck"]
 
+# Stage-5 example: generic Rust-driven list model (FileChangeListModel shape)
+# displayed in a real-window ListView, with CHECK assertions on insert /
+# remove / update / reset. Needs the selfcheck feature for App construction
+# helpers shared with the other probes.
+# 阶段 5 示例：通用 Rust 驱动列表模型（FileChangeListModel 形态）显示在真实
+# 窗口 ListView 中，对增、删、改、重置做 CHECK 断言。与其他探针共用的 App
+# 构造助手需要 selfcheck feature。
+[[example]]
+name = "file_changes"
+required-features = ["selfcheck"]
+
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。
 [[bin]]
