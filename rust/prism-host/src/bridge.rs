@@ -90,6 +90,14 @@ pub(crate) mod ffi {
         type QMap_QString_QVariant =
             cxx_qt_lib::QMap<cxx_qt_lib::QMapPair_QString_QVariant>;
 
+        // Bare QVariant alias: previously QVariant only appeared inside the
+        // QList/QMap aliases above; the list-model callback returns it
+        // directly.
+        // 裸 QVariant 别名：此前 QVariant 只出现在上面的 QList/QMap 别名
+        // 里；列表模型回调直接返回它。
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+
         include!("prism/Store.h");
         #[namespace = "prism"]
         type Store;
@@ -104,6 +112,12 @@ pub(crate) mod ffi {
         type QObject = cxx_qt::QObject;
 
         include!("prism_host_shim.h");
+        // The Rust-driven list model lives in its own shim header so the
+        // plain-C++ subclass stays out of the shared facade header.
+        // Rust 驱动的列表模型单独放在自己的 shim 头里，让无 Q_OBJECT 的
+        // 纯 C++ 子类不进入共享门面头。
+        include!("shim_listmodel.h");
+        type RustListModel;
 
         // (The application-root-QML / context-property / window-control /
         // QApplication declarations live in bridge_root.rs; cxx merges both
@@ -357,6 +371,21 @@ pub(crate) mod ffi {
             index: i32,
         ) -> QMap_QString_QVariant;
 
+        fn prism_list_model_new(callback: Box<ListModelBackendCallback>) -> UniquePtr<RustListModel>;
+        fn prism_list_model_insert_rows(model: Pin<&mut RustListModel>, row: i32, count: i32);
+        fn prism_list_model_remove_rows(model: Pin<&mut RustListModel>, row: i32, count: i32);
+        fn prism_list_model_emit_data_changed(model: Pin<&mut RustListModel>, row: i32, role_count: i32);
+        fn prism_list_model_reset_contents(
+            model: Pin<&mut RustListModel>,
+            rows: &QList_QVariant,
+        );
+
+        unsafe fn prism_app_register_list_model(
+            app: Pin<&mut App>,
+            name: &QString,
+            model: *mut RustListModel,
+        ) -> bool;
+
         fn prism_sql_model_new() -> UniquePtr<SqlListModel>;
         fn prism_sql_model_open_database(
             model: Pin<&mut SqlListModel>,
@@ -546,6 +575,15 @@ pub(crate) mod ffi {
         // `call` 内部捕获。
         type SqlRouterCallback;
         fn call(self: &SqlRouterCallback, params: &QList_QVariant) -> Vec<String>;
+
+        // Row/role data callback of prismqml::RustListModel; every method
+        // catches panics inside `call`, so no unwind crosses into C++.
+        // prismqml::RustListModel 的行/角色数据回调；每个方法都在 `call`
+        // 内部捕获 panic，绝不会展开进 C++。
+        type ListModelBackendCallback;
+        fn row_count(self: &ListModelBackendCallback) -> i32;
+        fn role_names(self: &ListModelBackendCallback) -> Vec<String>;
+        fn data(self: &ListModelBackendCallback, row: i32, role: usize) -> QVariant;
 
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);

@@ -48,5 +48,24 @@ Rectangle {
                 font.pixelSize: Fluent.Enums.typography.bodySmall
             }
         }
+
+        // Rust-driven list model probe: roles come from the Rust backend, and
+        // the C++ self-check drives insert/remove/dataChanged through the
+        // registered context object. Rust 驱动列表模型探针：角色名来自 Rust
+        // 后端，C++ 自检经注册的 context 对象驱动增删与 dataChanged。
+        Fluent.ListView {
+            objectName: "rustProbeList"
+            width: parent.width
+            height: parent.height
+            model: rustListModel
+            delegate: Text {
+                width: ListView.view.width
+                height: 24
+                text: model.path + ":" + model.status + ":" + model.staged
+                color: Fluent.Enums.foregroundColor
+                font.family: Fluent.Enums.fontFamily
+                font.pixelSize: Fluent.Enums.typography.bodySmall
+            }
+        }
     }
 }

@@ -254,6 +254,44 @@ fn check_sql_row(model: &mut SqlListModel, index: i32, expected: &str) {
     }
 }
 
+/// File-change rows behind the Rust-driven list model probe.
+/// Rust 驱动列表模型探针背后的文件变更行数据。
+#[derive(Clone)]
+struct ProbeFileChange {
+    path: String,
+    status: String,
+    staged: bool,
+}
+
+/// Backend for the Rust-driven QAbstractListModel probe (R5-B): the C++
+/// self-check drives insert/remove/dataChanged through the registered
+/// context object and asserts the QML delegates follow.
+/// Rust 驱动 QAbstractListModel 探针的后端（R5-B）：C++ 自检经注册的 context
+/// 对象驱动增删与 dataChanged，并断言 QML 委托跟随变化。
+struct ProbeFilesBackend(std::rc::Rc<std::cell::RefCell<Vec<ProbeFileChange>>>);
+
+impl prismqml::RustListModelBackend for ProbeFilesBackend {
+    fn row_count(&self) -> i32 {
+        self.0.borrow().len() as i32
+    }
+
+    fn role_names(&self) -> Vec<String> {
+        vec!["path".to_owned(), "status".to_owned(), "staged".to_owned()]
+    }
+
+    fn data(&self, row: i32, role: usize) -> StoreValue {
+        let rows = self.0.borrow();
+        match rows.get(row as usize) {
+            None => StoreValue::Null,
+            Some(change) => match role {
+                0 => StoreValue::String(change.path.clone()),
+                1 => StoreValue::String(change.status.clone()),
+                _ => StoreValue::Bool(change.staged),
+            },
+        }
+    }
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let qml_dir = manifest_dir.join("qml");
@@ -416,6 +454,45 @@ fn main() {
         check_sql_row(&mut sql_model, 999, "row_0999");
         if !app.register_sql_model("sqlModel", sql_model) {
             eprintln!("HOST_SELFCHECK_FAIL sql model registration failed");
+            std::process::exit(2);
+        }
+
+        // R5-B: Rust-driven list model. The shared state stays behind an Rc so
+        // the C++ self-check can observe the same rows the QML delegate reads.
+        // R5-B：Rust 驱动列表模型。共享状态放在 Rc 之后，C++ 自检即可观察与
+        // QML 委托相同的行。
+        let probe_rows = std::rc::Rc::new(std::cell::RefCell::new(vec![
+            ProbeFileChange {
+                path: "probe/a.txt".to_owned(),
+                status: "modified".to_owned(),
+                staged: false,
+            },
+            ProbeFileChange {
+                path: "probe/b.txt".to_owned(),
+                status: "added".to_owned(),
+                staged: true,
+            },
+        ]));
+        let mut rust_model = prismqml::RustListModel::new(ProbeFilesBackend(std::rc::Rc::clone(
+            &probe_rows,
+        )))
+        .expect("RustListModel construction failed");
+        // Structural changes happen before registration (the handle is
+        // consumed); the QML-side checks drive further changes through the
+        // registered context object in selfcheck_models.cpp.
+        // 结构变更发生在注册前（句柄被消费）；更多变更由
+        // selfcheck_models.cpp 经注册的 context 对象在 QML 侧驱动。
+        probe_rows.borrow_mut().insert(
+            1,
+            ProbeFileChange {
+                path: "probe/c.txt".to_owned(),
+                status: "renamed".to_owned(),
+                staged: false,
+            },
+        );
+        rust_model.insert_rows(1, 1);
+        if !app.register_list_model("rustListModel", rust_model) {
+            eprintln!("HOST_SELFCHECK_FAIL rust list model registration failed");
             std::process::exit(2);
         }
     }

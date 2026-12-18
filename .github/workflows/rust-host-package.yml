@@ -1,0 +1,331 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# Rust 宿主桌面打包线：三平台用 packaging/ 模板给 gallery 示例打安装包并做
+# PRISM_GRAB 冒烟（解包/安装到临时目录后启动、抓图、断言非纯色）。只上传
+# artifact，不发布。模板与取舍说明见 rust/prism-host/packaging/README.md。
+# Rust host desktop packaging line: all three platforms package the gallery
+# example with the packaging/ templates and run a PRISM_GRAB smoke test
+# (unpack to a temp dir, launch, grab, assert non-solid). Artifacts are
+# uploaded, never published. See rust/prism-host/packaging/README.md.
+name: Rust host desktop packages
+
+on:
+  push:
+    paths:
+      - "rust/prism-host/packaging/**"
+      - "rust/prism-host/examples/gallery.rs"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-package.yml"
+  workflow_dispatch:
+
+env:
+  QT_VERSION: "6.10.3"
+
+jobs:
+  package_windows:
+    name: Windows installer + smoke
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-package-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-package-
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Export toolchain variables
+        shell: pwsh
+        run: |
+          "QT_HOST_PATH=$env:QT_ROOT_DIR" >> $env:GITHUB_ENV
+          "QMAKE=$env:QT_ROOT_DIR/bin/qmake.exe" >> $env:GITHUB_ENV
+          "CMAKE_BUILD_PARALLEL_LEVEL=$env:NUMBER_OF_PROCESSORS" >> $env:GITHUB_ENV
+      - name: Build gallery (release)
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example gallery --features selfcheck
+      - name: Stage app directory (windeployqt + PrismQML)
+        shell: pwsh
+        run: |
+          pwsh -File rust/prism-host/packaging/windows/build_win.ps1 `
+            -ExePath .artifacts/rust/target/release/examples/gallery.exe `
+            -QtBinDir "$env:QT_ROOT_DIR/bin" `
+            -QmlSrcDir prismqml/PrismQML `
+            -AppDir .artifacts/rust/package/win/app
+      - name: Compile Inno Setup installer
+        shell: pwsh
+        run: |
+          Copy-Item rust/prism-host/packaging/windows/installer.iss `
+            .artifacts/rust/package/win/installer.iss
+          # Template placeholders point at ..\stage; override via /D so the
+          # committed template stays copy-paste ready for downstream.
+          # 模板占位指向 ..\stage；用 /D 覆盖，保持提交的模板可被下游直接拷用。
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
+            /DAppName="PrismGallery" /DAppVersion="0.0.0-ci" `
+            /DAppExe="gallery.exe" /DStageDir=".artifacts\rust\package\win\app" `
+            /DOutputDir=".artifacts\rust\package\win" `
+            .artifacts/rust/package/win/installer.iss
+      # Smoke: install silently into a temp dir, launch the installed gallery
+      # with PRISM_GRAB, assert the marker line and a non-solid PNG.
+      # 冒烟：静默安装到临时目录，启动已安装 gallery 并 PRISM_GRAB，断言标记行
+      # 与非纯色 png。
+      - name: Smoke test installed app
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem .artifacts/rust/package/win -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $installer) { throw "installer exe not found" }
+          $target = Join-Path $env:RUNNER_TEMP "smoke-install"
+          Start-Process $installer.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/DIR=$target" -Wait
+          $exe = Join-Path $target "gallery.exe"
+          if (-not (Test-Path $exe)) { throw "installed gallery.exe missing" }
+          $grab = Join-Path $env:RUNNER_TEMP "package-smoke.png"
+          $env:PRISM_GRAB = $grab
+          $env:PRISMQML_QML_DIR = Join-Path $target "qml"
+          $env:PATH = "$((Join-Path $target ""));$env:PATH"
+          $log = Join-Path $env:RUNNER_TEMP "package-smoke.log"
+          & $exe *> $log
+          if ($LASTEXITCODE -ne 0) { throw "installed gallery exited $($LASTEXITCODE)" }
+          if (-not (Select-String -Path $log -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
+            throw "missing GALLERY_GRAB saved`n$(Get-Content $log -Raw)"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $bmp = [System.Drawing.Bitmap]::FromFile((Resolve-Path $grab))
+          $colors = New-Object System.Collections.Generic.HashSet[string]
+          for ($x = 0; $x -lt $bmp.Width; $x += 17) {
+            for ($y = 0; $y -lt $bmp.Height; $y += 13) {
+              $px = $bmp.GetPixel($x, $y)
+              [void]$colors.Add("$($px.R),$($px.G),$($px.B)")
+            }
+          }
+          Write-Host "PACKAGE_SMOKE_OK size=$($bmp.Width)x$($bmp.Height) distinctColors=$($colors.Count)"
+          if ($colors.Count -lt 2) { throw "grabbed image looks solid" }
+
+  package_macos:
+    name: macOS dmg + smoke
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-package-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-package-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Export toolchain variables
+        shell: bash
+        run: |
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          QMAKE="$QT_ROOT_DIR/bin/qmake"
+          [ -x "$QMAKE" ] || QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+      - name: Patch Qt QTBUG-145239 fix (same as desktop gate)
+        shell: bash
+        run: |
+          QYIELD="$QT_ROOT_DIR/lib/QtCore.framework/Headers/qyieldcpu.h"
+          test -f "$QYIELD"
+          if ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+      - name: Build gallery (release)
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example gallery --features selfcheck
+      - name: Build .app + dmg
+        shell: bash
+        env:
+          APP_NAME: PrismGallery
+          APP_VERSION: "0.0.0-ci"
+          EXE_PATH: ${{ github.workspace }}/.artifacts/rust/target/release/examples/gallery
+          PRISMQML_QML_SRC: ${{ github.workspace }}/prismqml/PrismQML
+          OUT_DIR: ${{ github.workspace }}/.artifacts/rust/package/macos
+        run: |
+          mkdir -p "$OUT_DIR"
+          bash rust/prism-host/packaging/macos/build_mac.sh
+      # Smoke: mount the dmg, copy the app to a temp dir, launch with
+      # PRISM_GRAB through the bundled launcher script; assert non-solid.
+      # 冒烟：挂载 dmg、拷 app 到临时目录，经打包脚本启动 PRISM_GRAB；断言非纯色。
+      - name: Smoke test packaged app
+        shell: bash
+        run: |
+          TMP="$RUNNER_TEMP/smoke-mac"
+          mkdir -p "$TMP"
+          hdiutil attach .artifacts/rust/package/macos/PrismGallery-*.dmg \
+            -mountpoint "$TMP/mnt" -nobrowse -quiet
+          cp -R "$TMP/mnt/PrismGallery.app" "$TMP/"
+          hdiutil detach "$TMP/mnt" -quiet
+          GRAB="$TMP/package-smoke.png"
+          export PRISM_GRAB="$GRAB"
+          export PRISMQML_QML_DIR="$TMP/PrismGallery.app/Contents/Resources/qml"
+          export QT_PLUGIN_PATH="$TMP/PrismGallery.app/Contents/PlugIns"
+          "$TMP/PrismGallery.app/Contents/MacOS/PrismGallery" > "$TMP/smoke.log" 2>&1
+          if ! grep -q "GALLERY_GRAB saved" "$TMP/smoke.log"; then
+            echo "::error::missing GALLERY_GRAB saved"; cat "$TMP/smoke.log"; exit 1
+          fi
+          python3 - "$GRAB" <<'PY'
+          import struct, sys, zlib
+          data = open(sys.argv[1], "rb").read()
+          pos = data.find(b"IHDR")
+          width, height = struct.unpack(">II", data[pos + 4 : pos + 12])
+          colors = set()
+          raw = zlib.decompress(data[data.find(b"IDAT") + 4 :])
+          stride = width * 4 + 1
+          for y in range(0, height, 13):
+              row = raw[y * stride + 1 : (y + 1) * stride]
+              for x in range(0, width, 17):
+                  colors.add(row[x * 4 : x * 4 + 3])
+          print(f"PACKAGE_SMOKE_OK size={width}x{height} distinctColors={len(colors)}")
+          sys.exit(0 if len(colors) >= 2 else 1)
+          PY
+
+  package_linux:
+    name: Linux tarball + smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-package-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-package-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends xvfb libegl1
+      - name: Export toolchain variables
+        shell: bash
+        run: |
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          [ -x "$QMAKE" ] || QMAKE="$QT_ROOT_DIR/bin/qmake"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+          [ -d "$QT_ROOT_DIR/libexec" ] && echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
+      - name: Build gallery (release)
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example gallery --features selfcheck
+      - name: Build tarball
+        shell: bash
+        env:
+          APP_NAME: prismgallery
+          APP_VERSION: "0.0.0-ci"
+          EXE_PATH: ${{ github.workspace }}/.artifacts/rust/target/release/examples/gallery
+          PRISMQML_QML_SRC: ${{ github.workspace }}/prismqml/PrismQML
+          OUT_DIR: ${{ github.workspace }}/.artifacts/rust/package/linux
+        run: |
+          mkdir -p "$OUT_DIR"
+          bash rust/prism-host/packaging/linux/build_linux.sh
+      # Smoke: extract to a temp dir and launch the bundled run.sh under xvfb
+      # with PRISM_GRAB; assert the marker line and a non-solid PNG.
+      # 冒烟：解压到临时目录，xvfb 下启动打包的 run.sh 并 PRISM_GRAB；断言
+      # 标记行与非纯色 png。
+      - name: Smoke test packaged app
+        shell: bash
+        run: |
+          TMP="$RUNNER_TEMP/smoke-linux"
+          rm -rf "$TMP"; mkdir -p "$TMP"
+          tar -xzf .artifacts/rust/package/linux/prismgallery-*-ci.tar.gz -C "$TMP"
+          APPDIR="$(find "$TMP" -maxdepth 1 -type d -name 'prismgallery-*' | head -1)"
+          GRAB="$TMP/package-smoke.png"
+          export PRISM_GRAB="$GRAB"
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+            "$APPDIR/run.sh" > "$TMP/smoke.log" 2>&1
+          if ! grep -q "GALLERY_GRAB saved" "$TMP/smoke.log"; then
+            echo "::error::missing GALLERY_GRAB saved"; cat "$TMP/smoke.log"; exit 1
+          fi
+          python3 - "$GRAB" <<'PY'
+          import struct, sys, zlib
+          data = open(sys.argv[1], "rb").read()
+          pos = data.find(b"IHDR")
+          width, height = struct.unpack(">II", data[pos + 4 : pos + 12])
+          colors = set()
+          raw = zlib.decompress(data[data.find(b"IDAT") + 4 :])
+          stride = width * 4 + 1
+          for y in range(0, height, 13):
+              row = raw[y * stride + 1 : (y + 1) * stride]
+              for x in range(0, width, 17):
+                  colors.add(row[x * 4 : x * 4 + 3])
+          print(f"PACKAGE_SMOKE_OK size={width}x{height} distinctColors={len(colors)}")
+          sys.exit(0 if len(colors) >= 2 else 1)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-linux-${{ github.run_id }}
+          path: .artifacts/rust/package/linux/*.tar.gz
+          if-no-files-found: error
+
+  upload:
+    name: Collect artifacts
+    needs: [package_windows, package_macos, package_linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*-${{ github.run_id }}
+          path: collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-packages
+          path: collected/**

@@ -16,7 +16,7 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
-use crate::models::{SqlListModel, TableListModel};
+use crate::models::{RustListModel, SqlListModel, TableListModel};
 use crate::rootqml::QmlObject;
 use crate::system_tray::SystemTray;
 use crate::updater::Updater;
@@ -212,6 +212,23 @@ impl App {
                 raw,
             )
         }
+    }
+
+    /// Register a Rust-driven list model as a QML context property,
+    /// transferring ownership to the QML engine. The handle is consumed, the
+    /// same contract as the other register_* functions; drive incremental
+    /// changes from the backend implementation itself before registering, or
+    /// keep the backing state reachable from the QML side.
+    /// 把 Rust 驱动的列表模型注册为 QML context property，所有权交给 QML
+    /// 引擎。与其它 register_* 相同：句柄被消费；增量变更由后端实现自行
+    /// 驱动，或让支撑状态可从 QML 侧触达。
+    pub fn register_list_model(&mut self, name: &str, model: RustListModel) -> bool {
+        let raw = model.into_raw();
+        // Safety: `into_raw` released the Rust owner, so the shim is the only
+        // owner; it parents the model to the engine (or deletes it on failure).
+        // 安全性：`into_raw` 已释放 Rust 所有权，shim 成为唯一所有者；它会把
+        // 模型挂到引擎下（失败时删除）。
+        unsafe { ffi::prism_app_register_list_model(self.inner.pin_mut(), &QString::from(name), raw) }
     }
 
     /// Register a caller-defined cxx-qt QObject as a QML context property.

@@ -113,6 +113,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
+    println!("cargo:rerun-if-changed=src/shim_listmodel.cpp");
+    println!("cargo:rerun-if-changed=src/shim_listmodel.h");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
@@ -331,6 +333,7 @@ fn main() {
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
             cc.file("src/shim_rootqml.cpp");
+            cc.file("src/shim_listmodel.cpp");
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

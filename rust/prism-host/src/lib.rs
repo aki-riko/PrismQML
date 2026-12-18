@@ -73,7 +73,10 @@ mod selfcheck_icons;
 pub use app::{quit, App};
 pub use config::ConfigManager;
 pub use icon::Icon;
-pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
+pub use models::{
+    DbRouter, ListModelBackendCallback, ModelRow, RustListModel, RustListModelBackend,
+    SqlListModel, SqlRouterCallback, TableListModel,
+};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,

@@ -250,6 +250,123 @@ impl TableListModel {
     }
 }
 
+/// Backend trait of [`RustListModel`]: row count, role names and per-cell data.
+/// [`RustListModel`] 的后端 trait：行数、角色名与逐单元格数据。
+///
+/// All methods run on the GUI thread while Qt pulls data; a panicking
+/// implementation is caught at the FFI boundary (`data` degrades to `Null`,
+/// structure changes are skipped).
+/// 所有方法在 Qt 拉取数据的 GUI 线程上执行；panic 的实现会在 FFI 边界被捕获
+/// （`data` 降级为 `Null`，结构变更被跳过）。
+pub trait RustListModelBackend {
+    /// Number of rows. 行数。
+    fn row_count(&self) -> i32;
+
+    /// Role names in column order; position `i` maps to
+    /// `Qt::UserRole + 1 + i`. 按列顺序的角色名；第 `i` 位对应
+    /// `Qt::UserRole + 1 + i`。
+    fn role_names(&self) -> Vec<String>;
+
+    /// Value of one cell (`role` is the 0-based column index).
+    /// 一个单元格的值（`role` 是从 0 起的列下标）。
+    fn data(&self, row: i32, role: usize) -> StoreValue;
+}
+
+/// FFI wrapper around a [`RustListModelBackend`]. Panics never cross into
+/// C++: `data` returns `Null` and the structural calls no-op.
+/// [`RustListModelBackend`] 实现的 FFI 包装。panic 绝不进入 C++：`data` 返回
+/// `Null`，结构调用变为 no-op。
+#[doc(hidden)]
+pub struct ListModelBackendCallback(Box<dyn RustListModelBackend + 'static>);
+
+impl ListModelBackendCallback {
+    pub(crate) fn new<B: RustListModelBackend + 'static>(backend: B) -> Self {
+        Self(Box::new(backend))
+    }
+
+    pub(crate) fn row_count(&self) -> i32 {
+        run_guarded_with("listModel.rowCount", || self.0.row_count()).unwrap_or_default()
+    }
+
+    pub(crate) fn role_names(&self) -> Vec<String> {
+        run_guarded_with("listModel.roleNames", || self.0.role_names()).unwrap_or_default()
+    }
+
+    pub(crate) fn data(&self, row: i32, role: usize) -> QVariant {
+        let value = run_guarded_with("listModel.data", || self.0.data(row, role))
+            .unwrap_or(StoreValue::Null);
+        variant_from_value(&value)
+    }
+}
+
+/// Typed facade over the shim's Rust-driven `QAbstractListModel`
+/// (`src/shim_listmodel.h`). cxx-qt 0.10 has no item-model type, so every
+/// other model needs hand-written C++; this one is driven entirely from Rust
+/// with incremental `begin/endInsertRows` / `dataChanged` notifications —
+/// unlike `prism::TableListModel`, which only ever resets.
+/// shim 中 Rust 驱动的 `QAbstractListModel`（`src/shim_listmodel.h`）的类型化
+/// 门面。cxx-qt 0.10 没有 item-model 类型，其它模型都要手写 C++；本模型的行
+/// 数、数据与增删改全部从 Rust 驱动，并带增量 `begin/endInsertRows` /
+/// `dataChanged` 通知——`prism::TableListModel` 只有整表 reset。
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<prismqml::RustListModel>();
+/// ```
+pub struct RustListModel {
+    inner: UniquePtr<ffi::RustListModel>,
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+impl RustListModel {
+    /// Create the model; the backend lives as long as the model (which the
+    /// QML engine owns after registration).
+    /// 创建模型；后端与模型同寿（注册后由 QML 引擎持有）。
+    pub fn new<B: RustListModelBackend + 'static>(backend: B) -> Result<Self, String> {
+        let inner = ffi::prism_list_model_new(Box::new(ListModelBackendCallback::new(backend)));
+        if inner.is_null() {
+            Err("RustListModel construction failed".to_owned())
+        } else {
+            Ok(Self {
+                inner,
+                _not_send_sync: PhantomData,
+            })
+        }
+    }
+
+    /// Insert `count` empty rows at `row`; QML views see the insertion.
+    /// 在 `row` 处插入 `count` 个空行；QML 视图看到插入。
+    pub fn insert_rows(&mut self, row: i32, count: i32) {
+        ffi::prism_list_model_insert_rows(self.inner.pin_mut(), row, count);
+    }
+
+    /// Remove `count` rows starting at `row`.
+    /// 移除从 `row` 起的 `count` 行。
+    pub fn remove_rows(&mut self, row: i32, count: i32) {
+        ffi::prism_list_model_remove_rows(self.inner.pin_mut(), row, count);
+    }
+
+    /// Announce that cells of `row` changed; `role_count` columns were
+    /// affected (0 means all columns).
+    /// 宣告 `row` 的单元格已变化；受影响列数为 `role_count`（0 表示全部列）。
+    pub fn emit_data_changed(&mut self, row: i32, role_count: i32) {
+        ffi::prism_list_model_emit_data_changed(self.inner.pin_mut(), row, role_count);
+    }
+
+    fn raw(&self) -> &ffi::RustListModel {
+        self.inner
+            .as_ref()
+            .map(|model| model as &ffi::RustListModel)
+            .expect("RustListModel is null")
+    }
+
+    /// Release ownership to the QML engine; used by `App::register_list_model`.
+    /// 把所有权交给 QML 引擎；由 `App::register_list_model` 使用。
+    pub(crate) fn into_raw(self) -> *mut ffi::RustListModel {
+        self.inner.into_raw()
+    }
+}
+
 /// Typed facade over `prism::SqlListModel`. The handle owns the C++ model until
 /// it is moved into `App::register_sql_model`; it is neither `Send` nor `Sync`.
 /// `prism::SqlListModel` 的类型化门面。句柄在移入 `App::register_sql_model`
