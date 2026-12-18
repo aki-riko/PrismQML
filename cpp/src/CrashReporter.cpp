@@ -258,7 +258,8 @@ bool install(const Options &options) {
             symbolAs<void (*)(void *, int)>(resolve(
                     "sentry_options_set_auto_session_tracking"));
     symbols.init = symbolAs<int (*)(void *)>(resolve("sentry_init"));
-    symbols.close = symbolAs<void (*)()>(resolve("sentry_close"));    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
+    symbols.close = symbolAs<void (*)()>(resolve("sentry_close"));
+    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
             || symbols.setPathUtf8 == nullptr || handlerSetter == nullptr
             || keepSetter == nullptr || symbols.setSizeT == nullptr
             || symbols.setInt64 == nullptr || sizeSetter == nullptr
