@@ -517,45 +517,38 @@ impl Window<'_> {
     }
 
     /// Configure and enable the window's splash surface, mirroring Python's
-    /// `Window.showSplash(icon, title, subtitle)`: it sets the recorded values
-    /// and turns the surface on before the window is shown. Empty strings keep
-    /// whatever was configured earlier, like Python's truthiness checks.
-    /// No-op before the window exists.
+    /// `Window.showSplash(icon, title, subtitle)` (`window_core.py`): each of
+    /// the three arguments replaces its recorded value only when non-empty, so
+    /// passing an empty string keeps whatever was configured before, and the
+    /// surface is turned on. No-op for the recorded values before the window
+    /// exists.
     /// 配置并启用窗口的启动表面，镜像 Python 的
-    /// `Window.showSplash(icon, title, subtitle)`：它在窗口显示前写入这些值并
-    /// 打开该表面。空字符串保留此前配置的值，与 Python 的真值检查相同。窗口尚无
-    /// 存在时为空操作。
+    /// `Window.showSplash(icon, title, subtitle)`（`window_core.py`）：三项分别只在
+    /// 非空时覆盖各自已记录的值，因此传空串保留此前配置的值，并且该表面被打开。
+    /// 窗口尚不存在时对已记录值为空操作。
     pub fn show_splash(&mut self, icon: &str, title: &str, subtitle: &str) {
-        ffi::prism_window_set_splash(
+        ffi::prism_window_show_splash(
             self.pin(),
-            true,
             &QString::from(icon),
             &QString::from(title),
             &QString::from(subtitle),
         );
-        // The C++ setSplash path only configures the pre-show splash; asking
-        // for a re-show through the pending-property channel covers the case
-        // where the window already exists, like Python's cached-and-flushed
-        // values do.
-        // C++ 的 setSplash 路径只配置 show 前的启动画面；经待处理属性通道请求
-        // 重新显示覆盖窗口已存在的场合，与 Python 缓存后冲刷的值行为一致。
+        // The C++ path only configures the pre-show splash; asking for a
+        // re-show through the pending-property channel covers the case where the
+        // window already exists, like Python's cached-and-flushed values do.
+        // C++ 路径只配置 show 前的启动画面；经待处理属性通道请求重新显示覆盖窗口
+        // 已存在的场合，与 Python 缓存后冲刷的值行为一致。
         if let Some(root) = self.root_object() {
             _root_ffi::prism_window_show_splash(root.id());
         }
     }
 
-    /// Turn the splash surface on or off without touching its recorded values,
-    /// mirroring Python's `Window.setSplash` switch half.
-    /// 打开或关闭启动表面而不改动其已记录的值，镜像 Python 的 `Window.setSplash`
-    /// 的开关半边。
+    /// Turn the splash surface on or off without touching its recorded
+    /// icon/title/subtitle, mirroring Python's `Window.setSplashEnabled`.
+    /// 打开或关闭启动表面而不改动其已记录的 icon/title/subtitle，镜像 Python 的
+    /// `Window.setSplashEnabled`。
     pub fn set_splash_enabled(&mut self, enabled: bool) {
-        ffi::prism_window_set_splash(
-            self.pin(),
-            enabled,
-            &QString::from(""),
-            &QString::from(""),
-            &QString::from(""),
-        );
+        ffi::prism_window_set_splash_enabled(self.pin(), enabled);
     }
 
     /// Window control over this host-created shell window, using the same

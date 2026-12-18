@@ -147,6 +147,13 @@ pub(crate) mod ffi {
             title: &QString,
             subtitle: &QString,
         );
+        fn prism_window_set_splash_enabled(window: Pin<&mut Window>, enabled: bool);
+        fn prism_window_show_splash(
+            window: Pin<&mut Window>,
+            icon: &QString,
+            title: &QString,
+            subtitle: &QString,
+        );
         fn prism_window_add_page(
             window: Pin<&mut Window>,
             url: &QString,

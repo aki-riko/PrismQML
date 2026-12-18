@@ -245,6 +245,16 @@ void prism_window_resize(prism::Window &window, int width, int height);
 void prism_window_set_splash(prism::Window &window, bool enabled,
                              const QString &icon, const QString &title,
                              const QString &subtitle);
+// The two semantics Python distinguishes, forwarded one-to-one so both hosts
+// share a single authoritative implementation. prism_window_set_splash_enabled
+// toggles only the switch; prism_window_show_splash overwrites each of the three
+// values only when non-empty and turns the surface on.
+// Python 区分的两种语义，逐一对应转发，使两个宿主共用同一份权威实现。
+// prism_window_set_splash_enabled 只切开关；prism_window_show_splash 三项分别只在
+// 非空时覆盖并确保开启。
+void prism_window_set_splash_enabled(prism::Window &window, bool enabled);
+void prism_window_show_splash(prism::Window &window, const QString &icon,
+                              const QString &title, const QString &subtitle);
 int prism_window_add_page(prism::Window &window, const QString &url,
                           const QString &icon, const QString &text,
                           int position, bool selectable, bool visible,

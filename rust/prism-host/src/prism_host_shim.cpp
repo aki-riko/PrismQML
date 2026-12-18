@@ -303,6 +303,15 @@ void prism_window_set_splash(prism::Window &window, bool enabled,
     window.setSplash(enabled, icon, title, subtitle);
 }
 
+void prism_window_set_splash_enabled(prism::Window &window, bool enabled) {
+    window.setSplashEnabled(enabled);
+}
+
+void prism_window_show_splash(prism::Window &window, const QString &icon,
+                              const QString &title, const QString &subtitle) {
+    window.showSplash(icon, title, subtitle);
+}
+
 int prism_window_add_page(prism::Window &window, const QString &url,
                           const QString &icon, const QString &text,
                           int position, bool selectable, bool visible,
