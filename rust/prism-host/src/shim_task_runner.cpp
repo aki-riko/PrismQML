@@ -60,6 +60,30 @@ QHash<std::uint64_t, std::shared_ptr<TaskEntry>> &table() {
     return entries;
 }
 
+/// Controls that outlive their entries: handle queries keep answering after
+/// natural retirement, mirroring Python handles that stay observable after
+/// release. Bounded by shutdownTasks clearing both tables.
+/// 比条目更长寿的控制块：自然退役后句柄查询继续应答，镜像 Python 释放后仍可观察
+/// 的句柄。由 shutdownTasks 清两张表封顶。
+QHash<std::uint64_t, std::shared_ptr<prism::TaskControl>> &controlTable() {
+    static QHash<std::uint64_t, std::shared_ptr<prism::TaskControl>> controls;
+    return controls;
+}
+
+std::shared_ptr<prism::TaskControl> resolveControl(std::uint64_t id) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(tableMutex());
+        const auto entryIt = table().constFind(id);
+        if (entryIt != table().cend() && entryIt.value() &&
+            entryIt.value()->control)
+            return entryIt.value()->control;
+        const auto controlIt = controlTable().constFind(id);
+        if (controlIt != controlTable().cend())
+            return controlIt.value();
+        return nullptr;
+    }
+}
+
 std::shared_ptr<TaskEntry> findEntry(std::uint64_t id) {
     std::lock_guard<std::recursive_mutex> lock(tableMutex());
     const auto it = table().constFind(id);
@@ -136,6 +160,14 @@ void prism_task_create(std::uint64_t id, int kind, int priority,
     // REQUIRE_AVAILABLE 被拒时在 start() 内结算；以与完成任务相同的方式把终态
     // 推入 GUI 队列。
     entry->control->setRejectionHook([id]() { prism_task_notify_finished(id); });
+    // Natural settlements (success / failure / cooperative or queued
+    // cancellation) notify the same way, so the GUI-thread drain can retire
+    // the entry and reclaim the payload without any explicit table clear
+    // (review requirement: reclamation must ride the normal path).
+    // 自然结算（成功/失败/协作或排队取消）以同样方式通知，使 GUI 线程排空得以
+    // 退役条目并回收 payload，而不依赖任何显式清表（审查要求：回收必须走正常
+    // 路径）。
+    entry->control->setSettledHook([id]() { prism_task_notify_finished(id); });
     entry->control->setFunction([weak, id]() -> QVariant {
         const std::shared_ptr<TaskEntry> shared = weak.lock();
         if (!shared || shared->trampoline == nullptr)
@@ -152,6 +184,7 @@ void prism_task_create(std::uint64_t id, int kind, int priority,
         control->storeProgressValue(value);
     });
     table().insert(id, entry); // QHash<u64, shared_ptr<TaskEntry>>
+    controlTable().insert(id, entry->control);
 }
 
 void prism_task_notify_finished(std::uint64_t id) {
@@ -183,27 +216,29 @@ void prism_task_report_progress(std::uint64_t id, const QString &value) {
 
 bool prism_task_cancel(std::uint64_t id) {
     auto entry = findEntry(id);
-    if (entry == nullptr || entry->control == nullptr)
+    const std::shared_ptr<prism::TaskControl> control =
+        entry != nullptr ? entry->control : resolveControl(id);
+    if (control == nullptr)
         return false;
-    const bool requested = entry->control->cancel();
-    if (requested)
+    const bool requested = control->cancel();
+    if (requested && entry != nullptr)
         entry->cancelRequested.store(true);
     return requested;
 }
 
 bool prism_task_cancel_requested(std::uint64_t id) {
     auto entry = findEntry(id);
-    if (entry == nullptr)
-        return false;
-    return entry->cancelRequested.load() ||
-           (entry->control != nullptr && entry->control->cancelRequested());
+    if (entry != nullptr && entry->cancelRequested.load())
+        return true;
+    const auto control = resolveControl(id);
+    return control != nullptr && control->cancelRequested();
 }
 
 int prism_task_state(std::uint64_t id) {
-    auto entry = findEntry(id);
-    if (entry == nullptr || entry->control == nullptr)
+    const auto control = resolveControl(id);
+    if (control == nullptr)
         return -1;
-    switch (entry->control->state()) {
+    switch (control->state()) {
     case prism::TaskState::Pending:
         return 0;
     case prism::TaskState::Running:
@@ -219,27 +254,27 @@ int prism_task_state(std::uint64_t id) {
 }
 
 QString prism_task_failure_text(std::uint64_t id) {
-    auto entry = findEntry(id);
-    if (entry == nullptr || entry->control == nullptr)
+    const auto control = resolveControl(id);
+    if (control == nullptr)
         return QString();
-    const auto failure = entry->control->failure();
+    const auto failure = control->failure();
     return failure.has_value() ? failure->error : QString();
 }
 
 QString prism_task_progress_text(std::uint64_t id, bool &outHasValue) {
     outHasValue = false;
-    auto entry = findEntry(id);
-    if (entry == nullptr || entry->control == nullptr)
+    const auto control = resolveControl(id);
+    if (control == nullptr)
         return QString();
-    outHasValue = entry->control->progressPublished();
-    return entry->control->progressValue().toString();
+    outHasValue = control->progressPublished();
+    return control->progressValue().toString();
 }
 
 bool prism_task_wait_backend(std::uint64_t id, int timeoutMs) {
-    auto entry = findEntry(id);
-    if (entry == nullptr || entry->control == nullptr)
+    const auto control = resolveControl(id);
+    if (control == nullptr)
         return true;
-    return entry->control->waitBackend(timeoutMs);
+    return control->waitBackend(timeoutMs);
 }
 
 void prism_task_set_max_thread_count(int count) {
@@ -258,12 +293,18 @@ void prism_task_shutdown(int timeoutMs, int &outRequested, int &outStopped,
 
 int prism_task_active_count() { return prism::taskRunner::activeCount(); }
 
+void prism_task_drop_entry(std::uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(tableMutex());
+    table().remove(id);
+}
+
 void prism_task_clear_entries() {
     QHash<std::uint64_t, std::shared_ptr<TaskEntry>> detached;
     {
         std::lock_guard<std::recursive_mutex> lock(tableMutex());
         detached = table();
         table().clear();
+        controlTable().clear();
     }
     // Detached entries die here; ~TaskEntry reclaims each payload.
     // 脱管条目在此销毁；~TaskEntry 回收每个 payload。

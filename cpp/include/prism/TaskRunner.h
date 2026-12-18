@@ -114,6 +114,16 @@ public:
     /// 为取消）。宿主用它把终态推入自己的完成队列。
     void setRejectionHook(std::function<void()> hook);
 
+    /// Install a hook invoked on the GUI thread right after a natural
+    /// settlement (success / failure / cooperative cancellation of running or
+    /// pre-start cancelled work). Hosts use it to retire the entry and
+    /// reclaim its payload without waiting for an explicit table clear —
+    /// reclamation must not depend on the test-only clear path.
+    /// 装入一个钩子，在自然结算（成功/失败/运行中或启动前取消）后于 GUI 线程
+    /// 立即调用一次。宿主用它退役条目并回收其 payload，而不等显式清表——回收
+    /// 不得依赖仅测试使用的清表路径。
+    void setSettledHook(std::function<void()> hook);
+
     // Submit on the calling thread; normally the Qt application thread.
     // 在调用线程提交；通常是 Qt 应用线程。
     void start(int priority, SubmitPolicy policy, TaskBackendKind kind,
@@ -181,6 +191,7 @@ private:
     std::weak_ptr<TaskControl> m_self;
     BackendHandle *m_backend = nullptr;   // non-owning observer 非拥有观察者
     std::function<void()> m_rejectionHook;   // REQUIRE_AVAILABLE rejection 被拒钩子
+    std::function<void()> m_settledHook;     // 自然结算钩子（GUI 线程调用）
 };
 
 /// Active-task registry and bounded shutdown. Mirrors Python

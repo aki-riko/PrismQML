@@ -104,6 +104,13 @@ void prism_task_shutdown(int timeoutMs, int &outRequested, int &outStopped,
 // 仍注册的 control 数量（诊断/测试用）。
 int prism_task_active_count();
 
+// Retire one settled entry by id; ~TaskEntry then reclaims its payload.
+// Invoked from the GUI-thread completion drain, so natural settlement alone
+// reclaims the payload (review requirement).
+// 按 id 退役一个已结算条目；~TaskEntry 随后回收其 payload。由 GUI 线程完成排空
+// 调用，因此仅自然结算即回收 payload（审查要求）。
+void prism_task_drop_entry(std::uint64_t id);
+
 // Drop every registered entry, releasing each one's payload through its
 // registered drop function. Called from the App-teardown guard so long-lived
 // handle tables do not outlive the application. 丢弃全部已注册条目，经各自登记

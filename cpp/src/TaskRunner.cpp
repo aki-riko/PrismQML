@@ -313,6 +313,11 @@ void TaskControl::setRejectionHook(std::function<void()> hook) {
     m_rejectionHook = std::move(hook);
 }
 
+void TaskControl::setSettledHook(std::function<void()> hook) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_settledHook = std::move(hook);
+}
+
 void TaskControl::storeProgressValue(const QVariant &value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_lastProgress = value;
@@ -455,16 +460,24 @@ bool TaskControl::backendStopped() const {
 
 void TaskControl::execute() {
     bool running = false;
+    std::function<void()> preStartHook;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_cancelRequested) {
             m_settled = true;
             m_state = TaskState::Cancelled;
+            preStartHook = m_settledHook;
         } else {
             m_started = true;
             m_state = TaskState::Running;
             running = true;
         }
+    }
+    if (!running && preStartHook) {
+        // Cancellation observed before the work started: still a natural
+        // settlement, retire the entry through the same hook.
+        // 工作开始前已观察到取消：同样是自然结算，经同一钩子退役条目。
+        preStartHook();
     }
     if (running) {
         TaskState settle = TaskState::Succeeded;
@@ -488,20 +501,29 @@ void TaskControl::execute() {
                 failure = TaskFailure{QStringLiteral("non-standard exception")};
             }
         }
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_settled) {
-            // A cancellation requested while running wins over success,
-            // exactly like Python (_task_execution.py run()).
-            // 运行中到达的取消优先于成功，与 Python 完全一致。
-            if (settle == TaskState::Succeeded && m_cancelRequested)
-                settle = TaskState::Cancelled;
-            m_settled = true;
-            m_state = settle;
-            if (settle == TaskState::Succeeded)
-                m_result = payload;
-            else if (settle == TaskState::Failed && failure)
-                m_failure = *failure;
+        std::function<void()> settledHook;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_settled) {
+                // A cancellation requested while running wins over success,
+                // exactly like Python (_task_execution.py run()).
+                // 运行中到达的取消优先于成功，与 Python 完全一致。
+                if (settle == TaskState::Succeeded && m_cancelRequested)
+                    settle = TaskState::Cancelled;
+                m_settled = true;
+                m_state = settle;
+                if (settle == TaskState::Succeeded)
+                    m_result = payload;
+                else if (settle == TaskState::Failed && failure)
+                    m_failure = *failure;
+            }
+            settledHook = m_settledHook;
         }
+        // Fire outside the lock: the hook may re-enter the control (the Rust
+        // side pushes into its own queue and posts a queued wake-up).
+        // 在锁外触发：钩子可能重入 control（Rust 侧推入自有队列并投递排队唤醒）。
+        if (settledHook)
+            settledHook();
     }
     markBackendStopped();
 }
@@ -523,8 +545,20 @@ void TaskControl::settleQueuedCancelled(bool requestCancelFlag) {
         }
     }
     if (settledHere) {
+        std::function<void()> settledHook;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            settledHook = m_settledHook;
+        }
         detachBackend();
         markBackendStopped();
+        // Queued cancellation before start is a natural settlement: the host
+        // retires the entry through the same hook (review requirement — the
+        // rejection/queued paths must reclaim without an explicit clear).
+        // 启动前的排队取消同样是自然结算：宿主经同一钩子退役条目（审查要求——
+        // 拒绝/排队路径不得依赖显式清表即回收）。
+        if (settledHook)
+            settledHook();
     }
 }
 

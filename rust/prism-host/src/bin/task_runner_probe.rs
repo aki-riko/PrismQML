@@ -437,70 +437,150 @@ fn current_thread_token() -> i32 {
     hasher.finish() as i32
 }
 
+/// A payload-resident Drop counter: only drops when the trampoline payload
+/// that captures it is reclaimed, never at scope exit.
+/// 驻留于 payload 的 Drop 计数器：只在捕获它的跳板 payload 被回收时析构，绝不
+/// 在作用域退出时析构。
+struct PayloadDrop(Arc<AtomicI32>);
+impl Drop for PayloadDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+}
+
 fn mode_drop_count(app: &mut App) -> i32 {
-    // Submit N tasks across all three settlement paths and prove every
-    // payload is reclaimed: each task carries a Drop counter shared through
-    // an Arc, and after everything settles the count must equal the number
-    // of tasks that finished (the counters live inside the payloads that get
-    // dropped by the shim entry teardown).
-    // 经全部三条结算路径提交 N 个任务并证明每份 payload 都被回收：每个任务携带
-    // 经 Arc 共享的 Drop 计数器，全部结算后计数必须等于完成任务数（计数器位于
-    // 被 shim 条目拆除丢弃的 payload 内）。
-    const TASK_COUNT: usize = 6;
+    // Six tasks across the three settlement paths the review requires —
+    // natural success, queued cancellation, REQUIRE_AVAILABLE rejection —
+    // with thread-backend coverage folded in. Each task carries a PayloadDrop
+    // guard as payload-RESIDENT keepalive data (`F: FnOnce` captures die at
+    // call time, so a captured guard proves nothing); the counter can only
+    // reach six when every TrampolinePayload is reclaimed through the NATURAL
+    // path: no explicit table clear happens anywhere in this mode.
+    // 经审查要求的三条结算路径——自然成功、排队取消、REQUIRE_AVAILABLE 拒绝——
+    // 提交六个任务，独立线程后端覆盖折入其中。每个任务把 PayloadDrop 守卫作为
+    // payload **驻留**的 keepalive 数据携带（`F: FnOnce` 的捕获在调用时即析构，
+    // 捕获式守卫证明不了任何事）；计数只有当每份 TrampolinePayload 都经**正常
+    // 路径**被回收时才能到六：本模式任何位置都不做显式清表。
+    const TASK_COUNT: i32 = 6;
     let drops = Arc::new(AtomicI32::new(0));
     let finished = Arc::new(AtomicI32::new(0));
-    for index in 0..TASK_COUNT {
-        let counter = Arc::clone(&drops);
+
+    // Path 1 (indices 0, 3, 5): natural success; index 5 rides the dedicated
+    // thread backend for the same natural settlement.
+    // 路径 1（下标 0、3、5）：自然成功；下标 5 以独立线程后端走同一自然结算。
+    for index in [0i32, 3, 5] {
+        let guard = PayloadDrop(Arc::clone(&drops));
         let done = Arc::clone(&finished);
-        struct PayloadDrop(Arc<AtomicI32>);
-        impl Drop for PayloadDrop {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::Release);
-            }
-        }
-        // The payload guard rides inside the closure capture, which lives in
-        // the leaked-then-reclaimed TrampolinePayload.
-        // payload 守卫骑在闭包捕获里，而捕获住在泄漏后被回收的
-        // TrampolinePayload 中。
-        let _guard_slot = PayloadDrop(Arc::clone(&counter));
-        let handle = if index % 3 == 0 {
-            prismqml::run_in_pool(
+        let handle = if index == 5 {
+            prismqml::run_in_thread_with_keepalive(
                 move || index,
+                move || {
+                    let _keep = &guard;
+                },
                 move |_| {
                     done.fetch_add(1, Ordering::Release);
                 },
             )
-        } else if index % 3 == 1 {
-            // Queued-cancel path: max threads 1 with a blocker keeps this one
-            // queued long enough to cancel before it runs.
-            prismqml::run_in_pool(move || index, move |_| {})
         } else {
-            prismqml::run_in_thread(move || index, move |_| {
-                done.fetch_add(1, Ordering::Release);
-            })
+            prismqml::run_in_pool_with_keepalive(
+                move || index,
+                move || {
+                    let _keep = &guard;
+                },
+                move |_| {
+                    done.fetch_add(1, Ordering::Release);
+                },
+            )
         };
-        if index % 3 == 1 {
-            std::thread::sleep(Duration::from_millis(20));
-            handle.cancel();
-        }
+        let _ = handle;
     }
-    // Wait for every delivered completion, then release all entries.
-    // 等待全部投递的完成事件，然后释放全部条目。
+
+    // Path 2 (indices 1, 4): queued cancellation. One worker stays busy with
+    // a long blocker while both victims are cancelled before they run.
+    // 路径 2（下标 1、4）：排队取消。一个长阻塞占住唯一 worker，两个受害者都在
+    // 运行前被取消。
+    prismqml::set_max_thread_count(1);
+    let blocker = prismqml::run_in_pool(
+        move || {
+            std::thread::sleep(Duration::from_millis(600));
+        },
+        |_| {},
+    );
+    std::thread::sleep(Duration::from_millis(40));
+    for index in [1i32, 4] {
+        let guard = PayloadDrop(Arc::clone(&drops));
+        let victim = prismqml::run_in_pool_with_keepalive(
+            move || index,
+            move || {
+                let _keep = &guard;
+            },
+            |_| {},
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        victim.cancel();
+    }
+
+    // Path 3 (index 2): REQUIRE_AVAILABLE rejection while the single worker
+    // is busy — the payload was allocated at submit and must be reclaimed
+    // through the rejection path.
+    // 路径 3（下标 2）：唯一 worker 忙碌时的 REQUIRE_AVAILABLE 拒绝——payload 在
+    // 提交时已分配，必须经拒绝路径回收。
+    let rejected_guard = PayloadDrop(Arc::clone(&drops));
+    let rejected = prismqml::submit_with_keepalive(
+        move || 2i32,
+        move || {
+            let _keep = &rejected_guard;
+        },
+        |_| {},
+        prismqml::TaskBackend::Pool,
+        prismqml::SubmitPolicy::RequireAvailable,
+        0,
+    );
+
+    // Snapshot semantics: the three fast tasks may already have settled by
+    // the time this code runs (they complete in milliseconds), so their
+    // guards may legitimately have dropped. What must hold: the snapshot is
+    // below TASK_COUNT (guards still resident for the slow paths) and the
+    // final count grows strictly past it — late guards dropping proves
+    // payload reclamation on the natural path, not scope exits.
+    // 快照语义：三个快任务在此代码运行时可能已结算（毫秒级完成），其守卫可能已
+    // 合法析构。必须成立的是：快照低于 TASK_COUNT（慢路径的守卫仍驻留），且最终
+    // 计数严格超过它——迟到守卫的析构证明自然路径上的 payload 回收，而非作用域
+    // 退出。
+    let early = drops.load(Ordering::Acquire);
+    let early_sane = early < TASK_COUNT;
+
     let all_finished = pump_until(app, || {
-        finished.load(Ordering::Acquire) >= 4 // 4 non-cancelled tasks deliver
+        finished.load(Ordering::Acquire) >= 3 // indices 0, 3, 5 deliver
     });
-    // Explicitly clear entries so cancellations reclaim too.
-    // 显式清理条目使取消路径也回收。
-    prismqml::selfcheck::drop_all_task_entries();
-    std::thread::sleep(Duration::from_millis(200));
     app.process_events();
+    std::thread::sleep(Duration::from_millis(300));
+    app.process_events();
+
     let reclaimed = drops.load(Ordering::Acquire);
-    let ok = all_finished && reclaimed >= TASK_COUNT as i32;
-    check(
-        "drop-count.reclaimed-all",
+    let grew_past_snapshot = reclaimed > early;
+    let ok = early_sane && all_finished && grew_past_snapshot && reclaimed >= TASK_COUNT;
+    let mut failures = check(
+        "drop-count.snapshot-sane",
+        early_sane,
+        format!("early={early} expected<{TASK_COUNT}"),
+    );
+    failures += check(
+        "drop-count.grew-past-snapshot",
+        grew_past_snapshot,
+        format!("snapshot={early} final={reclaimed}"),
+    );
+    failures += check(
+        "drop-count.reclaimed-via-natural-path",
         ok,
-        format!("reclaimed={reclaimed} expected>={TASK_COUNT} allFinished={all_finished}"),
-    )
+        format!(
+            "reclaimed={reclaimed} expected>={TASK_COUNT} allFinished={all_finished}"
+        ),
+    );
+    blocker.wait(None);
+    prismqml::set_max_thread_count(-1);
+    let _ = rejected;
+    failures
 }
 
 fn main() {

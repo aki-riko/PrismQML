@@ -318,6 +318,42 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
+    // The null keepalive is a plain closure: impl Trait cannot appear in a
+    // path, and the box erases it into the payload's resident field anyway.
+    // 空 keepalive 就是普通闭包：impl Trait 不能出现在路径里，且盒子本就把
+    // 它擦除进 payload 的驻留字段。
+    submit_task_inner(closure, Some(|| ()), on_done, backend, policy, priority)
+}
+
+fn submit_task_with_keepalive<T, F, K>(
+    closure: F,
+    keepalive: Option<K>,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
+    backend: TaskBackend,
+    policy: SubmitPolicy,
+    priority: i32,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    K: Fn() + Send + 'static,
+{
+    submit_task_inner(closure, keepalive, on_done, backend, policy, priority)
+}
+
+fn submit_task_inner<T, F, K>(
+    closure: F,
+    keepalive: Option<K>,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
+    backend: TaskBackend,
+    policy: SubmitPolicy,
+    priority: i32,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    K: Fn() + Send + 'static,
+{
     let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed) + 1;
     // The typed value lives in this slot only: FFI carries scheduling, state
     // and failure text, never the generic result (phase-3 decision ①).
@@ -335,9 +371,16 @@ where
     // payload never leaks (review correction). payload 堆上分配并交给 shim
     // 条目，条目销毁时调用登记的回收函数——成功/排队取消/拒绝三条结算路径都
     // 终结于此，因此 payload 不再泄漏（审查修正）。
+    // ``Option<K>`` erases into the resident box: the guard leaves with the
+    // payload only when the shim entry is destroyed (review requirement).
+    // ``Option<K>`` 擦除进驻留盒子：守卫只在 shim 条目销毁时随 payload 离场
+    // （审查要求）。
+    let keepalive_box: Option<Box<dyn Fn() + Send>> =
+        keepalive.map(|k| Box::new(k) as Box<dyn Fn() + Send>);
     let boxed_payload: Box<TrampolinePayload<F, T>> = Box::new(TrampolinePayload {
         closure: Some(closure),
         outcome_slot: worker_slot,
+        keepalive: keepalive_box,
     });
     let payload_ptr: *const TrampolinePayload<F, T> = Box::into_raw(boxed_payload);
     // The trampoline takes the type-erased pointer and converts internally;
@@ -408,6 +451,15 @@ struct TrampolinePayload<F, T> {
     /// worker 写入终态、GUI 线程排空时读回的共享槽。The shared slot the worker
     /// writes and the GUI-thread drain reads back.
     outcome_slot: Arc<Mutex<Option<TaskOutcome<T>>>>,
+    /// Resident data that leaves with the payload: `F: FnOnce` captures die
+    /// when the closure is consumed at call time, so anything whose lifetime
+    /// must equal the payload's (the probe's drop guard) rides here instead.
+    /// Never read — its only job is to be dropped together with the payload.
+    /// 随 payload 离场的驻留数据：`F: FnOnce` 的捕获在调用消费闭包时即析构，
+    /// 因此生命周期必须与 payload 等同的东西（探针的 drop 守卫）住在这里。
+    /// 从不被读取——它唯一的职责就是随 payload 一起析构。
+    #[allow(dead_code)]
+    keepalive: Option<Box<dyn Fn() + Send>>,
 }
 
 /// The concrete C trampoline; transmuted to [`TaskTrampolineC`] per task type
@@ -526,6 +578,58 @@ pub extern "C" fn prism_host_task_drain() {
     drain_completions();
 }
 
+/// Submit one task whose payload additionally carries resident data that
+/// leaves with it. The keepalive closure runs nowhere; it only proves the
+/// payload's lifetime governs the guarded resource (probe support; gated with
+/// `selfcheck` so product builds never link it).
+/// 提交一个 payload 额外携带驻留数据的任务。keepalive 闭包不被调用，只证明
+/// payload 的生命周期支配被守卫的资源（探针支持；以 `selfcheck` 门控使产品构建
+/// 永不链接它）。
+#[cfg(feature = "selfcheck")]
+pub fn run_in_pool_with_keepalive<T, F, K>(
+    closure: F,
+    keepalive: K,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    K: Fn() + Send + 'static,
+{
+    submit_task_with_keepalive(closure, Some(keepalive), on_done, TaskBackend::Pool, SubmitPolicy::Queue, 0)
+}
+
+#[cfg(feature = "selfcheck")]
+pub fn run_in_thread_with_keepalive<T, F, K>(
+    closure: F,
+    keepalive: K,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    K: Fn() + Send + 'static,
+{
+    submit_task_with_keepalive(closure, Some(keepalive), on_done, TaskBackend::Thread, SubmitPolicy::Queue, 0)
+}
+
+#[cfg(feature = "selfcheck")]
+pub fn submit_with_keepalive<T, F, K>(
+    closure: F,
+    keepalive: K,
+    on_done: impl FnOnce(TaskOutcome<T>) + Send + 'static,
+    backend: TaskBackend,
+    policy: SubmitPolicy,
+    priority: i32,
+) -> TaskHandle
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    K: Fn() + Send + 'static,
+{
+    submit_task_with_keepalive(closure, Some(keepalive), on_done, backend, policy, priority)
+}
+
 // ==================== Completion delivery ====================
 
 /// worker 线程结算后调用：把已完成 id 推入 GUI 队列并投递一次合并唤醒。Called
@@ -551,21 +655,23 @@ pub(crate) fn drain_completions() {
         std::mem::take(&mut *guard)
     };
     queue.posted.store(false, Ordering::Release);
-    for _id in ids {
+    for id in ids {
         // Pop one queued completion in FIFO order; the bundled closure reads
         // the typed slot and invokes the host callback under run_guarded.
         // 按 FIFO 弹出一条排队的完成事件；捆绑闭包读类型化槽并在 run_guarded
         // 下调用宿主回调。
-        let record = TASKS.with(|tasks| {
-            let mut table = tasks.borrow_mut();
-            let next = table.keys().next().copied();
-            match next {
-                Some(key) => table.remove(&key),
-                None => None,
-            }
-        });
-        let Some(record) = record else { break };
-        (record.deliver)();
+        let record = TASKS.with(|tasks| tasks.borrow_mut().remove(&id));
+        if let Some(record) = record {
+            (record.deliver)();
+        }
+        // The task reached a terminal state naturally: retire its shim entry
+        // now so ~TaskEntry reclaims the payload on the normal path — no
+        // explicit table clear required (review requirement). Rejection and
+        // queued-cancellation deliveries land here too.
+        // 任务已自然到达终态：立即退役其 shim 条目，使 ~TaskEntry 在正常路径上
+        // 回收 payload——无需显式清表（审查要求）。拒绝与排队取消的投递同样落到
+        // 这里。
+        ffi::prism_task_drop_entry(id);
     }
 }
 
@@ -592,6 +698,8 @@ pub(crate) fn shutdown_on_app_drop() {
     // 生成的绑定本身已是 unsafe fn；无需额外块。
     ffi::prism_task_clear_entries();
 }
+
+
 
 /// Test-only: release every shim entry now (the App-teardown guard calls the
 /// same path). Exposed for probes that assert payload reclamation mid-run.

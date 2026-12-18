@@ -88,6 +88,8 @@ pub use task_runner::{
     SubmitPolicy, TaskBackend, TaskFailure, TaskHandle, TaskOutcome, TaskState,
     TASK_EXIT_GUARD_TIMEOUT_MS,
 };
+#[cfg(feature = "selfcheck")]
+pub use task_runner::{run_in_pool_with_keepalive, run_in_thread_with_keepalive, submit_with_keepalive};
 pub use updater::{
     CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,
     DownloadProgressCallback, UpToDateCallback, UpdateAvailableCallback, Updater,
