@@ -250,8 +250,12 @@ int prism_host_run_model_checks(QQuickWindow *window) {
                    QStringLiteral("has-inserted-row=%1").arg(initial.size()));
         // Scroll to the last delegate so every row has been rendered at
         // least once, then assert the edited cell reads back its new value.
+        // The method lives on the PrismQML ListView wrapper, not on its
+        // internal QQuickListView — same target as the SQL check above.
         // 滚动到最后一个委托使每行至少渲染一次，再断言被编辑单元格读回新值。
-        QMetaObject::invokeMethod(internalList(rustList), "scrollToIndex",
+        // 该方法挂在 PrismQML ListView 包装上而非其内部 QQuickListView——与
+        // 上面 SQL 检查相同的目标。
+        QMetaObject::invokeMethod(rustList, "scrollToIndex",
                                   Qt::DirectConnection, Q_ARG(QVariant, 2));
         waitMs(400);
         const QStringList afterScroll = delegateTexts(internalList(rustList));

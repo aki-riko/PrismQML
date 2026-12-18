@@ -1,7 +1,7 @@
-# coding: utf-8
-# SPDX-License-Identifier: MIT
-# This file is part of PrismQML, licensed under MIT.
-# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 //! File-change list example driven entirely from Rust (`RustListModel`).
 //! 完全由 Rust 驱动的文件变更列表示例（`RustListModel`）。

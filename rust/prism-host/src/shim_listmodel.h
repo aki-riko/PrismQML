@@ -56,7 +56,6 @@ public:
     void insertRows(int row, int count);
     void removeRows(int row, int count);
     void emitDataChanged(int row, int roleCount);
-    void resetContents(const QVariantList &rows);
 
 private:
     rust::Box<ListModelBackendCallback> m_callback;
@@ -69,8 +68,6 @@ void prism_list_model_insert_rows(RustListModel &model, int row, int count);
 void prism_list_model_remove_rows(RustListModel &model, int row, int count);
 void prism_list_model_emit_data_changed(RustListModel &model, int row,
                                         int roleCount);
-void prism_list_model_reset_contents(RustListModel &model,
-                                     const QVariantList &rows);
 bool prism_app_register_list_model(prism::App &app, const QString &name,
                                    RustListModel *model);
 

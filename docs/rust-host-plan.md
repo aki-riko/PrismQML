@@ -59,8 +59,13 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
    （`window_control`）与 QApplication 级接口（`process_events` 与应用名/版本/
    组织/显示名）已于阶段 1 补齐（分支 `claude/rust-parity-1-15793c`，R5 自检
    `examples/root_probe.rs` 进 CI 门禁），自带 `main.qml` 的 PySide6 应用
-   （如 Gitora）的迁移阻塞已解除。剩余缺口：任务池、崩溃上报、托盘与更新器
-   的剩余接口、Store 暴露给 QML、桌面打包模板（阶段 2–5）。crate 构建仍需自备
+   （如 Gitora）的迁移阻塞已解除。阶段 5 补齐了桌面打包模板
+   （`rust/prism-host/packaging/`，Windows/macOS/Linux，配
+   `rust-host-package.yml` 三平台 artifact 构建与 PRISM_GRAB 冒烟）与
+   Rust 驱动的列表模型（`RustListModel` + `RustListModelBackend` trait，
+   cxx-qt 0.10 无 item-model 类型的替代，消除逐对象手写 C++ factory；
+   示例 `examples/file_changes.rs`）。剩余缺口：任务池、崩溃上报、托盘与
+   更新器的剩余接口、Store 暴露给 QML（阶段 2–4）。crate 构建仍需自备
    Qt SDK，入门文档见 `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
    不是可分发应用模板；签名、图标、包配置均未产品化。

@@ -21,10 +21,14 @@ include = [
     "src/**",
     "qml/AndroidProbePage.qml",
     "examples/basic.rs",
+    "examples/_shared/probe_files.rs",
     "examples/consumer_factory.cpp",
     "examples/consumer_factory.h",
     "vendor/**",
 ]
+# The file-change list example ships with its shared probe module; packaging
+# templates are documentation-only and stay out of the compiled crate.
+# 文件变更列表示例连同其共享探针模块进包；打包模板是纯文档，不进编译 crate。
 # Required by cxx-qt-build's Interface::export() (the wasm demo crate
 # discovers this crate's initializers through DEP_*_CXX_QT_MANIFEST_PATH);
 # links keys only, so it changes no build behavior elsewhere.
@@ -63,6 +67,7 @@ warnings = "deny"
 [[example]]
 name = "basic"
 required-features = ["selfcheck"]
+
 
 # Rust gallery mirror of cpp/gallery/main.cpp. The CI smoke mode reads the
 # selfcheck-only warning counter; interactive mode does not touch it.

@@ -95,11 +95,6 @@ void RustListModel::emitDataChanged(int row, int roleCount) {
     QAbstractItemModel::dataChanged(topLeft, bottomRight);
 }
 
-void RustListModel::resetContents(const QVariantList &rows) {
-    beginResetModel();
-    endResetModel();
-    Q_UNUSED(rows);
-}
 
 // ==================== C entry points ====================
 
@@ -121,10 +116,6 @@ void prism_list_model_emit_data_changed(RustListModel &model, int row,
     model.emitDataChanged(row, roleCount);
 }
 
-void prism_list_model_reset_contents(RustListModel &model,
-                                     const QVariantList &rows) {
-    model.resetContents(rows);
-}
 
 bool prism_app_register_list_model(prism::App &app, const QString &name,
                                    RustListModel *model) {

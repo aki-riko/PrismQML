@@ -17,6 +17,13 @@ use std::sync::Arc;
 
 use cxx_qt_lib::QString;
 use prismqml::{App, ModelRow, NavPosition, SqlListModel, Store, StoreValue, TableListModel, WindowType};
+#[path = "_shared/probe_files.rs"]
+mod probe_files;
+// The module lives under _shared/ so cargo's example auto-discovery
+// skips it (underscore-prefixed directories are not scanned).
+// 模块放在 _shared/ 下，使 cargo 的 example 自动发现跳过它
+//（下划线前缀目录不被扫描）。
+use probe_files::{ProbeFileChange, ProbeFilesBackend};
 
 /// R4-A acceptance for the Logger and Store bindings.
 /// R4-A 的 Logger 与 Store 绑定验收。
@@ -251,44 +258,6 @@ fn check_sql_row(model: &mut SqlListModel, index: i32, expected: &str) {
     );
     if !ok {
         std::process::exit(2);
-    }
-}
-
-/// File-change rows behind the Rust-driven list model probe.
-/// Rust 驱动列表模型探针背后的文件变更行数据。
-#[derive(Clone)]
-struct ProbeFileChange {
-    path: String,
-    status: String,
-    staged: bool,
-}
-
-/// Backend for the Rust-driven QAbstractListModel probe (R5-B): the C++
-/// self-check drives insert/remove/dataChanged through the registered
-/// context object and asserts the QML delegates follow.
-/// Rust 驱动 QAbstractListModel 探针的后端（R5-B）：C++ 自检经注册的 context
-/// 对象驱动增删与 dataChanged，并断言 QML 委托跟随变化。
-struct ProbeFilesBackend(std::rc::Rc<std::cell::RefCell<Vec<ProbeFileChange>>>);
-
-impl prismqml::RustListModelBackend for ProbeFilesBackend {
-    fn row_count(&self) -> i32 {
-        self.0.borrow().len() as i32
-    }
-
-    fn role_names(&self) -> Vec<String> {
-        vec!["path".to_owned(), "status".to_owned(), "staged".to_owned()]
-    }
-
-    fn data(&self, row: i32, role: usize) -> StoreValue {
-        let rows = self.0.borrow();
-        match rows.get(row as usize) {
-            None => StoreValue::Null,
-            Some(change) => match role {
-                0 => StoreValue::String(change.path.clone()),
-                1 => StoreValue::String(change.status.clone()),
-                _ => StoreValue::Bool(change.staged),
-            },
-        }
     }
 }
 

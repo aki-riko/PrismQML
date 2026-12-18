@@ -145,6 +145,49 @@ LeftNavigation}` 对应 `prism::WindowType`（`src/window.rs`）。
   移动端目前只有验证探针，不是可分发应用模板。
 - 三宿主的当前状态与全部已知差异清单见 `docs/rust-host-plan.md` 第 1.3 节。
 
+## 打包（桌面安装包）
+
+`packaging/` 下是三平台的可复用打包模板，拷走后只改应用名、图标、版本即可用；
+选型取舍与各平台步骤见 `packaging/README.md`（Windows windeployqt + Inno
+Setup、macOS macdeployqt + hdiutil dmg、Linux tar.gz）。PrismQML QML 模块随包
+携带并经 `PRISMQML_QML_DIR` 解析。`.github/workflows/rust-host-package.yml`
+以 gallery 示例为样例在三平台构建安装包并做 `PRISM_GRAB` 冒烟（解包后启动、
+抓图、断言非纯色），只上传 artifact 不发布。**三个平台的产物都不签名**，
+下游发布前需自行签名。
+
+## 自定义列表模型（Rust 驱动）
+
+cxx-qt 0.10 的 cxx-qt-lib 没有任何 item-model 类型，下游每种后端对象都要手写
+一段 C++ factory。`RustListModel` 消除该需求：shim 层实现了无 `Q_OBJECT` 的
+`QAbstractListModel` 子类，行数、角色名与逐单元格数据全部回调到 Rust trait
+[`RustListModelBackend`]；结构变更走增量 `begin/endInsertRows` 与
+`dataChanged` 通知——现有 `prism::TableListModel` 只有整表 reset。回调 panic
+经 `catch_unwind` 兜住（`data` 降级为 `Null`），safe API 不出现裸地址。
+
+```rust
+use prismqml::{App, RustListModel, RustListModelBackend, StoreValue};
+
+struct MyBackend;
+impl RustListModelBackend for MyBackend {
+    fn row_count(&self) -> i32 { 2 }
+    fn role_names(&self) -> Vec<String> {
+        vec!["path".into(), "status".into()]
+    }
+    fn data(&self, row: i32, role: usize) -> StoreValue {
+        StoreValue::String(format!("row-{row}-col-{role}"))
+    }
+}
+
+let mut app = App::new(None, None, None)?;
+let mut model = RustListModel::new(MyBackend)?;
+model.insert_rows(0, 1);          // QML 视图立即看到插入
+app.register_list_model("myModel", model); // 句柄被消费；之后经后端驱动变化
+```
+
+完整示例：`examples/file_changes.rs`（仿 Gitora `FileChangeListModel` 的
+path/status/staged 三角色列表）。自检接入见 `examples/basic.rs` +
+`qml/ModelPage.qml` 的 `rustProbeList` 与 `src/selfcheck_models.cpp`。
+
 ## 依赖
 
 - Qt 6.11.1 MSVC SDK
@@ -305,6 +348,7 @@ control.show_maximized();
 | `Updater` 的 `set_api_base_url` / `check_for_update` / `download_update` / `open_in_browser` / `run_installer_and_quit` / `exec` | `prism::Updater` 同名方法 |
 | `Updater::on_*`（updateAvailable / upToDate / checkFailed / downloadProgress / downloadFinished / downloadFailed） | 对应信号 |
 | `TableListModel::new` / `set_items` / `get_row` / `count` | `prism::TableListModel` |
+| `RustListModel::new` / `insert_rows` / `remove_rows` / `emit_data_changed` + `RustListModelBackend` trait（`row_count` / `role_names` / `data`） + `App::register_list_model` | shim `RustListModel`（`QAbstractListModel` 子类，无 moc）+ `rootContext()->setContextProperty` |
 | `SqlListModel::new` / `open_database` / `set_page_size` / `set_cursor_columns` / `set_query` / `refresh` / `count` / `get_row` | `prism::SqlListModel` |
 | `App::register_table_model` / `register_sql_model` | `rootContext()->setContextProperty`（所有权交给引擎） |
 | `ModelRow`（`set` / `get`，值为 `StoreValue`） | 行数据 ⇄ `QVariantMap` |

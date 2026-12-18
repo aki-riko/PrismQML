@@ -375,10 +375,6 @@ pub(crate) mod ffi {
         fn prism_list_model_insert_rows(model: Pin<&mut RustListModel>, row: i32, count: i32);
         fn prism_list_model_remove_rows(model: Pin<&mut RustListModel>, row: i32, count: i32);
         fn prism_list_model_emit_data_changed(model: Pin<&mut RustListModel>, row: i32, role_count: i32);
-        fn prism_list_model_reset_contents(
-            model: Pin<&mut RustListModel>,
-            rows: &QList_QVariant,
-        );
 
         unsafe fn prism_app_register_list_model(
             app: Pin<&mut App>,
