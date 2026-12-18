@@ -59,9 +59,10 @@ Copy-Item -Recurse (Join-Path $RepoRoot "prismqml\PrismQML") (Join-Path $AppDir 
 Copy-Item -Recurse (Join-Path $RepoRoot "examples\pages\*") (Join-Path $AppDir "pages")
 Copy-Item (Join-Path $RepoRoot "examples\resources\gallery.rcc") $AppDir
 
-# Optional crash-runtime step (stage-4 placeholder; the directory name may be
-# renamed when stage 4 settles its convention).
-# 可选的崩溃运行时步骤（阶段 4 占位；阶段 4 敲定约定后目录名可能更改）。
+# Optional crash-runtime step (stage-4 convention: <exe dir>/crash on
+# Windows/Linux; macOS moves it to Contents/Frameworks/crash).
+# 可选的崩溃运行时步骤（阶段 4 定稿约定：Windows/Linux 为 <exe 目录>/crash，
+# macOS 移入 Contents/Frameworks/crash）。
 if ($env:PRISM_CRASH_RUNTIME_DIR -and (Test-Path $env:PRISM_CRASH_RUNTIME_DIR)) {
     Copy-Item -Recurse $env:PRISM_CRASH_RUNTIME_DIR (Join-Path $AppDir "crash")
     Write-Host "crash runtime copied from $env:PRISM_CRASH_RUNTIME_DIR"

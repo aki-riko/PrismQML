@@ -28,12 +28,14 @@ STAGE_DIR="$ARTIFACT_ROOT/rust/package/$APP_NAME"
 #   gallery.rcc     - compiled gallery image resource
 #   crash/          - OPTIONAL sentry-native runtime, copied only when
 #                     PRISM_CRASH_RUNTIME_DIR points at an existing directory
-#                     (stage-4 placeholder; name pending that stage's decision)
+#                     (stage-4 convention; macOS moves it to
+#                     Contents/Frameworks/crash when wrapping the bundle)
 # 随包布局（均相对 exe）：qml/PrismQML/ —— QML 模块，应用从 <exe 目录>/qml
 # 推算 import 路径（macOS 为 Contents/Resources/qml），resolveImportPath 会在
 # 其后拼 "/PrismQML"；pages/ —— gallery 页面；gallery.rcc —— 编译后的图片资源；
-# crash/ —— 可选的 sentry-native 运行时，仅当 PRISM_CRASH_RUNTIME_DIR 指向存在
-# 的目录时复制（阶段 4 占位，目录名以该阶段最终约定为准）。
+# crash/ —— 可选的 sentry-native 运行时，仅当 PRISM_CRASH_RUNTIME_DIR 指向
+# 存在 的目录时复制（阶段 4 定稿约定；macOS 打 .app 时移入
+# Contents/Frameworks/crash）。
 stage_payload() {
     local exe_dir="$1"
     rm -rf "$STAGE_DIR"
@@ -47,8 +49,8 @@ stage_payload() {
     cp -R "$REPO_ROOT/prismqml/PrismQML" "$STAGE_DIR/app/qml/PrismQML"
     cp -R "$REPO_ROOT/examples/pages/." "$STAGE_DIR/app/pages/"
     cp "$REPO_ROOT/examples/resources/gallery.rcc" "$STAGE_DIR/app/"
-    # Optional crash-runtime step (stage-4 placeholder).
-    # 可选的崩溃运行时步骤（阶段 4 占位）。
+    # Optional crash-runtime step (stage-4 convention).
+    # 可选的崩溃运行时步骤（阶段 4 定稿约定）。
     if [ -n "${PRISM_CRASH_RUNTIME_DIR:-}" ] && [ -d "${PRISM_CRASH_RUNTIME_DIR:-}" ]; then
         cp -R "${PRISM_CRASH_RUNTIME_DIR%/}" "$STAGE_DIR/app/crash"
         echo "crash runtime copied from $PRISM_CRASH_RUNTIME_DIR"

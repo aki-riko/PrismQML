@@ -30,23 +30,29 @@ EXE_DIR="${APP_EXE_DIR:-$ARTIFACT_ROOT/rust/target/release}"
 [ -f "$EXE_DIR/$APP_EXECUTABLE" ] || { echo "release executable not found: $EXE_DIR/$APP_EXECUTABLE" >&2; exit 1; }
 
 # ---- Stage payload + wrap into a .app bundle -------------------------------
-# Bundle layout: the exe goes to Contents/MacOS; qml/, pages/, gallery.rcc and
-# the optional crash/ go to Contents/Resources, because the app derives its
-# QML import path from <exe dir>/../Resources/qml (see resolved_import_path in
-# examples/gallery.rs). No LSEnvironment injection is needed.
-# .app 布局：exe 放 Contents/MacOS；qml/、pages/、gallery.rcc 与可选 crash/
-# 放 Contents/Resources——应用从 <exe 目录>/../Resources/qml 推算 QML import
-# 路径（见 examples/gallery.rs 的 resolved_import_path）。无需 LSEnvironment
-# 注入。
+# Bundle layout: the exe goes to Contents/MacOS; qml/, pages/ and gallery.rcc
+# go to Contents/Resources, because the app derives its QML import path from
+# <exe dir>/../Resources/qml (see resolved_import_path in examples/gallery.rs).
+# The optional crash/ follows the stage-4 convention: Contents/Frameworks/crash
+# (Windows/Linux keep <exe dir>/crash). No LSEnvironment injection is needed.
+# .app 布局：exe 放 Contents/MacOS；qml/、pages/ 与 gallery.rcc 放
+# Contents/Resources——应用从 <exe 目录>/../Resources/qml 推算 QML import
+# 路径（见 examples/gallery.rs 的 resolved_import_path）。可选 crash/ 按阶段 4
+# 约定放 Contents/Frameworks/crash（Windows/Linux 保持 <exe 目录>/crash）。
+# 无需 LSEnvironment 注入。
 stage_payload "$EXE_DIR"
 APP_BUNDLE="$STAGE_DIR/$APP_NAME.app"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 mv "$STAGE_DIR/app/$APP_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-for item in qml pages gallery.rcc crash; do
+for item in qml pages gallery.rcc; do
     if [ -e "$STAGE_DIR/app/$item" ]; then
         cp -R "$STAGE_DIR/app/$item" "$APP_BUNDLE/Contents/Resources/"
     fi
 done
+if [ -e "$STAGE_DIR/app/crash" ]; then
+    mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+    cp -R "$STAGE_DIR/app/crash" "$APP_BUNDLE/Contents/Frameworks/"
+fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

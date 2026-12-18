@@ -45,7 +45,7 @@ bash packaging/linux/build_linux.sh
 | `APP_NAME` / `APP_VERSION` / `APP_EXECUTABLE` | 覆盖 `package_common.sh` 里的默认值 |
 | `QT_HOST_PATH` | Qt SDK 根；`windeployqt`/`macdeployqt` 从这里找 |
 | `PRISM_ARTIFACT_ROOT` | 产物根，默认仓库 `.artifacts/`；产物固定落 `<root>/rust/package/<APP_NAME>/` |
-| `PRISM_CRASH_RUNTIME_DIR` | 可选：指向存在的目录时把其内容拷为包内 `crash/`（阶段 4 的 sentry-native 运行时占位，目录名以该阶段最终约定为准）；未设置或目录不存在时跳过并打印提示 |
+| `PRISM_CRASH_RUNTIME_DIR` | 可选（开发与测试覆盖用）：sentry-native 崩溃运行时的源目录。指向存在的目录时把其内容拷入包内：Windows/Linux 为 `<exe 目录>/crash/`，macOS 为 `Contents/Frameworks/crash/`（阶段 4 定稿约定）；未设置或目录不存在时跳过并打印提示 |
 
 ## 各平台产物与取舍说明
 
