@@ -22,6 +22,12 @@
 // VirtualQuery 扫描栈区域寻找候选代码地址。
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+// intrin.h must follow windows.h: WIN32_LEAN_AND_MEAN
+// suppresses its transitive include, and without the declaration the
+// intrinsic resolves to something unusable as void**.
+// intrin.h 必须跟在 windows.h 之后：WIN32_LEAN_AND_MEAN 抑制了它的传递包含，
+// 缺声明时该内建函数解析出的类型无法用作 void**。
+#include <intrin.h>
 #endif
 
 // ==================== Crash reporting 崩溃上报 ====================
@@ -33,6 +39,10 @@ namespace {
 // 镜像 prism::crash::install() 内部的幂等标志，使 panic hook 能在不用 Qt
 // 字符串的情况下询问"sentry 运行时是否已启用"。
 std::atomic<bool> g_crash_installed{false};
+
+// Stack-scan anchor: its own slot marks the committed region to scan.
+// 栈扫描锚点：它自己的槽位标记待扫描的已提交区域。
+int _probeAnchor = 0;
 
 
 }  // namespace
@@ -71,10 +81,41 @@ extern "C" int prism_capture_panic_frames(void **frames, int capacity) {
     if (frames == nullptr || capacity <= 0)
         return 0;
 #if defined(_WIN32)
-    (void)frames;
-    (void)capacity;
-    return 0;
+    // Scan the stack region for plausible code addresses instead of asking
+    // for one: the MSVC intrinsic is a pure builtin whose declared form is
+    // unusable here, and inline asm does not compile under clang-cl either.
+    // Best effort by design - the minidump carries the authoritative stack.
+    // 扫描栈区域寻找可信的代码地址而非索取单个：MSVC 内建是纯内建且其声明形态在
+    // 此处不可用，内联汇编在 clang-cl 下也不编译。设计上尽力而为——minidump
+    // 携带权威栈。
+    MEMORY_BASIC_INFORMATION region{};
+    if (VirtualQuery(&_probeAnchor, &region, sizeof(region)) == 0)
+        return 0;
+    const auto limit = reinterpret_cast<long long>(region.BaseAddress)
+            + static_cast<long long>(region.RegionSize)
+            - static_cast<long long>(capacity)
+                      * static_cast<long long>(sizeof(void *))
+            - static_cast<long long>(sizeof(unsigned long long));
+    unsigned long long cursor = reinterpret_cast<unsigned long long>(&region);
+    int written = 0;
+    while (cursor < static_cast<unsigned long long>(limit)
+            && written < capacity) {
+        const auto candidate =
+                *reinterpret_cast<unsigned long long *>(cursor);
+        MEMORY_BASIC_INFORMATION probe{};
+        if (candidate != 0
+                && VirtualQuery(reinterpret_cast<void *>(candidate), &probe,
+                                sizeof(probe)) != 0
+                && probe.State == MEM_COMMIT
+                && !(probe.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            frames[written++] = reinterpret_cast<void *>(candidate);
+        }
+        cursor += sizeof(void *);
+    }
+    return written;
 #else
+    // The classic frame-pointer walk; both gcc and clang accept this asm.
+    // 惯例帧指针遍历；gcc 与 clang 都接受这段汇编。
     void **frame = nullptr;
     __asm__ volatile("mov %0, %%rbp" : "=r"(frame));
     int written = 0;

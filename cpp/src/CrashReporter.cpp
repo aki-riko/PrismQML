@@ -237,10 +237,13 @@ bool install(const Options &options) {
     SentrySymbols symbols;
     symbols.optionsNew =
             symbolAs<void *(*)()>(resolve("sentry_options_new"));
+    // Declared before the platform split: both branches assign it.
+    // 在平台分支前声明：两个分支都对其赋值。
+    void *handlerSetter = nullptr;
 #if defined(_WIN32)
     symbols.setPathUtf16 = symbolAs<void (*)(void *, const wchar_t *)>(
             resolve("sentry_options_set_database_pathw"));
-    void *handlerSetter = resolve("sentry_options_set_handler_pathw");
+    handlerSetter = resolve("sentry_options_set_handler_pathw");
 #else
     symbols.setPathUtf8 =
             symbolAs<void (*)(void *, const char *)>(
