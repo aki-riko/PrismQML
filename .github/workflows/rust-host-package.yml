@@ -209,7 +209,24 @@ jobs:
           pos = data.find(b"IHDR")
           width, height = struct.unpack(">II", data[pos + 4 : pos + 12])
           colors = set()
-          raw = zlib.decompress(data[data.find(b"IDAT") + 4 :])
+          # Walk the chunks instead of slicing from the first IDAT marker:
+          # `find(b"IDAT") + 4` also feeds the following CRC and chunk header
+          # into zlib ("incorrect data check", CI run 50348840197), and an
+          # image may carry several IDAT chunks that must be concatenated.
+          # 逐块遍历而不是从第一个 IDAT 标记处切片：`find(b"IDAT") + 4` 会把紧随
+          # 其后的 CRC 与下个 chunk 头也喂给 zlib（"incorrect data check"，CI run
+          # 50348840197），且一张图可能带多个必须拼接的 IDAT chunk。
+          cursor = 8
+          idat = bytearray()
+          while cursor + 8 <= len(data):
+              length = struct.unpack(">I", data[cursor : cursor + 4])[0]
+              kind = data[cursor + 4 : cursor + 8]
+              if kind == b"IDAT":
+                  idat += data[cursor + 8 : cursor + 8 + length]
+              elif kind == b"IEND":
+                  break
+              cursor += 12 + length
+          raw = zlib.decompress(bytes(idat))
           stride = width * 4 + 1
           for y in range(0, height, 13):
               row = raw[y * stride + 1 : (y + 1) * stride]
@@ -299,7 +316,24 @@ jobs:
           pos = data.find(b"IHDR")
           width, height = struct.unpack(">II", data[pos + 4 : pos + 12])
           colors = set()
-          raw = zlib.decompress(data[data.find(b"IDAT") + 4 :])
+          # Walk the chunks instead of slicing from the first IDAT marker:
+          # `find(b"IDAT") + 4` also feeds the following CRC and chunk header
+          # into zlib ("incorrect data check", CI run 50348840197), and an
+          # image may carry several IDAT chunks that must be concatenated.
+          # 逐块遍历而不是从第一个 IDAT 标记处切片：`find(b"IDAT") + 4` 会把紧随
+          # 其后的 CRC 与下个 chunk 头也喂给 zlib（"incorrect data check"，CI run
+          # 50348840197），且一张图可能带多个必须拼接的 IDAT chunk。
+          cursor = 8
+          idat = bytearray()
+          while cursor + 8 <= len(data):
+              length = struct.unpack(">I", data[cursor : cursor + 4])[0]
+              kind = data[cursor + 4 : cursor + 8]
+              if kind == b"IDAT":
+                  idat += data[cursor + 8 : cursor + 8 + length]
+              elif kind == b"IEND":
+                  break
+              cursor += 12 + length
+          raw = zlib.decompress(bytes(idat))
           stride = width * 4 + 1
           for y in range(0, height, 13):
               row = raw[y * stride + 1 : (y + 1) * stride]

@@ -49,7 +49,11 @@ if (-not $SkipDeploy) {
     $windeployqt = Join-Path $QtBinDir "windeployqt.exe"
     if (-not (Test-Path $windeployqt)) { throw "windeployqt not found: $windeployqt" }
     $exeName = Split-Path $ExePath -Leaf
-    & $windeployqt --release --no-translations --qmldirs (Split-Path $QmlSrcDir -Parent) (Join-Path $AppDir $exeName)
+    # The option is --qmldir (singular); --qmldirs fails with
+    # "Unknown option 'qmldirs'" (windeployqt --help, Qt 6.10.3).
+    # 选项是 --qmldir（单数）；--qmldirs 会报 "Unknown option 'qmldirs'"
+    # （windeployqt --help，Qt 6.10.3）。
+    & $windeployqt --release --no-translations --qmldir (Split-Path $QmlSrcDir -Parent) (Join-Path $AppDir $exeName)
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
 }
 Write-Host "WIN_STAGE_OK app_dir=$AppDir"
