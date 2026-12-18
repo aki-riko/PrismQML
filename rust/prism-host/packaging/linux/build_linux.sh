@@ -19,8 +19,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../package_common.sh
 source "$SCRIPT_DIR/../package_common.sh"
 
+# Cargo resolves .cargo/config.toml relative to the CWD (the CI runners
+# invoke this script from the repo root); example binaries additionally land
+# under $EXE_DIR/examples/. APP_EXE_DIR overrides for other layouts.
+# Cargo 按 CWD 相对解析 .cargo/config.toml（CI runner 从仓库根调用本脚本）；
+# example 产物另在 $EXE_DIR/examples/ 下。其他布局由 APP_EXE_DIR 覆盖。
 EXE_DIR="${APP_EXE_DIR:-$ARTIFACT_ROOT/rust/target/release}"
-[ -f "$EXE_DIR/$APP_EXECUTABLE" ] || { echo "release executable not found: $EXE_DIR/$APP_EXECUTABLE" >&2; exit 1; }
+[ -f "$EXE_DIR/$APP_EXECUTABLE" ] || [ -f "$EXE_DIR/examples/$APP_EXECUTABLE" ] || { echo "release executable not found: $EXE_DIR/$APP_EXECUTABLE (or examples/)" >&2; exit 1; }
 
 stage_payload "$EXE_DIR"
 

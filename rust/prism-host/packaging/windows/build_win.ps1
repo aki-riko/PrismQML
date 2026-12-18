@@ -1,4 +1,4 @@
-# coding: utf-8
+﻿# coding: utf-8
 # SPDX-License-Identifier: MIT
 # This file is part of PrismQML, licensed under MIT.
 # 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
@@ -25,7 +25,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+# This script lives at <repo>/rust/prism-host/packaging/windows/, so the
+# repo root is four levels up from here.
+# 本脚本位于 <仓库根>/rust/prism-host/packaging/windows/，故仓库根在此上四级。
+$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..\..")
 $PackagingDir = $PSScriptRoot
 
 # ---- Edit these / 需要修改的值（与 package_common.sh 同源） ----------------
@@ -41,9 +44,27 @@ if (-not (Test-Path $WinDeployQt)) { throw "windeployqt not found at $WinDeployQ
 $ArtifactRoot = if ($env:PRISM_ARTIFACT_ROOT) { $env:PRISM_ARTIFACT_ROOT } else { Join-Path $RepoRoot ".artifacts" }
 $StageDir = Join-Path $ArtifactRoot "rust\package\$AppName"
 $AppDir = Join-Path $StageDir "app"
-$ExeDir = Join-Path $ArtifactRoot "rust\target\release"
+# Locate the release executable. Cargo derives the target directory from
+# .cargo/config.toml relative to the CWD (the CI runners invoke these
+# scripts from the repo root, so the artifacts stay at <repo>/.artifacts);
+# APP_EXE_DIR overrides for other layouts. Example binaries land under
+# target\release\examples\, [[bin]] targets under target\release\.
+# 定位 release 可执行文件。Cargo 按 CWD 相对解析 .cargo/config.toml 得到目标
+# 目录（CI runner 从仓库根调用本脚本，产物位于 <仓库根>/.artifacts）；其他布局
+# 由 APP_EXE_DIR 覆盖。example 产物在 target\release\examples\，[[bin]] 在
+# target\release\。
+$ExeDir = if ($env:APP_EXE_DIR) { $env:APP_EXE_DIR } else { Join-Path $ArtifactRoot "rust\target\release" }
 $Exe = Join-Path $ExeDir "$AppExecutable.exe"
-if (-not (Test-Path $Exe)) { throw "release executable not found: $Exe (run cargo build --release first)" }
+if (-not (Test-Path $Exe)) {
+    # Example-target fallback (cargo writes examples below release/).
+    # example 目标回退查找（cargo 把 example 产物写在 release/ 之下）。
+    $AltExe = Join-Path $ExeDir "examples\$AppExecutable.exe"
+    if (Test-Path $AltExe) {
+        $Exe = $AltExe
+    } else {
+        throw "release executable not found: $Exe or $AltExe (run cargo build --release --example first)"
+    }
+}
 
 # ---- Stage payload (mirror of package_common.sh stage_payload) -------------
 # Layout relative to the exe: qml/PrismQML (the app derives its import path

@@ -16,7 +16,10 @@ APP_VERSION="${APP_VERSION:-0.1.0}"         # 版本号（写进安装包元数�
 APP_EXECUTABLE="${APP_EXECUTABLE:-my-app}"  # cargo 目标名（release 可执行文件名）
 # ---------------------------------------------------------------------------
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# This file lives at <repo>/rust/prism-host/packaging/, so the repo root is
+# three levels up from here.
+# 本文件位于 <仓库根>/rust/prism-host/packaging/，故仓库根在此上三级。
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 ARTIFACT_ROOT="${PRISM_ARTIFACT_ROOT:-$REPO_ROOT/.artifacts}"
 STAGE_DIR="$ARTIFACT_ROOT/rust/package/$APP_NAME"
 
