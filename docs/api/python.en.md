@@ -23,11 +23,6 @@ app = App(application_icon=Path(__file__).with_name("app_icon.png"))
 window = app.create_window(WindowType.BAR)
 ```
 
-`WindowCore.set_navigation_pane_expanded(expanded)` / `is_navigation_pane_expanded()`
-control the `WindowType.LEFT_NAVIGATION` left navigation pane (expanded by default, only
-effective for that window type); call the setter before `show()` to override the initial
-expanded state.
-
 `splash_subtitle` is the application-level startup subtitle entry point. Once
 provided to `App`, the value is shared by FastSplash, pure-QML default windows,
 Python windows, and the embedded Splash fallback. Omitting it preserves the

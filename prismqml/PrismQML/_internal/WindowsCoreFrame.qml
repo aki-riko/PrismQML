@@ -249,7 +249,6 @@ Item {
                 anchors.right: parent.right
                 anchors.top: leftTitleBar.bottom
                 anchors.bottom: parent.bottom
-                visible: control._leftPaneExpanded
             }
         }
 
@@ -263,7 +262,7 @@ Item {
             width: Enums.border.thin
             color: Enums.stateColor.divider
             visible: control._isLeftLayout && control._titleChromeReady
-                && control.panelDividerVisible && control._leftPaneExpanded
+                && control.panelDividerVisible
             z: Enums.zIndex.controls
         }
 
@@ -383,9 +382,7 @@ Item {
 
             objectName: "contentContainer"
             anchors.top: control._isLeftLayout ? parent.top : titleBar.bottom
-            anchors.left: control._isLeftLayout
-                ? (control._leftPaneExpanded ? verticalDivider.right : parent.left)
-                : parent.left
+            anchors.left: control._isLeftLayout ? verticalDivider.right : parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
 
@@ -417,7 +414,6 @@ Item {
             anchors.topMargin: control.titleBarHeight
             anchors.bottom: parent.bottom
             visible: control._isLeftLayout && control._leftPanelResizable
-                && control._leftPaneExpanded
             z: Enums.zIndex.controlsAbove
         }
     }

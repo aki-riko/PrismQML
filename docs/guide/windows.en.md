@@ -22,13 +22,6 @@ window = app.create_window(WindowType.BAR)     # compact side nav
 # window = app.create_window(WindowType.LEFT_NAVIGATION) # expanded left nav
 ```
 
-The `WindowType.LEFT_NAVIGATION` left navigation pane is expanded by default. Set the QML
-property `navigationPaneExpanded` (default `true`) when initializing the window, or call
-`window.set_navigation_pane_expanded(False)` before `show()`, to start collapsed. At runtime,
-use the window methods `expandNavigationPane()` / `collapseNavigationPane()` /
-`toggleNavigationPane()`. Collapsing hides the navigation list and lets content fill the
-window width while the title bar stays unchanged.
-
 Configure the application icon once on `App`; existing windows, future
 windows, the taskbar, and the default splash inherit it automatically. Use a
 window's `setWindowIcon()` only when that window needs an explicit override.

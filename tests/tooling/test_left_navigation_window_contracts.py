@@ -106,31 +106,6 @@ def test_left_navigation_window_enables_resizable_pane_handle():
         assert token in metrics, token
 
 
-def test_left_navigation_window_exposes_initial_pane_state():
-    source = _source(
-        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml"
-    ).read_text(encoding="utf-8")
-    core = _source("prismqml/PrismQML/WindowsCore.qml").read_text(
-        encoding="utf-8"
-    )
-    frame = _source(
-        "prismqml/PrismQML/_internal/WindowsCoreFrame.qml"
-    ).read_text(encoding="utf-8")
-
-    # Default expanded; hosts may override at window initialization and toggle
-    # at runtime. 默认展开; 宿主可在窗口初始化时覆写并运行期切换。
-    assert "property bool navigationPaneExpanded: true" in source
-    assert "function expandNavigationPane()" in source
-    assert "function collapseNavigationPane()" in source
-    assert "function toggleNavigationPane()" in source
-    assert "_leftPaneExpanded: navigationPaneExpanded" in source
-    assert "property bool _leftPaneExpanded: true" in core
-    assert "visible: control._leftPaneExpanded" in frame
-    assert "(control._leftPaneExpanded ? verticalDivider.right : parent.left)" in frame
-    assert "visible: control._isLeftLayout && control._leftPanelResizable" in frame
-    assert "&& control._leftPaneExpanded" in frame
-
-
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
     bar = _source("prismqml/PrismQML/navigation/ToggleNavigationBar.qml").read_text(
         encoding="utf-8"
