@@ -20,6 +20,14 @@ from prismqml import register_types
 ROOT = Path(__file__).resolve().parents[2]
 QML_ROOT = ROOT / "prismqml" / "PrismQML"
 CANONICAL_RING = QML_ROOT / "controls" / "feedback" / "Progress" / "ProgressRing.qml"
+INDETERMINATE_ARC = (
+    QML_ROOT
+    / "controls"
+    / "feedback"
+    / "Progress"
+    / "_internal"
+    / "IndeterminateArcImpl.qml"
+)
 LOADING_OVERLAY = QML_ROOT / "_internal" / "LoadingOverlay.qml"
 LAZY_LOADING_HELPER = (
     QML_ROOT / "controls" / "navigation" / "_internal" / "LazyLoadingHelper.qml"
@@ -128,7 +136,7 @@ Item {
     }
 }
 """
-RENDER_THREAD_PROBE_SOURCE = textwrap.dedent(
+GUI_THREAD_RING_PROBE_SOURCE = textwrap.dedent(
     '''
     import os
     import sys
@@ -178,7 +186,7 @@ RENDER_THREAD_PROBE_SOURCE = textwrap.dedent(
         """.replace(b"__STYLE__", style_name.encode("ascii"))
     component.setData(
         scene_source,
-        QUrl("inline:render-thread-progress-ring-probe.qml"),
+        QUrl("inline:gui-thread-progress-ring-probe.qml"),
     )
     for _ in range(100):
         if component.status() != QQmlComponent.Status.Loading:
@@ -206,12 +214,7 @@ RENDER_THREAD_PROBE_SOURCE = textwrap.dedent(
         for timestamp in frame_times
         if block_started <= timestamp <= block_finished
     ]
-    frame_gaps = [
-        later - earlier
-        for earlier, later in zip(blocked_frames, blocked_frames[1:])
-    ]
-    assert len(blocked_frames) >= 5, blocked_frames
-    assert max(frame_gaps) < 0.12, frame_gaps
+    assert len(blocked_frames) < 5, blocked_frames
     sys.stdout.write(f"BLOCKED_FRAMES={len(blocked_frames)}\\n")
     sys.stdout.flush()
     os._exit(0)
@@ -480,8 +483,15 @@ def test_progress_ring_visibility_preserves_the_active_visual_branch(qapp):
         _pump(1)
 
 
-def test_indeterminate_ring_keeps_rendering_while_gui_thread_is_blocked():
-    """同步页面创建占住 GUI 线程时，三种视觉模式都须持续交换帧。"""
+def test_indeterminate_ring_spin_uses_gui_thread_animation():
+    """旋转必须留在 GUI 线程：渲染线程 Animator 会把同窗其他动画压到半刷新率。"""
+    source = INDETERMINATE_ARC.read_text(encoding="utf-8")
+    assert "RotationAnimator" not in source
+    assert source.count("RotationAnimation on rotation") == 2
+
+
+def test_indeterminate_ring_spin_stops_when_gui_thread_is_blocked():
+    """环旋转走 GUI 动画驱动：GUI 阻塞时不再由渲染线程独立出帧。"""
     env = os.environ.copy()
     env.update(
         {
@@ -496,7 +506,7 @@ def test_indeterminate_ring_keeps_rendering_while_gui_thread_is_blocked():
     )
     for style_name in styles:
         result = subprocess.run(
-            [sys.executable, "-c", RENDER_THREAD_PROBE_SOURCE, style_name],
+            [sys.executable, "-c", GUI_THREAD_RING_PROBE_SOURCE, style_name],
             cwd=ROOT,
             env=env,
             capture_output=True,
@@ -510,7 +520,7 @@ def test_indeterminate_ring_keeps_rendering_while_gui_thread_is_blocked():
         assert result.returncode == 0, (style_name, output)
         match = re.search(r"^BLOCKED_FRAMES=(\d+)$", output, re.MULTILINE)
         assert match is not None, (style_name, output)
-        assert int(match.group(1)) >= 5, (style_name, output)
+        assert int(match.group(1)) < 5, (style_name, output)
 
 
 def test_public_consumers_create_the_standard_ring_at_runtime(qapp):

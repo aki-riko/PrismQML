@@ -74,9 +74,12 @@ Item {
             objectName: "progressRingSpinningArc"
             preferredRendererType: Shape.CurveRenderer
 
-            // Keep spinning on the render thread while page creation blocks the GUI
-            // thread. 页面同步创建阻塞 GUI 线程时仍由渲染线程保持旋转。
-            RotationAnimator on rotation {
+            // GUI-thread spin: a render-thread Animator (QQuickAnimator) makes the
+            // threaded render loop advance every other vsync, halving the pace of
+            // other animations in the same window (splash reveal, window close circle).
+            // 用 GUI 线程旋转: 渲染线程 Animator(QQuickAnimator)会让 threaded 渲染循环
+            // 隔帧推进, 把同窗口其他动画(启动揭幕、窗口关闭圆环)压到半刷新率。
+            RotationAnimation on rotation {
                 running: control.running
                 from: 0
                 to: 360
@@ -105,7 +108,7 @@ Item {
     Component {
         id: orbitingDotComponent
 
-        // Legacy splash orbiting dot, now render-thread driven 原开屏绕圈圆点，现由渲染线程驱动
+        // Legacy splash orbiting dot 原开屏绕圈圆点
         Item {
             id: orbitingDot
 
@@ -121,7 +124,7 @@ Item {
                 border.color: control.trackColor
             }
 
-            RotationAnimator on rotation {
+            RotationAnimation on rotation {
                 running: control.running
                 from: 0
                 to: 360
