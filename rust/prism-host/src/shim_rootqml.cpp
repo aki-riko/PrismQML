@@ -83,8 +83,11 @@ void clearHandleTable() { g_objectHandles.clear(); }
 // prism_host_shim.h 中声明。
 QObject *prism_resolve_handle(std::size_t handle) { return resolveHandle(handle); }
 
-std::size_t prism_register_handle(QObject *object) {
-    return registerObjectHandle(object);
+// The cxx bridge hands this a const reference; the handle table only stores a
+// QPointer, so the const is cast away here.
+// cxx 桥接交出的是 const 引用；句柄表只存 QPointer，因此在此去掉 const。
+std::size_t prism_register_handle(const QObject &object) {
+    return registerObjectHandle(const_cast<QObject *>(&object));
 }
 
 #ifdef PRISM_HOST_SELFCHECK

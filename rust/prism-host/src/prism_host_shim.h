@@ -10,10 +10,12 @@
 #include <QString>
 #include <QList>
 #include <QMap>
+#include <QStringList>
 #include <QVariant>
 #include <QVariantMap>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include <memory>
 
 namespace prism {
@@ -138,7 +140,7 @@ QVariantMap prism_app_context_map(std::size_t app,
 // 句柄表生命周期：Rust App 构造后置顶存活标志，Drop 时调
 // prism_handles_clear()（同时清标志）。
 QObject *prism_resolve_handle(std::size_t handle);
-std::size_t prism_register_handle(QObject *object);
+std::size_t prism_register_handle(const QObject &object);
 
 // Self-check only: deliver pending DeferredDelete events (see
 // shim_rootqml.cpp). Declared only under PRISM_HOST_SELFCHECK.
@@ -365,6 +367,36 @@ void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
                             const QString &icon, const QStringList &childIds,
                             const QStringList &childTexts,
                             const QStringList &childIcons);
+// Store QML facade install/remove (see store_qml.rs); the generated QObject
+// type comes from the bridge module's own cxx-qt header.
+// Store QML 门面的安装/移除（见 store_qml.rs）；生成的 QObject 类型来自桥接
+// 模块自己的 cxx-qt 头文件。
+class StoreQmlFacade;
+bool prism_store_facade_install(std::size_t appAddress, prism::Store *store,
+                                const QString &name, std::size_t facadeHandle,
+                                StoreQmlFacade *facade);
+StoreQmlFacade *prism_store_facade_create();
+bool prism_store_facade_remove(prism::Store *store);
+
+
+// Mint a handle-table id for one QObject (definition lives in
+// shim_rootqml.cpp next to the table); used before facade installation.
+// 为一个 QObject 签发句柄表 id（定义在句柄表旁边的 shim_rootqml.cpp 中）；
+// 在门面安装前使用。
+std::size_t prism_register_handle(const QObject &object);
+
+// QVariant-typed store access used by the QML facade invokables.
+// QML 门面 invokable 使用的 QVariant 型 store 访问。
+QVariant prism_store_get_variant(prism::Store *store, const QString &key);
+void prism_store_set_variant(prism::Store *store, const QString &key,
+                             const QVariant &value, bool force);
+// Keyed by the facade's handle-table id; the implementation resolves it
+// through the installed-entry tables. Returns empty containers for unknown
+// handles.
+// 以门面的句柄表 id 为键；实现经已安装条目表解析。未知句柄返回空容器。
+QStringList prism_store_snapshot_keys(std::size_t handle);
+QList<QVariant> prism_store_snapshot_values(std::size_t handle);
+
 bool prism_tray_set_about_to_show_callback(
     const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback);
 void prism_tray_add_separator(prism::SystemTrayIcon &tray);

@@ -7,6 +7,7 @@
 //! `prism::Store` 的类型化门面。
 
 use std::marker::PhantomData;
+use std::pin::Pin;
 use std::ptr;
 
 use cxx::UniquePtr;
@@ -345,5 +346,75 @@ mod tests {
 
         store.reset(Some("big"));
         assert_eq!(store.get("big"), Some(StoreValue::I64(BIG)));
+    }
+}
+
+// ==================== QML facade QML 门面 ====================
+
+use crate::store_qml::ffi_store_qml as _store_qml_ffi;
+
+impl Store {
+    /// Register this store as the QML context property `name`, mirroring
+    /// Python's `Store.as_qml()` plus the engine registration that follows it.
+    /// The facade is a cxx-qt QObject exposing the `name` property, the
+    /// `value(key)` / `setValue(key, value)` / `snapshot()` invokables and a
+    /// `changed(key, newValue, oldValue)` signal forwarded from this store's
+    /// Qt signals; QML reads and writes through it and receives notifications.
+    /// The handle is consumed: afterwards the QML engine owns both the facade
+    /// and the underlying store, exactly like Python retaining its wrapper
+    /// until `close()`.
+    /// 把本 store 注册为 QML 上下文属性 `name`，镜像 Python 的
+    /// `Store.as_qml()` 及其后的引擎注册。门面是暴露 `name` 属性、
+    /// `value(key)` / `setValue(key, value)` / `snapshot()` invokable 与
+    /// `changed(key, newValue, oldValue)` 信号（由本 store 的 Qt 信号转发）的
+    /// cxx-qt QObject；QML 经它读写并收到通知。句柄被消费：此后 QML 引擎同时
+    /// 拥有门面与底层 store，与 Python 保留包装直到 `close()` 相同。
+    pub fn register_qml(self, app: &mut crate::App, name: &str) -> bool {
+        // Construct the QObject on the C++ side, then pin it in place: the
+        // allocation is heap-stable, so the Pin address stays valid for the
+        // whole registration.
+        // 在 C++ 侧构造 QObject，然后原地固定：分配在堆上保持稳定，因此 Pin
+        // 地址在整个注册期间有效。
+        let facade_ptr = unsafe { _store_qml_ffi::prism_store_facade_create() };
+        if facade_ptr.is_null() {
+            return false;
+        }
+        let facade: Pin<Box<crate::StoreQmlFacade>> = unsafe {
+            Pin::new_unchecked(Box::from_raw(facade_ptr))
+        };
+        // Upcast through the generated QObject type (the Rust backing struct
+        // itself does not implement Upcast), then hand the base reference to
+        // the shim's handle-table registrar.
+        // 经生成的 QObject 类型上转（Rust 后备结构体本身不实现 Upcast），再把
+        // 基类引用交给 shim 的句柄表登记器。
+        let handle_id = unsafe {
+            crate::ffi::prism_register_handle(
+                <crate::StoreQmlFacade as cxx_qt::casting::Upcast<cxx_qt::QObject>>::upcast(&*facade),
+            )
+        };
+        let installed = unsafe {
+            _store_qml_ffi::prism_store_facade_install(
+                crate::rootqml::app_address(app),
+                self.raw() as *mut _store_qml_ffi::Store,
+                &QString::from(name),
+                handle_id,
+                facade_ptr,
+            )
+        };
+        if !installed {
+            // The engine never took the facade; dropping the box drops the
+            // QObject, and this method's receiver drop frees the store — the
+            // same outcome as Python raising at as_qml()/registration time.
+            // 引擎没有接管门面；drop 这个 box 释放 QObject，本方法的接收者
+            // drop 释放 store——与 Python 在 as_qml()/注册时抛错的结果相同。
+            return false;
+        }
+        // Ownership of the facade transferred to the engine. Keep the store
+        // alive alongside it: the connect and every invokable borrow it until
+        // the App tears down, exactly like Python retaining its wrapper.
+        // 门面所有权已交给引擎。让 store 随其共存：connect 与每个 invokable
+        // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。
+        std::mem::forget(self);
+        true
     }
 }

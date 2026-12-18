@@ -57,6 +57,7 @@ impl QmlObject {
         Self { id }
     }
 
+
     /// The table id, for diagnostics and for passing to the shim-backed
     /// methods below. Not a QObject address: constructing a `QmlObject` from
     /// arbitrary integers is possible only through `new`, which is

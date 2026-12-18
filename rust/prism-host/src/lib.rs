@@ -23,6 +23,7 @@
 
 #![allow(non_snake_case)]
 
+
 mod bridge;
 // Second cxx-qt bridge module (application root QML, context properties,
 // app-window control, QApplication values); cxx merges both into one C++ TU.
@@ -30,6 +31,9 @@ mod bridge;
 // QApplication 取值）；cxx 把两者合并进同一个 C++ 翻译单元。
 #[path = "bridge_root.rs"]
 mod bridge_root;
+
+#[path = "store_qml.rs"]
+pub mod store_qml;
 
 pub(crate) use bridge::ffi;
 
@@ -83,6 +87,7 @@ pub use single_instance::{
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
 };
+pub use store_qml::ffi_store_qml::StoreQmlFacade;
 pub use system_tray::{
     AboutToShowCallback, ActionTriggeredCallback, MessageClickedCallback, MessageIcon,
     StorePropValue, SystemTray, TrayActionOptions, TrayActivatedCallback, TraySubmenuItem,

@@ -107,6 +107,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
+    println!("cargo:rerun-if-changed=src/store_qml.rs");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
@@ -285,7 +286,7 @@ fn main() {
     // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .files(["src/bridge.rs", "src/bridge_root.rs"])
+        .files(["src/bridge.rs", "src/bridge_root.rs", "src/store_qml.rs"])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
