@@ -210,12 +210,15 @@ unsafe {
 let mut app = prismqml::App::new(None, Some(config), Some(false))?;
 
 // 值类型上下文属性必须在加载根之前注册（QML 在加载期解析它们）。
-app.register_context_map("AppInfo", &[("app.name", "my-app")])?;   // 返回 bool
-app.register_context_string_list("AppIconsDir", &["/icons"])?;
-app.register_context_string("FluentIconsDir", "/icons/fluent")?;
-app.register_context_bool("AppTraceEnabled", true)?;
-app.register_context_i32("AppBuildNumber", 1)?;
-app.register_context_f64("AppScaleFactor", 1.0)?;
+// 每个 register_context_* 返回 bool：同名已持有其他值类型时为 false。
+// Each register_context_* returns bool: false when the name already holds
+// another value type.
+assert(app.register_context_map("AppInfo", &[("app.name", "my-app")]));
+assert(app.register_context_string_list("AppIconsDir", &["/icons"]));
+assert(app.register_context_string("FluentIconsDir", "/icons/fluent"));
+assert(app.register_context_bool("AppTraceEnabled", true));
+assert(app.register_context_i32("AppBuildNumber", 1));
+assert(app.register_context_f64("AppScaleFactor", 1.0));
 
 // 经 engine()->load() 加载根文档，拿到根对象句柄。
 let root = app.load_root(r"D:\app\main.qml")?;          // Result<RootObject, String>
