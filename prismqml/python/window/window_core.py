@@ -537,6 +537,20 @@ class WindowCore(QObject, WindowBuilderMixin, PageManagerMixin, WindowCompatMixi
             self, item, position, selectedIcon, selectable, visible, parent
         )
 
+    def set_navigation_pane_expanded(self, expanded: bool):
+        """设置左导航窗口左栏展开状态（默认展开，仅 LEFT_NAVIGATION 生效）。"""
+        if self._window_type != WindowType.LEFT_NAVIGATION:
+            warning("set_navigation_pane_expanded 仅支持 LEFT_NAVIGATION 窗口")
+            return
+        self._set_window_property("navigationPaneExpanded", bool(expanded))
+
+    def is_navigation_pane_expanded(self) -> bool:
+        """返回左导航窗口左栏是否展开（默认展开）。"""
+        value = self._window.property("navigationPaneExpanded") if self._window else None
+        if value is None:
+            value = self._pending_props.get("navigationPaneExpanded", True)
+        return bool(value)
+
     def navigateTo(self, interface: Type):
         """切换到指定界面
 

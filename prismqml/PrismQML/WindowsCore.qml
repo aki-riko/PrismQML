@@ -95,6 +95,9 @@ Window {
     // Opt-in divider drag handle for the left layout (LeftNavigationWindow).
     // 左侧布局分隔拖拽手柄开关(仅 LeftNavigationWindow 启用)。
     property bool _leftPanelResizable: false
+    // Left layout navigation pane expansion state (LeftNavigationWindow).
+    // 左侧布局导航面板展开状态(LeftNavigationWindow 使用)。
+    property bool _leftPaneExpanded: true
     property bool _titleChromeReady: true
     property bool _resizeHandlesReady: false
     property bool _dwmInitializationDone: false
