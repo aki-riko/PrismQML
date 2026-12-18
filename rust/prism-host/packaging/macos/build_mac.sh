@@ -51,7 +51,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <!-- resolveImportPath 读取此键；指向模块的父目录。 -->
     <key>LSEnvironment</key>
     <dict>
-        <key>PRISMQML_QML_DIR</key><string>\${MAIN_MODULE_PARENT_DIR:-$APP_BUNDLE/Contents/MacOS}</string>
+        <key>PRISMQML_QML_DIR</key><string>$APP_BUNDLE/Contents/MacOS</string>
     </dict>
 </dict>
 </plist>

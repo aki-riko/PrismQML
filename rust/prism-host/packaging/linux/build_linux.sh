@@ -34,13 +34,12 @@ fi
 
 cat > "$STAGE_DIR/app/README-RUNTIME.txt" <<NOTE
 Runtime environment for $APP_NAME $APP_VERSION:
-- export PRISMQML_QML_DIR="$('$'"{the staged app dir}")"  # parent of the PrismQML module
+- export PRISMQML_QML_DIR=$STAGE_DIR/app   # parent of the PrismQML module
 - Qt plugins: QT_PLUGIN_PATH=<qt>/plugins if the system Qt lacks them.
 运行环境：
-- export PRISMQML_QML_DIR=<PrismQML 模块的父目录>
+- export PRISMQML_QML_DIR=<暂存 app 目录，即 PrismQML 模块的父目录>
 - 系统 Qt 缺插件时设 QT_PLUGIN_PATH=<qt>/plugins
 NOTE
-sed -i "s|\$(.'{the staged app dir}.')|$STAGE_DIR/app|" "$STAGE_DIR/app/README-RUNTIME.txt" 2>/dev/null || true
 
 TARBALL="$STAGE_DIR/$APP_NAME-$APP_VERSION-linux-$(uname -m).tar.gz"
 tar -czf "$TARBALL" -C "$STAGE_DIR" app

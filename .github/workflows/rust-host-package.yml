@@ -1,0 +1,206 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# rust-host-package.yml - desktop installer artifacts for the Rust host.
+# Builds the gallery example through the packaging templates on Windows,
+# macOS and Linux, uploads the installers as artifacts (no publish step), and
+# runs one smoke per platform: unpack to a temp dir, launch the gallery with
+# PRISM_GRAB, assert the grab marker and that the PNG is not a solid color.
+# rust-host-package.yml —— Rust 宿主桌面安装包产物。三平台经打包模板构建
+# gallery 示例并上传安装包 artifact（不发布）；每平台做一次冒烟：解包到临时
+# 目录、以 PRISM_GRAB 启动 gallery、断言抓图标记且 PNG 不是纯色。
+name: Rust host package
+
+on:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      - ".github/workflows/rust-host-package.yml"
+  workflow_dispatch:
+
+env:
+  QT_VERSION: "6.10.3"
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-package-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-package-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            ninja-build xvfb libegl1 mesa-utils
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress
+      - name: Install create-dmg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install create-dmg
+      - name: Export Rust host toolchain variables
+        shell: bash
+        run: |
+          # Same QMAKE/layout convention as rust-host-desktop.yml.
+          # 与 rust-host-desktop.yml 相同的 QMAKE/套件布局约定。
+          if [ -x "$QT_ROOT_DIR/bin/qmake6" ]; then
+            QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          else
+            QMAKE="$QT_ROOT_DIR/bin/qmake"
+          fi
+          test -x "$QMAKE"
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+          if [ -d "$QT_ROOT_DIR/libexec" ]; then
+            echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
+          fi
+      - name: Build the gallery example (release)
+        shell: bash
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example gallery --features selfcheck
+      # ---- Windows: stage with windeployqt, compile installer.iss ----------
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:APP_NAME = "PrismGallery"
+          $env:APP_EXECUTABLE = "gallery"
+          powershell -ExecutionPolicy Bypass -File rust\prism-host\packaging\windows\build_win.ps1
+      # ---- macOS: stage .app, macdeployqt, dmg -----------------------------
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export APP_NAME="PrismGallery"
+          export APP_EXECUTABLE="gallery"
+          bash rust/prism-host/packaging/macos/build_mac.sh
+      # ---- Linux: tar.gz ----------------------------------------------------
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export APP_NAME="PrismGallery"
+          export APP_EXECUTABLE="gallery"
+          bash rust/prism-host/packaging/linux/build_linux.sh
+      # ---- Smoke: unpack to a temp dir, grab the window, check it is not
+      # solid. Same判据 as the grab smoke in rust-host-selfcheck.yml.
+      # 冒烟：解包到临时目录、抓窗口渲染、确认非纯色。判据与
+      # rust-host-selfcheck.yml 的抓图冒烟一致。
+      - name: Smoke - grab the packaged gallery (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = ".artifacts/rust/package/PrismGallery/app"
+          $grab = ".artifacts/rust/package/smoke-grab.png"
+          Remove-Item -Force $grab -ErrorAction SilentlyContinue
+          $env:PRISM_GRAB = (Resolve-Path .).Path + "\" + $grab
+          $env:PRISMQML_QML_DIR = (Resolve-Path $stage).Path
+          $env:PATH = "$((Resolve-Path $stage).Path);$env:PATH"
+          & "$stage\gallery.exe" *>&1 | Tee-Object -FilePath ".artifacts/rust/package/smoke.log"
+          if (-not (Select-String -Path ".artifacts/rust/package/smoke.log" -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
+            throw "smoke missing GALLERY_GRAB saved"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $png = [System.Drawing.Image]::FromFile((Resolve-Path $grab))
+          try {
+            $colors = New-Object System.Collections.Generic.HashSet[string]
+            for ($x = 0; $x -lt $png.Width; $x += [math]::Max(1, [int]($png.Width / 24))) {
+              for ($y = 0; $y -lt $png.Height; $y += [math]::Max(1, [int]($png.Height / 24))) {
+                $colors.Add(([string]$png.GetPixel($x, $y)).ToString()) | Out-Null
+              }
+            }
+            Write-Host "SMOKE_GRAB_OK size=$($png.Width)x$($png.Height) distinctColors=$($colors.Count)"
+            if ($colors.Count -lt 3) { throw "grabbed png looks solid (distinct sampled colors = $($colors.Count))" }
+          } finally { $png.Dispose() }
+      - name: Smoke - grab the packaged gallery (macOS/Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage=".artifacts/rust/package/PrismGallery/app"
+          grab=".artifacts/rust/package/smoke-grab.png"
+          rm -f "$grab"
+          export PRISM_GRAB="$PWD/$grab"
+          export PRISMQML_QML_DIR="$PWD/$stage"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              "$stage/gallery" > .artifacts/rust/package/smoke.log 2>&1 || cat .artifacts/rust/package/smoke.log
+          else
+            "$stage/gallery" > .artifacts/rust/package/smoke.log 2>&1 || cat .artifacts/rust/package/smoke.log
+          fi
+          grep -q "GALLERY_GRAB saved" .artifacts/rust/package/smoke.log
+          python - "$grab" <<'PY'
+          import struct, sys, zlib
+          path = sys.argv[1]
+          data = open(path, "rb").read()
+          assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a png"
+          width, height = struct.unpack(">II", data[16:24])
+          assert width > 0 and height > 0, "zero size"
+          # Decode with stdlib only: find IDAT, decompress, sample pixels by
+          # scanning raw scanlines is overkill - count distinct bytes of the
+          # decompressed stream instead: a solid image compresses to almost
+          # nothing repeating per row.
+          pos = 8
+          idat = b""
+          while pos < len(data):
+              length = struct.unpack(">I", data[pos:pos+4])[0]
+              chunk = data[pos+4:pos+8]
+              payload = data[pos+8:pos+8+length]
+              if chunk == b"IDAT":
+                  idat += payload
+              pos += 12 + length
+          raw = zlib.decompress(idat)
+          # A solid-color PNG has long constant runs; sample distinct pixel
+          # bytes across rows to prove the frame carries content.
+          row_len = width * 4 + 1
+          seen = set()
+          for offset in range(row_len, min(len(raw), row_len * height), max(1, row_len)):
+              seen.add(raw[offset:offset+16])
+              if len(seen) >= 3:
+                  break
+          print(f"SMOKE_GRAB_OK size={width}x{height} distinctChunks={len(seen)}")
+          assert len(seen) >= 3, "grabbed png looks solid"
+          PY
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-host-package-${{ matrix.os }}
+          path: |
+            .artifacts/rust/package/PrismGallery/*.exe
+            .artifacts/rust/package/PrismGallery/*.dmg
+            .artifacts/rust/package/PrismGallery/*.tar.gz
+          if-no-files-found: error
