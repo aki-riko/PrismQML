@@ -33,6 +33,7 @@ mod config;
 mod icon;
 pub mod logger;
 mod models;
+mod rootqml;
 mod single_instance;
 mod store;
 mod system_tray;
@@ -83,6 +84,7 @@ pub use callbacks::{
     BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback,
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
+pub use rootqml::{QuickWindowControl, RootObject};
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};
 

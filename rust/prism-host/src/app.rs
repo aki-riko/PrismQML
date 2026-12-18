@@ -48,7 +48,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// assert_send::<prismqml::App>();
 /// ```
 pub struct App {
-    inner: UniquePtr<ffi::App>,
+    pub(crate) inner: UniquePtr<ffi::App>,
     // Rc is !Send + !Sync, so App can never cross a thread boundary.
     // Rc 是 !Send + !Sync，保证 App 永远不能跨线程移动。
     _not_send_sync: PhantomData<Rc<()>>,

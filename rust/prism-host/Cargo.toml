@@ -67,6 +67,14 @@ required-features = ["selfcheck"]
 name = "gallery"
 required-features = ["selfcheck"]
 
+# R5 self-check example: loads a Gitora-shaped application root QML through
+# load_root and drives window control + value context properties from Rust.
+# R5 自检示例：经 load_root 加载仿 Gitora 的应用根 QML，并从 Rust 驱动窗口控制
+# 与值类型上下文属性。
+[[example]]
+name = "root_probe"
+required-features = ["selfcheck"]
+
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。
 [[bin]]

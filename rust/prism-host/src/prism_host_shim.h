@@ -11,6 +11,7 @@
 #include <QList>
 #include <QMap>
 #include <QVariant>
+#include <QVariantMap>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -65,6 +66,115 @@ std::size_t prism_app_root_object(const std::unique_ptr<prism::App> &app);
 QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_t object);
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object);
+
+// ==================== Application-owned root QML 应用根 QML ====================
+// Load one application root document through App::engine()->load() (the C++/
+// Python `engine().load(url)` counterpart). Handles are raw addresses: they
+// stay valid while the App lives and the object is not destroyed; a QtObject
+// root's window lives below it as a QObject child.
+// 经 App::engine()->load() 加载一个应用根文档（对应 C++/Python 的
+// engine().load(url)）。句柄是裸地址：只要 App 存活且对象未销毁即有效；
+// QtObject 根的窗口作为其 QObject 子对象位于它之下。
+bool prism_app_load_root(const std::unique_ptr<prism::App> &app,
+                         const QString &url);
+std::size_t prism_app_child_at(const std::unique_ptr<prism::App> &app,
+                               std::size_t object, int index);
+// TEMP DIAGNOSTIC (remove before commit): compile errors of one file.
+// 临时诊断（提交前移除）：一个文件的编译错误。
+QString prism_app_qml_errors(const std::unique_ptr<prism::App> &app,
+                             const QString &path);
+
+// Value-typed context properties, registered before load_root like any other
+// context property. Registering a name that already holds another value type
+// returns false instead of changing the type.
+// 值类型上下文属性；与任何上下文属性一样必须在 load_root 之前注册。同名已持有
+// 其他值类型时返回 false，而不是改类型。
+bool prism_app_register_context_string(const std::unique_ptr<prism::App> &app,
+                                       const QString &name,
+                                       const QString &value);
+bool prism_app_register_context_bool(const std::unique_ptr<prism::App> &app,
+                                     const QString &name, bool value);
+bool prism_app_register_context_int(const std::unique_ptr<prism::App> &app,
+                                    const QString &name, int value);
+bool prism_app_register_context_real(const std::unique_ptr<prism::App> &app,
+                                     const QString &name, double value);
+bool prism_app_register_context_string_list(
+    const std::unique_ptr<prism::App> &app, const QString &name,
+    const QStringList &values);
+bool prism_app_register_context_map(const std::unique_ptr<prism::App> &app,
+                                    const QString &name,
+                                    const QVariantMap &values);
+QString prism_app_context_string(const std::unique_ptr<prism::App> &app,
+                                 const QString &name);
+bool prism_app_context_bool(const std::unique_ptr<prism::App> &app,
+                            const QString &name);
+int prism_app_context_int(const std::unique_ptr<prism::App> &app,
+                          const QString &name);
+double prism_app_context_real(const std::unique_ptr<prism::App> &app,
+                              const QString &name);
+QStringList prism_app_context_string_list(const std::unique_ptr<prism::App> &app,
+                                          const QString &name);
+QVariantMap prism_app_context_map(const std::unique_ptr<prism::App> &app,
+                                  const QString &name);
+
+// One meta-object call with an optional single QVariant argument; returns
+// whether the method was found and invoked. Also reads one object property
+// as a QVariant. Implemented in shim_rootqml.cpp.
+// 零个或一个 QVariant 参数的元对象调用；返回方法是否被找到并调用。另把一个对象
+// 属性读为 QVariant。实现位于 shim_rootqml.cpp。
+bool prism_object_invoke_qarg(std::size_t object, const QString &name,
+                              bool hasArg, const QVariant *arg);
+QVariant prism_object_property_qvariant(std::size_t object,
+                                        const QString &prop);
+void prism_object_set_property_bool(std::size_t object, const QString &prop,
+                                    bool value);
+void prism_object_set_property_int(std::size_t object, const QString &prop,
+                                   int value);
+void prism_object_set_property_real(std::size_t object, const QString &prop,
+                                    double value);
+void prism_object_set_property_string(std::size_t object, const QString &prop,
+                                      const QString &value);
+
+// Window control for an app-owned root window, mirroring Python's
+// WindowCompatMixin forwards over the QQuickWindow found below one handle
+// (implemented in shim_rootqml.cpp). `close` accepts the close directly;
+// there is no Rust on_closing callback on this path yet.
+// 自定义根窗口的窗口控制：对某个句柄之下找到的 QQuickWindow 转发 Python
+// WindowCompatMixin 的同组调用（实现位于 shim_rootqml.cpp）。close 直接接受
+// 关闭；此路径暂无 Rust 侧 on_closing 回调。
+void prism_quick_window_show(std::size_t object);
+void prism_quick_window_activate(std::size_t object);
+void prism_quick_window_raise(std::size_t object);
+void prism_quick_window_hide(std::size_t object);
+bool prism_quick_window_close(std::size_t object);
+void prism_quick_window_show_maximized(std::size_t object);
+void prism_quick_window_show_minimized(std::size_t object);
+void prism_quick_window_show_normal(std::size_t object);
+bool prism_quick_window_is_visible(std::size_t object);
+bool prism_quick_window_is_maximized(std::size_t object);
+bool prism_quick_window_is_minimized(std::size_t object);
+void prism_quick_window_set_minimum_size(std::size_t object, int width,
+                                         int height);
+void prism_quick_window_set_maximum_size(std::size_t object, int width,
+                                         int height);
+QString prism_quick_window_title(std::size_t object);
+void prism_quick_window_resize(std::size_t object, int width, int height);
+
+// QApplication-level values (mirrors of Python's App.processEvents and the
+// setApplicationName/setApplicationVersion/setOrganizationName/
+// setApplicationDisplayName passthroughs). Implemented in shim_rootqml.cpp.
+// QApplication 级取值（对应 Python 的 App.processEvents 与
+// setApplicationName/setApplicationVersion/setOrganizationName/
+// setApplicationDisplayName 转发）。实现位于 shim_rootqml.cpp。
+QString prism_qapp_application_name();
+QString prism_qapp_application_version();
+QString prism_qapp_organization_name();
+QString prism_qapp_application_display_name();
+void prism_qapp_process_events();
+void prism_qapp_set_application_name(const QString &name);
+void prism_qapp_set_application_version(const QString &version);
+void prism_qapp_set_organization_name(const QString &name);
+void prism_qapp_set_application_display_name(const QString &name);
 
 void prism_window_set_title(prism::Window &window, const QString &title);
 void prism_window_resize(prism::Window &window, int width, int height);

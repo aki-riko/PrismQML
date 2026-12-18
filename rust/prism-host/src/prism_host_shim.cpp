@@ -170,6 +170,31 @@ QString prism_app_object_name(const std::unique_ptr<prism::App> &app, std::size_
                   : QString();
 }
 
+void prism_object_set_property_bool(std::size_t object, const QString &prop, bool value) {
+    auto *target = reinterpret_cast<QObject *>(object);
+    if (target)
+        target->setProperty(prop.toUtf8().constData(), value);
+}
+
+void prism_object_set_property_int(std::size_t object, const QString &prop, int value) {
+    auto *target = reinterpret_cast<QObject *>(object);
+    if (target)
+        target->setProperty(prop.toUtf8().constData(), value);
+}
+
+void prism_object_set_property_real(std::size_t object, const QString &prop, double value) {
+    auto *target = reinterpret_cast<QObject *>(object);
+    if (target)
+        target->setProperty(prop.toUtf8().constData(), value);
+}
+
+void prism_object_set_property_string(std::size_t object, const QString &prop,
+                                      const QString &value) {
+    auto *target = reinterpret_cast<QObject *>(object);
+    if (target)
+        target->setProperty(prop.toUtf8().constData(), value);
+}
+
 bool prism_app_register_object(prism::App &app, const QString &name,
                                QObject &object) {
     auto *engine = app.engine();
