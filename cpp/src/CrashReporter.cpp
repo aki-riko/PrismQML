@@ -367,20 +367,22 @@ void capturePanicEventAndAbort(const QString &text, void **frames, int frameCoun
     // Minimal event: message text, platform marker, and one extra per frame.
     // 最小事件：消息文本、平台标记，以及每帧一条附加信息。
     if (!g_installedDir.isEmpty()) {
-        auto valueNewObject = reinterpret_cast<void *(**)()>(nullptr);
         using ValueNewObjectFn = void *(*)();
         using ValueNewStringFn = void *(*)(const char *);
         using ValueSetKeyFn = int (*)(void *, const char *, void *);
         using CaptureEventFn = void *(*)(void *);
-        auto newValueObject = static_cast<ValueNewObjectFn>(
+        // reinterpret_cast, not static_cast: clang rejects void* -> function
+        // pointer conversions through static_cast (MSVC tolerates them).
+        // 用 reinterpret_cast 而非 static_cast：clang 拒绝经 static_cast 的
+        // void* 到函数指针转换（MSVC 容忍）。
+        auto newValueObject = reinterpret_cast<ValueNewObjectFn>(
                 resolveRuntimeSymbol("sentry_value_new_object"));
-        auto newValueString = static_cast<ValueNewStringFn>(
+        auto newValueString = reinterpret_cast<ValueNewStringFn>(
                 resolveRuntimeSymbol("sentry_value_new_string"));
-        auto setByKey = static_cast<ValueSetKeyFn>(
+        auto setByKey = reinterpret_cast<ValueSetKeyFn>(
                 resolveRuntimeSymbol("sentry_value_set_by_key"));
-        auto captureEvent = static_cast<CaptureEventFn>(
+        auto captureEvent = reinterpret_cast<CaptureEventFn>(
                 resolveRuntimeSymbol("sentry_capture_event"));
-        (void)valueNewObject;
         if (newValueObject != nullptr && newValueString != nullptr
                 && setByKey != nullptr && captureEvent != nullptr) {
             const QByteArray textUtf8 = text.toUtf8();
