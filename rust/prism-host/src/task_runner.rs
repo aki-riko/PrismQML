@@ -470,8 +470,20 @@ where
 /// C ABI drop function: reclaims the typed payload through its concrete
 /// layout when the shim entry is destroyed. Covers every settlement path —
 /// success, queued cancellation and rejection all end at entry destruction.
+///
+/// Threading constraint (review): the C++ entry may be destructed on ANY
+/// thread — the GUI thread (explicit clear / table teardown) or a pool worker
+/// (last shared_ptr reference dropped inside `run()`). The body therefore
+/// touches nothing but the heap: no `TASKS` thread-local, no GUI objects.
+/// `F: Send` and the `Arc<Mutex<...>>` slot make dropping the payload on a
+/// worker thread sound.
 /// C ABI 回收函数：shim 条目销毁时经具体布局回收类型化 payload。覆盖全部结算
 /// 路径——成功、排队取消与拒绝都终结于条目销毁。
+///
+/// 线程约束（审查）：C++ 条目可能在**任意线程**上析构——GUI 线程（显式清理/
+/// 表拆除）或池 worker（`run()` 内最后一个 shared_ptr 引用被释放）。因此函数
+/// 体只触碰堆：不碰 `TASKS` thread_local、不碰任何 GUI 对象。`F: Send` 与
+/// `Arc<Mutex<...>>` 槽保证在 worker 线程上丢弃 payload 是可靠的。
 type TaskDropC = unsafe extern "C" fn(*const ());
 
 unsafe extern "C" fn drop_payload_impl<F, T>(_raw: *const ())
@@ -481,9 +493,11 @@ where
 {
     // Safety: the raw pointer is the live `Box<TrampolinePayload<F, T>>`
     // handed to the shim at create; ownership transfers back here exactly
-    // once, at entry destruction.
+    // once, at entry destruction — on whichever thread that happens to be
+    // (see the threading constraint above; the body touches only the heap).
     // 安全性：裸指针是 create 时交给 shim 的活动
-    // `Box<TrampolinePayload<F, T>>`；所有权在条目销毁时恰好一次转回此处。
+    // `Box<TrampolinePayload<F, T>>`；所有权在条目销毁时恰好一次转回此处——
+    // 无论该时刻在哪个线程（见上方线程约束；函数体只触碰堆）。
     drop(unsafe { Box::from_raw(_raw as *mut TrampolinePayload<F, T>) });
 }
 
