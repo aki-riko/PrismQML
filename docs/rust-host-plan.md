@@ -59,7 +59,14 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
    （`window_control`）与 QApplication 级接口（`process_events` 与应用名/版本/
    组织/显示名）已于阶段 1 补齐（分支 `claude/rust-parity-1-15793c`，R5 自检
    `examples/root_probe.rs` 进 CI 门禁），自带 `main.qml` 的 PySide6 应用
-   （如 Gitora）的迁移阻塞已解除。剩余缺口：任务池、崩溃上报、托盘与更新器
+   （如 Gitora）的迁移阻塞已解除。崩溃上报与观测入口（阶段 4）已于分支
+   `claude/rust-parity-4-237f12` 补齐：C++ `prism::crash`（显式安装的
+   SEH/信号崩溃上报，唯一固定 JSON 记录跨进程可读回）与 `prism::obs`
+   （Qt/QML 告警收集转发、诊断快照、`PRISM_LOG_LEVEL` 解析），Rust 侧提供
+   panic hook、上次崩溃读取、日志级别与 QML warning 回调，真实崩溃集成测试
+   接入 selfcheck/desktop/Build All 三条 CI。已知边界：Windows 上 MSVC 的
+   `abort()` 经 `__fastfail` 绕过全部用户态处理器（探针实证），原生崩溃
+   路径以访问违例为代表验证；WASM 无崩溃链。剩余缺口：任务池、托盘与更新器
    的剩余接口、Store 暴露给 QML、桌面打包模板（阶段 2–5）。crate 构建仍需自备
    Qt SDK，入门文档见 `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），

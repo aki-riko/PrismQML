@@ -49,6 +49,13 @@ jobs:
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
           --example basic --example gallery --example root_probe --features selfcheck
+      # 崩溃/告警探针: 子进程真实崩溃后跨进程读回记录; 与真实窗口自检同门禁。
+      # Crash/warning probes: child processes crash for real and the record is
+      # read back across processes; same gate as the real-window selfcheck.
+      - name: Test observability probes
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test observability
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.

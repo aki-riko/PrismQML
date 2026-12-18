@@ -397,6 +397,33 @@ jobs:
         run: >-
           python scripts/test_process.py --timeout 300 --
           python -m pytest tests/tooling/test_rust_host_link_contract.py -q
+      - name: Run Rust host observability contract gate
+        run: >-
+          python scripts/test_process.py --timeout 300 --
+          python -m pytest tests/tooling/test_rust_host_observability_contract.py -q
+      - name: Test observability probes (Rust integration)
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test observability
+      # C++ 侧崩溃上报/观测门禁: nofault/read/observer 三条 ctest 用例;
+      # crash 模式故意以故障退出, 只验证处理器确实被触达。
+      # C++ crash reporting / observation gate: the nofault/read/observer
+      # ctest cases; the crash mode exits through a genuine fault on purpose
+      # and only verifies the handler was reached.
+      - name: Configure prism C++ tests
+        run: >-
+          cmake -S cpp -B .artifacts/cpp/ci-observability -G Ninja
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+          -DPRISM_BUILD_DEMO=OFF -DPRISM_BUILD_GALLERY=OFF
+          -DPRISM_BUILD_TESTS=ON -DPRISM_VERIFY_MOBILE=OFF
+        shell: pwsh
+      - name: Build prism_test_observability
+        run: cmake --build .artifacts/cpp/ci-observability --target prism_test_observability --parallel 4
+      - name: Run C++ observability ctest cases
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          ctest --test-dir .artifacts/cpp/ci-observability -R "prism_test_observability(_read|_observer)?$" --interactive-debug-mode 0
 
   # ==================== Android arm64 ====================
   android:

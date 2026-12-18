@@ -167,6 +167,20 @@ jobs:
             cargo test --manifest-path rust/prism-host/Cargo.toml --release \
               --features selfcheck --test updater_runtime
           fi
+      - name: Test observability probes
+        shell: bash
+        run: |
+          # Crash/warning probes also spawn QApplication children; same
+          # headless requirement as the steps above.
+          # 崩溃/告警探针同样拉起 QApplication 子进程；与上方步骤同为无头要求。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test observability
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test observability
+          fi
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
