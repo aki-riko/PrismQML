@@ -81,12 +81,21 @@ jobs:
           Copy-Item rust/prism-host/packaging/windows/installer.iss `
             .artifacts/rust/package/win/installer.iss
           # Template placeholders point at ..\stage; override via /D so the
-          # committed template stays copy-paste ready for downstream.
+          # committed template stays copy-paste ready for downstream. The
+          # copied script resolves relative values against its own folder, so
+          # both paths must be absolute — passing them relative produced
+          # "...\package\win\.artifacts\rust\package\win\app\*" in CI run
+          # 50357590499.
           # 模板占位指向 ..\stage；用 /D 覆盖，保持提交的模板可被下游直接拷用。
+          # 拷走后的脚本以自身所在目录解析相对值，因此两个路径都必须是绝对路径——
+          # CI run 50357590499 传相对路径产生了
+          # "...\package\win\.artifacts\rust\package\win\app\*"。
+          $repo = (Get-Location).Path
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
             /DAppName="PrismGallery" /DAppVersion="0.0.0-ci" `
-            /DAppExe="gallery.exe" /DStageDir=".artifacts\rust\package\win\app" `
-            /DOutputDir=".artifacts\rust\package\win" `
+            /DAppExe="gallery.exe" `
+            "/DStageDir=$repo\.artifacts\rust\package\win\app" `
+            "/DOutputDir=$repo\.artifacts\rust\package\win" `
             .artifacts/rust/package/win/installer.iss
       # Smoke: install silently into a temp dir, launch the installed gallery
       # with PRISM_GRAB, assert the marker line and a non-solid PNG.

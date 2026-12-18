@@ -18,11 +18,11 @@
 #ifndef StageDir
 #define StageDir "..\stage"
 #endif
-; Installer output directory. Relative values resolve against this script's
-; folder; the packaging workflow copies this file next to the staged app and
-; passes both StageDir and OutputDir as paths relative to that folder.
-; 安装包输出目录。相对值以本脚本所在目录为基准解析；打包流程把本文件拷到暂存
-; 应用旁，并把 StageDir 与 OutputDir 都作为相对该目录的路径传入。
+; Installer output directory. Inno resolves relative Source/OutputDir values
+; against this script's folder, so pass both as absolute paths whenever the
+; script is copied elsewhere (the packaging workflow does).
+; 安装包输出目录。Inno 以本脚本所在目录解析相对的 Source/OutputDir，因此本文件
+; 被拷到别处时两者都要传绝对路径（打包流程就是这么做的）。
 #ifndef OutputDir
 #define OutputDir "."
 #endif
