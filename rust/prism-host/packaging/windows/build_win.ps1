@@ -44,14 +44,16 @@ if (-not (Test-Path $WinDeployQt)) { throw "windeployqt not found at $WinDeployQ
 $ArtifactRoot = if ($env:PRISM_ARTIFACT_ROOT) { $env:PRISM_ARTIFACT_ROOT } else { Join-Path $RepoRoot ".artifacts" }
 $StageDir = Join-Path $ArtifactRoot "rust\package\$AppName"
 $AppDir = Join-Path $StageDir "app"
-# Ask Cargo itself where the release binaries live: its target-dir setting
-# resolves relative to the CWD (and downstream may override CARGO_TARGET_DIR),
-# so the script does not guess the layout. APP_EXE_DIR overrides everything.
-# Example binaries land under <target>\release\examples\, [[bin]] targets
-# under <target>\release\.
-# 直接问 Cargo 可执行文件在哪：其 target-dir 配置相对 CWD 解析（下游还可能覆盖
-# CARGO_TARGET_DIR），脚本侧不猜布局；APP_EXE_DIR 可整体覆盖。example 产物在
-# <target>\release\examples\，[[bin]] 在 <target>\release\。
+# Locate the release executable. Cargo resolves the repo-root config's
+# target-dir against the directory above .cargo/, so it normally equals
+# $ArtifactRoot\rust\target\release; cargo metadata is still consulted
+# because a downstream CARGO_TARGET_DIR would move it elsewhere. Example
+# binaries land under <target>\release\examples\, [[bin]] targets under
+# <target>\release\. APP_EXE_DIR overrides everything.
+# 定位 release 可执行文件。仓库根配置的 target-dir 相对 .cargo/ 的上级目录解析，
+# 通常即 $ArtifactRoot\rust\target\release；仍查一次 cargo metadata 是因为下游
+# 可能以 CARGO_TARGET_DIR 把它移到别处。example 产物在 <target>\release\examples\，
+# [[bin]] 在 <target>\release\。APP_EXE_DIR 可整体覆盖。
 if ($env:APP_EXE_DIR) {
     $ExeDir = $env:APP_EXE_DIR
 } else {
