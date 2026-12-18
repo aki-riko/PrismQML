@@ -35,8 +35,9 @@
 ### 1.3 当前状态（main ac396d44）
 
 结论：**Windows 已可用；Linux/macOS 桌面、WASM、Android 模拟器、iOS 模拟器
-均在 CI 上跑通，Android arm64-v8a 已在真机手动实跑通过；尚未发布，iOS 真机
-未验证。** 下表 CI 结论均出自 main 上 ac396d44 的 CI 原文（8 个工作流全部
+均在 CI 上跑通，Android arm64-v8a 已在真机手动实跑通过；已以 crate `prismqml`
+发布到 crates.io（0.10.0，随 v0.10.0.0 经 Trusted Publishing 发布，release run
+50268120301），iOS 真机未验证。** 下表 CI 结论均出自 main 上 ac396d44 的 CI 原文（8 个工作流全部
 success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取消，
 重跑后 success）。
 
@@ -53,8 +54,10 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
 1. **iOS 真机未验证**：没有 iOS 设备，iOS 只在模拟器上实跑；Android 真机
    只验证了一台 arm64-v8a 设备（OnePlus PKG110，Android 17），且为手动验证，
    CI 无真机门禁，后续提交不会自动复验。
-2. **未发布**：crate 为 `0.1.0`、`publish = false`，只能从仓库源码构建，需自备 Qt SDK；
-   没有面向使用者的入门文档，平台文档只记录接入与踩坑。
+2. **能力面窄于 Python 宿主**：只能经 `create_window` 生成的外壳加页面，不能加载
+   应用自己的根 QML；上下文属性只能注册 QObject；没有任务池与桌面打包模板。已有
+   PySide6 应用（如自带 `main.qml` 的）不能直接迁移。crate 构建仍需自备 Qt SDK，
+   入门文档见 `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
    不是可分发应用模板；签名、图标、包配置均未产品化。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，
