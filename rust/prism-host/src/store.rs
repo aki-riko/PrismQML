@@ -412,9 +412,60 @@ impl Store {
         // Ownership of the facade transferred to the engine. Keep the store
         // alive alongside it: the connect and every invokable borrow it until
         // the App tears down, exactly like Python retaining its wrapper.
+        // Remember the facade handle so snapshot_keys/values can resolve it.
         // 门面所有权已交给引擎。让 store 随其共存：connect 与每个 invokable
-        // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。
+        // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。记住门面
+        // 句柄，使 snapshot_keys/values 能解析它。
+        INSTALLED_FACADE_HANDLES.with(|handles| {
+            handles
+                .borrow_mut()
+                .insert(self.raw() as usize, handle_id);
+        });
         std::mem::forget(self);
         true
     }
+
+    /// The two halves of the point-in-time state copy exposed to QML,
+    /// mirroring Python's `Store.values()` snapshot: read keys then values
+    /// back-to-back (both run synchronously on the GUI thread). Empty before
+    /// [`Store::register_qml`] or for an uninstalled store.
+    /// 暴露给 QML 的时刻状态副本的两半，镜像 Python 的 `Store.values()` 快照：
+    /// 先读键再紧接着读值（两者同步运行于 GUI 线程）。[`Store::register_qml`]
+    /// 之前或未安装的 store 为空。
+    pub fn snapshot_keys(&self) -> Vec<String> {
+        Self::installed_facade_handle(self)
+            .map(|handle| {
+                unsafe { _store_qml_ffi::prism_store_snapshot_keys(handle) }
+                    .into_iter()
+                    .map(|key| key.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn snapshot_values(&self) -> Vec<crate::ffi::QVariant> {
+        Self::installed_facade_handle(self)
+            .map(|handle| {
+                let list = unsafe { _store_qml_ffi::prism_store_snapshot_values(handle) };
+                (0..list.len())
+                    .map(|index| list.get(index).cloned().unwrap_or_default())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn installed_facade_handle(store: &Store) -> Option<usize> {
+        INSTALLED_FACADE_HANDLES.with(|handles| {
+            handles.borrow().get(&(store.raw() as usize)).copied()
+        })
+    }
+}
+
+thread_local! {
+    /// Raw store address -> installed facade handle id, filled by
+    /// register_qml; GUI-thread only like every other store entry.
+    /// 裸 store 地址 -> 已安装门面句柄 id，由 register_qml 填充；与所有其他
+    /// store 条目一样仅在 GUI 线程访问。
+    static INSTALLED_FACADE_HANDLES: std::cell::RefCell<std::collections::HashMap<usize, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }

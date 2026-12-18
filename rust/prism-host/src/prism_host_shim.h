@@ -394,6 +394,17 @@ void prism_store_set_variant(prism::Store *store, const QString &key,
 // through the installed-entry tables. Returns empty containers for unknown
 // handles.
 // 以门面的句柄表 id 为键；实现经已安装条目表解析。未知句柄返回空容器。
+// Host-shell window extensions mirroring the Python Window API (see
+// bridge_root.rs and shim_rootqml.cpp); dead handles fail observably.
+// 镜像 Python Window API 的宿主外壳窗口扩展（见 bridge_root.rs 与
+// shim_rootqml.cpp）；失效句柄可观测地失败。
+std::size_t prism_window_shell_object(std::size_t handle);
+bool prism_window_set_language(std::size_t handle, const QString &language);
+void prism_window_show_splash(std::size_t handle);
+bool prism_window_set_parent_item(std::size_t child, std::size_t parent);
+std::size_t prism_window_content_item(std::size_t windowHandle);
+std::size_t prism_app_last_root_handle(std::size_t appAddress);
+
 QStringList prism_store_snapshot_keys(std::size_t handle);
 QList<QVariant> prism_store_snapshot_values(std::size_t handle);
 

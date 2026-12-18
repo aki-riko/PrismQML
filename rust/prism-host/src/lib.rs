@@ -102,7 +102,7 @@ pub use callbacks::{
 };
 pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};
-pub use window::{NavPosition, Window, WindowType};
+pub use window::{NavPosition, OverlaySource, PrewarmState, Window, WindowType};
 
 /// Test counters shared with the C++ self-check. Only available with the
 /// `selfcheck` feature; downstream code gets no raw FFI access.

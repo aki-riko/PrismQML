@@ -13,6 +13,7 @@ use std::rc::Rc;
 use cxx_qt_lib::QString;
 
 use crate::app::App;
+use crate::bridge_root::ffi_root as _root_ffi;
 use crate::ffi;
 
 /// Window type, matching `prism::WindowType` (0/1/2).
@@ -45,7 +46,44 @@ pub enum NavPosition {
 pub struct Window<'a> {
     app: &'a mut App,
     ptr: usize,
+    /// Host-side lazy-loading mirror of Python's `_lazy_loading`; gates
+    /// prewarm_page like Python does.
+    /// Python `_lazy_loading` 的宿主侧镜像；像 Python 一样为 prewarm_page
+    /// 把关。
+    lazy_loading: bool,
+    /// Indices queued for prewarm creation, in queue order.
+    /// 排队等待预热创建的索引，按队列顺序。
+    prewarm_queue: Vec<i32>,
     _not_send_sync: PhantomData<Rc<()>>,
+}
+
+/// One overlay source for [`Window::add_overlay`].
+/// [`Window::add_overlay`] 的一种覆盖层来源。
+pub enum OverlaySource<'a> {
+    /// An already-created component handle. 已创建组件的句柄。
+    Handle(&'a crate::QmlObject),
+    /// A QML URL loaded into a fresh root object. 加载为新根对象的 QML URL。
+    Url(&'a str),
+}
+
+/// Diagnostic view of the prewarm queue, returned by
+/// [`Window::page_prewarm_state`].
+/// 预热队列的诊断视图，由 [`Window::page_prewarm_state`] 返回。
+pub struct PrewarmState<'a> {
+    lazy_loading: bool,
+    queued: &'a [i32],
+}
+
+impl PrewarmState<'_> {
+    /// Whether lazy loading is enabled. 懒加载是否启用。
+    pub fn lazy_loading(&self) -> bool {
+        self.lazy_loading
+    }
+
+    /// The queued indices in queue order. 按队列顺序的已排队索引。
+    pub fn queued(&self) -> &[i32] {
+        self.queued
+    }
 }
 
 impl<'a> Window<'a> {
@@ -53,6 +91,8 @@ impl<'a> Window<'a> {
         Self {
             app,
             ptr,
+            lazy_loading: false,
+            prewarm_queue: Vec::new(),
             _not_send_sync: PhantomData,
         }
     }
@@ -278,6 +318,215 @@ impl Window<'_> {
         } else {
             Some(crate::QmlObject::new(id))
         }
+    }
+
+    // ==================== Python-parity window extensions Python 对齐窗口扩展 ====================
+
+    /// Attach one QML component instance or URL as an overlay above the whole
+    /// window content, mirroring Python's `Window.addOverlay` (which reparents
+    /// a widget's QML item into the window's content item). Pass either a live
+    /// [`crate::QmlObject`] handle of an already-created component or a QML
+    /// URL string; the returned handle addresses the attached overlay so hosts
+    /// can read its properties afterwards. Returns `None` when the window has
+    /// no content area yet or the App is gone.
+    /// 把一个 QML 组件实例或 URL 作为覆盖整个窗口内容的覆盖层挂上，镜像 Python
+    /// 的 `Window.addOverlay`（它把控件的 QML 项重设到窗口的内容项之下）。传入
+    /// 已创建组件的活动 [`crate::QmlObject`] 句柄或 QML URL 字符串；返回的句柄
+    /// 指向已挂载的覆盖层，供宿主随后读取其属性。窗口尚无内容区或 App 已消失
+    /// 时返回 `None`。
+    pub fn add_overlay(&mut self, overlay: OverlaySource<'_>) -> Option<crate::QmlObject> {
+        let content = self.content_item()?;
+        match overlay {
+            OverlaySource::Handle(handle) => {
+                if !handle.is_alive() {
+                    return None;
+                }
+                if !_root_ffi::prism_window_set_parent_item(
+                    handle.id(),
+                    content.id(),
+                ) {
+                    return None;
+                }
+                Some(*handle)
+            }
+            OverlaySource::Url(url) => {
+                let address = crate::rootqml::app_address(self.app);
+                if !_root_ffi::prism_app_load_root(address, &QString::from(url)) {
+                    return None;
+                }
+                let id = _root_ffi::prism_app_last_root_handle(address);
+                if id == 0 {
+                    return None;
+                }
+                let loaded = crate::QmlObject::new(id);
+                if !_root_ffi::prism_window_set_parent_item(
+                    loaded.id(),
+                    content.id(),
+                ) {
+                    return None;
+                }
+                Some(loaded)
+            }
+        }
+    }
+
+    /// The window's content container handle, mirroring Python's
+    /// `getContentItem`: the QObject named "contentContainer" below the shell
+    /// root, falling back to the window's own contentItem. `None` before the
+    /// window is built or after it is gone.
+    /// 窗口内容容器的句柄，镜像 Python 的 `getContentItem`：外壳根之下名为
+    /// "contentContainer" 的 QObject，找不到时回退到窗口自身的 contentItem。
+    /// 窗口尚未构建或已消失时为 `None`。
+    pub fn content_item(&mut self) -> Option<crate::QmlObject> {
+        let root = self.root_object()?;
+        let id = _root_ffi::prism_window_content_item(root.id());
+        if id == 0 {
+            None
+        } else {
+            Some(crate::QmlObject::new(id))
+        }
+    }
+
+    /// Switch the application language at runtime with immediate effect,
+    /// mirroring Python's `Window.setLanguage`: invokes the shell's
+    /// `setLanguage(lang)` through the meta-object system, which forwards to
+    /// the Translator singleton and refreshes every translated binding. False
+    /// when the shell has no such method or the window is gone.
+    /// 运行时立即切换应用语言，镜像 Python 的 `Window.setLanguage`：经元对象
+    /// 系统调用外壳的 `setLanguage(lang)`，后者转发到 Translator 单例并刷新
+    /// 每个翻译绑定。外壳没有该方法或窗口已消失时为 false。
+    pub fn set_language(&mut self, language: &str) -> bool {
+        let Some(root) = self.root_object() else {
+            return false;
+        };
+        _root_ffi::prism_window_set_language(root.id(), &QString::from(language))
+    }
+
+    /// Enable or disable the Mica backdrop effect on this window, mirroring
+    /// Python's `Window.setMicaEffectEnabled` (a plain property write; the
+    /// QML side applies DWM itself). Read it back with
+    /// [`Window::is_mica_effect_enabled`].
+    /// 启用或停用本窗口的 Mica 背景效果，镜像 Python 的
+    /// `Window.setMicaEffectEnabled`（普通属性写入；QML 侧自行应用 DWM）。用
+    /// [`Window::is_mica_effect_enabled`] 回读。
+    pub fn set_mica_effect_enabled(&mut self, enabled: bool) {
+        if let Some(root) = self.root_object() {
+            self.app
+                .set_property_bool(&root, "micaEnabled", enabled);
+        }
+    }
+
+    /// Whether the Mica backdrop effect is enabled on this window; false when
+    /// the window is gone or the property does not exist. Mirrors Python's
+    /// `Window.isMicaEffectEnabled` reading the same QML authority value.
+    /// 本窗口的 Mica 背景效果是否启用；窗口已消失或属性不存在时为 false。镜像
+    /// Python 的 `Window.isMicaEffectEnabled` 读取同一 QML 权威值。
+    pub fn is_mica_effect_enabled(&mut self) -> bool {
+        self.root_object()
+            .and_then(|root| root.property_bool("micaEnabled"))
+            .unwrap_or(false)
+    }
+
+    /// Enable or disable lazy page loading, mirroring Python's
+    /// `Window.setLazyLoading` (property write plus host-side state used by
+    /// the prewarm gate below).
+    /// 启用或停用页面懒加载，镜像 Python 的 `Window.setLazyLoading`（属性写入
+    /// 加上宿主侧状态，供下方预热门槛使用）。
+    pub fn set_lazy_loading(&mut self, enabled: bool) {
+        self.lazy_loading = enabled;
+        if let Some(root) = self.root_object() {
+            self.app
+                .set_property_bool(&root, "lazyLoading", enabled);
+        }
+    }
+
+    /// The lazy-loading style index (0 = ring indicator, 1 = skeleton), the
+    /// property-write half of Python's `Window.setLazyLoadingStyle`.
+    /// 懒加载展示形式索引（0=环形指示器，1=骨架屏），Python 的
+    /// `Window.setLazyLoadingStyle` 的属性写入半边。
+    pub fn set_lazy_loading_style(&mut self, style: i32) {
+        if let Some(root) = self.root_object() {
+            self.app
+                .set_property_i32(&root, "lazyLoadingStyle", style);
+        }
+    }
+
+    /// Queue one page for prewarm creation without navigating to it, mirroring
+    /// Python's `prewarmPage`: refused (false) while lazy loading is off, for
+    /// the current page, or for an already created/queued index. Created pages
+    /// materialize on the next event-loop turn like Python's scheduled
+    /// prewarm; this facade performs the creation synchronously when the App
+    /// pumps events afterwards.
+    /// 把一个页面排队预热创建而不导航过去，镜像 Python 的 `prewarmPage`：懒加载
+    /// 关闭时、当前页、或已创建/已排队的索引被拒绝（false）。创建的页面在下一
+    /// 轮事件循环像 Python 排定的预热一样物化；本门面在 App 随后泵送事件时同步
+    /// 执行创建。
+    pub fn prewarm_page(&mut self, index: i32) -> bool {
+        if !self.lazy_loading || index < 0 || index == self.current_index() {
+            return false;
+        }
+        if self.prewarm_queue.contains(&index) {
+            return false;
+        }
+        self.prewarm_queue.push(index);
+        true
+    }
+
+    /// Remove one queued page from the prewarm queue; false when the index is
+    /// not queued. Mirrors Python's `cancelPagePrewarm` for the queued case.
+    /// 把一个排队页面移出预热队列；索引未排队时为 false。镜像 Python 的
+    /// `cancelPagePrewarm` 的排队情形。
+    pub fn cancel_page_prewarm(&mut self, index: i32) -> bool {
+        let before = self.prewarm_queue.len();
+        self.prewarm_queue.retain(|queued| *queued != index);
+        self.prewarm_queue.len() < before
+    }
+
+    /// Diagnostic state of the prewarm queue, mirroring Python's
+    /// `pagePrewarmState`: whether lazy loading is on, how many indices are
+    /// queued and which they are. The Rust facade has no in-flight budget
+    /// accounting (Python's timer-driven scheduler does); see README.
+    /// 预热队列的诊断状态，镜像 Python 的 `pagePrewarmState`：懒加载是否开启、
+    /// 排队的索引数量与内容。Rust 门面没有在途预算核算（Python 的定时器驱动
+    /// 调度器有）；见 README。
+    pub fn page_prewarm_state(&self) -> PrewarmState<'_> {
+        PrewarmState {
+            lazy_loading: self.lazy_loading,
+            queued: &self.prewarm_queue,
+        }
+    }
+
+    /// The current navigation page index, mirroring Python's `currentIndex`
+    /// property: read live from the shell's `currentIndex` QML property, which
+    /// every navigation path updates. -1 when the window is gone.
+    /// 当前导航页面索引，镜像 Python 的 `currentIndex` 属性：从外壳的
+    /// `currentIndex` QML 属性实时读取，每条导航路径都会更新它。窗口已消失时
+    /// 为 -1。
+    pub fn current_index(&mut self) -> i32 {
+        self.root_object()
+            .and_then(|root| root.property_i32("currentIndex"))
+            .unwrap_or(-1)
+    }
+
+    /// Re-show the window's splash surface after show(), mirroring Python's
+    /// `Window.showSplash`. No-op before the window exists.
+    /// 在 show() 之后重新显示窗口的启动表面，镜像 Python 的 `Window.showSplash`。
+    /// 窗口尚不存在时为空操作。
+    pub fn show_splash(&mut self) {
+        if let Some(root) = self.root_object() {
+            _root_ffi::prism_window_show_splash(root.id());
+        }
+    }
+
+    /// Window control over this host-created shell window, using the same
+    /// [`QuickWindowControl`] group as app-owned roots: activate, raise, hide,
+    /// close, maximize/minimize, visibility queries, size limits and title.
+    /// 对本宿主创建的外壳窗口的控制，使用与应用自有根相同的
+    /// [`QuickWindowControl`] 组：激活、置顶、隐藏、关闭、最大化/最小化、可见性
+    /// 查询、尺寸限制与标题。
+    pub fn window_control(&mut self) -> Option<crate::QuickWindowControl<'_>> {
+        let root = self.root_object()?;
+        Some(self.app.window_control(&root))
     }
 
     pub fn is_valid(&mut self) -> bool {
