@@ -43,12 +43,7 @@ const PRISM_QT_MODULES: &[&str] = &[
 ];
 
 // Win32 system libraries prism links publicly. prism 公开链接的 Win32 系统库。
-// dbghelp joins the list because prism links it PUBLIC for the crash
-// reporter's best-effort backtraces (see cpp/CMakeLists.txt); the link
-// contract gate keeps both sides in sync.
-// dbghelp 进入列表是因为 prism 为崩溃上报器的尽力栈回溯 PUBLIC 链接它
-// （见 cpp/CMakeLists.txt）；链接合同门禁保持两侧一致。
-const PRISM_SYSTEM_LIBS: &[&str] = &["dwmapi", "user32", "shell32", "dbghelp"];
+const PRISM_SYSTEM_LIBS: &[&str] = &["dwmapi", "user32", "shell32"];
 
 // Inputs that change the embedded C++/QML runtime. 会改变内嵌 C++/QML 运行时的输入。
 const PRISM_INPUTS: &[&str] = &[
@@ -357,6 +352,9 @@ fn main() {
             // prism::crash 与 prism::obs 之上的崩溃上报/诊断门面；默认构建
             // 即链接（无 feature 门控）。
             cc.file("src/shim_observability.cpp");
+            // Prism links the C++ prism library itself, which resolves its own
+            // system dependencies (dlopen among them) at its link line.
+            // prism 库自身链接时解决自己的系统依赖（含 dlopen）。
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

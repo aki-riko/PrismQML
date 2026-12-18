@@ -1,85 +1,80 @@
 // coding: utf-8
-// Copyright 2026 aki-riko
 // SPDX-License-Identifier: MIT
 // This file is part of PrismQML, licensed under MIT.
-// PrismQML C++ 宿主 - CrashReporter 崩溃上报器 (镜像 Python core/crash_reporter.py
-// 的目录规则与限额语义; 记录格式由本库定义, 是唯一权威实现,
-// Python/Rust/C++ 三宿主产出同格式记录)。
-#pragma once
+// PrismQML C++ 宿主 - 崩溃上报（动态加载固定版本 sentry-native 运行时）。
+#ifndef PRISM_CRASH_REPORTER_H
+#define PRISM_CRASH_REPORTER_H
 
-#include <optional>
 #include <QString>
-#include <QStringList>
 
 namespace prism {
 namespace crash {
 
-// Install options 安装选项。
+// Install options. Defaults mirror Python's DEFAULT_MAX_* constants in
+// prismqml/python/core/crash_reporter.py.
+// 安装选项。默认值镜像 Python crash_reporter.py 的 DEFAULT_MAX_* 常量。
 struct Options {
-    // Cap stored records by count / age (days) / total size (MB).
-    // Defaults mirror Python's DEFAULT_MAX_* constants.
-    // 按份数 / 天数 / 总大小（MB）限制保留记录。默认镜像 Python 的 DEFAULT_MAX_*。
+    // Cap cached reports by count / age (days) / total size (MB).
+    // 按份数 / 天数 / 总大小（MB）限制缓存报告。
     int maxReports = 20;
     int maxAgeDays = 30;
     long long maxSizeMb = 200;
 };
 
-// One parsed crash record read back from disk 从磁盘读回的一份崩溃记录。
-struct Record {
-    QString schema;                 // Record schema version 记录结构版本
-    QString app;                    // Application name 应用名
-    QString appVersion;             // Application version 应用版本
-    QString kind;                   // rust_panic|seh|signal|abort 崩溃种类
-    QString message;                // Panic payload / SEH description 消息文本
-    QString location;               // file:line (panic only) 源码位置（仅 panic）
-    int signalNumber = 0;           // POSIX signal number (0 = n/a) POSIX 信号编号
-    int signalCode = 0;             // si_code (0 = n/a) 信号代码
-    long long exceptionCode = 0;    // Windows SEH exception code 异常码
-    long long address = 0;          // Fault address or PC 故障地址或指令指针
-    QString threadName;             // Crashing thread name 崩溃线程名
-    long long pid = 0;              // Process id 进程号
-    long long tid = 0;              // Thread id 线程号
-    long long timestampMs = 0;      // Epoch milliseconds 纪元毫秒
-    QString timestampIso;           // Local ISO-8601 timestamp 本地 ISO 时间戳
-    long long uptimeMs = 0;         // Uptime in milliseconds 启动至今毫秒
-    QStringList backtrace;          // Best-effort frames 尽力捕获的栈帧
-    QStringList qmlWarnings;        // Collected QML warnings at crash time 崩溃时收集的告警
-};
+// Resolve the per-application dump directory, or an empty string when the
+// application is unnamed or uses a shared fallback name (python/pythonw and
+// the program-name fallbacks), mirroring Python's default_database_dir().
+// 解析应用专属转储目录；未命名或共用回退名（python/pythonw 及程序名回退）时
+// 返回空串，镜像 Python 的 default_database_dir()。
+QString databaseDirectory();
 
-// Directory holding crash records; mirrors Python's
-// QStandardPaths AppLocalDataLocation + "/crash". Empty when no writable
-// location exists. 崩溃记录目录；镜像 Python 的 AppLocalDataLocation + "/crash"。
-// 无可写位置时为空。
-QString recordDirectory();
+// Directory convention for the pinned sentry runtime, reported to the stage-5
+// packaging template: `<exe directory>/crash/` on Windows/Linux, and
+// `Contents/Frameworks/crash/` inside a macOS .app bundle (the executable
+// lives in Contents/MacOS/, two levels up). The test-only override is
+// PRISM_CRASH_RUNTIME_DIR, mirroring Python.
+// 固定版本 sentry 运行时的目录约定（供阶段 5 打包模板使用）：Windows/Linux
+// 为 `<可执行文件目录>/crash/`；macOS .app 内为 `Contents/Frameworks/crash/`
+// （可执行文件在 Contents/MacOS/，向上两级）。测试覆盖用 PRISM_CRASH_RUNTIME_DIR，
+// 与 Python 一致。
+QString runtimeDirectory();
 
-// Path of the single crash record file ("crash.json"); nullopt when the
-// application has no distinct name. 唯一崩溃记录文件（"crash.json"）路径；
-// 应用无专属名字时为 nullopt。
-std::optional<QString> recordPath();
-
-// Read back the last crash record; nullopt when absent or unreadable.
-// 读回上次崩溃记录；不存在或不可读时为 nullopt。
-std::optional<Record> readLastRecord();
-
-// Write a crash record produced outside a signal handler (e.g. the Rust
-// panic hook). The text must already be JSON with the documented schema.
-// Returns false on invalid input or I/O failure.
-// 写入信号处理器之外产生的崩溃记录（如 Rust panic hook）。文本须为符合上述
-// 结构的 JSON。输入非法或 I/O 失败返回 false。
-bool writeRecord(const QString &kind, const QString &jsonText);
-
-// Install the process-wide crash handler. Explicit call only; a second call
-// logs a warning and returns true (mirrors Python's idempotent install).
-// Installs SetUnhandledExceptionFilter on Windows and sigaction for
-// SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT on POSIX (Android/iOS included).
-// The handler path is async-signal-safe: raw Win32/POSIX file calls with a
-// fixed stack buffer, no malloc and no locks.
-// 安装进程级崩溃处理器。仅显式调用生效；重复调用告警并返回 true
-// （镜像 Python 幂等安装）。Windows 装 SetUnhandledExceptionFilter，POSIX
-// （含 Android/iOS）对 SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT 装 sigaction。
-// 处理器路径 async-signal-safe：裸 Win32/POSIX 文件调用 + 固定栈缓冲，
-// 无 malloc、无锁。
+// Load the pinned sentry runtime dynamically (LoadLibraryW / dlopen) and start
+// the out-of-process Crashpad handler. Behaviour mirrors install_crash_reporter()
+// in prismqml/python/core/crash_reporter.py line by line: database directory
+// rule, interpreter/fallback-name rejection, 20/30/200 limits, cache_keep =
+// SENTRY_CACHE_KEEP_ALWAYS, auto_session_tracking off, sentry_close at exit,
+// and supported platforms only (Windows/Linux/macOS; Android/iOS/WASM return
+// false). Missing runtime files log a warning and return false, matching
+// Python. Repeated calls are idempotent and return true.
+// 动态加载固定版本 sentry 运行时（LoadLibraryW / dlopen）并启动进程外
+// Crashpad handler。行为逐条对齐 Python crash_reporter.py 的
+// install_crash_reporter()：数据库目录规则、解释器/回退名拒绝、20/30/200
+// 限额、cache_keep=SENTRY_CACHE_KEEP_ALWAYS、关闭自动会话跟踪、退出时
+// sentry_close、仅支持 Windows/Linux/macOS（Android/iOS/WASM 直接 false）。
+// 运行时文件缺失时记日志并返回 false，与 Python 一致。重复调用幂等返回 true。
 bool install(const Options &options = Options());
+
+// Capture a Rust panic as a sentry event (payload text plus a best-effort
+// backtrace rendered from the caller's frames via dladdr), then abort() so
+// the out-of-process handler produces a minidump. When the reporter is not
+// installed the capture is skipped but abort() still runs, honouring the
+// documented contract. Only Windows/Linux/macOS have a packaged runtime;
+// other platforms skip capturing and still abort (documented gap).
+// 把一次 Rust panic 捕获为 sentry 事件（payload 文本加调用方栈帧经 dladdr
+// 的尽力回溯），随后 abort() 让进程外 handler 产出 minidump。上报器缺席时
+// 跳过捕获但仍 abort，履行文档化契约。仅 Windows/Linux/macOS 有打包运行时；
+// 其余平台跳过捕获仍 abort（已记录的缺口）。
+void capturePanicEventAndAbort(const QString &text, void **frames,
+                               int frameCount);
+
+// Resolve one exported symbol of the loaded sentry runtime; nullptr when no
+// runtime is loaded. Internal helper for the capture path above.
+// 解析已加载 sentry 运行时的一个导出符号；无运行时时为 nullptr。上方位捕获
+// 路径的内部助手。
+void *resolveRuntimeSymbol(const char *name);
 
 }  // namespace crash
 }  // namespace prism
+
+#endif  // PRISM_CRASH_REPORTER_H

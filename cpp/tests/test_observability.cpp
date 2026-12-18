@@ -6,13 +6,16 @@
 //
 // Modes (passed as the first argument by scripts/test_process.py):
 // 模式（由 scripts/test_process.py 以第一个参数传入）：
-//   crash <recordDir>   install, write a record via the public API, then die
-//                       through a null-pointer fault (Windows SEH/vectored
-//                       path; POSIX fatal signal).
-//   read <recordDir>    read the record back and verify every field.
+//   read <databaseDir>  verify the database directory exists and report
+//                       its file count (the dump may still be pending).
+//                       The genuine fault-death path lives in the Rust
+//                       integration suite (tests/observability.rs).
 //   observer            in-process Qt message handler + listener checks.
-//   loglevel            PRISM_LOG_LEVEL resolution checks (child processes
-//                       set the variable before spawning this mode).
+// The runtime files must be staged beforehand with
+// scripts/build_crash_runtime.py and PRISM_CRASH_RUNTIME_DIR exported to
+// point at them.
+// 运行时文件须预先经 scripts/build_crash_runtime.py 暂存，并以
+// PRISM_CRASH_RUNTIME_DIR 指向它们。
 #include "prism/App.h"
 #include "prism/CrashReporter.h"
 #include "prism/Logger.h"
@@ -23,6 +26,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QStringList>
+#include <cstdio>
 
 static int g_failed = 0;
 #define CHECK(cond, name) do { \
@@ -39,94 +43,39 @@ QStringList QStringListFromArgs(int argc, char *argv[]) {
     return values;
 }
 
-QString recordDirFor(const QStringList &arguments) {
-    return arguments.value(1, QDir::currentPath());
+QString runtimeDirFor(const QStringList &arguments) {
+    return arguments.value(1);
 }
 
-void applyRecordDirectory(const QString &directory) {
-    // The C++ side honours this override so tests never touch the user
-    // profile (see CrashReporter.cpp kRecordRootOverrideEnv).
-    // C++ 侧遵守该覆盖，使测试不触碰用户配置（见 CrashReporter.cpp 的
-    // kRecordRootOverrideEnv）。
-    qputenv("PRISM_CRASH_RECORD_DIR", QFile::encodeName(directory));
+void applyRuntimeOverride(const QString &directory) {
+    // Mirror Python's RUNTIME_DIR_ENV override so tests never depend on
+    // the executable-side default layout (see CrashReporter.cpp).
+    // 镜像 Python 的 RUNTIME_DIR_ENV 覆盖，使测试不依赖可执行文件侧默认布局
+    // （见 CrashReporter.cpp）。
+    qputenv("PRISM_CRASH_RUNTIME_DIR", QFile::encodeName(directory));
 }
 
-int runCrashMode(const QStringList &arguments) {
-    const QString directory = recordDirFor(arguments);
-    QDir().mkpath(directory);
-    applyRecordDirectory(directory);
-    QCoreApplication::setApplicationName(QStringLiteral("PrismCrashCTest"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.0.0.test"));
-    CHECK(prism::crash::install(), "install 返回 true");
-    const auto path = prism::crash::recordPath();
-    CHECK(path.has_value() && path->startsWith(directory),
-          "recordPath 落在指定目录");
-    // A record written through the non-signal API must survive the fault
-    // below untouched enough for the read mode to parse it.
-    // 经非信号 API 写出的记录必须足够完整地挺过下方故障，供读取模式解析。
-    const QString payload = QStringLiteral(
-            "{\"app\":\"PrismCrashCTest\",\"kind\":\"signal\",\"message\":"
-            "\"pre-fault-record\",\"timestamp_ms\":1,\"schema\":\"1\"}");
-    CHECK(prism::crash::writeRecord(QStringLiteral("signal"), payload),
-          "writeRecord 成功");
-    qInfo() << "PRISM_OBSERVABILITY_CRASH_MODE=crash";
-    // Crash on purpose and verify from inside the handler that the fault
-    // reached prism::crash: the handler writes the record and re-raises,
-    // so the process dies with the fault's conventional exit code. The
-    // harness treats that code as expected failure for this mode.
-    // 故意崩溃并从处理器内部验证故障确实到达 prism::crash：处理器写出记录
-    // 并重新触发，进程以故障的惯例退出码死亡。测试框架把该退出码视为本模式
-    // 的预期失败。
-    volatile int *nullPointer = nullptr;
-    const int value = *nullPointer;
-    qInfo() << "survived fault?!" << value;
-    return 0;
-}
-
-// Same crash, but the fault happens after the record exists and the test
-// runner only cares about the file, so this variant exits before crashing
-// when PRISM_OBSERVABILITY_NO_FAULT is set (used by CI to keep ctest green
-// while still exercising install/writeRecord/read).
-// 同样的崩溃，但记录先于故障存在；设 PRISM_OBSERVABILITY_NO_FAULT 时本变体
-// 在崩溃前退出（CI 借此在仍执行 install/writeRecord/read 的同时保持 ctest
-// 绿色）。
-int runNoFaultMode(const QStringList &arguments) {
-    const QString directory = recordDirFor(arguments);
-    QDir().mkpath(directory);
-    applyRecordDirectory(directory);
-    QCoreApplication::setApplicationName(QStringLiteral("PrismCrashCTest"));
-    CHECK(prism::crash::install(), "install 返回 true");
-    const auto path = prism::crash::recordPath();
-    CHECK(path.has_value() && path->startsWith(directory),
-          "recordPath 落在指定目录");
-    const QString payload = QStringLiteral(
-            "{\"app\":\"PrismCrashCTest\",\"kind\":\"signal\",\"message\":"
-            "\"pre-fault-record\",\"timestamp_ms\":1,\"schema\":\"1\"}");
-    CHECK(prism::crash::writeRecord(QStringLiteral("signal"), payload),
-          "writeRecord 成功");
-    qInfo() << "PRISM_OBSERVABILITY_NO_FAULT_PASS" << (g_failed == 0);
-    return g_failed;
-}
-
+// Verify the database directory resolves and report its file count. The
+// dump lands asynchronously, so zero files is reported but not failed here;
+// the Rust integration suite owns the polling assertion.
+// 验证数据库目录可解析并报告文件数。转储异步落盘，故此处零文件只报告不判
+// 失败；轮询断言由 Rust 集成套件负责。
 int runReadMode(const QStringList &arguments) {
-    const QString directory = recordDirFor(arguments);
-    applyRecordDirectory(directory);
-    QCoreApplication::setApplicationName(QStringLiteral("PrismCrashCTest"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.0.0.test"));
-    const auto record = prism::crash::readLastRecord();
-    CHECK(record.has_value(), "readLastRecord 有记录");
-    if (!record.has_value())
-        return g_failed == 0 ? 1 : 1;
-    CHECK(record->kind == QLatin1String("signal"), "kind == signal");
-    CHECK(record->message == QLatin1String("pre-fault-record"),
-          "message 完整保留");
-    CHECK(record->timestampMs == 1, "timestamp_ms == 1");
-    CHECK(record->schema == QLatin1String("1"), "schema == 1");
+    const QString database = arguments.value(1);
+    QDir dir(database);
+    CHECK(dir.exists(), "数据库目录存在");
+    // Print on stdout as well: ctest harnesses read markers from stdout and
+    // qInfo may be filtered before any handler is installed.
+    // 同时向 stdout 打印：ctest 框架从 stdout 读标记，且任何处理器安装前
+    // qInfo 可能被过滤。
+    std::printf("PRISM_OBSERVABILITY_READ_DB_EXISTS=%d\n", dir.exists() ? 1 : 0);
+    std::fflush(stdout);
+    qInfo() << "PRISM_OBSERVABILITY_READ_FILES=" << dir.entryList(QDir::Files).size()
+             << "SUBDIRS=" << dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size();
     qInfo() << (g_failed == 0 ? "PRISM_OBSERVABILITY_READ_PASS"
                              : "PRISM_OBSERVABILITY_READ_FAIL");
     return g_failed;
 }
-
 int runObserverMode() {
     qInfo() << "=== QmlObserver 测试 ===";
     CHECK(prism::obs::install(), "install 返回 true");
@@ -197,12 +146,10 @@ int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     const QStringList arguments = QStringListFromArgs(argc, argv);
     const QString mode = arguments.value(0);
-    if (mode == QLatin1String("crash"))
-        return runCrashMode(arguments);
+
     if (mode == QLatin1String("read"))
         return runReadMode(arguments);
-    if (mode == QLatin1String("nofault"))
-        return runNoFaultMode(arguments);
+
     if (mode == QLatin1String("observer"))
         return runObserverMode();
     qCritical() << "unknown mode:" << mode;
