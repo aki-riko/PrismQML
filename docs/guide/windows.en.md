@@ -45,7 +45,7 @@ window.addPage(HiddenPage, "Page", "Hidden page", position="bottom", visible=Fal
 ## Window features
 
 - **Lazy loading** — page content loads on first switch, speeding up startup
-- **Resizable left pane** — `WindowType.LEFT_NAVIGATION` has a draggable divider handle between the left navigation pane and content, clamping the pane width between 200px and the window width minus 200px
+- **Resizable left pane** — `WindowType.LEFT_NAVIGATION` has a draggable divider handle between the left navigation pane and content, clamping the pane width between 200px and the window width minus 200px; double-clicking the handle resets it to the default 256px
 - **Mica effect** — Windows 11 translucent background (auto-disabled under non-Fluent skins to preserve their surface model)
 - **System tray** — see [System Tray](tray.md)
 - **Splash screen** — `SplashScreen` auto-fades once the first frame is ready (mounted by default)

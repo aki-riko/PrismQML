@@ -103,6 +103,14 @@ Item {
                 root._pressWidth + (currentX - root._pressX) * direction
             )
         }
+
+        onDoubleClicked: {
+            // Double-click resets to the shell's default pane width.
+            // 双击复位到外壳默认面板宽度。
+            root.targetWindow.leftPanelWidth = root._boundedWidth(
+                Enums.controlSize.navPanelLeftWidth
+            )
+        }
     }
 
     Connections {

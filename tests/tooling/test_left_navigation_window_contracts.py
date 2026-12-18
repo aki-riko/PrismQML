@@ -95,6 +95,8 @@ def test_left_navigation_window_enables_resizable_pane_handle():
     assert "Enums.window.navPanelMinWidth" in handle
     assert "Enums.isRtl" in handle
     assert "leftPanelWidth =" in handle
+    assert "onDoubleClicked" in handle
+    assert "Enums.controlSize.navPanelLeftWidth" in handle
     assert len(handle.splitlines()) < 160
     for token in (
         "navPanelResizeHandleWidth",

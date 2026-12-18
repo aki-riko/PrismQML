@@ -132,6 +132,18 @@ def _drag_resize_handle(window, handle, delta_x: int, steps: int = 8) -> None:
     QCoreApplication.processEvents()
 
 
+def _double_click_resize_handle(window, handle) -> None:
+    """Double-click the divider handle. 双击分隔手柄。"""
+    centre = handle.mapToScene(QPointF(handle.width() / 2, handle.height() / 2))
+    QTest.mouseDClick(
+        window,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(round(centre.x()), round(centre.y())),
+    )
+    QCoreApplication.processEvents()
+
+
 def _walk(item, out):
     out.append(item)
     for child in item.childItems():
@@ -279,10 +291,19 @@ def test_left_navigation_divider_handle_resizes_the_pane(monkeypatch, qapp):
         assert page_a is not None
         assert page_a.mapToScene(QPointF(0, 0)).x() >= EXPANDED_PANE_WIDTH + 80
 
+        # Double-clicking the handle resets the pane to the shell default.
+        # 双击手柄复位到外壳默认宽度。
+        _double_click_resize_handle(window, handle)
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == EXPANDED_PANE_WIDTH
+        )
+
         # Dragging far left clamps to the shared minimum pane width.
         # 向左拖到底夹在共用的最小面板宽度。
-        left_edge_delta = 10 - round(handle_centre.x() + 80)
-        _drag_resize_handle(window, handle, left_edge_delta)
+        current_centre = handle.mapToScene(
+            QPointF(handle.width() / 2, handle.height() / 2)
+        )
+        _drag_resize_handle(window, handle, 10 - round(current_centre.x()))
         assert _wait_for(
             lambda: window.property("leftPanelWidth") == NAV_PANEL_MIN_WIDTH
         )

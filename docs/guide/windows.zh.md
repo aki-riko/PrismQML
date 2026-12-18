@@ -43,7 +43,7 @@ window.addPage(HiddenPage, "Page", "隐藏页面", position="bottom", visible=Fa
 ## 窗口特性
 
 - **懒加载** — 页面内容延迟到首次切换时加载，加快启动
-- **可调整左栏** — `WindowType.LEFT_NAVIGATION` 的左栏与内容区之间有可拖动分隔手柄，左栏宽度夹在 200px 与「窗口宽度 − 200px」之间
+- **可调整左栏** — `WindowType.LEFT_NAVIGATION` 的左栏与内容区之间有可拖动分隔手柄，左栏宽度夹在 200px 与「窗口宽度 − 200px」之间，双击手柄复位到默认 256px
 - **云母效果（Mica）** — Windows 11 半透明背景（非 Fluent 皮肤下自动关闭，以保持各自表面范式）
 - **系统托盘** — 见 [系统托盘](tray.md)
 - **启动画面** — `SplashScreen` 首屏就绪后自动淡出（默认挂载）
