@@ -266,6 +266,12 @@ pub(crate) mod ffi_root {
         #[namespace = "prism_shim"]
         fn prism_task_release_handle(id: u64);
 
+        // Selfcheck-only: probes assert the control table drains to zero.
+        // Gated like the other test-support entries so product builds
+        // (Android/WASM) never see it unused.
+        // 仅自检使用：探针断言控制块表排空归零。与其他测试支持条目同门控，
+        // 使产品构建（Android/WASM）不会见到它未被使用。
+        #[cfg(feature = "selfcheck")]
         #[namespace = "prism_shim"]
         fn prism_task_control_count() -> i32;
 
