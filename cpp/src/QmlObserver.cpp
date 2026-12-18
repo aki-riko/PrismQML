@@ -275,11 +275,12 @@ QString diagnosticSnapshot() {
     platform.insert(QStringLiteral("os"), QSysInfo::prettyProductName());
     platform.insert(QStringLiteral("cpu"), QSysInfo::currentCpuArchitecture());
     root.insert(QStringLiteral("platform"), platform);
-    QJsonObject thread;
-    thread.insert(QStringLiteral("id"),
-                 static_cast<qlonglong>(
-                         reinterpret_cast<qulonglong>(QThread::currentThreadId())));
-    root.insert(QStringLiteral("thread"), thread);
+    // Intentionally absent: environment values and filesystem paths. The
+    // snapshot stays free of user data beyond the message/breadcrumb text
+    // itself; only level names, counts and the platform name are exposed.
+    // 有意不含：环境变量值与文件路径。快照除消息/面包屑文本本身外不带用户
+    // 数据；仅暴露级别名、计数与平台名。
+    root.insert(QStringLiteral("snapshot_scope"), QStringLiteral("levels_counts_platform"));
     return QString::fromUtf8(
             QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
