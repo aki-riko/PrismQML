@@ -132,6 +132,17 @@ jobs:
           Write-Host "PACKAGE_SMOKE_OK size=$($bmp.Width)x$($bmp.Height) distinctColors=$($colors.Count)"
           if ($colors.Count -lt 2) { throw "grabbed image looks solid" }
 
+      # Without this step the Windows installer never reached the collect job:
+      # CI run 50361653481 produced only the Linux artifact.
+      # 没有这一步，Windows 安装包到不了汇总 job：CI run 50361653481 只产出了
+      # Linux 的 artifact。
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-windows-${{ github.run_id }}
+          path: .artifacts/rust/package/win/*.exe
+          if-no-files-found: error
+
   package_macos:
     name: macOS dmg + smoke
     runs-on: macos-26
@@ -254,6 +265,17 @@ jobs:
           print(f"PACKAGE_SMOKE_OK size={width}x{height} distinctColors={len(colors)}")
           sys.exit(0 if len(colors) >= 2 else 1)
           PY
+
+      # Same omission as the Windows job had: without it the dmg never reached
+      # the collect job (CI run 50361653481).
+      # 与 Windows job 同样的遗漏：没有它 dmg 到不了汇总 job（CI run
+      # 50361653481）。
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-macos-${{ github.run_id }}
+          path: .artifacts/rust/package/macos/*.dmg
+          if-no-files-found: error
 
   package_linux:
     name: Linux tarball + smoke
