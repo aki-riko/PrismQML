@@ -20,7 +20,6 @@ use cxx_qt_lib::QString;
 
 use crate::app::App;
 use crate::callbacks::run_guarded;
-use crate::ffi;
 
 /// Typed facade over `prism::Updater`. The handle borrows the App, so it cannot
 /// outlive it, and it is neither `Send` nor `Sync`.
@@ -48,20 +47,29 @@ impl<'a> Updater<'a> {
         }
     }
 
-    fn pin(&mut self) -> Pin<&mut ffi::Updater> {
+    fn pin(&mut self) -> Pin<&mut crate::bridge_updater::ffi_updater::Updater> {
         assert!(self.ptr != 0, "prism::Updater pointer is null");
         // Safety: the pointer comes from prism::App::enableAutoUpdate and the
-        // App is borrowed by this handle for its whole lifetime.
+        // App is borrowed by this handle for its whole lifetime. The two
+        // bridge modules each declare their own zero-sized Rust type over the
+        // same C++ class (cxx gives every module a private type per
+        // declaration), so the cast bridges them.
         // 安全性：指针来自 prism::App::enableAutoUpdate，且本句柄在其整个生命
-        // 周期内借用着 App。
-        unsafe { Pin::new_unchecked(&mut *(self.ptr as *mut ffi::Updater)) }
+        // 周期内借用着 App。两个桥接模块各自为同一 C++ 类声明自己的零大小
+        // Rust 类型（cxx 为每模块的每条声明生成私有类型），因此该转换在两者间
+        // 转接。
+        unsafe {
+            Pin::new_unchecked(&mut *(self.ptr
+                as *mut crate::bridge_updater::ffi_updater::Updater))
+        }
     }
 
-    fn raw(&self) -> &ffi::Updater {
+    fn raw(&self) -> &crate::bridge_updater::ffi_updater::Updater {
         assert!(self.ptr != 0, "prism::Updater pointer is null");
-        // Safety: same live object as `pin`, borrowed immutably.
-        // 安全性：与 `pin` 相同的活动对象，此处为共享借用。
-        unsafe { &*(self.ptr as *const ffi::Updater) }
+        // Safety: same live object as `pin`, borrowed immutably; see the cast
+        // note there.
+        // 安全性：与 `pin` 相同的活动对象，此处为共享借用；转换说明见上。
+        unsafe { &*(self.ptr as *const crate::bridge_updater::ffi_updater::Updater) }
     }
 
     /// Run the App event loop while keeping the updater handle.
@@ -73,32 +81,32 @@ impl<'a> Updater<'a> {
     /// API base URL, already normalized (trailing slashes removed).
     /// 已规范化的 API 基址（去掉末尾斜杠）。
     pub fn api_base_url(&self) -> String {
-        ffi::prism_updater_api_base_url(self.raw()).to_string()
+        crate::bridge_updater::ffi_updater::prism_updater_api_base_url(self.raw()).to_string()
     }
 
     /// Override the API base URL (defaults to GitHub; may also come from the
     /// `PRISMQML_UPDATER_API_BASE_URL` environment variable).
     /// 覆盖 API 基址（默认 GitHub；也可来自 `PRISMQML_UPDATER_API_BASE_URL`）。
     pub fn set_api_base_url(&mut self, api_base_url: &str) {
-        ffi::prism_updater_set_api_base_url(self.pin(), &QString::from(api_base_url));
+        crate::bridge_updater::ffi_updater::prism_updater_set_api_base_url(self.pin(), &QString::from(api_base_url));
     }
 
     /// Repository in `owner/name` form.
     /// `owner/name` 形式的仓库。
     pub fn repository(&self) -> String {
-        ffi::prism_updater_repository(self.raw()).to_string()
+        crate::bridge_updater::ffi_updater::prism_updater_repository(self.raw()).to_string()
     }
 
     /// The version passed at construction.
     /// 构造时传入的当前版本。
     pub fn current_version(&self) -> String {
-        ffi::prism_updater_current_version(self.raw()).to_string()
+        crate::bridge_updater::ffi_updater::prism_updater_current_version(self.raw()).to_string()
     }
 
     /// Whether download digests are mandatory (defaults to true).
     /// 是否强制校验下载摘要（默认 true）。
     pub fn require_artifact_digest(&self) -> bool {
-        ffi::prism_updater_require_artifact_digest(self.raw())
+        crate::bridge_updater::ffi_updater::prism_updater_require_artifact_digest(self.raw())
     }
 
     /// Set whether download digests are mandatory, mirroring Python's
@@ -106,7 +114,7 @@ impl<'a> Updater<'a> {
     /// 设置是否强制校验下载摘要，镜像 Python 的 `set_require_artifact_digest`
     /// （仅可信宿主代码设置，与 Python 一致）。
     pub fn set_require_artifact_digest(&mut self, required: bool) {
-        ffi::prism_updater_set_require_artifact_digest(self.pin(), required);
+        crate::bridge_updater::ffi_updater::prism_updater_set_require_artifact_digest(self.pin(), required);
     }
 
     /// The installer strategy this updater was constructed with, mirroring
@@ -150,13 +158,13 @@ impl<'a> Updater<'a> {
     /// Start an asynchronous release check.
     /// 发起异步版本检查。
     pub fn check_for_update(&mut self) {
-        ffi::prism_updater_check_for_update(self.pin());
+        crate::bridge_updater::ffi_updater::prism_updater_check_for_update(self.pin());
     }
 
     /// Start an asynchronous download of the given asset URL.
     /// 发起给定资产 URL 的异步下载。
     pub fn download_update(&mut self, url: &str) {
-        ffi::prism_updater_download_update(self.pin(), &QString::from(url));
+        crate::bridge_updater::ffi_updater::prism_updater_download_update(self.pin(), &QString::from(url));
     }
 
     /// Open a URL in the system browser. The selfcheck runtime probe
@@ -164,14 +172,14 @@ impl<'a> Updater<'a> {
     /// 用系统浏览器打开 URL。selfcheck 运行时探针会拦截 `https` scheme，因此
     /// 验证过程不会打开浏览器。
     pub fn open_in_browser(&mut self, url: &str) -> bool {
-        ffi::prism_updater_open_in_browser(self.pin(), &QString::from(url))
+        crate::bridge_updater::ffi_updater::prism_updater_open_in_browser(self.pin(), &QString::from(url))
     }
 
     /// Launch an installer and quit. The selfcheck runtime probe exercises it
     /// with a fake installer that writes a marker file.
     /// 启动安装包并退出。selfcheck 运行时探针用写入标记文件的假安装包验证它。
     pub fn run_installer_and_quit(&mut self, installer_path: &str, silent_args: &str) -> bool {
-        ffi::prism_updater_run_installer_and_quit(
+        crate::bridge_updater::ffi_updater::prism_updater_run_installer_and_quit(
             self.pin(),
             &QString::from(installer_path),
             &QString::from(silent_args),
@@ -192,14 +200,14 @@ impl<'a> Updater<'a> {
     /// 把 `check_for_update` 排入事件循环。仅探针使用。
     #[cfg(feature = "selfcheck")]
     pub(crate) fn selfcheck_schedule_check(&mut self) -> bool {
-        ffi::prism_host_selfcheck_post_updater_check(self.pin())
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_post_updater_check(self.pin())
     }
 
     pub fn on_update_available<F>(&self, callback: F) -> bool
     where
         F: Fn(&str, &str, &str, &str) + 'static,
     {
-        ffi::prism_updater_set_update_available_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_update_available_callback(
             self.raw(),
             Box::new(UpdateAvailableCallback::new(callback)),
         )
@@ -209,7 +217,7 @@ impl<'a> Updater<'a> {
     where
         F: Fn(&str) + 'static,
     {
-        ffi::prism_updater_set_up_to_date_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_up_to_date_callback(
             self.raw(),
             Box::new(UpToDateCallback::new(callback)),
         )
@@ -219,7 +227,7 @@ impl<'a> Updater<'a> {
     where
         F: Fn(&str) + 'static,
     {
-        ffi::prism_updater_set_check_failed_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_check_failed_callback(
             self.raw(),
             Box::new(CheckFailedCallback::new(callback)),
         )
@@ -229,7 +237,7 @@ impl<'a> Updater<'a> {
     where
         F: Fn(i64, i64) + 'static,
     {
-        ffi::prism_updater_set_download_progress_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_download_progress_callback(
             self.raw(),
             Box::new(DownloadProgressCallback::new(callback)),
         )
@@ -239,7 +247,7 @@ impl<'a> Updater<'a> {
     where
         F: Fn(&str) + 'static,
     {
-        ffi::prism_updater_set_download_finished_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_download_finished_callback(
             self.raw(),
             Box::new(DownloadFinishedCallback::new(callback)),
         )
@@ -249,7 +257,7 @@ impl<'a> Updater<'a> {
     where
         F: Fn(&str) + 'static,
     {
-        ffi::prism_updater_set_download_failed_callback(
+        crate::bridge_updater::ffi_updater::prism_updater_set_download_failed_callback(
             self.raw(),
             Box::new(DownloadFailedCallback::new(callback)),
         )

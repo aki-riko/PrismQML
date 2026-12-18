@@ -173,8 +173,8 @@ impl App {
         // 安全性：指针由本 App 的 unique_ptr 持有，句柄在其整个生命周期内借用
         // 着 App。
         let ptr = unsafe {
-            ffi::prism_app_enable_auto_update(
-                self.inner.pin_mut(),
+            crate::bridge_updater::ffi_updater::prism_app_enable_auto_update(
+                crate::rootqml::app_address(self),
                 &QString::from(repo),
                 &QString::from(current_version),
                 &QString::from(asset_keyword),

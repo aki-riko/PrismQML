@@ -423,7 +423,7 @@ bool prism_tray_set_message_clicked_callback(
 int prism_host_run_tray_checks(prism::SystemTrayIcon &tray);
 int prism_host_callback_count(int kind);
 
-prism::Updater *prism_app_enable_auto_update(prism::App &app,
+prism::Updater *prism_app_enable_auto_update(std::size_t appAddress,
                                              const QString &repo,
                                              const QString &currentVersion,
                                              const QString &assetKeyword);

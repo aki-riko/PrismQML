@@ -32,6 +32,12 @@ mod bridge;
 #[path = "bridge_root.rs"]
 mod bridge_root;
 
+// Third cxx-qt bridge module (Updater surface); cxx merges it into the same
+// C++ translation unit as the others.
+// 第三个 cxx-qt 桥接模块（Updater 接口面）；cxx 把它合并进同一个 C++ 翻译单元。
+#[path = "bridge_updater.rs"]
+mod bridge_updater;
+
 #[path = "store_qml.rs"]
 pub mod store_qml;
 
@@ -189,7 +195,7 @@ pub mod selfcheck {
     /// 安装仅测试使用的 `https` URL 处理器，用于在不打开真实浏览器的前提下
     /// 拦截 `Updater::open_in_browser`。
     pub fn install_browser_handler() -> bool {
-        crate::ffi::prism_host_selfcheck_install_browser_handler()
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_install_browser_handler()
     }
 
     /// Unregister and destroy the test-only URL handler. Must be called before
@@ -197,25 +203,25 @@ pub mod selfcheck {
     /// 注销并销毁仅测试使用的 URL 处理器；必须在探针退出前调用，Qt 要求销毁
     /// 处理器前先注销。
     pub fn uninstall_browser_handler() {
-        crate::ffi::prism_host_selfcheck_uninstall_browser_handler();
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_uninstall_browser_handler();
     }
 
     /// URL captured by the test-only handler; empty when none was received.
     /// 仅测试处理器捕获到的 URL；未收到时为空。
     pub fn captured_browser_url() -> String {
-        crate::ffi::prism_host_selfcheck_captured_browser_url().to_string()
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_captured_browser_url().to_string()
     }
 
     /// Number of `openUrl` calls the test-only handler received.
     /// 仅测试处理器收到的 `openUrl` 调用次数。
     pub fn browser_handler_invocations() -> i32 {
-        crate::ffi::prism_host_selfcheck_browser_handler_invocations()
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_browser_handler_invocations()
     }
 
     /// Whether the test-only URL handler is currently installed.
     /// 仅测试 URL 处理器当前是否已安装。
     pub fn browser_handler_installed() -> bool {
-        crate::ffi::prism_host_selfcheck_browser_handler_installed()
+        crate::bridge_updater::ffi_updater::prism_host_selfcheck_browser_handler_installed()
     }
 
     /// Queue `Updater::check_for_update` on the updater so it runs from inside
@@ -253,9 +259,10 @@ pub mod selfcheck {
         // 安全性：句柄取自借用 App 的活动 Updater，且在整个探针期间有效。回调在
         // GUI 线程、`Updater::exec` 内部运行；此处不触碰门面自身字段。
         unsafe {
-            crate::ffi::prism_updater_run_installer_and_quit(
+            crate::bridge_updater::ffi_updater::prism_updater_run_installer_and_quit(
                 std::pin::Pin::new_unchecked(
-                    &mut *(updater_handle as *mut crate::ffi::Updater),
+                    &mut *(updater_handle
+                        as *mut crate::bridge_updater::ffi_updater::Updater),
                 ),
                 &cxx_qt_lib::QString::from(installer_path),
                 &cxx_qt_lib::QString::from(silent_args),

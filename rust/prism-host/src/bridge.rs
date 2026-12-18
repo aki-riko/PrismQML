@@ -37,6 +37,11 @@ pub(crate) mod ffi {
         include!("prism/Updater.h");
         #[namespace = "prism"]
         type Updater;
+        // The Updater surface lives in bridge_updater.rs (line-limit split),
+        // but this module keeps declaring the same C++ types so every typed
+        // facade here and there refers to one Rust type per name.
+        // Updater 接口面位于 bridge_updater.rs（行数上限拆分），但本模块仍声明
+        // 同一组 C++ 类型，使此处与彼处的类型化门面按名称指向同一 Rust 类型。
 
         include!("prism/DataModels.h");
         #[namespace = "prism"]
@@ -332,70 +337,6 @@ pub(crate) mod ffi {
             callback: Box<MessageClickedCallback>,
         ) -> bool;
 
-        unsafe fn prism_app_enable_auto_update(
-            app: Pin<&mut App>,
-            repo: &QString,
-            current_version: &QString,
-            asset_keyword: &QString,
-        ) -> *mut Updater;
-        fn prism_updater_set_api_base_url(updater: Pin<&mut Updater>, url: &QString);
-        fn prism_updater_api_base_url(updater: &Updater) -> QString;
-        fn prism_updater_repository(updater: &Updater) -> QString;
-        fn prism_updater_current_version(updater: &Updater) -> QString;
-        fn prism_updater_require_artifact_digest(updater: &Updater) -> bool;
-        // Write the digest policy (prism::Updater::setRequireArtifactDigest),
-        // mirroring Python's set_require_artifact_digest.
-        // 写入摘要策略（prism::Updater::setRequireArtifactDigest），镜像 Python
-        // 的 set_require_artifact_digest。
-        fn prism_updater_set_require_artifact_digest(
-            updater: Pin<&mut Updater>,
-            required: bool,
-        );
-        fn prism_updater_check_for_update(updater: Pin<&mut Updater>);
-        fn prism_updater_download_update(updater: Pin<&mut Updater>, url: &QString);
-        fn prism_updater_open_in_browser(updater: Pin<&mut Updater>, url: &QString) -> bool;
-        fn prism_updater_run_installer_and_quit(
-            updater: Pin<&mut Updater>,
-            installer_path: &QString,
-            silent_args: &QString,
-        ) -> bool;
-        fn prism_updater_set_update_available_callback(
-            updater: &Updater,
-            callback: Box<UpdateAvailableCallback>,
-        ) -> bool;
-        fn prism_updater_set_up_to_date_callback(
-            updater: &Updater,
-            callback: Box<UpToDateCallback>,
-        ) -> bool;
-        fn prism_updater_set_check_failed_callback(
-            updater: &Updater,
-            callback: Box<CheckFailedCallback>,
-        ) -> bool;
-        fn prism_updater_set_download_progress_callback(
-            updater: &Updater,
-            callback: Box<DownloadProgressCallback>,
-        ) -> bool;
-        fn prism_updater_set_download_finished_callback(
-            updater: &Updater,
-            callback: Box<DownloadFinishedCallback>,
-        ) -> bool;
-        fn prism_updater_set_download_failed_callback(
-            updater: &Updater,
-            callback: Box<DownloadFailedCallback>,
-        ) -> bool;
-
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_install_browser_handler() -> bool;
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_uninstall_browser_handler();
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_captured_browser_url() -> QString;
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_browser_handler_invocations() -> i32;
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_browser_handler_installed() -> bool;
-        #[cfg(feature = "selfcheck")]
-        fn prism_host_selfcheck_post_updater_check(updater: Pin<&mut Updater>) -> bool;
 
         fn prism_table_model_new() -> UniquePtr<TableListModel>;
         fn prism_table_model_set_items(
@@ -713,29 +654,6 @@ pub(crate) mod ffi {
         type MessageClickedCallback;
         fn call(self: &MessageClickedCallback);
 
-        type UpdateAvailableCallback;
-        fn call(
-            self: &UpdateAvailableCallback,
-            version: &QString,
-            notes: &QString,
-            download_url: &QString,
-            html_url: &QString,
-        );
 
-        type UpToDateCallback;
-        fn call(self: &UpToDateCallback, current_version: &QString);
-
-        type CheckFailedCallback;
-        fn call(self: &CheckFailedCallback, error: &QString);
-
-        type DownloadProgressCallback;
-        fn call(self: &DownloadProgressCallback, received: i64, total: i64);
-
-        type DownloadFinishedCallback;
-        fn call(self: &DownloadFinishedCallback, local_path: &QString);
-
-        type DownloadFailedCallback;
-        fn call(self: &DownloadFailedCallback, error: &QString);
     }
 }
-

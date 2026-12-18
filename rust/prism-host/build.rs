@@ -101,6 +101,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
+    println!("cargo:rerun-if-changed=src/shim_store_facade.cpp");
     println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/shim_router.cpp");
     println!("cargo:rerun-if-changed=src/shim_config.cpp");
@@ -286,7 +287,12 @@ fn main() {
     // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .files(["src/bridge.rs", "src/bridge_root.rs", "src/store_qml.rs"])
+        .files([
+            "src/bridge.rs",
+            "src/bridge_root.rs",
+            "src/store_qml.rs",
+            "src/bridge_updater.rs",
+        ])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
@@ -320,6 +326,7 @@ fn main() {
                 cc.file("src/prism_host_android_main.cpp");
             }
             cc.file("src/shim_services.cpp");
+            cc.file("src/shim_store_facade.cpp");
             cc.file("src/shim_models.cpp");
             cc.file("src/shim_router.cpp");
             cc.file("src/shim_config.cpp");
