@@ -298,6 +298,7 @@ fn main() {
             "src/bridge_root.rs",
             "src/store_qml.rs",
             "src/bridge_updater.rs",
+            "src/bridge_services.rs",
         ])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。

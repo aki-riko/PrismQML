@@ -292,12 +292,12 @@ impl ffi_store_qml::StoreQmlFacade {
             let diagKey = QString::from("diagflag2");
             let diagValue = QVariant::from(&true);
             unsafe {
-                crate::ffi::prism_store_set_variant(store, &diagKey, &diagValue, true);
+                crate::bridge_services::ffi_services::prism_store_set_variant(store, &diagKey, &diagValue, true);
             }
             eprintln!("DBG rust-invoked diag write done");
             return QVariant::from(&true);
         }
-        unsafe { crate::ffi::prism_store_get_variant(store, key) }
+        unsafe { crate::bridge_services::ffi_services::prism_store_get_variant(store, key) }
     }
 
     /// Write one store value through `prism::Store::set` (force=false, like
@@ -308,7 +308,7 @@ impl ffi_store_qml::StoreQmlFacade {
     /// C++ set 不会失败。
     pub fn setValue(mut self: Pin<&mut Self>, key: &QString, value: &QVariant) -> bool {
         let store = Self::store_of(self.as_mut());
-        unsafe { crate::ffi::prism_store_set_variant(store, key, value, false) };
+        unsafe { crate::bridge_services::ffi_services::prism_store_set_variant(store, key, value, false) };
         true
     }
 
@@ -328,7 +328,7 @@ impl ffi_store_qml::StoreQmlFacade {
     // 已安装的 store 地址存放在门面对象本身：register_qml 在安装前把它存入
     // 其中，使每个 invokable 都经 connect 所用的同一指针解析。存裸地址是安全
     // 的，因为 register_qml 只在安装成功后才 forget 该 Store。
-    fn store_of(facade: Pin<&mut Self>) -> *mut crate::ffi::Store {
+    fn store_of(facade: Pin<&mut Self>) -> *mut crate::bridge_services::ffi_services::Store {
         // The address was stashed by register_qml from a verified non-null
         // UniquePtr<Store>; register_qml forgets the Store after a successful
         // install, keeping it alive for every call.
@@ -336,7 +336,7 @@ impl ffi_store_qml::StoreQmlFacade {
         // register_qml 在安装成功后 forget 该 Store，使其在每次调用期间保持
         // 存活。
         let rust: Pin<&mut StoreQmlFacadeRust> = cxx_qt::CxxQtType::rust_mut(facade);
-        rust.store_ptr as *mut crate::ffi::Store
+        rust.store_ptr as *mut crate::bridge_services::ffi_services::Store
     }
 }
 
@@ -352,9 +352,9 @@ impl ffi_store_qml::StoreBinding {
         if rust.store_ptr == 0 {
             return;
         }
-        let store = rust.store_ptr as *mut crate::ffi::Store;
+        let store = rust.store_ptr as *mut crate::bridge_services::ffi_services::Store;
         unsafe {
-            crate::ffi::prism_store_binding_disconnect(store, &rust.key);
+            crate::bridge_services::ffi_services::prism_store_binding_disconnect(store, &rust.key);
         }
     }
 
@@ -375,9 +375,9 @@ impl ffi_store_qml::StoreBinding {
         // 刷新缓存值使 QML 首次访问即读到活动状态，与 Python 的绑定向 store
         // 透读的做法一致。
         if rust.store_ptr != 0 {
-            let store = rust.store_ptr as *mut crate::ffi::Store;
+            let store = rust.store_ptr as *mut crate::bridge_services::ffi_services::Store;
             rust.value =
-                unsafe { crate::ffi::prism_store_get_variant(store, &rust.key) };
+                unsafe { crate::bridge_services::ffi_services::prism_store_get_variant(store, &rust.key) };
         }
     }
 }

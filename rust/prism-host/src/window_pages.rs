@@ -11,6 +11,12 @@
 
 use std::pin::Pin;
 
+// The Window handle this queue hands over is the same one window.rs holds,
+// and prism_window_ensure_page / prism_window_has_page are declared in
+// bridge.rs, so both resolve through that module.
+// 本队列交出的 Window 句柄与 window.rs 所持为同一类型，而
+// prism_window_ensure_page / prism_window_has_page 声明在 bridge.rs 中，
+// 故两者都经该模块解析。
 use crate::ffi;
 
 /// Whether lazy page loading is on. Host-side mirror of the shell's

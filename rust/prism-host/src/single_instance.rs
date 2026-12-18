@@ -11,7 +11,7 @@ use cxx_qt_lib::QString;
 
 use crate::app::App;
 use crate::callbacks::run_guarded;
-use crate::ffi;
+use crate::bridge_services::ffi_services as ffi;
 
 /// Single-instance guard. `is_running()` is true when this process is a second
 /// instance and the existing process was notified.
@@ -40,7 +40,7 @@ impl SingleInstance {
         on_second_instance: F,
     ) -> Result<Self, String> {
         let callback = Box::new(SecondInstanceCallback::new(on_second_instance));
-        let inner = ffi::prism_single_instance_new(&QString::from(app_id), callback);
+        let inner = crate::bridge_services::ffi_services::prism_single_instance_new(&QString::from(app_id), callback);
         if inner.is_null() {
             Err("prism::SingleInstance construction failed".to_owned())
         } else {
@@ -54,7 +54,7 @@ impl SingleInstance {
     pub fn is_running(&self) -> bool {
         self.inner
             .as_ref()
-            .map(|single| ffi::prism_single_instance_is_running(single))
+            .map(|single| crate::bridge_services::ffi_services::prism_single_instance_is_running(single))
             .unwrap_or(true)
     }
 
@@ -66,7 +66,7 @@ impl SingleInstance {
     pub fn app_id(&self) -> String {
         self.inner
             .as_ref()
-            .map(|single| ffi::prism_single_instance_app_id(single).to_string())
+            .map(|single| crate::bridge_services::ffi_services::prism_single_instance_app_id(single).to_string())
             .unwrap_or_else(|| self.app_id.clone())
     }
 
@@ -116,7 +116,7 @@ impl SingleInstance {
         // Safety: same live object as the facade's other methods; the connect
         // lives until this guard is dropped.
         // 安全性：与门面其他方法相同的活动对象；connect 存活到本守卫被 drop。
-        ffi::prism_single_instance_set_activate_callback(
+        crate::bridge_services::ffi_services::prism_single_instance_set_activate_callback(
             single,
             Box::new(ActivateRequestedCallback::new(callback)),
         )

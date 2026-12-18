@@ -16,6 +16,11 @@
 // WatchCallback/GlobalWatchCallback 由主桥接模块声明，因此其生成头文件在此同样
 // 携带它们的定义。
 #include "prismqml/src/bridge.cxxqt.h"
+// WatchCallback/GlobalWatchCallback are declared in the fourth bridge module
+// now, so its generated header carries their definitions here as well.
+// WatchCallback/GlobalWatchCallback 现已声明在第四个桥接模块中，因此其生成头
+// 文件在此同样携带它们的定义。
+#include "prismqml/src/bridge_services.cxxqt.h"
 #include "prismqml/src/store_qml.cxxqt.h"
 
 #include "prism/App.h"

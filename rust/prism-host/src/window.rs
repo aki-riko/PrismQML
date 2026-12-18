@@ -605,8 +605,8 @@ impl Window<'_> {
     where
         F: Fn(i32) + 'static,
     {
-        ffi::prism_window_set_bottom_callback(
-            self.pin(),
+        crate::bridge_services::ffi_services::prism_window_set_bottom_callback(
+            crate::app::svc_window_ref(self.pin()),
             Box::new(crate::BottomClickedCallback::new(callback)),
         )
     }
@@ -624,8 +624,8 @@ impl Window<'_> {
     where
         F: Fn(i32) + 'static,
     {
-        ffi::prism_window_set_current_page_callback(
-            self.pin(),
+        crate::bridge_services::ffi_services::prism_window_set_current_page_callback(
+            crate::app::svc_window_ref(self.pin()),
             Box::new(crate::CurrentPageChangedCallback::new(callback)),
         )
     }
@@ -637,8 +637,8 @@ impl Window<'_> {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_window_set_caption_callback(
-            self.pin(),
+        crate::bridge_services::ffi_services::prism_window_set_caption_callback(
+            crate::app::svc_window_ref(self.pin()),
             Box::new(crate::CaptionActionCallback::new(callback)),
         )
     }
@@ -650,8 +650,8 @@ impl Window<'_> {
     where
         F: Fn(&mut crate::CloseEvent) + 'static,
     {
-        ffi::prism_window_set_closing_callback(
-            self.pin(),
+        crate::bridge_services::ffi_services::prism_window_set_closing_callback(
+            crate::app::svc_window_ref(self.pin()),
             Box::new(crate::ClosingCallback::new(callback)),
         )
     }

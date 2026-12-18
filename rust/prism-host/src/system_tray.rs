@@ -20,7 +20,7 @@ use cxx_qt_lib::{QString, QStringList, QVariant};
 
 use crate::app::App;
 use crate::callbacks::run_guarded;
-use crate::ffi;
+use crate::bridge_services::ffi_services as ffi;
 
 /// Message icon, matching `prism::MessageIcon`.
 /// 通知图标，与 `prism::MessageIcon` 对齐。
@@ -143,13 +143,13 @@ impl SystemTray<'_> {
     /// Set the tray icon.
     /// 设置托盘图标。
     pub fn set_icon(&mut self, icon: &str) {
-        ffi::prism_tray_set_icon(self.pin(), &QString::from(icon));
+        crate::bridge_services::ffi_services::prism_tray_set_icon(self.pin(), &QString::from(icon));
     }
 
     /// Set the tray tooltip.
     /// 设置托盘提示文本。
     pub fn set_tool_tip(&mut self, tooltip: &str) {
-        ffi::prism_tray_set_tool_tip(self.pin(), &QString::from(tooltip));
+        crate::bridge_services::ffi_services::prism_tray_set_tool_tip(self.pin(), &QString::from(tooltip));
     }
 
     /// Read back the tray tooltip; empty when unset or the tray is gone.
@@ -157,7 +157,7 @@ impl SystemTray<'_> {
     /// 回读托盘提示文本；未设置或托盘已消失时为空串。镜像 Python 的
     /// `SystemTray.toolTip()`。
     pub fn tool_tip(&self) -> String {
-        ffi::prism_tray_tool_tip(self.raw()).to_string()
+        crate::bridge_services::ffi_services::prism_tray_tool_tip(self.raw()).to_string()
     }
 
     /// Whether the tray icon is currently visible; false when the tray is
@@ -165,13 +165,13 @@ impl SystemTray<'_> {
     /// 托盘图标当前是否可见；托盘已消失时为 false。镜像 Python 的
     /// `SystemTray.isVisible()`。
     pub fn is_visible(&self) -> bool {
-        ffi::prism_tray_is_visible(self.raw())
+        crate::bridge_services::ffi_services::prism_tray_is_visible(self.raw())
     }
 
     /// Show or hide the tray icon. Mirrors Python's `SystemTray.setVisible`.
     /// 显示或隐藏托盘图标。镜像 Python 的 `SystemTray.setVisible`。
     pub fn set_visible(&mut self, visible: bool) {
-        ffi::prism_tray_set_visible(self.pin(), visible);
+        crate::bridge_services::ffi_services::prism_tray_set_visible(self.pin(), visible);
     }
 
     /// Whether the platform tray supports balloon messages. Mirrors Python's
@@ -179,7 +179,7 @@ impl SystemTray<'_> {
     /// 平台托盘是否支持气泡消息。镜像 Python 的静态方法
     /// `SystemTray.supportsMessages()`（`QSystemTrayIcon`）。
     pub fn supports_messages() -> bool {
-        ffi::prism_tray_supports_messages()
+        crate::bridge_services::ffi_services::prism_tray_supports_messages()
     }
 
     /// Add a menu action with a `'static` callback.
@@ -188,7 +188,7 @@ impl SystemTray<'_> {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_tray_add_action(
+        crate::bridge_services::ffi_services::prism_tray_add_action(
             self.pin(),
             &QString::from(text),
             Box::new(ActionTriggeredCallback::new(callback)),
@@ -205,19 +205,19 @@ impl SystemTray<'_> {
     /// Set the checked state of an action; false when the id is unknown.
     /// 设置菜单项选中状态；id 不存在时返回 false。
     pub fn set_action_checked(&mut self, action_id: &str, checked: bool) -> bool {
-        ffi::prism_tray_set_action_checked(self.pin(), &QString::from(action_id), checked)
+        crate::bridge_services::ffi_services::prism_tray_set_action_checked(self.pin(), &QString::from(action_id), checked)
     }
 
     /// Set the enabled state of an action; false when the id is unknown.
     /// 设置菜单项启用状态；id 不存在时返回 false。
     pub fn set_action_enabled(&mut self, action_id: &str, enabled: bool) -> bool {
-        ffi::prism_tray_set_action_enabled(self.pin(), &QString::from(action_id), enabled)
+        crate::bridge_services::ffi_services::prism_tray_set_action_enabled(self.pin(), &QString::from(action_id), enabled)
     }
 
     /// Add a separator to the tray menu.
     /// 在托盘菜单中添加分隔线。
     pub fn add_separator(&mut self) {
-        ffi::prism_tray_add_separator(self.pin());
+        crate::bridge_services::ffi_services::prism_tray_add_separator(self.pin());
     }
 
     /// Change one action's text by id (Python's `setActionText` =
@@ -226,7 +226,7 @@ impl SystemTray<'_> {
     /// 按 id 修改菜单项文本（Python 的 `setActionText` = `updateAction(text=…)`）。
     /// 由 prism::SystemTrayIcon 本体实现，同时维护原生菜单记账与 PrismQML 菜单。
     pub fn set_action_text(&mut self, action_id: &str, text: &str) {
-        ffi::prism_tray_set_action_text(
+        crate::bridge_services::ffi_services::prism_tray_set_action_text(
             self.pin(),
             &QString::from(action_id),
             &QString::from(text),
@@ -243,7 +243,7 @@ impl SystemTray<'_> {
     /// 镜像 Python 的 `updateAction(actionId, **props)`。id 不在 C++ 动作记账中
     /// 时返回 false。
     pub fn update_action(&mut self, action_id: &str, prop: &str, value: StorePropValue<'_>) -> bool {
-        ffi::prism_tray_update_action_property(
+        crate::bridge_services::ffi_services::prism_tray_update_action_property(
             self.pin(),
             &QString::from(action_id),
             &QString::from(prop),
@@ -257,7 +257,7 @@ impl SystemTray<'_> {
     /// 按 id 从原生菜单记账与 PrismQML 菜单中删除菜单项。镜像 Python 的
     /// `removeAction`。id 未知时返回 false。
     pub fn remove_action(&mut self, action_id: &str) -> bool {
-        ffi::prism_tray_remove_action(self.pin(), &QString::from(action_id))
+        crate::bridge_services::ffi_services::prism_tray_remove_action(self.pin(), &QString::from(action_id))
     }
 
     /// Remove every menu action and callback. Mirrors Python's
@@ -265,7 +265,7 @@ impl SystemTray<'_> {
     /// 移除全部菜单项与回调。镜像 Python 的 `clearActions`（其调用 MenuCore
     /// 的 `clear`）。
     pub fn clear_actions(&mut self) {
-        ffi::prism_tray_clear_actions(self.pin());
+        crate::bridge_services::ffi_services::prism_tray_clear_actions(self.pin());
     }
 
     /// Add a data-backed submenu with one level of child actions, mirroring
@@ -292,7 +292,7 @@ impl SystemTray<'_> {
             (ids, texts, icons)
         };
         let (child_ids, child_texts, child_icons) = collect(children);
-        ffi::prism_tray_add_submenu(
+        crate::bridge_services::ffi_services::prism_tray_add_submenu(
             self.pin(),
             &QString::from(text),
             &QString::from(icon),
@@ -306,7 +306,7 @@ impl SystemTray<'_> {
     /// asserted.
     /// 显示通知。探针只验证调用不崩溃/不告警，不断言气泡实际显示。
     pub fn show_message(&mut self, title: &str, message: &str, icon: MessageIcon, msecs: i32) {
-        ffi::prism_tray_show_message(
+        crate::bridge_services::ffi_services::prism_tray_show_message(
             self.pin(),
             &QString::from(title),
             &QString::from(message),
@@ -318,25 +318,25 @@ impl SystemTray<'_> {
     /// Show the tray icon.
     /// 显示托盘图标。
     pub fn show(&mut self) {
-        ffi::prism_tray_show(self.pin());
+        crate::bridge_services::ffi_services::prism_tray_show(self.pin());
     }
 
     /// Hide the tray icon.
     /// 隐藏托盘图标。
     pub fn hide(&mut self) {
-        ffi::prism_tray_hide(self.pin());
+        crate::bridge_services::ffi_services::prism_tray_hide(self.pin());
     }
 
     /// Whether a system tray is available on this desktop.
     /// 当前桌面是否有可用的系统托盘。
     pub fn is_available() -> bool {
-        ffi::prism_tray_is_available()
+        crate::bridge_services::ffi_services::prism_tray_is_available()
     }
 
     /// Whether the tray menu is the PrismQML QML menu (vs native QMenu).
     /// 托盘菜单是否为 PrismQML 的 QML 菜单（而非原生 QMenu）。
     pub fn uses_prism_menu(&self) -> bool {
-        ffi::prism_tray_uses_prism_menu(self.raw())
+        crate::bridge_services::ffi_services::prism_tray_uses_prism_menu(self.raw())
     }
 
     /// Register an `activated(reason)` listener.
@@ -345,7 +345,7 @@ impl SystemTray<'_> {
     where
         F: Fn(i32) + 'static,
     {
-        ffi::prism_tray_set_activated_callback(
+        crate::bridge_services::ffi_services::prism_tray_set_activated_callback(
             self.raw(),
             Box::new(TrayActivatedCallback::new(callback)),
         )
@@ -357,7 +357,7 @@ impl SystemTray<'_> {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_tray_set_message_clicked_callback(
+        crate::bridge_services::ffi_services::prism_tray_set_message_clicked_callback(
             self.raw(),
             Box::new(MessageClickedCallback::new(callback)),
         )
@@ -372,7 +372,7 @@ impl SystemTray<'_> {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_tray_set_about_to_show_callback(
+        crate::bridge_services::ffi_services::prism_tray_set_about_to_show_callback(
             self.raw(),
             Box::new(AboutToShowCallback::new(callback)),
         )
@@ -385,7 +385,7 @@ impl SystemTray<'_> {
     /// 状态、隐藏图标并返回失败数。
     #[cfg(feature = "selfcheck")]
     pub fn run_tray_checks(&mut self) -> i32 {
-        ffi::prism_host_run_tray_checks(self.pin())
+        crate::bridge_services::ffi_services::prism_host_run_tray_checks(self.pin())
     }
 }
 

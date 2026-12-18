@@ -18,7 +18,7 @@
 //! facades. 原始 C++ 桥接模块是私有的，下游代码只能使用类型化门面。
 //!
 //! ```compile_fail,E0603
-//! prismqml::ffi::prism_store_unwatch(1);
+//! prismqml::crate::bridge_services::ffi_services::prism_store_unwatch(1);
 //! ```
 
 #![allow(non_snake_case)]
@@ -37,6 +37,13 @@ mod bridge_root;
 // 第三个 cxx-qt 桥接模块（Updater 接口面）；cxx 把它合并进同一个 C++ 翻译单元。
 #[path = "bridge_updater.rs"]
 mod bridge_updater;
+
+// Fourth cxx-qt bridge module (system tray, Store, SingleInstance, logger);
+// split out of bridge.rs so that file keeps room under the line limit.
+// 第四个 cxx-qt 桥接模块（系统托盘、Store、SingleInstance、日志）；从 bridge.rs
+// 拆出使该文件在线数上限内仍有余量。
+#[path = "bridge_services.rs"]
+mod bridge_services;
 
 #[path = "store_qml.rs"]
 pub mod store_qml;
@@ -120,19 +127,19 @@ pub mod selfcheck {
     /// Record one callback hit for the C++ self-check counters.
     /// 记录一次回调命中，供 C++ 自检计数。
     pub fn callback_hit(kind: i32, value: i32) {
-        crate::ffi::prism_host_callback_hit(kind, value);
+        crate::bridge_services::ffi_services::prism_host_callback_hit(kind, value);
     }
 
     /// Number of Qt/QML warnings the C++ self-check has observed.
     /// C++ 自检观察到的 Qt/QML 告警数。
     pub fn warning_count() -> i32 {
-        crate::ffi::prism_host_warning_count()
+        crate::bridge_services::ffi_services::prism_host_warning_count()
     }
 
     /// Create the 1000-row SQLite probe database used by R4-C checks.
     /// 创建 R4-C 检查使用的 1000 行 SQLite 探针数据库。
     pub fn create_model_probe_database(path: &str) -> bool {
-        crate::ffi::prism_host_create_model_probe_database(
+        crate::bridge_services::ffi_services::prism_host_create_model_probe_database(
             &cxx_qt_lib::QString::from(path),
         )
     }
@@ -147,7 +154,7 @@ pub mod selfcheck {
         step: i32,
         rows: i32,
     ) -> bool {
-        crate::ffi::prism_host_create_router_shard_database(
+        crate::bridge_services::ffi_services::prism_host_create_router_shard_database(
             &cxx_qt_lib::QString::from(path),
             first_id,
             step,
@@ -159,7 +166,7 @@ pub mod selfcheck {
     /// returns, 2 while the App is being destroyed.
     /// 标记告警日志阶段：0 自检返回前，1 自检返回后，2 App 销毁期间。
     pub fn set_warning_phase(phase: i32) {
-        crate::ffi::prism_host_set_warning_phase(phase);
+        crate::bridge_services::ffi_services::prism_host_set_warning_phase(phase);
     }
 
     /// Install the counting Qt message handler and point its warning log at
@@ -168,7 +175,7 @@ pub mod selfcheck {
     /// 安装计数版 Qt 消息处理器，并把告警日志指向 `artifact_dir`。Rust 画廊
     /// 示例的冒烟模式用它检查页面遍历期间的 QML/Qt 告警。
     pub fn install_warning_handler(artifact_dir: &str) {
-        crate::ffi::prism_host_gallery_install_warning_handler(&cxx_qt_lib::QString::from(
+        crate::bridge_services::ffi_services::prism_host_gallery_install_warning_handler(&cxx_qt_lib::QString::from(
             artifact_dir,
         ));
     }
@@ -181,7 +188,7 @@ pub mod selfcheck {
     /// 标签页加载的 `qrc:/image/...`），与 Python 宿主的注册相同。资源文件
     /// 缺失时返回 false。
     pub fn register_gallery_resources(rcc_path: &str) -> bool {
-        crate::ffi::prism_host_gallery_register_resources(&cxx_qt_lib::QString::from(rcc_path))
+        crate::bridge_services::ffi_services::prism_host_gallery_register_resources(&cxx_qt_lib::QString::from(rcc_path))
     }
 
     /// Run the icon facade acceptance checks (real icon path, light/dark icon

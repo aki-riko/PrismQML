@@ -11,6 +11,12 @@
 #include "prism_host_shim.h"
 
 #include "prismqml/src/bridge.cxxqt.h"
+// The tray callbacks are declared in the fourth bridge module (split out to
+// keep every file under the line limit), so its generated header carries their
+// definitions here as well.
+// 托盘回调声明在第四个桥接模块中（为守住行数上限而拆出），因此其生成头文件
+// 在此同样携带它们的定义。
+#include "prismqml/src/bridge_services.cxxqt.h"
 // The Updater callbacks are declared in the third bridge module (split out to
 // keep every file under the line limit), so its generated header carries their
 // definitions here as well.

@@ -6,6 +6,12 @@
 #include "prism_host_shim.h"
 
 #include "prismqml/src/bridge.cxxqt.h"
+// The window/model/route callbacks this translation unit invokes are declared
+// in bridge_services' bridge module now, so their generated C++ struct (and
+// its call()) only exists there.
+// 本翻译单元调用的窗口/模型/路由回调现已声明在 bridge_services 的桥接模块中，
+// 其生成的 C++ 结构体（及 call()）只在那里存在。
+#include "prismqml/src/bridge_services.cxxqt.h"
 
 #include "prism/App.h"
 #include "prism/Window.h"

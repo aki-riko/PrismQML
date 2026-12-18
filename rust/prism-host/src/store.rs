@@ -14,7 +14,7 @@ use cxx::UniquePtr;
 use cxx_qt_lib::QString;
 
 use crate::callbacks::run_guarded;
-use crate::ffi;
+use crate::bridge_services::ffi_services as ffi;
 
 /// One store value. `Null` is used for missing values and the old value of a
 /// first-time watch callback. `I32` maps to `QVariant(int)` and `I64` to
@@ -65,7 +65,7 @@ pub struct Store {
 
 impl Store {
     pub fn new(name: &str) -> Result<Self, String> {
-        let inner = ffi::prism_store_new(&QString::from(name));
+        let inner = crate::bridge_services::ffi_services::prism_store_new(&QString::from(name));
         if inner.is_null() {
             Err("prism::Store construction failed".to_owned())
         } else {
@@ -92,22 +92,22 @@ impl Store {
         let store = self.raw();
         match default {
             Some(StoreValue::Bool(value)) => unsafe {
-                ffi::prism_store_define_bool(store, &key, value);
+                crate::bridge_services::ffi_services::prism_store_define_bool(store, &key, value);
             },
             Some(StoreValue::I32(value)) => unsafe {
-                ffi::prism_store_define_i32(store, &key, value);
+                crate::bridge_services::ffi_services::prism_store_define_i32(store, &key, value);
             },
             Some(StoreValue::I64(value)) => unsafe {
-                ffi::prism_store_define_i64(store, &key, value);
+                crate::bridge_services::ffi_services::prism_store_define_i64(store, &key, value);
             },
             Some(StoreValue::F64(value)) => unsafe {
-                ffi::prism_store_define_f64(store, &key, value);
+                crate::bridge_services::ffi_services::prism_store_define_f64(store, &key, value);
             },
             Some(StoreValue::String(value)) => unsafe {
-                ffi::prism_store_define_string(store, &key, &QString::from(value.as_str()));
+                crate::bridge_services::ffi_services::prism_store_define_string(store, &key, &QString::from(value.as_str()));
             },
             Some(StoreValue::Null) | None => unsafe {
-                ffi::prism_store_define(store, &key);
+                crate::bridge_services::ffi_services::prism_store_define(store, &key);
             },
         }
     }
@@ -115,22 +115,22 @@ impl Store {
     pub fn get(&self, key: &str) -> Option<StoreValue> {
         let key = QString::from(key);
         let store = self.raw_const();
-        let kind = unsafe { ffi::prism_store_get_kind(store, &key) };
+        let kind = unsafe { crate::bridge_services::ffi_services::prism_store_get_kind(store, &key) };
         match kind {
             1 => Some(StoreValue::Bool(unsafe {
-                ffi::prism_store_get_bool(store, &key)
+                crate::bridge_services::ffi_services::prism_store_get_bool(store, &key)
             })),
             2 => Some(StoreValue::I32(unsafe {
-                ffi::prism_store_get_i32(store, &key)
+                crate::bridge_services::ffi_services::prism_store_get_i32(store, &key)
             })),
             3 => Some(StoreValue::F64(unsafe {
-                ffi::prism_store_get_f64(store, &key)
+                crate::bridge_services::ffi_services::prism_store_get_f64(store, &key)
             })),
             4 => Some(StoreValue::String(unsafe {
-                ffi::prism_store_get_string(store, &key).to_string()
+                crate::bridge_services::ffi_services::prism_store_get_string(store, &key).to_string()
             })),
             5 => Some(StoreValue::I64(unsafe {
-                ffi::prism_store_get_i64(store, &key)
+                crate::bridge_services::ffi_services::prism_store_get_i64(store, &key)
             })),
             _ => None,
         }
@@ -141,37 +141,37 @@ impl Store {
         let store = self.raw();
         match value {
             StoreValue::Bool(value) => unsafe {
-                ffi::prism_store_set_bool(store, &key, value, force);
+                crate::bridge_services::ffi_services::prism_store_set_bool(store, &key, value, force);
             },
             StoreValue::I32(value) => unsafe {
-                ffi::prism_store_set_i32(store, &key, value, force);
+                crate::bridge_services::ffi_services::prism_store_set_i32(store, &key, value, force);
             },
             StoreValue::I64(value) => unsafe {
-                ffi::prism_store_set_i64(store, &key, value, force);
+                crate::bridge_services::ffi_services::prism_store_set_i64(store, &key, value, force);
             },
             StoreValue::F64(value) => unsafe {
-                ffi::prism_store_set_f64(store, &key, value, force);
+                crate::bridge_services::ffi_services::prism_store_set_f64(store, &key, value, force);
             },
             StoreValue::String(value) => unsafe {
-                ffi::prism_store_set_string(
+                crate::bridge_services::ffi_services::prism_store_set_string(
                     store, &key, &QString::from(value.as_str()), force,
                 );
             },
             StoreValue::Null => unsafe {
-                ffi::prism_store_set_null(store, &key, force);
+                crate::bridge_services::ffi_services::prism_store_set_null(store, &key, force);
             },
         }
     }
 
     pub fn reset(&self, key: Option<&str>) {
         unsafe {
-            ffi::prism_store_reset(self.raw(), &QString::from(key.unwrap_or("")));
+            crate::bridge_services::ffi_services::prism_store_reset(self.raw(), &QString::from(key.unwrap_or("")));
         }
     }
 
     pub fn batch(&self) -> BatchGuard<'_> {
         BatchGuard {
-            _guard: unsafe { ffi::prism_store_batch(self.raw()) },
+            _guard: unsafe { crate::bridge_services::ffi_services::prism_store_batch(self.raw()) },
             _store: PhantomData,
         }
     }
@@ -182,7 +182,7 @@ impl Store {
     {
         let callback = Box::new(WatchCallback::new(callback));
         let token = unsafe {
-            ffi::prism_store_watch(self.raw(), &QString::from(key), callback)
+            crate::bridge_services::ffi_services::prism_store_watch(self.raw(), &QString::from(key), callback)
         };
         WatchGuard {
             token,
@@ -195,7 +195,7 @@ impl Store {
         F: Fn(&str, StoreValue, StoreValue) + 'static,
     {
         let callback = Box::new(GlobalWatchCallback::new(callback));
-        let token = unsafe { ffi::prism_store_watch_all(self.raw(), callback) };
+        let token = unsafe { crate::bridge_services::ffi_services::prism_store_watch_all(self.raw(), callback) };
         WatchGuard {
             token,
             _store: PhantomData,
@@ -237,7 +237,7 @@ impl Drop for WatchGuard<'_> {
         // 着 store，watcher 仍注册、被捕获的 `this` 仍存活。桥接函数是
         // `unsafe` 的，因为伪造或过期的 token 会执行悬垂的 C++ lambda。
         unsafe {
-            ffi::prism_store_unwatch(self.token);
+            crate::bridge_services::ffi_services::prism_store_unwatch(self.token);
         }
     }
 }
@@ -473,7 +473,7 @@ impl Store {
         // handed anywhere — the same order register_qml uses for the facade.
         // 在 C++ 侧构造并原地固定，随后在对象被交出去之前经固有 setter 存入
         // 裸地址与键——与 register_qml 处理门面的顺序一致。
-        let raw_ptr = unsafe { ffi::prism_store_binding_create() };
+        let raw_ptr = unsafe { crate::bridge_services::ffi_services::prism_store_binding_create() };
         if raw_ptr == 0 {
             return None;
         }
@@ -493,7 +493,7 @@ impl Store {
         // first store mutation after binding already notifies it.
         // 在对象可能到达 QML 之前登记观察，使绑定后的首次 store 变更即通知它。
         let watched = unsafe {
-            ffi::prism_store_binding_watch(self.raw(), &QString::from(key))
+            crate::bridge_services::ffi_services::prism_store_binding_watch(self.raw(), &QString::from(key))
         };
         if !watched {
             return None;
@@ -544,7 +544,7 @@ impl Store {
         // between this call and the C++ read.
         // 安全性：返回的映射持有自己的数据（cxx-qt 移动过界）；
         // Store::values() 保活到下次变更，本调用到 C++ 读取之间没有变更。
-        Some(unsafe { ffi::prism_store_facade_snapshot(self.raw()) })
+        Some(unsafe { crate::bridge_services::ffi_services::prism_store_facade_snapshot(self.raw()) })
     }
 
     /// Whether this store went through [`Store::register_qml`], so its QML

@@ -55,6 +55,37 @@ pub struct App {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+// Each bridge module declares its own opaque type per C++ class, so the base
+// module's App/Window and bridge_services' are distinct repr(transparent) ZSTs
+// over one C++ object. Moved declarations take the services-side type, so a
+// caller holding the base handle bridges with transmute (same convention as
+// store.rs's Store against store_qml's module).
+// 每个桥接模块为同一 C++ 类各得一份不透明类型，因此基础模块与 bridge_services
+// 的 App/Window 是覆盖同一 C++ 对象的互不相同的 repr(transparent) 零大小类型。
+// 已迁出的声明取服务侧类型，故持基础句柄的调用方用 transmute 转接（与 store.rs
+// 对 store_qml 模块处理 Store 的惯例相同）。
+/// Re-borrow this App as the services module's opaque type.
+/// 把本 App 重新借为服务模块的不透明类型。
+pub(crate) fn svc_app_ref<'a>(
+    mut app: Pin<&'a mut ffi::App>,
+) -> Pin<&'a mut crate::bridge_services::ffi_services::App> {
+    // Pin<T> does not implement DerefMut here (opaque types are PhantomPinned),
+    // so read the pointer out of the Pin instead of dereferencing it.
+    // 此处 Pin<T> 未实现 DerefMut（不透明类型为 PhantomPinned），故从 Pin
+    // 中取出指针而不解引用。
+    let raw: *mut ffi::App = unsafe { app.as_mut().get_unchecked_mut() };
+    unsafe { Pin::new_unchecked(&mut *(raw as *mut crate::bridge_services::ffi_services::App)) }
+}
+
+/// Re-borrow a Window handle as the services module's opaque type.
+/// 把 Window 句柄重新借为服务模块的不透明类型。
+pub(crate) fn svc_window_ref<'a>(
+    mut window: Pin<&'a mut ffi::Window>,
+) -> Pin<&'a mut crate::bridge_services::ffi_services::Window> {
+    let raw: *mut ffi::Window = unsafe { window.as_mut().get_unchecked_mut() };
+    unsafe { Pin::new_unchecked(&mut *(raw as *mut crate::bridge_services::ffi_services::Window)) }
+}
+
 impl App {
     /// Create the prism application. `import_path` empty lets prism resolve the
     /// QML module directory from its compiled-in default (a source-tree
@@ -172,8 +203,8 @@ impl App {
         tooltip: &str,
         menu_on_left_click: bool,
     ) -> SystemTray<'a> {
-        let ptr = ffi::prism_app_create_system_tray(
-            self.inner.pin_mut(),
+        let ptr = crate::bridge_services::ffi_services::prism_app_create_system_tray(
+            svc_app_ref(self.inner.pin_mut()),
             &QString::from(icon),
             &QString::from(tooltip),
             menu_on_left_click,
@@ -274,8 +305,8 @@ impl App {
         // 安全性：`into_raw` 已释放 Rust 所有权，shim 成为唯一所有者；它会把
         // 模型挂到引擎下（失败时删除）。
         unsafe {
-            ffi::prism_app_register_table_model(
-                self.inner.pin_mut(),
+            crate::bridge_services::ffi_services::prism_app_register_table_model(
+                svc_app_ref(self.inner.pin_mut()),
                 &QString::from(name),
                 raw,
             )
@@ -299,8 +330,8 @@ impl App {
         // Safety: same ownership transfer as `register_table_model`.
         // 安全性：与 `register_table_model` 相同的所有权转移。
         unsafe {
-            ffi::prism_app_register_sql_model(
-                self.inner.pin_mut(),
+            crate::bridge_services::ffi_services::prism_app_register_sql_model(
+                svc_app_ref(self.inner.pin_mut()),
                 &QString::from(name),
                 raw,
             )
@@ -419,8 +450,8 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_app_set_pause_callback(
-            self.inner.pin_mut(),
+        crate::bridge_services::ffi_services::prism_app_set_pause_callback(
+            svc_app_ref(self.inner.pin_mut()),
             Box::new(crate::PauseCallback::new(callback)),
         )
     }
@@ -432,8 +463,8 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_app_set_resume_callback(
-            self.inner.pin_mut(),
+        crate::bridge_services::ffi_services::prism_app_set_resume_callback(
+            svc_app_ref(self.inner.pin_mut()),
             Box::new(crate::ResumeCallback::new(callback)),
         )
     }
@@ -457,9 +488,9 @@ impl App {
         // 安全性：指针来自本 App 的 create_window，且调用期间 Window 句柄
         // 一直借用着 App。
         let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut ffi::Window)) };
-        ffi::prism_host_run_selfcheck(
-            self.inner.pin_mut(),
-            window,
+        crate::bridge_services::ffi_services::prism_host_run_selfcheck(
+            svc_app_ref(self.inner.pin_mut()),
+            svc_window_ref(window),
             second_index,
             model_index,
             &QString::from(artifact_dir),
