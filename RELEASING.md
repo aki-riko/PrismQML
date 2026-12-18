@@ -6,6 +6,7 @@
 
 - `pyproject.toml` 的 `version` 与 `prismqml/__init__.py` 的 `__version__` 必须同步。
 - 默认只递增四段版本号 `x.y.z.n` 的最后一段；前三段变更必须由维护者明确决定。
+- Rust crate `prismqml` 的版本由 Python 版本换算，同一 `x.y` 内 `n` 不归零，见「Rust crate」一节。
 - `prism` 指向 GitHub `git@github.com:aki-riko/PrismQML.git`，CI 与 PyPI 发布在此运行。
 - `origin` 指向自建 Gitea `git@git.9li.life:Aquila/PrismQML.git`，不运行发布 CI。
 - 发布提交和 tag 必须显式推送到 `prism`；需要同步 Gitea 时再显式推送 `origin`。
@@ -153,8 +154,14 @@ cargo package --locked                           # 隔离编译打出的包
 - `rust-host-desktop.yml` 的 Linux job 每次推送都跑上面的 `cargo package`，失败即说明
   vendor 文件集缺漏；`tests/tooling/test_rust_crate_publish_contract.py` 锁定文件集与
   `build.rs`、`cpp/CMakeLists.txt` 的对应关系。
-- crate 版本在 `rust/prism-host/Cargo.toml`，与 Python 包版本独立；同一 crate 版本只能
-  发布一次，未改版本号的 tag 会让 `publish_crate` 失败（PyPI 发布不受影响）。
+- crate 版本跟随 Python 版本：SemVer 只有三段，Python 版本 `x.y.z.n` 对应 crate 版本
+  `x.y.n`（如 `0.9.0.7` → `0.9.7`）。每次改 `pyproject.toml` 版本时同步改
+  `rust/prism-host/Cargo.toml` 与 `rust/prism-host/Cargo.lock`、`rust/prism-host/wasm/Cargo.lock`
+  里 `prismqml` 的版本；`test_rust_crate_publish_contract.py` 校验三处一致。
+- 因此**同一 `x.y` 内构建号 `n` 只增不归零**（升 `z` 时 `n` 继续累加，如 `0.9.0.7` 之后是
+  `0.9.1.8`），否则 crate 版本会倒退或撞号。升 `x` 或 `y` 时 `n` 可以从 0 重新开始。
+- `publish_crate` 排在 PyPI `publish` 之后：PyPI 失败时不发 crate。若 PyPI 成功而 crate
+  失败，修复后在 Actions 里重跑失败的 job，不改版本号。
 - `release.yml` 的 `publish_crate` 在 `v*` tag 上用 crates.io Trusted Publishing 发布，
   不保存长期 token。首次发布前必须由维护者完成：
   1. 在 crates.io 用 GitHub 账号登录，本机 `cargo login` 后在暂存目录执行一次

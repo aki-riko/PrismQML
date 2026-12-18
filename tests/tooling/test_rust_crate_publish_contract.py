@@ -58,6 +58,30 @@ def test_manifest_is_publishable_with_metadata():
     assert '"vendor/**"' in cargo
 
 
+def _python_version() -> str:
+    pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version = "([0-9.]+)"$', pyproject, re.MULTILINE)
+    assert match is not None
+    return match.group(1)
+
+
+def test_crate_version_tracks_python_version():
+    """SemVer has three components, the Python package four (x.y.z.n). The crate
+    publishes x.y.n: MAJOR.MINOR stay shared and the build number, which every
+    release bumps, becomes PATCH, so each tag yields a new crate version. This
+    only stays monotonic because n never resets within one x.y (RELEASING.md).
+    SemVer 只有三段，Python 包是四段 x.y.z.n。crate 发布为 x.y.n：主次版本共用，
+    每次发布都会递增的构建号作为 PATCH，保证每个 tag 都对应新的 crate 版本。
+    前提是同一 x.y 内构建号不归零（见 RELEASING.md），否则 crate 版本会倒退。"""
+    major, minor, _patch, build = _python_version().split(".")
+    expected = f"{major}.{minor}.{build}"
+    cargo = CARGO_TOML.read_text(encoding="utf-8")
+    assert re.search(rf'^version = "{re.escape(expected)}"$', cargo, re.MULTILINE), expected
+    for lock in (CRATE / "Cargo.lock", CRATE / "wasm" / "Cargo.lock"):
+        text = lock.read_text(encoding="utf-8")
+        assert f'name = "prismqml"\nversion = "{expected}"' in text, lock
+
+
 def test_build_rs_inputs_are_all_vendored():
     """Every source tree build.rs tracks must be copied into vendor/.
     build.rs 追踪的每棵源码树都必须复制进 vendor/。"""
