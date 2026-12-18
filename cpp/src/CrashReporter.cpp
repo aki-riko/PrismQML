@@ -71,6 +71,15 @@ QString g_installedDir;
 // 安装期保留的 sentry 库句柄，使捕获路径无需重搜加载路径即可解析其导出函数。
 void *g_libraryHandle = nullptr;
 
+// Single conversion point for every dlsym/GetProcAddress result: clang rejects
+// static_cast from void* to function pointers while MSVC allows it, so all
+// symbol casts go through this template.
+// 每个 dlsym/GetProcAddress 结果的唯一转换点：clang 拒绝 void* 到函数指针的
+// static_cast 而 MSVC 容忍，故全部符号转换经此模板。
+template <class Fn>
+Fn symbolAs(void *pointer) {
+    return reinterpret_cast<Fn>(pointer);
+}
 QString executableDirectory() {
     const QString path = QCoreApplication::applicationFilePath();
     return path.isEmpty() ? QDir::currentPath() : QFileInfo(path).absolutePath();
@@ -227,29 +236,29 @@ bool install(const Options &options) {
 
     SentrySymbols symbols;
     symbols.optionsNew =
-            reinterpret_cast<void *(*)()>(resolve("sentry_options_new"));
+            symbolAs<void *(*)()>(resolve("sentry_options_new"));
 #if defined(_WIN32)
-    symbols.setPathUtf16 = reinterpret_cast<void (*)(void *, const wchar_t *)>(
+    symbols.setPathUtf16 = symbolAs<void (*)(void *, const wchar_t *)>(
             resolve("sentry_options_set_database_pathw"));
     void *handlerSetter = resolve("sentry_options_set_handler_pathw");
 #else
     symbols.setPathUtf8 =
-            reinterpret_cast<void (*)(void *, const char *)>(
+            symbolAs<void (*)(void *, const char *)>(
                     resolve("sentry_options_set_database_path"));
     handlerSetter = resolve("sentry_options_set_handler_path");
 #endif
     void *keepSetter = resolve("sentry_options_set_cache_keep");
-    symbols.setSizeT = reinterpret_cast<void (*)(void *, size_t)>(resolve(
+    symbols.setSizeT = symbolAs<void (*)(void *, size_t)>(resolve(
             "sentry_options_set_cache_max_items"));
     symbols.setInt64 =
-            reinterpret_cast<void (*)(void *, long long)>(resolve(
+            symbolAs<void (*)(void *, long long)>(resolve(
                     "sentry_options_set_cache_max_age"));
     void *sizeSetter = resolve("sentry_options_set_cache_max_size");
     symbols.setBool =
-            reinterpret_cast<void (*)(void *, int)>(resolve(
+            symbolAs<void (*)(void *, int)>(resolve(
                     "sentry_options_set_auto_session_tracking"));
-    symbols.init = reinterpret_cast<int (*)(void *)>(resolve("sentry_init"));
-    symbols.close = reinterpret_cast<void (*)()>(resolve("sentry_close"));    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
+    symbols.init = symbolAs<int (*)(void *)>(resolve("sentry_init"));
+    symbols.close = symbolAs<void (*)()>(resolve("sentry_close"));    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
             || symbols.setPathUtf8 == nullptr || handlerSetter == nullptr
             || keepSetter == nullptr || symbols.setSizeT == nullptr
             || symbols.setInt64 == nullptr || sizeSetter == nullptr
@@ -269,10 +278,10 @@ bool install(const Options &options) {
     const wchar_t *handlerWide =
             reinterpret_cast<const wchar_t *>(handlerPath.utf16());
     symbols.setPathUtf16(opts, databaseWide);
-    static_cast<void (*)(void *, const wchar_t *)>(handlerSetter)(opts, handlerWide);
+    symbolAs<void (*)(void *, const wchar_t *)>(handlerSetter)(opts, handlerWide);
 #else
     symbols.setPathUtf8(opts, database.toUtf8().constData());
-    static_cast<void (*)(void *, const char *)>(handlerSetter)(
+    symbolAs<void (*)(void *, const char *)>(handlerSetter)(
             opts, handlerPath.toUtf8().constData());
 #endif
     // Mirror Python's _configure(): session tracking off, cache_keep makes the
@@ -280,10 +289,10 @@ bool install(const Options &options) {
     // 镜像 Python 的 _configure()：关会话跟踪、cache_keep 使上限作用于崩溃报告，
     // 再设三项限额。
     symbols.setBool(opts, 0);
-    static_cast<void (*)(void *, int)>(keepSetter)(opts, kCacheKeepAlways);
+    symbolAs<void (*)(void *, int)>(keepSetter)(opts, kCacheKeepAlways);
     symbols.setSizeT(opts, static_cast<size_t>(options.maxReports));
     symbols.setInt64(opts, static_cast<long long>(options.maxAgeDays) * kSecondsPerDay);
-    static_cast<void (*)(void *, size_t)>(sizeSetter)(
+    symbolAs<void (*)(void *, size_t)>(sizeSetter)(
             opts, static_cast<size_t>(options.maxSizeMb)
                           * static_cast<size_t>(kBytesPerMb));
     // sentry_init takes ownership of options, also on failure.
@@ -375,13 +384,13 @@ void capturePanicEventAndAbort(const QString &text, void **frames, int frameCoun
         // pointer conversions through static_cast (MSVC tolerates them).
         // 用 reinterpret_cast 而非 static_cast：clang 拒绝经 static_cast 的
         // void* 到函数指针转换（MSVC 容忍）。
-        auto newValueObject = reinterpret_cast<ValueNewObjectFn>(
+        auto newValueObject = symbolAs<ValueNewObjectFn>(
                 resolveRuntimeSymbol("sentry_value_new_object"));
-        auto newValueString = reinterpret_cast<ValueNewStringFn>(
+        auto newValueString = symbolAs<ValueNewStringFn>(
                 resolveRuntimeSymbol("sentry_value_new_string"));
-        auto setByKey = reinterpret_cast<ValueSetKeyFn>(
+        auto setByKey = symbolAs<ValueSetKeyFn>(
                 resolveRuntimeSymbol("sentry_value_set_by_key"));
-        auto captureEvent = reinterpret_cast<CaptureEventFn>(
+        auto captureEvent = symbolAs<CaptureEventFn>(
                 resolveRuntimeSymbol("sentry_capture_event"));
         if (newValueObject != nullptr && newValueString != nullptr
                 && setByKey != nullptr && captureEvent != nullptr) {
