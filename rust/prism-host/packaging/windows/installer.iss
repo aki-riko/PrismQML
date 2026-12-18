@@ -18,11 +18,11 @@
 #ifndef StageDir
 #define StageDir "..\stage"
 #endif
-; Installer output directory; relative paths resolve against this script's
-; folder, so a caller overriding StageDir with an absolute path should set
-; this one too (the packaging workflow does).
-; 安装包输出目录；相对路径以本脚本所在目录为基准，因此用绝对路径覆盖
-; StageDir 的调用方也要设置本项（打包 workflow 就是这么做的）。
+; Installer output directory. Relative values resolve against this script's
+; folder; the packaging workflow copies this file next to the staged app and
+; passes both StageDir and OutputDir as paths relative to that folder.
+; 安装包输出目录。相对值以本脚本所在目录为基准解析；打包流程把本文件拷到暂存
+; 应用旁，并把 StageDir 与 OutputDir 都作为相对该目录的路径传入。
 #ifndef OutputDir
 #define OutputDir "."
 #endif
