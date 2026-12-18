@@ -55,9 +55,6 @@ mod store;
 mod system_tray;
 mod theme;
 mod updater;
-#[cfg(windows)]
-mod updater_slots_windows;
-mod updater_slots;
 mod window;
 
 // Android 探针状态机：随 cxx-qt staticlib 导出 prism_app_main（C++ 包装器

@@ -314,6 +314,12 @@ fn main() {
         builder = builder.qt_module(module);
     }
     let prism_include = cpp_dir.join("include");
+    // cpp/src carries internal headers (e.g. UpdateSlots_p.h) that the host
+    // shim forwards to; expose the same directory the CMake library compiles
+    // from so `#include "UpdateSlots_p.h"` resolves under cc as well.
+    // cpp/src 承载宿主 shim 需要转发的内部头（如 UpdateSlots_p.h）；把它加入
+    // include 路径，使 `#include "UpdateSlots_p.h"` 在 cc 下同样可解析。
+    let prism_internal_include = cpp_dir.join("src");
     // The host shim is plain C++ (no Q_OBJECT), so it is compiled through cc.
     // 宿主 shim 是纯 C++（无 Q_OBJECT），直接经 cc 编译。
     let builder = unsafe {
@@ -321,6 +327,7 @@ fn main() {
             cc.include("src");
             cc.include("examples");
             cc.include(&prism_include);
+            cc.include(&prism_internal_include);
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");

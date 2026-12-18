@@ -221,12 +221,10 @@ impl SystemTray<'_> {
     }
 
     /// Change one action's text by id (Python's `setActionText` =
-    /// `updateAction(text=…)`). No-op on the native QMenu fallback path,
-    /// where no QML menu exists — the same degradation Python has without an
-    /// engine.
+    /// `updateAction(text=…)`). Implemented by prism::SystemTrayIcon itself,
+    /// keeping the native menu bookkeeping and the PrismQML menu in sync.
     /// 按 id 修改菜单项文本（Python 的 `setActionText` = `updateAction(text=…)`）。
-    /// 原生 QMenu 回退路径上没有 QML 菜单，为空操作——与 Python 无引擎时的
-    /// 既有降级一致。
+    /// 由 prism::SystemTrayIcon 本体实现，同时维护原生菜单记账与 PrismQML 菜单。
     pub fn set_action_text(&mut self, action_id: &str, text: &str) {
         ffi::prism_tray_set_action_text(
             self.pin(),
@@ -235,23 +233,31 @@ impl SystemTray<'_> {
         );
     }
 
-    /// Update one property of an action by id: "checked", "enabled" or
-    /// "text". Mirrors Python's `updateAction(actionId, **props)`.
-    /// 按 id 更新菜单项的一个属性："checked"、"enabled" 或 "text"。镜像
-    /// Python 的 `updateAction(actionId, **props)`。
-    pub fn update_action(&mut self, action_id: &str, prop: &str, value: StorePropValue<'_>) {
+    /// Update one property of an action by id: "text" or "toolTip" (for
+    /// "checked"/"enabled" see [`SystemTray::set_action_checked`] /
+    /// [`SystemTray::set_action_enabled`]). Mirrors Python's
+    /// `updateAction(actionId, **props)`. Returns false when the id is unknown
+    /// to the C++ action bookkeeping.
+    /// 按 id 更新菜单项的一个属性："text" 或 "toolTip"（"checked"/"enabled" 见
+    /// [`SystemTray::set_action_checked`] / [`SystemTray::set_action_enabled`]）。
+    /// 镜像 Python 的 `updateAction(actionId, **props)`。id 不在 C++ 动作记账中
+    /// 时返回 false。
+    pub fn update_action(&mut self, action_id: &str, prop: &str, value: StorePropValue<'_>) -> bool {
         ffi::prism_tray_update_action_property(
             self.pin(),
             &QString::from(action_id),
             &QString::from(prop),
             &value.to_variant(),
-        );
+        )
     }
 
-    /// Remove one action by id. Mirrors Python's `removeAction`.
-    /// 按 id 删除菜单项。镜像 Python 的 `removeAction`。
-    pub fn remove_action(&mut self, action_id: &str) {
-        ffi::prism_tray_remove_action(self.pin(), &QString::from(action_id));
+    /// Remove one action by id from both the native menu bookkeeping and the
+    /// PrismQML menu. Mirrors Python's `removeAction`. Returns false when the
+    /// id was unknown.
+    /// 按 id 从原生菜单记账与 PrismQML 菜单中删除菜单项。镜像 Python 的
+    /// `removeAction`。id 未知时返回 false。
+    pub fn remove_action(&mut self, action_id: &str) -> bool {
+        ffi::prism_tray_remove_action(self.pin(), &QString::from(action_id))
     }
 
     /// Remove every menu action and callback. Mirrors Python's

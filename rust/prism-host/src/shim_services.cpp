@@ -33,6 +33,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <QtGlobal>
 #include <QVariantMap>
 
 #include <cstdint>
@@ -154,30 +155,12 @@ bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
 
 // ==================== Tray additions (Python parity) 托盘增补（Python 对齐） ====================
 //
-// The mutations below drive the PrismQML QML menu directly through the
-// meta-object system, exactly like Python's SystemTrayMenuMixin drives
-// MenuCore methods; prism::SystemTrayIcon does not export them, and the C++
-// native QMenu fallback keeps its existing behavior untouched.
-// 下方变更经元对象系统直接驱动 PrismQML 的 QML 菜单，与 Python 的
-// SystemTrayMenuMixin 驱动 MenuCore 方法的方式一致；prism::SystemTrayIcon
-// 未导出它们，C++ 原生 QMenu 回退路径保持既有行为不变。
-namespace {
-
-// The QML menu object handle exposed by prism::SystemTrayIcon::qmlMenuObject;
-// null on the native QMenu fallback path, where these calls are no-ops — the
-// same degraded mode Python already has when no engine is attached.
-// prism::SystemTrayIcon::qmlMenuObject 暴露的 QML 菜单对象句柄；原生 QMenu
-// 回退路径上为空，此时这些调用是空操作——与 Python 在没有引擎时的既有降级
-// 模式相同。
-QObject *trayQmlMenu(const prism::SystemTrayIcon &tray) {
-    return tray.qmlMenuObject();
-}
-
-QVariantMap singleProp(const QString &prop, const QVariant &value) {
-    return QVariantMap{{prop, value}};
-}
-
-} // namespace
+// The semantic mutators below live in prism::SystemTrayIcon itself (C++ side)
+// so that both hosts drive the same menu-synchronization rules; this file
+// only forwards to them. The native QMenu fallback path keeps its existing
+// behavior untouched.
+// 下方语义变更方法本体在 prism::SystemTrayIcon（C++ 侧），两个宿主共用同一套
+// 菜单同步规则；本文件只负责转发。原生 QMenu 回退路径保持既有行为不变。
 
 QString prism_tray_tool_tip(const prism::SystemTrayIcon &tray) {
     return tray.toolTip();
@@ -197,38 +180,23 @@ bool prism_tray_supports_messages() {
 
 void prism_tray_set_action_text(prism::SystemTrayIcon &tray,
                                 const QString &actionId, const QString &text) {
-    if (QObject *menu = trayQmlMenu(tray)) {
-        QMetaObject::invokeMethod(menu, "updateAction", Qt::DirectConnection,
-                                  Q_ARG(QVariant, QVariant(actionId)),
-                                  Q_ARG(QVariant,
-                                        QVariant(singleProp(QStringLiteral("text"),
-                                                             QVariant(text)))));
-    }
+    tray.setActionText(actionId, text);
 }
 
-void prism_tray_remove_action(prism::SystemTrayIcon &tray,
+bool prism_tray_remove_action(prism::SystemTrayIcon &tray,
                               const QString &actionId) {
-    if (QObject *menu = trayQmlMenu(tray)) {
-        QMetaObject::invokeMethod(menu, "removeAction", Qt::DirectConnection,
-                                  Q_ARG(QVariant, QVariant(actionId)));
-    }
+    return tray.removeAction(actionId);
 }
 
 void prism_tray_clear_actions(prism::SystemTrayIcon &tray) {
-    if (QObject *menu = trayQmlMenu(tray)) {
-        QMetaObject::invokeMethod(menu, "clear", Qt::DirectConnection);
-    }
+    tray.clearActions();
 }
 
-void prism_tray_update_action_property(prism::SystemTrayIcon &tray,
+bool prism_tray_update_action_property(prism::SystemTrayIcon &tray,
                                        const QString &actionId,
                                        const QString &prop,
                                        const QVariant &value) {
-    if (QObject *menu = trayQmlMenu(tray)) {
-        QMetaObject::invokeMethod(menu, "updateAction", Qt::DirectConnection,
-                                  Q_ARG(QVariant, QVariant(actionId)),
-                                  Q_ARG(QVariant, QVariant(singleProp(prop, value))));
-    }
+    return tray.updateAction(actionId, prop, value);
 }
 
 // Data-backed submenu with one level of children, mirroring Python's
@@ -242,29 +210,7 @@ void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
                             const QString &icon, const QStringList &childIds,
                             const QStringList &childTexts,
                             const QStringList &childIcons) {
-    QObject *menu = trayQmlMenu(tray);
-    if (!menu)
-        return;
-    QList<QVariant> children;
-    for (int i = 0; i < childIds.size(); ++i) {
-        QVariantMap props;
-        if (i < childTexts.size() && !childTexts.at(i).isEmpty())
-            props.insert(QStringLiteral("text"), childTexts.at(i));
-        if (i < childIcons.size() && !childIcons.at(i).isEmpty())
-            props.insert(QStringLiteral("icon"), childIcons.at(i));
-        if (!childIds.at(i).isEmpty())
-            props.insert(QStringLiteral("actionId"), childIds.at(i));
-        children.append(QVariant(props));
-    }
-    QVariantMap parentProps;
-    if (!icon.isEmpty())
-        parentProps.insert(QStringLiteral("icon"), icon);
-    parentProps.insert(QStringLiteral("text"), text);
-    parentProps.insert(QStringLiteral("hasSubmenu"), true);
-    QMetaObject::invokeMethod(menu, "addSubmenuActions", Qt::DirectConnection,
-                              Q_ARG(QVariant, QVariant(parentProps)),
-                              Q_ARG(QVariant, QVariant(icon)),
-                              Q_ARG(QVariant, QVariant(children)));
+    tray.addMenu(text, icon, childIds, childTexts, childIcons);
 }
 
 bool prism_tray_set_about_to_show_callback(
@@ -329,6 +275,56 @@ prism::Updater *prism_app_enable_auto_update(std::size_t appAddress,
     if (!app || !*app)
         return nullptr;
     return (*app)->enableAutoUpdate(repo, currentVersion, assetKeyword);
+}
+
+bool prism_updater_install_strategy(const QString &strategy) {
+    // 校验规则是共享自由函数，不读更新器实例 (the rule is a shared free function).
+    return prism::validateInstallStrategy(strategy);
+}
+
+QString prism_updater_get_install_strategy(const prism::Updater &updater) {
+    return updater.installStrategy();
+}
+
+void prism_updater_set_install_strategy(const prism::Updater &updater,
+                                        const QString &strategy) {
+    // setInstallStrategy is a plain member function, not a Qt slot; the
+    // bridge passes a shared reference, so const_cast mirrors the stage path.
+    // setInstallStrategy 是普通成员函数而非 Qt 槽；桥接传入共享引用，
+    // const_cast 与暂存路径同理。
+    const_cast<prism::Updater &>(updater).setInstallStrategy(strategy);
+}
+
+bool prism_updater_stage_installer_for_next_launch(
+    const prism::Updater &updater, const QString &installerPath,
+    const QString &silentArgs) {
+    // The C++ slot is a public slot (Qt meta-object invocation), not a
+    // const member function; the bridge passes a shared reference.
+    // C++ 槽是公开槽（经元对象调用），不是 const 成员函数；桥接传入共享引用。
+    return const_cast<prism::Updater &>(updater).stageInstallerForNextLaunch(
+        installerPath, silentArgs);
+}
+
+bool prism_updater_set_preparation_finished_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFinishedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<PreparationFinishedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::installPreparationFinished,
+                     &updater, [holder]() { (*holder)->call(); });
+    return true;
+}
+
+bool prism_updater_set_preparation_failed_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFailedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<PreparationFailedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::installPreparationFailed,
+                     &updater, [holder](const QString &reason) {
+                         (*holder)->call(reason);
+                     });
+    return true;
 }
 
 void prism_updater_set_api_base_url(prism::Updater &updater,

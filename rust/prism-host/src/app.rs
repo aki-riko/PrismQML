@@ -89,7 +89,51 @@ impl App {
         // can resolve through it.
         // 句柄表必须在本 App 存活时被通知，任何 QmlObject 才能经它解析。
         crate::rootqml::mark_app_handles_alive(&app);
+
+        // Dual-slot entry hook, mirroring Python's App auto_update_slot_redirect
+        // (window/app.py): when the running executable sits in one A/B slot and
+        // the installer selected another, start that slot's executable and
+        // report it so the caller exits instead of running the app. The
+        // shim built the App with a fixed single-entry argv, so there are no
+        // forwarded arguments (Python would forward sys.argv[1:]).
+        // 双槽入口钩子，镜像 Python 的 App auto_update_slot_redirect
+        // （window/app.py）：运行中的可执行文件位于某个 A/B 槽且安装器选定
+        // 了另一槽时，启动那个槽的可执行文件并上报，调用方据此退出而不启动应用。
+        // shim 以固定的单条目 argv 构造了 App，因此没有可转发的参数
+        // （Python 会转发 sys.argv[1:]）。
+        //
+        // The App stays constructed on purpose: taking it back out of the
+        // singleton would make Drop run QApplication's destructor against an
+        // already-tearing-down Qt (see README teardown notes), so the redirect
+        // travels as the error value and the caller simply exits.
+        // App 有意保持已构造状态：把它从单例里取回会让 Drop 在 Qt 已在拆卸时
+        // 再跑 QApplication 析构（见 README 析构说明），因此切换以错误值上报，
+        // 调用方直接退出即可。
+        #[cfg(windows)]
+        {
+            if ffi::prism_app_redirect_to_active_update_slot() {
+                let target = ffi::prism_app_read_launch_slot().to_string();
+                return Err(format!(
+                    "prism::App deferred to the update slot: relaunching {target}"
+                ));
+            }
+        }
         Ok(app)
+    }
+
+    /// Whether one installer-strategy string belongs to the shared C++
+    /// accepted set (`"in_place"` or `"dual_slot"`). The rule lives in
+    /// `prism::Updater`; this only forwards it, so no updater instance is
+    /// needed.
+    /// 一个安装策略字符串是否属于共享的 C++ 接受集合（`"in_place"` 或
+    /// `"dual_slot"`）。规则本体在 `prism::Updater`；这里只做转发，无需更新器
+    /// 实例。
+    pub fn validate_install_strategy(strategy: &str) -> bool {
+        // 校验规则是 C++ 侧共享自由函数，只读策略字符串 (the rule is a shared
+        // C++ free function reading nothing but the strategy string).
+        crate::bridge_updater::ffi_updater::prism_updater_install_strategy(
+            &QString::from(strategy),
+        )
     }
 
     /// Create a window owned by this App. The returned handle borrows the App,
@@ -143,21 +187,22 @@ impl App {
         current_version: &str,
         asset_keyword: &str,
     ) -> Option<Updater<'a>> {
-        self.enable_auto_update_with_strategy(repo, current_version, asset_keyword, crate::updater_slots::INSTALL_STRATEGY_IN_PLACE)
+        self.enable_auto_update_with_strategy(repo, current_version, asset_keyword, "in_place")
     }
 
     /// Like [`App::enable_auto_update`] but with an explicit installer
     /// strategy (`"in_place"` or `"dual_slot"`, Python's
     /// `install_strategy` constructor argument). An invalid value yields
     /// `None`, mirroring Python's ValueError at construction. The C++
-    /// `prism::Updater` ignores the strategy beyond storing it for
+    /// `prism::Updater` owns the strategy from here on: it backs
     /// [`Updater::install_strategy`] and
-    /// [`Updater::stage_installer_for_next_launch`].
+    /// [`Updater::stage_installer_for_next_launch`], whose dual-slot rules
+    /// are shared with the C++ host.
     /// 与 [`App::enable_auto_update`] 相同，但显式指定安装策略
     /// （`"in_place"` 或 `"dual_slot"`，即 Python 的 `install_strategy` 构造
-    /// 参数）。非法值返回 `None`，镜像 Python 构造时的 ValueError。C++ 的
-    /// `prism::Updater` 除存储该策略供 [`Updater::install_strategy`] 与
-    /// [`Updater::stage_installer_for_next_launch`] 使用外忽略它。
+    /// 参数）。非法值返回 `None`，镜像 Python 构造时的 ValueError。此后策略
+    /// 归 C++ 的 `prism::Updater` 所有：支撑 [`Updater::install_strategy`] 与
+    /// [`Updater::stage_installer_for_next_launch`]，其双槽规则与 C++ 宿主共用。
     pub fn enable_auto_update_with_strategy<'a>(
         &'a mut self,
         repo: &str,
@@ -165,9 +210,11 @@ impl App {
         asset_keyword: &str,
         install_strategy: &str,
     ) -> Option<Updater<'a>> {
-        if !crate::updater_slots::validate_install_strategy(install_strategy) {
-            return None;
-        }
+        // Create the underlying updater first so the shared C++ validator can
+        // run on it, then apply the requested strategy (invalid values fall
+        // back to "in_place" there, matching Python's ValueError split).
+        // 先创建底层更新器，让共享的 C++ 校验器在它上面运行，再套用请求的策略
+        // （非法值在那边回退为 "in_place"，对应 Python 的 ValueError 划分）。
         // Safety: the pointer is owned by this App (unique_ptr) and the handle
         // borrows the App for its whole lifetime.
         // 安全性：指针由本 App 的 unique_ptr 持有，句柄在其整个生命周期内借用
@@ -181,16 +228,20 @@ impl App {
             )
         };
         if ptr.is_null() {
-            None
-        } else {
-            // Record the strategy for stage_installer_for_next_launch before
-            // handing the updater back. One App per process makes the
-            // thread-local slot exact.
-            // 在交回更新器前记录策略，供 stage_installer_for_next_launch
-            // 使用。每进程一个 App，线程本地槽位是精确的。
-            crate::updater_slots::set_active_strategy(install_strategy);
-            Some(Updater::new(self, ptr as usize, install_strategy))
+            return None;
         }
+        let updater_ptr = ptr as usize;
+        let strategy_is_valid =
+            crate::bridge_updater::ffi_updater::prism_updater_install_strategy(
+                &QString::from(install_strategy),
+            );
+        if !strategy_is_valid {
+            return None;
+        }
+        // Hand the validated strategy over before returning the handle; from
+        // here the C++ updater owns it.
+        // 在交回句柄前把已校验的策略写过去；此后归 C++ 更新器所有。
+        Some(Updater::new(self, updater_ptr, install_strategy))
     }
 
     /// Register a table model as a QML context property, transferring ownership

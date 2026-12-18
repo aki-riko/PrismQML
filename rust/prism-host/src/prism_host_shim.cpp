@@ -10,8 +10,11 @@
 #include "prism/App.h"
 #include "prism/Window.h"
 #include "prism/Theme.h"
+#include "UpdateSlots_p.h"
 
 #include <QCoreApplication>
+#include <QFileInfo>
+#include <QStringList>
 #if defined(Q_OS_ANDROID)
 #include <android/log.h>
 #endif
@@ -55,6 +58,17 @@
 
 // ==================== Typed host facade 类型化宿主门面 ====================
 
+namespace {
+// The argv[0] string of the single App this process creates, recorded by
+// prism_app_new for the dual-slot entry hook (Windows resolves slot state
+// against it, mirroring Python's sys.executable default). One App per process
+// makes the plain globals exact.
+// 本进程唯一 App 的 argv[0] 字符串，由 prism_app_new 记录供双槽入口钩子使用
+// （Windows 按其解析槽位状态，对应 Python 的 sys.executable 默认值）。每进程
+// 一个 App，普通全局量即精确。
+QString g_prismHostArgv0;
+}  // namespace
+
 std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
                                           const QString &configPath,
                                           bool persist,
@@ -66,8 +80,47 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
     static char *argv[] = {appName, nullptr};
     const std::optional<bool> persistValue =
         hasPersist ? std::optional<bool>(persist) : std::nullopt;
-    return std::make_unique<prism::App>(argc, argv, importPath, true,
+    // Remember the argv backing the App so the dual-slot entry hook can
+    // resolve sys.argv equivalents later (mirrors Python's App construction).
+    // 记住支撑本 App 的 argv，供双槽入口钩子解析等价的 sys.argv
+    // （镜像 Python 的 App 构造）。
+    static char *lastArgv[2] = {appName, nullptr};
+    g_prismHostArgv0 = QString::fromUtf8(lastArgv[0]);
+    return std::make_unique<prism::App>(argc, lastArgv, importPath, true,
                                         configPath, persistValue);
+}
+
+// ==================== Install-strategy entry hook 安装策略入口钩子 ====================
+
+// Dual-slot slot redirect at startup, mirroring Python's App constructor hook
+// (window/app.py auto_update_slot_redirect). Returns true when the caller must
+// exit without starting the app; only meaningful on Windows.
+// 启动期的双槽切换，镜像 Python 的 App 构造钩子（window/app.py
+// auto_update_slot_redirect）。返回 true 表示调用方必须直接退出而不启动应用；
+// 仅对 Windows 有意义。
+bool prism_app_redirect_to_active_update_slot() {
+    return prism::update_slots::redirectToActiveUpdateSlot({}, g_prismHostArgv0);
+}
+
+QString prism_app_read_launch_slot() {
+    return prism::update_slots::readLaunchSlot(g_prismHostArgv0);
+}
+
+// The forwarded arguments of a slot redirect, resolved against the recorded
+// argv0 and validated with QFileInfo before use (the Rust side passes strings).
+// 槽切换转发的参数：按记录的 argv0 解析并用 QFileInfo 校验后使用
+// （Rust 侧传入的是字符串）。
+static QString resolveRedirectTarget(const QString &path) {
+    const QString resolved = QDir(path).absoluteFilePath(path);
+    return QFileInfo(resolved).isFile() ? resolved : QString();
+}
+
+bool prism_app_start_slot_executable(const QString &targetPath,
+                                     const QStringList &arguments) {
+    const QString resolved = resolveRedirectTarget(targetPath);
+    if (resolved.isEmpty())
+        return false;
+    return prism::update_slots::startSlotExecutable(resolved, arguments);
 }
 
 std::size_t prism_app_create_window(prism::App &app, int kind) {

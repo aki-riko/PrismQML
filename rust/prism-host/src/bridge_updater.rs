@@ -30,7 +30,8 @@ use std::pin::Pin;
 // 查找得以解析。
 use crate::updater::{
     CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,
-    DownloadProgressCallback, UpdateAvailableCallback, UpToDateCallback,
+    DownloadProgressCallback, PreparationFailedCallback, PreparationFinishedCallback,
+    UpdateAvailableCallback, UpToDateCallback,
 };
 
 #[cxx_qt::bridge]
@@ -115,6 +116,31 @@ pub(crate) mod ffi_updater {
             callback: Box<DownloadFailedCallback>,
         ) -> bool;
 
+        // Install-strategy support (stage-2 parity): validate one strategy
+        // string, set it on the updater, stage an installer into the inactive
+        // slot for the next launch, and listen to the dual-slot preparation
+        // signals. Implemented over prism::Updater / update_slots in
+        // shim_services.cpp.
+        // 安装策略支持（阶段 2 对齐）：校验策略字符串、在更新器上设置策略、
+        // 把安装包暂存进非活动槽供下次启动，以及监听双槽准备信号。实现位于
+        // shim_services.cpp，构建在 prism::Updater / update_slots 之上。
+        fn prism_updater_install_strategy(strategy: &QString) -> bool;
+        fn prism_updater_get_install_strategy(updater: &Updater) -> QString;
+        fn prism_updater_set_install_strategy(updater: &Updater, strategy: &QString);
+        fn prism_updater_stage_installer_for_next_launch(
+            updater: &Updater,
+            installer_path: &QString,
+            silent_args: &QString,
+        ) -> bool;
+        fn prism_updater_set_preparation_finished_callback(
+            updater: &Updater,
+            callback: Box<PreparationFinishedCallback>,
+        ) -> bool;
+        fn prism_updater_set_preparation_failed_callback(
+            updater: &Updater,
+            callback: Box<PreparationFailedCallback>,
+        ) -> bool;
+
         #[cfg(feature = "selfcheck")]
         fn prism_host_selfcheck_install_browser_handler() -> bool;
         #[cfg(feature = "selfcheck")]
@@ -152,5 +178,12 @@ pub(crate) mod ffi_updater {
         fn call(self: &DownloadFinishedCallback, local_path: &QString);
 
         type DownloadFailedCallback;
-        fn call(self: &DownloadFailedCallback, error: &QString);    }
+        fn call(self: &DownloadFailedCallback, error: &QString);
+
+        type PreparationFinishedCallback;
+        fn call(self: &PreparationFinishedCallback);
+
+        type PreparationFailedCallback;
+        fn call(self: &PreparationFailedCallback, reason: &QString);
+    }
 }

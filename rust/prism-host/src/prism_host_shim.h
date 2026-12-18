@@ -54,6 +54,8 @@ struct CheckFailedCallback;
 struct DownloadProgressCallback;
 struct DownloadFinishedCallback;
 struct DownloadFailedCallback;
+struct PreparationFinishedCallback;
+struct PreparationFailedCallback;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -64,6 +66,19 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
 void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs);
+
+// Install-strategy entry hook and slot launch (UpdateSlots_p.h implementations
+// in prism_host_shim.cpp). Mirrors Python's App auto_update_slot_redirect.
+// 安装策略入口钩子与槽启动（prism_host_shim.cpp 里的 UpdateSlots_p.h 实现）。
+// 镜像 Python 的 App auto_update_slot_redirect。
+bool prism_app_redirect_to_active_update_slot();
+bool prism_app_start_slot_executable(const QString &targetPath,
+                                     const QStringList &arguments);
+// The launch slot the installer wrote into the state file next to argv[0]
+// ("" when absent or invalid), reported by the entry hook above.
+// 安装器写入 argv[0] 旁状态文件的启动槽（缺失或非法时为 ""），由上方入口钩子
+// 上报。
+QString prism_app_read_launch_slot();
 // Handle-table forms: these return monotonically increasing ids (0 when
 // nothing was found), never raw addresses. Implemented in prism_host_shim.cpp
 // on top of the shared table in shim_rootqml.cpp.
@@ -368,10 +383,10 @@ void prism_tray_set_visible(prism::SystemTrayIcon &tray, bool visible);
 bool prism_tray_supports_messages();
 void prism_tray_set_action_text(prism::SystemTrayIcon &tray,
                                 const QString &actionId, const QString &text);
-void prism_tray_remove_action(prism::SystemTrayIcon &tray,
+bool prism_tray_remove_action(prism::SystemTrayIcon &tray,
                               const QString &actionId);
 void prism_tray_clear_actions(prism::SystemTrayIcon &tray);
-void prism_tray_update_action_property(prism::SystemTrayIcon &tray,
+bool prism_tray_update_action_property(prism::SystemTrayIcon &tray,
                                        const QString &actionId,
                                        const QString &prop,
                                        const QVariant &value);
@@ -463,6 +478,26 @@ bool prism_updater_set_download_finished_callback(
     const prism::Updater &updater, rust::Box<DownloadFinishedCallback> callback);
 bool prism_updater_set_download_failed_callback(
     const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback);
+
+// Install-strategy support (stage-2 parity): validate one strategy string,
+// set it on the updater, stage an installer for the next launch, and listen
+// to the dual-slot preparation signals. Implemented in shim_services.cpp on
+// top of prism::Updater / update_slots.
+// 安装策略支持（阶段 2 对齐）：校验策略字符串、在更新器上设置策略、把安装包
+// 暂存到下次启动，以及监听双槽准备信号。实现位于 shim_services.cpp，构建在
+// prism::Updater / update_slots 之上。
+bool prism_updater_install_strategy(const QString &strategy);
+QString prism_updater_get_install_strategy(const prism::Updater &updater);
+void prism_updater_set_install_strategy(const prism::Updater &updater,
+                                        const QString &strategy);
+bool prism_updater_stage_installer_for_next_launch(
+    const prism::Updater &updater, const QString &installerPath,
+    const QString &silentArgs);
+bool prism_updater_set_preparation_finished_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFinishedCallback> callback);
+bool prism_updater_set_preparation_failed_callback(
+    const prism::Updater &updater, rust::Box<PreparationFailedCallback> callback);
 
 // Updater runtime verification helpers. Implemented in shim_updater_runtime.cpp
 // and compiled only with the `selfcheck` feature.

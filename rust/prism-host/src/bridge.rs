@@ -64,6 +64,15 @@ pub(crate) mod ffi {
 
         fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
 
+        // Dual-slot entry hook (stage-2 parity): the App constructor redirects
+        // to the installer-selected A/B slot on Windows. Implemented in
+        // prism_host_shim.cpp over prism::update_slots.
+        // 双槽入口钩子（阶段 2 对齐）：Windows 上 App 构造时切换到安装器选定
+        // 的 A/B 槽。实现位于 prism_host_shim.cpp，构建在 prism::update_slots
+        // 之上。
+        fn prism_app_redirect_to_active_update_slot() -> bool;
+        fn prism_app_read_launch_slot() -> QString;
+
         // Handle-table forms (see bridge_root's QmlObject section): these
         // return monotonically increasing ids, never raw addresses.
         // 句柄表形式（见 bridge_root 的 QmlObject 一节）：返回单调递增 id，
@@ -276,17 +285,15 @@ pub(crate) mod ffi {
             action_id: &QString,
             enabled: bool,
         ) -> bool;
-        // Tray additions mirroring the Python SystemTray wrapper: direct
-        // meta-object calls on the QML menu (SystemTrayMenu/MenuCore), the
-        // C++ forwarders (toolTip/isVisible/setVisible/supportsMessages), and
-        // an aboutToShow listener. The action mutations go straight to the
-        // QML menu object because prism::SystemTrayIcon does not export them;
-        // this mirrors Python, which drives the same QML methods.
-        // 镜像 Python SystemTray 包装的托盘增补：对 QML 菜单（SystemTrayMenu/
-        // MenuCore）的直接元对象调用、C++ 转发器（toolTip/isVisible/
-        // setVisible/supportsMessages）以及 aboutToShow 监听。菜单项变更直接打
-        // 到 QML 菜单对象上，因为 prism::SystemTrayIcon 未导出这些方法；这与
-        // Python 驱动同一组 QML 方法的做法一致。
+        // Tray additions mirroring the Python SystemTray wrapper: semantic
+        // mutators exported by prism::SystemTrayIcon itself (both hosts share
+        // one set of menu-synchronization rules), the C++ forwarders
+        // (toolTip/isVisible/setVisible/supportsMessages), and an aboutToShow
+        // listener.
+        // 镜像 Python SystemTray 包装的托盘增补：由 prism::SystemTrayIcon 本体
+        // 导出的语义变更方法（两个宿主共用同一套菜单同步规则）、C++ 转发器
+        // （toolTip/isVisible/setVisible/supportsMessages）以及 aboutToShow
+        // 监听。
         fn prism_tray_tool_tip(tray: &SystemTray) -> QString;
         fn prism_tray_is_visible(tray: &SystemTray) -> bool;
         fn prism_tray_set_visible(tray: Pin<&mut SystemTray>, visible: bool);
@@ -296,14 +303,14 @@ pub(crate) mod ffi {
             action_id: &QString,
             text: &QString,
         );
-        fn prism_tray_remove_action(tray: Pin<&mut SystemTray>, action_id: &QString);
+        fn prism_tray_remove_action(tray: Pin<&mut SystemTray>, action_id: &QString) -> bool;
         fn prism_tray_clear_actions(tray: Pin<&mut SystemTray>);
         fn prism_tray_update_action_property(
             tray: Pin<&mut SystemTray>,
             action_id: &QString,
             prop: &QString,
             value: &QVariant,
-        );
+        ) -> bool;
         fn prism_tray_add_submenu(
             tray: Pin<&mut SystemTray>,
             text: &QString,

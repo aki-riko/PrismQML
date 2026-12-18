@@ -12,6 +12,7 @@
 //! 信号监听通过 C++ 侧 `QObject::connect` 挂接，存活到 App 拥有的更新器被
 //! 销毁；重复注册同一信号会追加监听器，与 Qt 信号语义一致。
 
+use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -33,16 +34,23 @@ use crate::callbacks::run_guarded;
 pub struct Updater<'a> {
     app: &'a mut App,
     ptr: usize,
-    install_strategy: String,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl<'a> Updater<'a> {
     pub(crate) fn new(app: &'a mut App, ptr: usize, install_strategy: &str) -> Self {
+        // Push the validated strategy onto the C++ updater before the handle
+        // is handed back; the C++ side owns the strategy from here on.
+        // 在交回句柄前把已校验的策略写到 C++ 更新器上；此后策略归 C++ 侧所有。
+        crate::bridge_updater::ffi_updater::prism_updater_set_install_strategy(
+            unsafe {
+                &*(ptr as *const crate::bridge_updater::ffi_updater::Updater)
+            },
+            &QString::from(install_strategy),
+        );
         Self {
             app,
             ptr,
-            install_strategy: install_strategy.to_owned(),
             _not_send_sync: PhantomData,
         }
     }
@@ -117,30 +125,37 @@ impl<'a> Updater<'a> {
         crate::bridge_updater::ffi_updater::prism_updater_set_require_artifact_digest(self.pin(), required);
     }
 
-    /// The installer strategy this updater was constructed with, mirroring
-    /// Python's `installStrategy` property (`"in_place"` or `"dual_slot"`).
-    /// 本更新器构造时使用的安装策略，镜像 Python 的 `installStrategy` 属性
-    /// （`"in_place"` 或 `"dual_slot"`）。
+    /// The installer strategy this updater runs under, mirroring Python's
+    /// `installStrategy` property (`"in_place"` or `"dual_slot"`). Stored on
+    /// the C++ `prism::Updater` itself.
+    /// 本更新器使用的安装策略，镜像 Python 的 `installStrategy` 属性
+    /// （`"in_place"` 或 `"dual_slot"`）。存放在 C++ 的 `prism::Updater` 本体上。
     pub fn install_strategy(&self) -> String {
-        self.install_strategy.clone()
+        crate::bridge_updater::ffi_updater::prism_updater_get_install_strategy(self.raw())
+            .to_string()
     }
 
     /// Stage an installer into the inactive slot for the next launch without
     /// quitting this process (Windows only). Mirrors Python's
     /// `stageInstallerForNextLaunch`: returns false with a warning while the
     /// updater runs under `"in_place"`, exactly like Python when
-    /// `install_strategy != "dual_slot"`.
+    /// `install_strategy != "dual_slot"`. The C++ updater owns the
+    /// dual-slot rules (one shared implementation for both hosts).
     /// 把安装包暂存到非活动槽位供下次启动使用而不退出本进程（仅 Windows）。
     /// 镜像 Python 的 `stageInstallerForNextLaunch`：更新器运行在
     /// `"in_place"` 下时告警并返回 false，与 Python 在
-    /// `install_strategy != "dual_slot"` 时的行为一致。
+    /// `install_strategy != "dual_slot"` 时的行为一致。双槽规则由 C++ 更新器
+    /// 本体持有（两个宿主共用同一实现）。
     pub fn stage_installer_for_next_launch(
         &mut self,
         installer_path: &str,
         silent_args: &str,
     ) -> bool {
-        crate::updater_slots::set_active_strategy(&self.install_strategy);
-        crate::updater_slots::stage_installer(installer_path, silent_args)
+        crate::bridge_updater::ffi_updater::prism_updater_stage_installer_for_next_launch(
+            self.raw(),
+            &QString::from(installer_path),
+            &QString::from(silent_args),
+        )
     }
 
     /// Whether the host implements release caching (ETag conditional requests
@@ -152,7 +167,12 @@ impl<'a> Updater<'a> {
     /// 类属性 `supports_release_cache = True`。C++ 的 `prism` 更新器两者都不
     /// 做，因此这里报告 `false`；Python 宿主报告 `true`。
     pub fn supports_release_cache(&self) -> bool {
-        crate::updater_slots::supports_release_cache()
+        // The C++ updater performs neither ETag conditional requests nor a
+        // local cache file, unlike Python's ReleaseCache; report the honest
+        // capability.
+        // 与 Python 的 ReleaseCache 不同，C++ 更新器既不做 ETag 条件请求也没有
+        // 本地缓存文件；如实报告该能力。
+        false
     }
 
     /// Start an asynchronous release check.
@@ -262,6 +282,35 @@ impl<'a> Updater<'a> {
             Box::new(DownloadFailedCallback::new(callback)),
         )
     }
+
+    /// Listen for dual-slot preparation finishing: the next launch will
+    /// switch to the newly installed slot. Mirrors Python's
+    /// `installPreparationFinished` signal.
+    /// 监听双槽准备完成：下次启动将切换到新装的槽位。镜像 Python 的
+    /// `installPreparationFinished` 信号。
+    pub fn on_install_preparation_finished<F>(&self, callback: F) -> bool
+    where
+        F: FnMut() + 'static,
+    {
+        crate::bridge_updater::ffi_updater::prism_updater_set_preparation_finished_callback(
+            self.raw(),
+            Box::new(PreparationFinishedCallback::new(callback)),
+        )
+    }
+
+    /// Listen for a dual-slot preparation failing, with the reason. Mirrors
+    /// Python's `installPreparationFailed` signal.
+    /// 监听双槽准备失败并给出原因。镜像 Python 的
+    /// `installPreparationFailed` 信号。
+    pub fn on_install_preparation_failed<F>(&self, callback: F) -> bool
+    where
+        F: FnMut(&str) + 'static,
+    {
+        crate::bridge_updater::ffi_updater::prism_updater_set_preparation_failed_callback(
+            self.raw(),
+            Box::new(PreparationFailedCallback::new(callback)),
+        )
+    }
 }
 
 #[doc(hidden)]
@@ -357,5 +406,34 @@ impl DownloadFailedCallback {
     pub(crate) fn call(&self, error: &QString) {
         let error = error.to_string();
         run_guarded("updater.downloadFailed", || (self.0)(&error));
+    }
+}
+
+#[doc(hidden)]
+pub struct PreparationFinishedCallback(RefCell<Box<dyn FnMut() + 'static>>);
+
+impl PreparationFinishedCallback {
+    pub(crate) fn new<F: FnMut() + 'static>(callback: F) -> Self {
+        Self(RefCell::new(Box::new(callback)))
+    }
+
+    pub(crate) fn call(&self) {
+        let mut callback = self.0.borrow_mut();
+        run_guarded("updater.installPreparationFinished", || (*callback)());
+    }
+}
+
+#[doc(hidden)]
+pub struct PreparationFailedCallback(RefCell<Box<dyn FnMut(&str) + 'static>>);
+
+impl PreparationFailedCallback {
+    pub(crate) fn new<F: FnMut(&str) + 'static>(callback: F) -> Self {
+        Self(RefCell::new(Box::new(callback)))
+    }
+
+    pub(crate) fn call(&self, reason: &QString) {
+        let reason = reason.to_string();
+        let mut callback = self.0.borrow_mut();
+        run_guarded("updater.installPreparationFailed", || (*callback)(&reason));
     }
 }
