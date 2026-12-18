@@ -33,6 +33,8 @@ add_library(prism STATIC
     src/SvgImageProvider.cpp
     src/Store.cpp
     src/Logger.cpp
+    src/CrashReporter.cpp
+    src/QmlObserver.cpp
     src/SystemAndInstance.cpp
     src/Updater.cpp
     src/ScreenEyedropper.cpp
@@ -63,6 +65,8 @@ add_library(prism STATIC
     include/prism/SvgImageProvider.h
     include/prism/Store.h
     include/prism/Logger.h
+    include/prism/CrashReporter.h
+    include/prism/QmlObserver.h
     include/prism/SystemTray.h
     include/prism/SingleInstance.h
     include/prism/Updater.h
@@ -102,6 +106,11 @@ target_link_libraries(prism PUBLIC
     Qt6::QuickControls2 Qt6::QuickLayouts Qt6::QuickEffects
 )
 target_link_libraries(prism PRIVATE Qt6::Concurrent)
+if(WIN32)
+    # CrashReporter uses the Debug Help API for best-effort backtraces.
+    # CrashReporter 用 Debug Help API 做尽力栈回溯。
+    target_link_libraries(prism PUBLIC dbghelp)
+endif()
 
 # WASM: mount Emscripten IDBFS and restore it before main() so Qt can read the
 # persisted config synchronously. Propagated to every wasm consumer of prism;
@@ -324,6 +333,25 @@ if(PRISM_BUILD_TESTS)
     qt_add_executable(prism_test_updater tests/test_updater.cpp)
     target_link_libraries(prism_test_updater PRIVATE prism)
     prism_add_cpp_test(prism_test_updater prism_test_updater offscreen)
+
+    # 崩溃上报/观测: crash 模式真实故障死亡, read 模式跨进程读回记录;
+    # observer/loglevel 为进程内检查。
+    qt_add_executable(prism_test_observability tests/test_observability.cpp)
+    target_link_libraries(prism_test_observability PRIVATE prism)
+    # nofault 模式走同一安装/写记录路径但不崩溃，read 依赖它跨进程读回；
+    # crash 模式额外验证故障确实触达已安装的原生处理器（预期非零退出）。
+    # nofault mode exercises the same install/write path without crashing;
+    # read depends on it for cross-process read-back; crash additionally
+    # verifies the fault reaches the installed native handler (expected
+    # non-zero exit).
+    prism_add_cpp_test(prism_test_observability prism_test_observability offscreen
+        nofault "${CMAKE_CURRENT_BINARY_DIR}/prism-test-observability-records")
+    prism_add_cpp_test(prism_test_observability_read prism_test_observability offscreen
+        read "${CMAKE_CURRENT_BINARY_DIR}/prism-test-observability-records")
+    set_tests_properties(prism_test_observability_read PROPERTIES
+        DEPENDS prism_test_observability)
+    prism_add_cpp_test(prism_test_observability_observer prism_test_observability offscreen
+        observer)
 
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)
