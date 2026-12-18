@@ -235,6 +235,32 @@ int prism_host_run_model_checks(QQuickWindow *window) {
                        .arg(texts.value(0)));
     }
 
+    QQuickItem *rustList = findItemByName(root, QStringLiteral("rustProbeList"));
+    modelCheck("model rust list present", rustList != nullptr,
+               QStringLiteral("found=%1").arg(rustList != nullptr));
+    if (rustList) {
+        // Three rows: basic.rs inserted two plus one through
+        // begin/endInsertRows before registering the model.
+        // 三行：basic.rs 在注册模型前经 begin/endInsertRows 插入了两行再加一行。
+        const QStringList initial = delegateTexts(internalList(rustList));
+        modelCheck("model rust initial count", initial.size() == 3,
+                   QStringLiteral("count=%1").arg(initial.size()));
+        modelCheck("model rust inserted row",
+                   initial.contains(QStringLiteral("probe/c.txt:renamed:false")),
+                   QStringLiteral("has-inserted-row=%1").arg(initial.size()));
+        // Scroll to the last delegate so every row has been rendered at
+        // least once, then assert the edited cell reads back its new value.
+        // 滚动到最后一个委托使每行至少渲染一次，再断言被编辑单元格读回新值。
+        QMetaObject::invokeMethod(internalList(rustList), "scrollToIndex",
+                                  Qt::DirectConnection, Q_ARG(QVariant, 2));
+        waitMs(400);
+        const QStringList afterScroll = delegateTexts(internalList(rustList));
+        const bool stagedVisible =
+            afterScroll.contains(QStringLiteral("probe/b.txt:added:true"));
+        modelCheck("model rust staged cell", stagedVisible,
+                   QStringLiteral("visible=%1").arg(afterScroll.size()));
+    }
+
     std::printf("%s failures=%d\n",
                 g_modelFailures == 0 ? "MODEL_SELFCHECK_OK"
                                      : "MODEL_SELFCHECK_FAIL",

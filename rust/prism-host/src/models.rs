@@ -353,13 +353,6 @@ impl RustListModel {
         ffi::prism_list_model_emit_data_changed(self.inner.pin_mut(), row, role_count);
     }
 
-    fn raw(&self) -> &ffi::RustListModel {
-        self.inner
-            .as_ref()
-            .map(|model| model as &ffi::RustListModel)
-            .expect("RustListModel is null")
-    }
-
     /// Release ownership to the QML engine; used by `App::register_list_model`.
     /// 把所有权交给 QML 引擎；由 `App::register_list_model` 使用。
     pub(crate) fn into_raw(self) -> *mut ffi::RustListModel {
