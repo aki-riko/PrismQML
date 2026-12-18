@@ -477,12 +477,17 @@ impl ListModel {
     }
 
     /// Destroy the model now instead of waiting for the engine. Stage-1's
-    /// API rule keeps delete/destroy off the public surface: registered
+    /// API rule keeps delete/destroy off the PUBLIC surface: registered
     /// models are owned by the engine and deleted with it, so this entry
-    /// exists for self-checks only.
-    /// 立即销毁模型而不是等引擎。阶段 1 的 API 规则使 delete/destroy 不进公开
-    /// 面：已注册模型由引擎拥有并随其删除，故此入口仅供自检使用。
+    /// exists for self-checks only. cfg-gated rather than doc(hidden)
+    /// because the WASM gate builds without the selfcheck feature, where an
+    /// ungated pub fn would trip deny(warnings)' dead_code.
+    /// 立即销毁模型而不是等引擎。阶段 1 的 API 规则使 delete/destroy 不进
+    /// 公开面：已注册模型由引擎拥有并随其删除，故此入口仅供自检使用。用 cfg
+    /// 门控而非 doc(hidden)：WASM 门禁不带 selfcheck feature 编译，未门控的
+    /// pub fn 会触发 deny(warnings) 的 dead_code。
     #[cfg(feature = "selfcheck")]
+    #[allow(dead_code)]
     pub fn destroy(&self) {
         ffi::prism_list_model_destroy(self.id);
     }
