@@ -1,4 +1,4 @@
-# coding: utf-8
+﻿# coding: utf-8
 # Stage a distributable Windows app directory from a built Rust host example.
 # 从已构建的 Rust 宿主示例收集可分发的 Windows 应用目录。
 #
@@ -16,6 +16,18 @@ param(
     [switch]$SkipDeploy
 )
 $ErrorActionPreference = "Stop"
+
+# PS 5.1 reads BOM-less files as ANSI and corrupts UTF-8 Chinese comments,
+# silently swallowing the following line; re-save this file with a UTF-8 BOM
+# on first run if it lacks one.
+# PS 5.1 把无 BOM 文件按 ANSI 读，UTF-8 中文注释会静默吞掉下一行；若本
+# 文件无 BOM 则在首次运行时按 UTF-8 BOM 重存。
+$path = $PSCommandPath
+$bytes = [System.IO.File]::ReadAllBytes($path)
+if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding $true))
+}
 
 if (-not (Test-Path $ExePath)) { throw "exe not found: $ExePath" }
 New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
