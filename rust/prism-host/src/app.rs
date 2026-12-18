@@ -99,6 +99,12 @@ impl App {
                 return Err("prism::App deferred to the update slot".to_owned());
             }
         }
+        // The rule lives in the C++ library and only compiles there on Windows;
+        // other platforms keep the parameter for signature parity with Python.
+        // 规则本体只在 Windows 上编进 C++ 库；其它平台保留该参数以与 Python 的
+        // 签名保持一致。
+        #[cfg(not(windows))]
+        let _ = auto_update_slot_redirect;
 
         if APP_CREATED.swap(true, Ordering::SeqCst) {
             return Err("prism::App can only be constructed once per process".to_owned());
