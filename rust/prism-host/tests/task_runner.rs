@@ -37,14 +37,23 @@ fn artifact_dir() -> PathBuf {
 #[test]
 fn task_runner_probe_modes_pass() {
     for mode in MODES {
-        let output = Command::new(env!("CARGO_BIN_EXE_task_runner_probe"))
+        // The full-suite desktop step runs WITHOUT the selfcheck feature, so
+        // the required-features bin simply does not exist there: skip cleanly
+        // instead of failing on a missing executable. The dedicated
+        // `--features selfcheck` step still exercises every mode.
+        // 全量套件步骤不带 selfcheck feature 运行，required-features 的探针
+        // 可执行体在该构建里根本不存在：干净跳过而非因缺文件失败。专门的
+        // `--features selfcheck` 步骤仍会跑满全部模式。
+        if !std::path::Path::new(env!("CARGO_BIN_EXE_task_runner_probe")).exists() {
+            println!("skip {mode}: probe binary not built (feature-less full-suite build)");
+            continue;
+        }
+        let output = match Command::new(env!("CARGO_BIN_EXE_task_runner_probe"))
             .arg(mode)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output();
-        // A hanging mode must fail the test instead of stalling CI forever.
-        // 挂起的模式必须让测试失败而不是把 CI 挂死。
-        let output = match output {
+            .output()
+        {
             Ok(output) => output,
             Err(error) => panic!("mode {mode}: failed to spawn probe: {error}"),
         };
@@ -80,6 +89,14 @@ fn task_runner_probe_modes_pass() {
 /// 上表现为 0xC0000409，绝不会是退出码 0）。
 #[test]
 fn task_runner_exit_guard_exits_cleanly() {
+    // Same skip rule as the mode loop above: no probe binary in the
+    // feature-less full-suite build means nothing to assert here.
+    // 与上方模式循环同一跳过规则：无 feature 的全量套件构建里没有探针可执行
+    // 体时此处无可断言。
+    if !std::path::Path::new(env!("CARGO_BIN_EXE_task_runner_probe")).exists() {
+        println!("skip: probe binary not built (feature-less full-suite build)");
+        return;
+    }
     let dir = artifact_dir();
     std::fs::create_dir_all(&dir).expect("artifact dir");
     let started = Instant::now();
