@@ -16,6 +16,10 @@ class QObject;
 class QQuickItem;
 class QQuickCloseEvent;
 
+// Defined by the splash-semantics contract test; see the friend below.
+// 由启动画面语义契约测试定义；见下方友元声明。
+struct SplashProbeAccess;
+
 namespace prism {
 
 class Window;
@@ -219,6 +223,15 @@ public:
 
 private:
     friend class NavBridge;
+    // The splash-semantics contract test reads the recorded fields directly.
+    // It cannot use `#define private public`: App.h already includes this header,
+    // so the macro would arrive after the class is complete, and MSVC's standard
+    // library rejects macroizing `private` outright (C1189). A global-namespace
+    // helper type is what that test's access goes through.
+    // 启动画面语义契约测试直读已记录的字段。它不能用 `#define private public`：
+    // App.h 已包含本头文件，宏会在类定义完成之后才生效；且 MSVC 标准库直接禁止
+    // 把 private 宏化（C1189）。该测试的访问经由这个全局命名空间的辅助类型。
+    friend struct ::SplashProbeAccess;
     struct NavItem {
         QString pageQmlUrl;
         QString icon;

@@ -16,16 +16,31 @@
 // switch and touches none of the three. Mirrors Python's showSplash /
 // setSplashEnabled (window_core.py). Runs on the offscreen platform as a
 // zero-interaction regression only.
-#define private public
-#include "prism/Window.h"
-#undef private
-
 #include "prism/App.h"
 #include "TestProcess.h"
 
 #include <QApplication>
 #include <QDebug>
 #include <QString>
+
+// Declared as a friend in prism/Window.h so this test can read the recorded
+// fields without `#define private public`.
+// 在 prism/Window.h 中声明为友元，使本测试无需 `#define private public`
+// 即可读取已记录的字段。
+struct SplashProbeAccess {
+    static bool enabled(const prism::Window &w) { return w.m_splashEnabled; }
+    static const QString &icon(const prism::Window &w) { return w.m_splashIcon; }
+    static const QString &title(const prism::Window &w) { return w.m_splashTitle; }
+    static const QString &subtitle(const prism::Window &w) {
+        return w.m_splashSubtitle;
+    }
+    static bool titleTranslated(const prism::Window &w) {
+        return w.m_splashTitleTranslated;
+    }
+    static bool subtitleTranslated(const prism::Window &w) {
+        return w.m_splashSubtitleTranslated;
+    }
+};
 
 static int g_failed = 0;
 #define CHECK(cond, name) do { \
@@ -44,34 +59,34 @@ int main(int argc, char *argv[]) {
     Window &window = app.createWindow(WindowType::Bar);
     window.showSplash(QStringLiteral("probe-icon.svg"),
                       QStringLiteral("原标题"), QStringLiteral("原副标题"));
-    CHECK(window.m_splashEnabled, "showSplash ensures the surface is on");
-    CHECK(window.m_splashIcon == QLatin1String("probe-icon.svg")
-              && window.m_splashTitle == QLatin1String("原标题")
-              && window.m_splashSubtitle == QLatin1String("原副标题"),
+    CHECK(::SplashProbeAccess::enabled(window), "showSplash ensures the surface is on");
+    CHECK(::SplashProbeAccess::icon(window) == QLatin1String("probe-icon.svg")
+              && ::SplashProbeAccess::title(window) == QString::fromUtf8("原标题")
+              && ::SplashProbeAccess::subtitle(window) == QString::fromUtf8("原副标题"),
           "showSplash records all three values");
 
     // The switch alone leaves every recorded value in place.
     // 只切开关时三个已记录值一个都不动。
     window.setSplashEnabled(false);
-    CHECK(!window.m_splashEnabled, "setSplashEnabled(false) turns it off");
-    CHECK(window.m_splashIcon == QLatin1String("probe-icon.svg")
-              && window.m_splashTitle == QLatin1String("原标题")
-              && window.m_splashSubtitle == QLatin1String("原副标题"),
+    CHECK(!::SplashProbeAccess::enabled(window), "setSplashEnabled(false) turns it off");
+    CHECK(::SplashProbeAccess::icon(window) == QLatin1String("probe-icon.svg")
+              && ::SplashProbeAccess::title(window) == QString::fromUtf8("原标题")
+              && ::SplashProbeAccess::subtitle(window) == QString::fromUtf8("原副标题"),
           "setSplashEnabled leaves all three values untouched");
     window.setSplashEnabled(true);
-    CHECK(window.m_splashEnabled, "setSplashEnabled(true) turns it back on");
+    CHECK(::SplashProbeAccess::enabled(window), "setSplashEnabled(true) turns it back on");
 
     // Empty arguments keep their recorded values; only the title changes. This
     // is the case the unconditional overwrite got wrong.
     // 空参数保留各自已记录的值，只有标题改变。这正是无条件覆盖做错的那一处。
     window.showSplash(QString(), QStringLiteral("新标题"), QString());
-    CHECK(window.m_splashIcon == QLatin1String("probe-icon.svg"),
+    CHECK(::SplashProbeAccess::icon(window) == QLatin1String("probe-icon.svg"),
           "showSplash with empty icon keeps the previous icon");
-    CHECK(window.m_splashTitle == QLatin1String("新标题"),
+    CHECK(::SplashProbeAccess::title(window) == QString::fromUtf8("新标题"),
           "showSplash replaces a non-empty title");
-    CHECK(window.m_splashSubtitle == QLatin1String("原副标题"),
+    CHECK(::SplashProbeAccess::subtitle(window) == QString::fromUtf8("原副标题"),
           "showSplash with empty subtitle keeps the previous subtitle");
-    CHECK(window.m_splashEnabled, "showSplash after disabling turns it on again");
+    CHECK(::SplashProbeAccess::enabled(window), "showSplash after disabling turns it on again");
 
     // A literal passed over a previously translated key must clear that field's
     // translation flag: build() renders it through qmlTextExpression(), which
@@ -83,21 +98,21 @@ int main(int argc, char *argv[]) {
     window.setTranslatedSplash(true, QStringLiteral("probe-icon.svg"),
                                QStringLiteral("gallery_bd0935ebd5850f3c"),
                                QStringLiteral("gallery_ad1c50c9367c756d"));
-    CHECK(window.m_splashTitleTranslated && window.m_splashSubtitleTranslated,
+    CHECK(::SplashProbeAccess::titleTranslated(window) && ::SplashProbeAccess::subtitleTranslated(window),
           "setTranslatedSplash marks both keys as translated");
     window.showSplash(QString(), QStringLiteral("新标题"), QString());
-    CHECK(!window.m_splashTitleTranslated,
+    CHECK(!::SplashProbeAccess::titleTranslated(window),
           "showSplash over a translated key clears its translation flag");
-    CHECK(window.m_splashTitle == QLatin1String("新标题"),
+    CHECK(::SplashProbeAccess::title(window) == QString::fromUtf8("新标题"),
           "showSplash over a translated key stores the literal title");
-    CHECK(window.m_splashSubtitleTranslated,
+    CHECK(::SplashProbeAccess::subtitleTranslated(window),
           "showSplash leaves an untouched translated subtitle flagged");
 
     // Contrast: the four-argument overload still overwrites unconditionally, so
     // existing C++ host callers keep behaving exactly as before.
     // 对照：四参重载仍然无条件覆盖，因此既有 C++ 宿主调用方行为完全不变。
     window.setSplash(true, QString(), QStringLiteral("被清空"), QString());
-    CHECK(window.m_splashIcon.isEmpty() && window.m_splashSubtitle.isEmpty(),
+    CHECK(::SplashProbeAccess::icon(window).isEmpty() && ::SplashProbeAccess::subtitle(window).isEmpty(),
           "four-argument setSplash still overwrites unconditionally");
 
     qInfo() << "";
