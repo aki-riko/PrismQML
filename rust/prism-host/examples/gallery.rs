@@ -147,6 +147,26 @@ fn resolved_import_path() -> Option<String> {
     }
 }
 
+/// Resource directory of the current deployment: alongside the executable
+/// on Windows/Linux, one level up (Contents/Resources) inside a .app bundle.
+/// Mirrors the layout check in resolved_import_path so pages, gallery.rcc and
+/// the QML module all resolve from the same base. Returns None when the
+/// executable path cannot be determined; callers fall back to the source
+/// tree.
+/// 当前部署的资源目录：Windows/Linux 与可执行文件同级；.app 包内为上行的
+/// Contents/Resources。与 resolved_import_path 的布局判断保持一致，使页面、
+/// gallery.rcc 与 QML 模块都从同一基目录解析。可执行文件路径不可得时为
+/// None，调用方回退到源码树。
+fn resource_base() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if cfg!(target_os = "macos") {
+        Some(dir.join("..").join("Resources"))
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
 /// Resolve one page file path. Disk directory joined with the file name; the
 /// C++ gallery does the same via `QDir(pagesDir).filePath(name)` in its
 /// non-qrc desktop branch.
@@ -170,21 +190,8 @@ fn main() {
     // packaging templates); prefer that over the compile-time source tree so
     // the distributed binary stays self-contained.
     // 打包部署把页面放在 <exe 目录>/pages（见打包模板）；优先于编译期源码树，
-    // 使分发二进制保持自包含。
-    // Mirror resolved_import_path's macOS bundle layout: resources sit next
-    // to qml/, one level up from the exe inside a .app.
-    // 镜像 resolved_import_path 的 macOS 包布局：资源与 qml/ 同级，在 .app
-    // 内位于 exe 上方一层。
-    let resource_base = std::env::current_exe().ok().and_then(|exe| {
-        let dir = exe.parent()?;
-        if cfg!(target_os = "macos") {
-            Some(dir.join("..").join("Resources"))
-        } else {
-            Some(dir.to_path_buf())
-        }
-    });
-    let packaged_pages = resource_base
-        .as_ref()
+    // 使分发二进制保持自包含。resource_base 处理 macOS .app 的上行布局。
+    let packaged_pages = resource_base()
         .map(|base| base.join("pages"))
         .filter(|path| path.is_dir());
     let pages_dir = env_value("PRISM_GALLERY_PAGES").unwrap_or_else(|| match packaged_pages {
@@ -452,8 +459,7 @@ fn run_smoke(window: &mut prismqml::Window<'_>, pages_dir: &str) -> i32 {
     // the import path and pages above.
     // 打包部署把 gallery.rcc 放在可执行文件旁；与上方 import 路径、页面目录
     // 同样的自包含理由，优先于源码树布局。
-    let rcc_path = resource_base
-        .as_ref()
+    let rcc_path = resource_base()
         .map(|base| base.join("gallery.rcc"))
         .filter(|path| path.is_file())
         .unwrap_or_else(|| {
