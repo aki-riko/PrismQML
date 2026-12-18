@@ -26,15 +26,11 @@
 //! - [`crate::Store::register_qml`] 把门面注册为 QML 上下文属性并把所有权交给
 //!   引擎。
 //!
-//! Differences from Python, both documented in the README: Python's
-//! `bind(key)` returns a stable per-key binding object with a notify-carrying
-//! `value` property — this facade has no such objects, QML re-reads
-//! `value(key)` instead; and the snapshot lives in Rust-side parallel lists
-//! because cxx-qt-lib has no QVariantMap bridge type.
-//! 与 Python 的两处差异（README 已记载）：Python 的 `bind(key)` 返回携带
-//! notify 属性的稳定按键绑定对象——本门面没有此类对象，QML 改为重读
-//! `value(key)`；快照以 Rust 侧平行列表承载，因 cxx-qt-lib 无 QVariantMap
-//! 桥接类型。
+//! - [`crate::Store::bind_qml`] mirrors `Store.bind(key)`: one stable
+//!   per-key binding object whose `value` property carries notify, so QML can
+//!   declare real bindings against it.
+//! - [`crate::Store::bind_qml`] 镜像 `Store.bind(key)`：一个稳定的按键绑定
+//!   对象，其 `value` 属性携带 notify，QML 因此可以对它声明真正的绑定。
 
 use std::pin::Pin;
 
@@ -84,6 +80,44 @@ impl Default for StoreQmlFacadeRust {
     }
 }
 
+/// The Rust backing struct of the generated per-key binding QObject, mirroring
+/// Python's `StoreBinding` (`_store_runtime.py`). Same cxx-qt layout caveat as
+/// [`StoreQmlFacadeRust`]: the struct sits behind a heap-allocated `rust::Box`
+/// member, so every access goes through the generated accessors.
+/// 生成的按键绑定 QObject 的 Rust 后备结构体，镜像 Python 的 `StoreBinding`
+/// （`_store_runtime.py`）。与 [`StoreQmlFacadeRust`] 同样的 cxx-qt 布局注意：
+/// 该结构体位于堆分配的 `rust::Box` 成员之后，因此一切访问经生成的访问器进行。
+///
+/// `store_ptr` holds the raw `prism::Store *`; `key` is the bound key. Both are
+/// plain fields — the QML-visible surface is the `key`/`value` properties and
+/// the `close()` invokable declared below.
+/// `store_ptr` 存裸 `prism::Store *`；`key` 是绑定的键。两者都是普通字段——
+/// QML 可见的表面是下方声明的 `key`/`value` 属性与 `close()` invokable。
+pub struct StoreBindingRust {
+    /// Raw `prism::Store *` this binding observes; zero before installation.
+    /// 本绑定所观察的裸 `prism::Store *`；安装前为零。
+    pub store_ptr: usize,
+    /// The bound store key.
+    /// 绑定的 store 键。
+    pub key: QString,
+    /// Cached copy of the bound key's value, refreshed by the per-key watch
+    /// before `valueChanged` fires. QML reads the `value` qproperty straight
+    /// off this field, so the refresh has to happen inside the notification.
+    /// 绑定键值的缓存副本，由按键 watch 在发出 `valueChanged` 前刷新。QML 直接从
+    /// 该字段读 `value` qproperty，因此刷新必须发生在通知内部。
+    pub value: QVariant,
+}
+
+impl Default for StoreBindingRust {
+    fn default() -> Self {
+        Self {
+            store_ptr: 0,
+            key: QString::from(""),
+            value: QVariant::default(),
+        }
+    }
+}
+
 #[cxx_qt::bridge]
 pub mod ffi_store_qml {
     unsafe extern "C++" {
@@ -115,6 +149,41 @@ pub mod ffi_store_qml {
     }
 
     extern "RustQt" {
+        // One stable bindable view of a single store key, mirroring Python's
+        // StoreBinding: a constant `key` property, a `value` property carrying
+        // notify (so QML bindings re-evaluate when the store changes) and
+        // `close()` to stop observing. Ownership transfers to the QML engine on
+        // first use, matching Python's CppOwnership.
+        // 单个 store 键的稳定可绑定视图，镜像 Python 的 StoreBinding：常量
+        // `key` 属性、携带 notify 的 `value` 属性（store 变化时 QML 绑定重新
+        // 求值），以及停止观察的 `close()`。所有权在首次使用时移交给 QML 引擎，
+        // 与 Python 的 CppOwnership 一致。
+        //
+        // Both qproperties sit on the type item with their Qt type and QML name
+        // (a qproperty on a fn item reads as an unsupported attribute), and the
+        // accessors come from the backing struct's same-named fields. NOTIFY
+        // derives `valueChanged`, which is the signal Python's StoreBinding
+        // emits; WRITE stays off because the generated `setValue` setter would
+        // collide with a second same-named member.
+        // 两条 qproperty 都带 Qt 类型与 QML 名声明在类型项上（挂在 fn 项上的
+        // qproperty 会被读作不支持的属性），访问器来自后备结构体的同名。NOTIFY
+        // 派生 `valueChanged`，正是 Python 的 StoreBinding 所发的信号；WRITE
+        // 关掉是因为生成的 `setValue` setter 会与第二个同名成员相撞。
+        #[qobject]
+        #[qproperty(QString, key, READ, CONSTANT)]
+        #[qproperty(QVariant, value, READ, NOTIFY)]
+        type StoreBinding = super::StoreBindingRust;
+
+        // No hand-written `setValue`: the `value` qproperty above generates the
+        // setter QML assigns through, and a second same-named member leaves moc
+        // unable to pick an overload. `close` stays explicit because it has no
+        // property counterpart.
+        // 不手写 `setValue`：上方 `value` qproperty 已生成 QML 赋值所用的
+        // setter，再来一个同名成员会让 moc 无法选择重载。`close` 保留显式声明，
+        // 因为它没有对应的属性。
+        #[qinvokable]
+        fn close(self: Pin<&mut StoreBinding>);
+
         #[qobject]
         type StoreQmlFacade = super::StoreQmlFacadeRust;
 
@@ -154,6 +223,7 @@ pub mod ffi_store_qml {
         fn name(self: Pin<&mut StoreQmlFacade>) -> QString;
 
     }
+
 
     unsafe extern "C++" {
         // Install one facade: connect this store's Qt changed signal to the
@@ -267,6 +337,48 @@ impl ffi_store_qml::StoreQmlFacade {
         // 存活。
         let rust: Pin<&mut StoreQmlFacadeRust> = cxx_qt::CxxQtType::rust_mut(facade);
         rust.store_ptr as *mut crate::ffi::Store
+    }
+}
+
+impl ffi_store_qml::StoreBinding {
+    /// Stop observing this key, mirroring Python's `StoreBinding.close()` which
+    /// closes the watch subscription. The C++ side disconnects the per-binding
+    /// changed connection registered at creation.
+    /// 停止观察本键，镜像 Python 的 `StoreBinding.close()`（关闭 watch 订阅）。
+    /// C++ 侧断开创建时登记的按键 changed 连接。
+    pub fn close(mut self: Pin<&mut Self>) {
+        let rust: Pin<&mut StoreBindingRust> =
+            cxx_qt::CxxQtType::rust_mut(self.as_mut());
+        if rust.store_ptr == 0 {
+            return;
+        }
+        let store = rust.store_ptr as *mut crate::ffi::Store;
+        unsafe {
+            crate::ffi::prism_store_binding_disconnect(store, &rust.key);
+        }
+    }
+
+    /// Stash the raw store address and the bound key before the object reaches
+    /// QML, exactly as the facade does before install.
+    /// 在对象到达 QML 前存入裸 store 地址与绑定键，与门面安装前的做法一致。
+    pub(crate) fn set_store_ptr(
+        mut self: Pin<&mut Self>,
+        store_ptr: usize,
+        key: &QString,
+    ) {
+        let mut rust: Pin<&mut StoreBindingRust> =
+            cxx_qt::CxxQtType::rust_mut(self.as_mut());
+        rust.store_ptr = store_ptr;
+        rust.key = key.clone();
+        // Refresh the cached value so QML reads the live state on first access,
+        // matching Python's binding which reads through to the store.
+        // 刷新缓存值使 QML 首次访问即读到活动状态，与 Python 的绑定向 store
+        // 透读的做法一致。
+        if rust.store_ptr != 0 {
+            let store = rust.store_ptr as *mut crate::ffi::Store;
+            rust.value =
+                unsafe { crate::ffi::prism_store_get_variant(store, &rust.key) };
+        }
     }
 }
 

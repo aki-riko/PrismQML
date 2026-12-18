@@ -56,6 +56,7 @@ mod system_tray;
 mod theme;
 mod updater;
 mod window;
+mod window_pages;
 
 // Android 探针状态机：随 cxx-qt staticlib 导出 prism_app_main（C++ 包装器
 // prism_host_android_main.cpp 调用）。模块在 Android 之外不编译，Windows
@@ -88,7 +89,8 @@ pub use single_instance::{
     ActivateRequestedCallback, SecondInstanceCallback, SingleInstance,
 };
 pub use store::{
-    BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
+    BatchGuard, GlobalWatchCallback, Store, StoreBinding, StoreValue, WatchCallback,
+    WatchGuard,
 };
 pub use store_qml::ffi_store_qml::StoreQmlFacade;
 pub use system_tray::{
@@ -105,7 +107,9 @@ pub use callbacks::{
 };
 pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};
-pub use window::{NavPosition, OverlaySource, PrewarmState, Window, WindowType};
+pub use window::{
+    NavPosition, OverlaySource, QueuedPageCreationState, Window, WindowType,
+};
 
 /// Test counters shared with the C++ self-check. Only available with the
 /// `selfcheck` feature; downstream code gets no raw FFI access.

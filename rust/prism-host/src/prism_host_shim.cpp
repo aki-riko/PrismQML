@@ -291,6 +291,14 @@ void prism_window_navigate_to(prism::Window &window, int index) {
 
 void prism_window_show(prism::Window &window) { window.show(); }
 
+bool prism_window_ensure_page(prism::Window &window, int index) {
+    return window.ensurePageVisible(index);
+}
+
+bool prism_window_has_page(prism::Window &window, int index) {
+    return window.hasPage(index);
+}
+
 void prism_app_set_application_icon(prism::App &app, const QString &icon,
                                     bool colored) {
     app.setApplicationIcon(icon, colored);

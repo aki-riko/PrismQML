@@ -251,6 +251,12 @@ int prism_window_add_page(prism::Window &window, const QString &url,
 void prism_window_navigate_to(prism::Window &window, int index);
 void prism_window_show(prism::Window &window);
 
+// 排队建页与页面查询的转发（宿主没有 Python 侧 PageManager，须在导航之外建页）。
+// Forwarding for queued creation and page queries (a host without the
+// Python-side PageManager creates pages outside of navigation).
+bool prism_window_ensure_page(prism::Window &window, int index);
+bool prism_window_has_page(prism::Window &window, int index);
+
 void prism_app_set_application_icon(prism::App &app, const QString &icon,
                                     bool colored);
 
@@ -404,6 +410,8 @@ bool prism_store_facade_install(std::size_t appAddress,
                                 const QString &name,
                                 const StoreQmlFacade &facade);
 StoreQmlFacade *prism_store_facade_create();
+class StoreBinding;
+std::size_t prism_store_binding_create();
 bool prism_store_facade_remove(const prism::Store &store);
 
 
@@ -412,6 +420,14 @@ bool prism_store_facade_remove(const prism::Store &store);
 QVariant prism_store_get_variant(prism::Store *store, const QString &key);
 void prism_store_set_variant(prism::Store *store, const QString &key,
                              const QVariant &value, bool force);
+
+// Per-key binding support used by Store::bind_qml (see store_qml.rs): one
+// watch per (store, key) plus its teardown, mirroring Python's StoreBinding
+// watch subscription and close().
+// Store::bind_qml（见 store_qml.rs）使用的按键绑定支持：每个 (store, 键) 一个
+// watch 及其拆除，镜像 Python 的 StoreBinding watch 订阅与 close()。
+bool prism_store_binding_watch(prism::Store *store, const QString &key);
+bool prism_store_binding_disconnect(prism::Store *store, const QString &key);
 // Keyed by the facade's handle-table id; the implementation resolves it
 // through the installed-entry tables. Returns empty containers for unknown
 // handles.
@@ -427,10 +443,7 @@ bool prism_window_set_parent_item(std::size_t child, std::size_t parent);
 std::size_t prism_window_content_item(std::size_t windowHandle);
 std::size_t prism_app_last_root_handle(std::size_t appAddress);
 
-void prism_store_facade_snapshot_keys(prism::Store *store,
-                                      QHash<QString, QVariant> &out);
-void prism_store_facade_snapshot_values(prism::Store *store,
-                                        QHash<QString, QVariant> &out);
+QMap<QString, QVariant> prism_store_facade_snapshot(prism::Store *store);
 
 bool prism_tray_set_about_to_show_callback(
     const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback);

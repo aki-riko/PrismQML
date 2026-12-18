@@ -154,6 +154,9 @@ pub(crate) mod ffi {
         fn prism_window_navigate_to(window: Pin<&mut Window>, index: i32);
         fn prism_window_show(window: Pin<&mut Window>);
 
+        fn prism_window_ensure_page(window: Pin<&mut Window>, index: i32) -> bool;
+        fn prism_window_has_page(window: Pin<&mut Window>, index: i32) -> bool;
+
         fn prism_app_set_application_icon(
             app: Pin<&mut App>,
             icon: &QString,
@@ -541,33 +544,38 @@ pub(crate) mod ffi {
             value: &QVariant,
             force: bool,
         );
-        // The two halves of the point-in-time state copy behind the facade's
-        // snapshot (Store::snapshot_keys/values). Returning the borrowed
-        // QHash view from Store::values() keeps every wrapper identical in
-        // shape to the proven prism_store_*_variant functions above.
-        // 门面快照的两半（Store::snapshot_keys/values）。返回借自
-        // Store::values() 的 QHash 视图，使每个包装与上方已验证成立的
-        // prism_store_*_variant 函数形状一致。
-        include!("cxx-qt-lib/qhash.h");
-        include!("cxx-qt-lib/qhash_QString_QVariant.h");
-        type QHashPair_QString_QVariant = cxx_qt_lib::QHashPair_QString_QVariant;
-        type QHash_QString_QVariant =
-            cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_QString_QVariant>;
-        // `&opaque C++ type` is not a supported cxx parameter, so the store
-        // arrives as a raw pointer like every other prism_store_* function
-        // here; the out-hash keeps the by-reference shape of the proven
-        // variant accessors above.
-        // cxx 不支持 `&不透明 C++ 类型` 参数，因此 store 与此处其他
-        // prism_store_* 函数一样以裸指针传入；输出哈希保留了上方已验证的
-        // 变体访问器的按引用形状。
-        unsafe fn prism_store_facade_snapshot_keys(
+        // One point-in-time copy of the live store, mirroring Python's
+        // StoreObject.snapshot() which returns the values dict as a
+        // QVariantMap. QMap<QString,QVariant> is the same bridge type the
+        // row getters above already cross with, so no parallel key/value
+        // lists are involved on either side.
+        // 活动 store 的时刻副本，镜像 Python 的 StoreObject.snapshot()
+        // （把 values 字典以 QVariantMap 返回）。QMap<QString,QVariant>
+        // 与上方行取值器已用于过界的桥接类型相同，因此两侧都不存在平行的
+        // 键/值列表。
+        unsafe fn prism_store_facade_snapshot(store: *mut Store)
+            -> QMap_QString_QVariant;
+
+        // Construct the generated binding QObject on the C++ side so Rust can
+        // pin it in place before handing ownership to the engine. It crosses
+        // as a raw address because each bridge module gets its own Rust type
+        // for the same cxx-qt class (the same convention App uses).
+        // 在 C++ 侧构造生成的绑定 QObject，使 Rust 能在把所有权交给引擎前原地
+        // 固定它。以裸地址过界，因为每个桥接模块为同一 cxx-qt 类得到各自的
+        // Rust 类型（与 App 所用惯例相同）。
+        unsafe fn prism_store_binding_create() -> usize;
+        // Watch registration for one key behind Store::bind_qml (see
+        // store_qml.rs), mirroring Python's StoreBinding watch subscription.
+        // Store::bind_qml（见 store_qml.rs）背后的按键 watch 登记，镜像
+        // Python 的 StoreBinding watch 订阅。
+        unsafe fn prism_store_binding_watch(
             store: *mut Store,
-            values: &mut QHash_QString_QVariant,
-        );
-        unsafe fn prism_store_facade_snapshot_values(
+            key: &QString,
+        ) -> bool;
+        unsafe fn prism_store_binding_disconnect(
             store: *mut Store,
-            values: &mut QHash_QString_QVariant,
-        );
+            key: &QString,
+        ) -> bool;
 
         fn prism_single_instance_new(
             app_id: &QString,

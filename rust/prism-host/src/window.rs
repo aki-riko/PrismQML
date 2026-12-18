@@ -46,14 +46,11 @@ pub enum NavPosition {
 pub struct Window<'a> {
     app: &'a mut App,
     ptr: usize,
-    /// Host-side lazy-loading mirror of Python's `_lazy_loading`; gates
-    /// prewarm_page like Python does.
-    /// Python `_lazy_loading` 的宿主侧镜像；像 Python 一样为 prewarm_page
-    /// 把关。
-    lazy_loading: bool,
-    /// Indices queued for prewarm creation, in queue order.
-    /// 排队等待预热创建的索引，按队列顺序。
-    prewarm_queue: Vec<i32>,
+    /// Lazy-loading state and the queued page-creation list; lives in
+    /// [`crate::window_pages`] because that module owns the scheduling.
+    /// 懒加载状态与排队建页列表；归属 [`crate::window_pages`]，因为调度由该模块
+    /// 持有。
+    lazy: crate::window_pages::LazyLoadingState,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -66,33 +63,14 @@ pub enum OverlaySource<'a> {
     Url(&'a str),
 }
 
-/// Diagnostic view of the prewarm queue, returned by
-/// [`Window::page_prewarm_state`].
-/// 预热队列的诊断视图，由 [`Window::page_prewarm_state`] 返回。
-pub struct PrewarmState<'a> {
-    lazy_loading: bool,
-    queued: &'a [i32],
-}
-
-impl PrewarmState<'_> {
-    /// Whether lazy loading is enabled. 懒加载是否启用。
-    pub fn lazy_loading(&self) -> bool {
-        self.lazy_loading
-    }
-
-    /// The queued indices in queue order. 按队列顺序的已排队索引。
-    pub fn queued(&self) -> &[i32] {
-        self.queued
-    }
-}
+pub use crate::window_pages::QueuedPageCreationState;
 
 impl<'a> Window<'a> {
     pub(crate) fn new(app: &'a mut App, ptr: usize) -> Self {
         Self {
             app,
             ptr,
-            lazy_loading: false,
-            prewarm_queue: Vec::new(),
+            lazy: crate::window_pages::LazyLoadingState::default(),
             _not_send_sync: PhantomData,
         }
     }
@@ -109,11 +87,19 @@ impl<'a> Window<'a> {
     }
 
     /// Pump pending events for up to `timeout_ms` milliseconds through the App
-    /// this window borrows. The wasm demo polls for lazily built page objects
-    /// from inside a timer callback with it.
-    /// 经本窗口借用的 App 泵送最多 `timeout_ms` 毫秒的待处理事件。wasm 示例在
-    /// 定时器回调内用它轮询懒加载的页面对象。
+    /// this window borrows, creating any queued page first. This is what makes
+    /// [`Window::queue_page_creation`] observable: the Rust host has no
+    /// independent timer of its own, so the event-loop turn the caller drives
+    /// is the only scheduler there is.
+    /// 经本窗口借用的 App 泵送最多 `timeout_ms` 毫秒的待处理事件，并先创建已排队
+    /// 的页面。这使 [`Window::queue_page_creation`] 可被观测：Rust 宿主没有自己的
+    /// 独立定时器，因此调用方驱动的这一轮事件循环就是唯一的调度器。
+    ///
+    /// The wasm demo polls for lazily built page objects from inside a timer
+    /// callback with it.
+    /// wasm 示例在定时器回调内用它轮询懒加载的页面对象。
     pub fn pump_events(&mut self, timeout_ms: i32) {
+        self.flush_queued_page_creation();
         self.app.pump_events(timeout_ms);
     }
 }
@@ -429,15 +415,14 @@ impl Window<'_> {
 
     /// Enable or disable lazy page loading, mirroring Python's
     /// `Window.setLazyLoading` (property write plus host-side state used by
-    /// the prewarm gate below).
+    /// the queue gate in [`crate::window_pages`]).
     /// 启用或停用页面懒加载，镜像 Python 的 `Window.setLazyLoading`（属性写入
-    /// 加上宿主侧状态，供下方预热门槛使用）。
+    /// 加上宿主侧状态，供 [`crate::window_pages`] 的队列门槛使用）。
     pub fn set_lazy_loading(&mut self, enabled: bool) {
-        self.lazy_loading = enabled;
         if let Some(root) = self.root_object() {
-            self.app
-                .set_property_bool(&root, "lazyLoading", enabled);
+            self.app.set_property_bool(&root, "lazyLoading", enabled);
         }
+        self.pages_mut().set_enabled(enabled);
     }
 
     /// The lazy-loading style index (0 = ring indicator, 1 = skeleton), the
@@ -451,49 +436,72 @@ impl Window<'_> {
         }
     }
 
-    /// Queue one page for prewarm creation without navigating to it, mirroring
-    /// Python's `prewarmPage`: refused (false) while lazy loading is off, for
-    /// the current page, or for an already created/queued index. Created pages
-    /// materialize on the next event-loop turn like Python's scheduled
-    /// prewarm; this facade performs the creation synchronously when the App
-    /// pumps events afterwards.
-    /// 把一个页面排队预热创建而不导航过去，镜像 Python 的 `prewarmPage`：懒加载
-    /// 关闭时、当前页、或已创建/已排队的索引被拒绝（false）。创建的页面在下一
-    /// 轮事件循环像 Python 排定的预热一样物化；本门面在 App 随后泵送事件时同步
-    /// 执行创建。
-    pub fn prewarm_page(&mut self, index: i32) -> bool {
-        if !self.lazy_loading || index < 0 || index == self.current_index() {
-            return false;
-        }
-        if self.prewarm_queue.contains(&index) {
-            return false;
-        }
-        self.prewarm_queue.push(index);
-        true
+    /// Queue one page for creation without navigating to it; see
+    /// [`crate::window_pages::QueuedPages::queue`] for the gates and the
+    /// missing-scheduler difference.
+    /// 把一个页面排队创建而不导航过去；门槛与缺失调度器的差异见
+    /// [`crate::window_pages::QueuedPages::queue`]。
+    pub fn queue_page_creation(&mut self, index: i32) -> bool {
+        self.pages_mut().queue(index)
     }
 
-    /// Remove one queued page from the prewarm queue; false when the index is
-    /// not queued. Mirrors Python's `cancelPagePrewarm` for the queued case.
-    /// 把一个排队页面移出预热队列；索引未排队时为 false。镜像 Python 的
+    /// Remove one queued page before it is created; false when the index is
+    /// not queued. Covers Python's `cancelPagePrewarm` queued case only.
+    /// 在页面被创建前把其移出队列；索引未排队时为 false。只覆盖 Python 的
     /// `cancelPagePrewarm` 的排队情形。
-    pub fn cancel_page_prewarm(&mut self, index: i32) -> bool {
-        let before = self.prewarm_queue.len();
-        self.prewarm_queue.retain(|queued| *queued != index);
-        self.prewarm_queue.len() < before
+    pub fn cancel_queued_page_creation(&mut self, index: i32) -> bool {
+        self.pages_mut().cancel(index)
     }
 
-    /// Diagnostic state of the prewarm queue, mirroring Python's
-    /// `pagePrewarmState`: whether lazy loading is on, how many indices are
-    /// queued and which they are. The Rust facade has no in-flight budget
-    /// accounting (Python's timer-driven scheduler does); see README.
-    /// 预热队列的诊断状态，镜像 Python 的 `pagePrewarmState`：懒加载是否开启、
-    /// 排队的索引数量与内容。Rust 门面没有在途预算核算（Python 的定时器驱动
-    /// 调度器有）；见 README。
-    pub fn page_prewarm_state(&self) -> PrewarmState<'_> {
-        PrewarmState {
-            lazy_loading: self.lazy_loading,
-            queued: &self.prewarm_queue,
-        }
+    /// Whether a page has already been created for this index. Mirrors the
+    /// `_pages` membership Python checks before queuing; false for a row that
+    /// holds no page.
+    /// 该索引的页面是否已创建。镜像 Python 排队前检查的 `_pages` 成员关系；
+    /// 该行不携带页面时为 false。
+    pub fn has_page_created(&mut self, index: i32) -> bool {
+        self.pages_mut().is_created(index)
+    }
+
+    /// Create one queued page now instead of waiting for the next event-loop
+    /// turn: the index leaves the queue exactly when its page comes into
+    /// existence. False when the index was not queued or creation failed.
+    /// 立即创建一个已排队的页面而不等下一轮事件循环：索引恰在其页面真的存在
+    /// 时离开队列。索引未排队或创建失败时为 false。
+    pub fn create_queued_page_now(&mut self, index: i32) -> bool {
+        self.pages_mut().create_now(index)
+    }
+
+    /// Create every queued page whose shell container exists, in queue order,
+    /// and report how many were created.
+    /// 按队列顺序创建容器已就绪的全部已排队页面，并报告建成的数量。
+    pub fn flush_queued_page_creation(&mut self) -> usize {
+        self.pages_mut().flush()
+    }
+
+    /// Diagnostic state of the queued-page list. This is the subset of
+    /// Python's `pagePrewarmState` the Rust host actually tracks — no
+    /// scheduling flag, in-flight index or budget accounting, because no
+    /// frame-budget scheduler runs here; see README.
+    /// 排队页面列表的诊断状态。这是 Python 的 `pagePrewarmState` 中 Rust 宿主
+    /// 真正跟踪的子集——没有调度标志、在途索引或预算核算，因为这里不跑帧预算
+    /// 调度器；见 README。
+    pub fn queued_page_creation_state(&self) -> QueuedPageCreationState<'_> {
+        self.lazy.state_view()
+    }
+
+    /// Borrow the lazy-loading state together with the window's address, so the
+    /// queue module can reach `prism::Window` through the same FFI.
+    /// 同时借用懒加载状态与窗口地址，使队列模块经同一 FFI 到达 `prism::Window`。
+    fn pages_mut(&mut self) -> crate::window_pages::QueuedPages<'_> {
+        // Read the navigation index before borrowing the state: current_index
+        // reaches through the App and would collide with that borrow.
+        // 先读导航索引再借状态：current_index 要经 App，与那次借用冲突。
+        let current = self.current_index();
+        crate::window_pages::QueuedPages::new(
+            &mut self.lazy,
+            self.ptr,
+            current,
+        )
     }
 
     /// The current navigation page index, mirroring Python's `currentIndex`
@@ -508,14 +516,46 @@ impl Window<'_> {
             .unwrap_or(-1)
     }
 
-    /// Re-show the window's splash surface after show(), mirroring Python's
-    /// `Window.showSplash`. No-op before the window exists.
-    /// 在 show() 之后重新显示窗口的启动表面，镜像 Python 的 `Window.showSplash`。
-    /// 窗口尚不存在时为空操作。
-    pub fn show_splash(&mut self) {
+    /// Configure and enable the window's splash surface, mirroring Python's
+    /// `Window.showSplash(icon, title, subtitle)`: it sets the recorded values
+    /// and turns the surface on before the window is shown. Empty strings keep
+    /// whatever was configured earlier, like Python's truthiness checks.
+    /// No-op before the window exists.
+    /// 配置并启用窗口的启动表面，镜像 Python 的
+    /// `Window.showSplash(icon, title, subtitle)`：它在窗口显示前写入这些值并
+    /// 打开该表面。空字符串保留此前配置的值，与 Python 的真值检查相同。窗口尚无
+    /// 存在时为空操作。
+    pub fn show_splash(&mut self, icon: &str, title: &str, subtitle: &str) {
+        ffi::prism_window_set_splash(
+            self.pin(),
+            true,
+            &QString::from(icon),
+            &QString::from(title),
+            &QString::from(subtitle),
+        );
+        // The C++ setSplash path only configures the pre-show splash; asking
+        // for a re-show through the pending-property channel covers the case
+        // where the window already exists, like Python's cached-and-flushed
+        // values do.
+        // C++ 的 setSplash 路径只配置 show 前的启动画面；经待处理属性通道请求
+        // 重新显示覆盖窗口已存在的场合，与 Python 缓存后冲刷的值行为一致。
         if let Some(root) = self.root_object() {
             _root_ffi::prism_window_show_splash(root.id());
         }
+    }
+
+    /// Turn the splash surface on or off without touching its recorded values,
+    /// mirroring Python's `Window.setSplash` switch half.
+    /// 打开或关闭启动表面而不改动其已记录的值，镜像 Python 的 `Window.setSplash`
+    /// 的开关半边。
+    pub fn set_splash_enabled(&mut self, enabled: bool) {
+        ffi::prism_window_set_splash(
+            self.pin(),
+            enabled,
+            &QString::from(""),
+            &QString::from(""),
+            &QString::from(""),
+        );
     }
 
     /// Window control over this host-created shell window, using the same

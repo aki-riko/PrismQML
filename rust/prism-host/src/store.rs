@@ -424,10 +424,11 @@ impl Store {
         // Ownership of the facade transferred to the engine. Keep the store
         // alive alongside it: the connect and every invokable borrow it until
         // the App tears down, exactly like Python retaining its wrapper.
-        // Remember the store address so snapshot_keys/values can resolve it.
+        // Remember the store address so bind_qml and the facade callbacks can
+        // resolve it again after this method forgets its receiver.
         // 门面所有权已交给引擎。让 store 随其共存：connect 与每个 invokable
         // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。记住 store
-        // 地址，使 snapshot_keys/values 能解析它。
+        // 地址，使 bind_qml 与门面回调在本方法 forget 接收者之后仍能解析它。
         INSTALLED_FACADE_HANDLES.with(|handles| {
             handles.borrow_mut().insert(store_ptr);
         });
@@ -437,42 +438,113 @@ impl Store {
     /// mirroring Python's `Store.values()` snapshot: read keys then values
     /// back-to-back (both run synchronously on the GUI thread). Empty before
     /// [`Store::register_qml`] or for an uninstalled store.
-    /// 暴露给 QML 的时刻状态副本的两半，镜像 Python 的 `Store.values()` 快照：
-    /// 先读键再紧接着读值（两者同步运行于 GUI 线程）。[`Store::register_qml`]
-    /// 之前或未安装的 store 为空。
-    pub fn snapshot_keys(&self) -> Vec<String> {
-        self.snapshot_hash(true)
-            .map(|hash| hash.iter().map(|(key, _)| key.to_string()).collect())
+    /// Return one stable bindable object for a key, mirroring Python's
+    /// `Store.bind(key)` (`python/state/store.py`): repeated calls for the same
+    /// key hand back the same object, whose `value` property carries notify so
+    /// QML can declare real bindings against it. Returns `None` when the store
+    /// has no QML engine to own the object.
+    /// 为一个键返回稳定的可绑定对象，镜像 Python 的 `Store.bind(key)`
+    /// （`python/state/store.py`）：同一键的重复调用交回同一个对象，其
+    /// `value` 属性携带 notify，因此 QML 可以对它声明真正的绑定。没有可供
+    /// 引擎持有该对象的 QML 引擎时返回 `None`。
+    pub fn bind_qml(&mut self, key: &str) -> Option<crate::StoreBinding> {
+        if self.raw().is_null() {
+            return None;
+        }
+        // Reuse the cached object for this key, exactly like Python's
+        // per-key binding cache. One App per process makes the thread-local
+        // slot exact, same as the installed-facade registry below.
+        // 复用本键已缓存的对象，与 Python 的按键绑定缓存一致。每进程一个
+        // App，线程本地槽位因此精确，与下方已安装门面登记表相同。
+        let store_address = self.raw() as usize;
+        if let Some(handle) = STORE_BINDING_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(&(store_address, key.to_owned()))
+                .copied()
+        }) {
+            return Some(crate::StoreBinding {
+                store_ptr: store_address,
+                object: handle,
+            });
+        }
+        // Construct on the C++ side and pin in place, then stash the raw
+        // address and key through the inherent setter before the object is
+        // handed anywhere — the same order register_qml uses for the facade.
+        // 在 C++ 侧构造并原地固定，随后在对象被交出去之前经固有 setter 存入
+        // 裸地址与键——与 register_qml 处理门面的顺序一致。
+        let raw_ptr = unsafe { ffi::prism_store_binding_create() };
+        if raw_ptr == 0 {
+            return None;
+        }
+        let ptr = raw_ptr as *mut _store_qml_ffi::StoreBinding;
+        if ptr.is_null() {
+            return None;
+        }
+        let mut object: Pin<Box<_store_qml_ffi::StoreBinding>> = unsafe {
+            Pin::new_unchecked(Box::from_raw(ptr))
+        };
+        _store_qml_ffi::StoreBinding::set_store_ptr(
+            Pin::as_mut(&mut object),
+            self.raw() as usize,
+            &QString::from(key),
+        );
+        // Register the observation before the object can reach QML, so the
+        // first store mutation after binding already notifies it.
+        // 在对象可能到达 QML 之前登记观察，使绑定后的首次 store 变更即通知它。
+        let watched = unsafe {
+            ffi::prism_store_binding_watch(self.raw(), &QString::from(key))
+        };
+        if !watched {
+            return None;
+        }
+        // The QObject leaks into the engine's ownership from here on: QML
+        // holds it through the returned handle until close() or teardown.
+        // Dropping this Pin would delete the C++ object out from under QML.
+        // 从这里起该 QObject 进入引擎所有权：QML 经返回句柄持有它直到
+        // close() 或拆除。drop 这个 Pin 会在 QML 之下删除 C++ 对象。
+        std::mem::forget(object);
+        STORE_BINDING_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert((store_address, key.to_owned()), ptr as usize);
+        });
+        Some(crate::StoreBinding {
+            store_ptr: store_address,
+            object: ptr as usize,
+        })
+    }
+
+    /// A point-in-time copy of the whole store, mirroring Python's
+    /// `StoreObject.snapshot()` (which returns `values()` as a QVariantMap).
+    /// The C++ shim assembles the map in one pass on the GUI thread; empty
+    /// before [`Store::register_qml`] or for an unregistered store.
+    /// 整个 store 的时刻副本，镜像 Python 的 `StoreObject.snapshot()`（把
+    /// `values()` 以 QVariantMap 返回）。C++ shim 在 GUI 线程一次性组装该
+    /// 映射；[`Store::register_qml`] 之前或未注册的 store 为空。
+    pub fn snapshot(&self) -> Vec<(String, crate::ffi::QVariant)> {
+        self.snapshot_map()
+            .map(|map| {
+                map.iter()
+                    .map(|(key, value)| (key.to_string(), value.clone()))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
-    pub fn snapshot_values(&self) -> Vec<crate::ffi::QVariant> {
-        self.snapshot_hash(false)
-            .map(|hash| hash.iter().map(|(_, value)| value.clone()).collect())
-            .unwrap_or_default()
-    }
-
-    /// A copy of the live store QHash, or None when the store was never
+    /// A copy of the live store map, or None when the store was never
     /// registered through [`Store::register_qml`]; the C++ side fills it
     /// synchronously on the GUI thread.
-    /// 活动 store QHash 的副本；未经 [`Store::register_qml`] 注册时为 None。
+    /// 活动 store 映射的副本；未经 [`Store::register_qml`] 注册时为 None。
     /// C++ 侧在 GUI 线程同步填充它。
-    fn snapshot_hash(&self, by_key: bool) -> Option<ffi::QHash_QString_QVariant> {
+    fn snapshot_map(&self) -> Option<ffi::QMap_QString_QVariant> {
         Self::is_registered(self)?;
-        // Safety: the out-hash lives only for this call; Store::values() keeps
-        // its QHash alive until the next mutation, and no mutation runs in
-        // between here and the C++ read.
-        // 安全性：输出哈希仅在本调用内存活；Store::values() 保有其 QHash 直到
-        // 下次变更，本处到 C++ 读取之间没有变更发生。
-        let mut hash = ffi::QHash_QString_QVariant::default();
-        unsafe {
-            if by_key {
-                ffi::prism_store_facade_snapshot_keys(self.raw(), &mut hash);
-            } else {
-                ffi::prism_store_facade_snapshot_values(self.raw(), &mut hash);
-            }
-        }
-        Some(hash)
+        // Safety: the returned map owns its data (cxx-qt moves it across);
+        // Store::values() stays alive until the next mutation and none runs
+        // between this call and the C++ read.
+        // 安全性：返回的映射持有自己的数据（cxx-qt 移动过界）；
+        // Store::values() 保活到下次变更，本调用到 C++ 读取之间没有变更。
+        Some(unsafe { ffi::prism_store_facade_snapshot(self.raw()) })
     }
 
     /// Whether this store went through [`Store::register_qml`], so its QML
@@ -483,6 +555,48 @@ impl Store {
         INSTALLED_FACADE_HANDLES
             .with(|handles| handles.borrow().contains(&(store.raw() as usize)).then_some(()))
     }
+}
+
+/// A stable handle to one per-key binding object created by
+/// [`Store::bind_qml`], mirroring Python's `Store.bind(key)` return value. QML
+/// reads `value`, writes through `setValue`, and stops observing with `close`
+/// on the underlying object; this handle only carries its addresses so the
+/// store can hand the same object back for repeated binds of one key. The
+/// object itself outlives this handle until `close()` or App teardown.
+/// 指向 [`Store::bind_qml`] 创建的一个按键绑定对象的稳定句柄，镜像 Python 的
+/// `Store.bind(key)` 返回值。QML 在底层对象上读 `value`、经 `setValue` 写入、
+/// 以 `close` 停止观察；本句柄只承载其地址，使 store 能对同一键的重复 bind
+/// 交回同一个对象。对象本身比本句柄活得更久，直到 `close()` 或 App 拆除。
+#[derive(Clone, Copy, Debug)]
+pub struct StoreBinding {
+    pub(crate) store_ptr: usize,
+    pub(crate) object: usize,
+}
+
+impl StoreBinding {
+    /// Raw address of the binding QObject this handle refers to; never zero
+    /// for a handle returned by [`Store::bind_qml`].
+    /// 本句柄所指绑定 QObject 的裸地址；[`Store::bind_qml`] 返回的句柄绝不为零。
+    pub fn address(&self) -> usize {
+        self.object
+    }
+
+    /// Raw address of the observed `prism::Store`.
+    /// 被观察的 `prism::Store` 的裸地址。
+    pub fn store_address(&self) -> usize {
+        self.store_ptr
+    }
+}
+
+thread_local! {
+    /// Binding objects per (raw store address, key), filled by bind_qml; the
+    /// GUI-thread-only table that mirrors Python's per-key binding cache.
+    /// 每个 (裸 store 地址, 键) 的绑定对象，由 bind_qml 填入；镜像 Python
+    /// 按键绑定缓存的仅 GUI 线程表。
+    static STORE_BINDING_CACHE: std::cell::RefCell<std::collections::HashMap<
+        (usize, String),
+        usize,
+    >> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 thread_local! {

@@ -25,6 +25,7 @@
 #include <QQmlContext>
 #include <QCoreApplication>
 #include <QHash>
+#include <QMap>
 #include <QMetaObject>
 #include <QObject>
 #include <QString>
@@ -91,7 +92,6 @@ std::unordered_map<std::uintptr_t, std::uintptr_t> g_storeFacadeEntries;
 std::mutex g_storeUnwatchMutex;
 std::uint64_t g_storeNextToken = 1;
 std::unordered_map<std::uint64_t, std::function<void()>> g_storeUnwatch;
-
 }  // namespace
 
 std::unique_ptr<prism::Store> prism_store_new(const QString &name) {
@@ -302,12 +302,10 @@ bool prism_store_facade_install(std::size_t appAddress,
     QObject::connect(store->qtSignals(), &prism::StoreSignals::changed, facade,
                      [facade](const QString &key, const QVariant &newValue,
                               const QVariant &oldValue) {
-                         fprintf(stderr, "DBG store-side changed lambda fired\n");
                          const QString keyCopy = key;
                          const QVariant newValueCopy = newValue;
                          const QVariant oldValueCopy = oldValue;
                          facade->changed(keyCopy, newValueCopy, oldValueCopy);
-                         fprintf(stderr, "DBG facade changed signal emitted\n");
                      });
     engine->rootContext()->setContextProperty(name, facade);
     g_storeFacadeEntries.emplace(reinterpret_cast<std::uintptr_t>(store),
@@ -316,6 +314,20 @@ bool prism_store_facade_install(std::size_t appAddress,
 }
 
 StoreQmlFacade *prism_store_facade_create() { return new StoreQmlFacade(); }
+
+// Same construction path for the per-key binding object: the C++ side creates
+// it so Rust can pin it in place before handing ownership to the engine, which
+// is how register_qml handles the facade.
+// 按键绑定对象走同一构造路径：C++ 侧创建它，以便 Rust 原地固定后再把所有权
+// 交给引擎——register_qml 处理门面的方式正是如此。
+// The address form matches how the App crosses this boundary: cxx generates
+// the forwarding shim from the declared return type, so the C++ definition
+// must return the same width.
+// 地址形式与 App 过界的方式一致：cxx 按声明的返回类型生成转发壳，因此 C++
+// 定义必须返回同样的宽度。
+std::size_t prism_store_binding_create() {
+    return reinterpret_cast<std::size_t>(new StoreBinding());
+}
 
 bool prism_store_facade_remove(const prism::Store &storeRef) {
     return g_storeFacadeEntries.erase(
@@ -338,18 +350,117 @@ void prism_store_set_variant(prism::Store *store, const QString &key,
         store->set(key, value, force);
 }
 
-// The two snapshot halves copy the same QHash into the caller's out-hash;
-// both run synchronously on the GUI thread, so the pairs stay consistent.
-// 快照两半把同一 QHash 复制进调用方的输出哈希；两者同步运行于 GUI 线程，
-// 因此键值对保持一致。
-void prism_store_facade_snapshot_keys(prism::Store *store,
-                                      QHash<QString, QVariant> &out) {
-    if (store)
-        out = store->values();
+// ==================== Per-key bindings 按键绑定 ====================
+
+namespace {
+
+// One entry per (store address, key): the unwatch closure returned by
+// prism::Store::watch, which is what Python's StoreBinding.close() drops.
+// 每个 (store 地址, 键) 一条：prism::Store::watch 返回的 unwatch 闭包，即
+// Python 的 StoreBinding.close() 所丢弃的东西。
+struct StoreBindingKey {
+    std::uintptr_t store;
+    QString key;
+};
+
+// std::unordered_map requires equality as well as hashing, so both are
+// defined for the same pair.
+// std::unordered_map 同时要求相等性与哈希，因此为同一键值对都给出定义。
+bool operator==(const StoreBindingKey &left, const StoreBindingKey &right) {
+    return left.store == right.store && left.key == right.key;
 }
 
-void prism_store_facade_snapshot_values(prism::Store *store,
-                                        QHash<QString, QVariant> &out) {
-    if (store)
-        out = store->values();
+struct StoreBindingKeyHash {
+    std::size_t operator()(const StoreBindingKey &entry) const noexcept {
+        return std::hash<std::uintptr_t>()(entry.store) ^
+               std::hash<QString>()(entry.key);
+    }
+};
+
+using StoreBindingUnwatch = std::function<void()>;
+
+std::unordered_map<StoreBindingKey, StoreBindingUnwatch, StoreBindingKeyHash>
+    g_storeBindings;
+
+} // namespace
+
+
+// Register one observation for a single key that re-emits the store's changed
+// signal filtered to that key, mirroring Python's StoreBinding, whose watch
+// callback emits its own valueChanged only for the bound key. Returns false
+// when the store is null or the key is already observed.
+// 为单个键登记一次观察，把 store 的 changed 信号过滤到该键后重发，镜像 Python
+// 的 StoreBinding——其 watch 回调只为绑定的键发出自己的 valueChanged。store
+// 为空或该键已被观察时返回 false。
+bool prism_store_binding_watch(prism::Store *store, const QString &key) {
+    if (!store)
+        return false;
+    const StoreBindingKey entryKey{
+        reinterpret_cast<std::uintptr_t>(store), key};
+    if (g_storeBindings.count(entryKey) != 0)
+        return false;
+    // Capture by value: Qt stores the functor inside its connection, and a
+    // parameter-bound reference would dangle once the emitter finishes.
+    // 按值捕获：Qt 把 functor 存进连接内部；绑定参数的引用会在发射方结束后
+    // 悬空。
+    const QString keyCopy = key;
+    prism::StoreSignals *signalEmitter = store->qtSignals();
+    // Build the watcher as its own named value first: nesting a multi-line
+    // lambda inside the emplace argument list trips MSVC's parser even under
+    // -permissive-, which reported "public" at the parameter line.
+    // 先把 watch 回调构造成具名值：把多行 lambda 嵌进 emplace 的实参列表会让
+    // MSVC 的解析器出错（即使在 -permissive- 下），曾在参数行上报 "public"。
+    prism::Store::KeyWatcher watcher =
+        [signalEmitter, keyCopy](const QVariant &newValue,
+                                         const QVariant &oldValue) {
+            const QVariant newCopy = newValue;
+            const QVariant oldCopy = oldValue;
+            // `emit` expands to nothing but reads as a keyword usable only in
+            // QObject member context; a plain lambda cannot use it, so call
+            // the signal like any other member function.
+            // `emit` 展开为空但只能用于 QObject 成员上下文；普通 lambda 用不了
+            // 它，因此像调用普通成员函数那样调用该信号。
+            signalEmitter->changed(keyCopy, newCopy, oldCopy);
+        };
+    g_storeBindings.emplace(entryKey, store->watch(keyCopy, watcher));
+    return true;
+}
+
+// Drop the observation registered for one key, mirroring Python's
+// StoreBinding.close(). Returns false when nothing was watching it.
+// 丢弃为某个键登记的观察，镜像 Python 的 StoreBinding.close()。无观察者时
+// 返回 false。
+bool prism_store_binding_disconnect(prism::Store *store, const QString &key) {
+    if (!store)
+        return false;
+    const StoreBindingKey entryKey{
+        reinterpret_cast<std::uintptr_t>(store), key};
+    const auto entry = g_storeBindings.find(entryKey);
+    if (entry == g_storeBindings.cend())
+        return false;
+    entry->second();
+    g_storeBindings.erase(entry);
+    return true;
+}
+
+// One point-in-time copy of the live QHash, mirroring Python's
+// StoreObject.snapshot() which returns the values() dict as a QVariantMap.
+// The map crosses cxx-qt as QMap<QString,QVariant> (the same bridge type the
+// stage-1 row getters use), so no parallel key/value lists are involved.
+// 活动 QHash 的时刻副本，镜像 Python 的 StoreObject.snapshot()（把 values()
+// 以 QVariantMap 返回）。该映射经 cxx-qt 以 QMap<QString,QVariant> 过界——
+// 与阶段 1 的行取值器同一桥接类型——因此不存在平行的键/值列表。
+QMap<QString, QVariant> prism_store_facade_snapshot(prism::Store *store) {
+    if (!store)
+        return QMap<QString, QVariant>();
+    // Store keeps its state in a QHash while the cxx boundary carries
+    // QMap<QString,QVariant>; reinserting the pairs keeps the crossing type
+    // stable and costs one hash walk on a diagnostic path.
+    // Store 以 QHash 保存状态，而 cxx 边界承载 QMap<QString,QVariant>；重新
+    // 插入键值对使过界类型稳定，代价是诊断路径上的一次哈希遍历。
+    QMap<QString, QVariant> out;
+    const QHash<QString, QVariant> values = store->values();
+    for (auto it = values.cbegin(); it != values.cend(); ++it)
+        out.insert(it.key(), it.value());
+    return out;
 }
