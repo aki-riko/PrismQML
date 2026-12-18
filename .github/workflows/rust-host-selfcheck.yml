@@ -48,7 +48,8 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --example root_probe --features selfcheck
+          --example basic --example gallery --example root_probe
+          --bin task_runner_probe --features selfcheck
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -171,6 +172,33 @@ jobs:
             throw "root probe emitted a FAIL check"
           }
           Write-Host "ROOT_PROBE_OK"
+      # Phase-3 background task pool probe: one process per mode covering
+      # delivery back on the GUI thread, cancellation, failure payload, panic
+      # containment, progress, the dedicated-thread backend, the exit guard
+      # and REQUIRE_AVAILABLE rejection. Any FAIL line fails the job.
+      # 阶段 3 后台任务池探针：每模式一个进程，覆盖回投 GUI 线程、取消、失败
+      # 载荷、panic 兜底、进度、独立线程后端、退出守卫与 REQUIRE_AVAILABLE
+      # 拒绝。任何 FAIL 行即失败。
+      - name: Run task pool probe
+        shell: pwsh
+        run: |
+          $exe = ".artifacts/rust/target/release/task_runner_probe.exe"
+          $modes = @("success","failure","cancel-running","cancel-queued",
+                     "panic","progress","thread-backend","exit-guard","rejection")
+          foreach ($mode in $modes) {
+            $log = ".artifacts/rust/prism-host/task-probe-$mode.out"
+            & $exe $mode *>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) {
+              throw "task probe mode $mode failed with exit code $LASTEXITCODE"
+            }
+            if (-not (Select-String -Path $log -Pattern "TASK_RUNNER_PROBE_OK" -SimpleMatch)) {
+              throw "task probe mode $mode missing TASK_RUNNER_PROBE_OK"
+            }
+            if (Select-String -Path $log -Pattern "\sFAIL\s" -Quiet) {
+              throw "task probe mode $mode emitted a FAIL check"
+            }
+          }
+          Write-Host "TASK_POOL_PROBE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4

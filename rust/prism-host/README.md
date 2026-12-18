@@ -318,6 +318,7 @@ control.show_maximized();
 | `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
 | `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
 | `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
+| `run_in_pool(closure, on_done)` / `run_in_thread(...)` → `TaskHandle`（`state` / `cancel` / `cancel_requested` / `wait` / `progress` / `failure` / `report_progress` / `id`）；`submit(..., backend, policy, priority)`；`shutdown_tasks(timeout)` → `ShutdownReport`；`set_max_thread_count(n)`；`TaskOutcome`（`Succeeded` / `Failed(TaskFailure)` / `Cancelled`） | `prism::TaskControl` / `prism::taskRunner::shutdownTasks` / `globalTaskPool`（C++ 新增，镜像 Python `core/task_runner.py`：池与独立线程两种后端、协作取消、排队取消即时结算、REQUIRE_AVAILABLE 拒绝、失败载荷、进度上报、5000ms 退出守卫）。泛型结果不过 FFI——留在 Rust 自有槽中，完成回调经 Qt 排队连接在 GUI 线程调用，panic 由 `catch_unwind` 兜住 |
 
 ### 托盘（R4-B）
 
