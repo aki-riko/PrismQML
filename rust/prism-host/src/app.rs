@@ -35,7 +35,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// `App` 既不是 `Send` 也不是 `Sync`：Qt GUI 对象必须留在创建它的线程上。
 ///
 /// ```compile_fail,E0505
-/// use prism_host::{App, WindowType};
+/// use prismqml::{App, WindowType};
 ///
 /// let mut app = App::new(None, None, None).unwrap();
 /// let mut window = app.create_window(WindowType::Bar);
@@ -45,7 +45,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::App>();
+/// assert_send::<prismqml::App>();
 /// ```
 pub struct App {
     inner: UniquePtr<ffi::App>,
@@ -100,7 +100,7 @@ impl App {
     /// 创建由 App 拥有的托盘图标；返回句柄借用 App，不能比 App 活得久。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None).unwrap();
     /// let tray = app.create_system_tray_icon("", "", true);
     /// drop(app);
     /// tray.show();
@@ -126,7 +126,7 @@ impl App {
     /// 返回 `None`。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prism_host::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None).unwrap();
     /// let updater = app.enable_auto_update("owner/name", "1.0.0", "Setup").unwrap();
     /// drop(app);
     /// updater.check_for_update();
@@ -163,8 +163,8 @@ impl App {
     /// 因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prism_host::App::new(None, None, None).unwrap();
-    /// let model = prism_host::TableListModel::new().unwrap();
+    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let model = prismqml::TableListModel::new().unwrap();
     /// app.register_table_model("tableModel", model);
     /// let _ = model.count();
     /// ```
@@ -190,8 +190,8 @@ impl App {
     /// 消费，因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prism_host::App::new(None, None, None).unwrap();
-    /// let model = prism_host::SqlListModel::new().unwrap();
+    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let model = prismqml::SqlListModel::new().unwrap();
     /// app.register_sql_model("sqlModel", model);
     /// let _ = model.count();
     /// ```

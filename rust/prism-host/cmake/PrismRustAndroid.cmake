@@ -131,7 +131,7 @@ add_custom_target(prism_host_android_rust ALL
     COMMAND ${_prism_rust_cargo_cmd}
     WORKING_DIRECTORY "${_prism_rust_host_cmake_dir}"
     BYPRODUCTS
-        "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprism_host.a"
+        "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprismqml.a"
     DEPENDS "${_prism_rust_host_cmake_dir}/build.rs"
             "${_prism_rust_host_cmake_dir}/src/bridge.rs"
             "${_prism_rust_host_cmake_dir}/examples/basic.rs"
@@ -187,7 +187,7 @@ add_subdirectory(
 # configure 的 build.ninja 里没有 -llog，Qt 的 Android 部署通常会自动加上
 # ——在 CI Linux runner 上核实而不是假设（CI run 49521972076 暴露了缺符号）。
 target_link_libraries(prism_host_android PRIVATE
-    "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprism_host.a"
+    "${_prism_rust_target_dir}/${_prism_android_rust_triple}/release/libprismqml.a"
     prism
     log)
 

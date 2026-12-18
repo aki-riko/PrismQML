@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use prism_host::{App, SqlListModel, StoreValue};
+use prismqml::{App, SqlListModel, StoreValue};
 
 fn create_app() -> App {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -77,7 +77,7 @@ fn main() {
     // QSqlDatabase needs a QCoreApplication, so create the App first.
     // QSqlDatabase 需要 QCoreApplication，因此先创建 App。
     let app = create_app();
-    if !prism_host::selfcheck::create_model_probe_database(&db_path) {
+    if !prismqml::selfcheck::create_model_probe_database(&db_path) {
         println!("MODEL_PROBE_FAIL database creation");
         std::process::exit(1);
     }

@@ -67,7 +67,7 @@ impl Default for TrayActionOptions {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::SystemTray<'static>>();
+/// assert_send::<prismqml::SystemTray<'static>>();
 /// ```
 pub struct SystemTray<'a> {
     _app: &'a mut App,

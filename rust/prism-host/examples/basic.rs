@@ -4,8 +4,8 @@
 // 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
 
 //! R1 example: a downstream app defines its own cxx-qt QObject, registers it
-//! through `prism_host::App`, and drives a WindowsBar window from pure Rust.
-//! R1 示例：下游应用定义自己的 cxx-qt QObject，经 `prism_host::App` 注册，
+//! through `prismqml::App`, and drives a WindowsBar window from pure Rust.
+//! R1 示例：下游应用定义自己的 cxx-qt QObject，经 `prismqml::App` 注册，
 //! 并用纯 Rust 驱动 WindowsBar 窗口。
 
 #![allow(non_snake_case)]
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use cxx_qt_lib::QString;
-use prism_host::{App, ModelRow, NavPosition, SqlListModel, Store, StoreValue, TableListModel, WindowType};
+use prismqml::{App, ModelRow, NavPosition, SqlListModel, Store, StoreValue, TableListModel, WindowType};
 
 /// R4-A acceptance for the Logger and Store bindings.
 /// R4-A 的 Logger 与 Store 绑定验收。
@@ -25,7 +25,7 @@ use prism_host::{App, ModelRow, NavPosition, SqlListModel, Store, StoreValue, Ta
 /// own warning/error lines are not counted as host warnings.
 /// 在自检安装 Qt 消息处理器之前执行，避免探针自身的 warning/error 被计入宿主告警。
 fn check_logger_and_store() {
-    use prism_host::logger;
+    use prismqml::logger;
 
     logger::set_level(logger::Level::Debug);
     logger::debug("r4a probe debug", "R4A");
@@ -313,13 +313,13 @@ fn main() {
 
     // Icon facade acceptance: real path, theme color, resource-root round-trip.
     // 图标门面验收：真实路径、主题颜色、资源根往返。
-    let icon_failures = prism_host::selfcheck::run_icon_checks(&mut app);
+    let icon_failures = prismqml::selfcheck::run_icon_checks(&mut app);
 
-    if !app.on_pause(|| prism_host::selfcheck::callback_hit(4, 0)) {
+    if !app.on_pause(|| prismqml::selfcheck::callback_hit(4, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL pause callback registration failed");
         std::process::exit(2);
     }
-    if !app.on_resume(|| prism_host::selfcheck::callback_hit(5, 0)) {
+    if !app.on_resume(|| prismqml::selfcheck::callback_hit(5, 0)) {
         eprintln!("HOST_SELFCHECK_FAIL resume callback registration failed");
         std::process::exit(2);
     }
@@ -386,7 +386,7 @@ fn main() {
         // R4-C：SQLite 探针数据库，以及绑定到 QML 的 OFFSET 路径模型。
         let db_path = artifact_dir.join("model-probe.db");
         let db_text = db_path.to_string_lossy().into_owned();
-        if !prism_host::selfcheck::create_model_probe_database(&db_text) {
+        if !prismqml::selfcheck::create_model_probe_database(&db_text) {
             eprintln!("HOST_SELFCHECK_FAIL model database creation failed");
             std::process::exit(2);
         }
@@ -431,19 +431,19 @@ fn main() {
     window.set_caption_action("Settings", "Probe action", true, true);
 
     if !window.on_bottom_item_clicked(|index| {
-        prism_host::selfcheck::callback_hit(0, index);
+        prismqml::selfcheck::callback_hit(0, index);
     }) {
         eprintln!("HOST_SELFCHECK_FAIL bottom callback registration failed");
         std::process::exit(2);
     }
     if !window.on_current_page_changed(|index| {
-        prism_host::selfcheck::callback_hit(9, index);
+        prismqml::selfcheck::callback_hit(9, index);
     }) {
         eprintln!("HOST_SELFCHECK_FAIL current page callback registration failed");
         std::process::exit(2);
     }
     if !window.on_caption_action_triggered(|| {
-        prism_host::selfcheck::callback_hit(1, 0);
+        prismqml::selfcheck::callback_hit(1, 0);
         panic!("probe callback panic");
     }) {
         eprintln!("HOST_SELFCHECK_FAIL caption callback registration failed");
@@ -455,13 +455,13 @@ fn main() {
         if count == 0 {
             // A panicking close handler must fail closed (window stays open).
             // panic 的关闭回调必须 fail-closed（窗口保持打开）。
-            prism_host::selfcheck::callback_hit(2, 0);
+            prismqml::selfcheck::callback_hit(2, 0);
             panic!("probe closing panic");
         } else if count == 1 {
             event.ignore();
-            prism_host::selfcheck::callback_hit(2, 0);
+            prismqml::selfcheck::callback_hit(2, 0);
         } else {
-            prism_host::selfcheck::callback_hit(3, 0);
+            prismqml::selfcheck::callback_hit(3, 0);
         }
     }) {
         eprintln!("HOST_SELFCHECK_FAIL closing callback registration failed");
@@ -547,7 +547,7 @@ fn main() {
     );
     // Attribution experiment: self-check window phase is done.
     // 归因实验：自检窗口阶段结束。
-    prism_host::selfcheck::set_warning_phase(1);
+    prismqml::selfcheck::set_warning_phase(1);
     // The window handle borrows App; release it before creating the tray.
     // 窗口句柄借用 App；创建托盘前先释放。
     drop(window);
@@ -562,20 +562,20 @@ fn main() {
             "PrismQML Rust host probe",
             true,
         );
-        if !tray.on_activated(|reason| prism_host::selfcheck::callback_hit(6, reason)) {
+        if !tray.on_activated(|reason| prismqml::selfcheck::callback_hit(6, reason)) {
             eprintln!("HOST_SELFCHECK_FAIL tray activated callback registration failed");
             std::process::exit(2);
         }
-        if !tray.on_message_clicked(|| prism_host::selfcheck::callback_hit(7, 0)) {
+        if !tray.on_message_clicked(|| prismqml::selfcheck::callback_hit(7, 0)) {
             eprintln!("HOST_SELFCHECK_FAIL tray message callback registration failed");
             std::process::exit(2);
         }
-        let mut tray_options = prism_host::TrayActionOptions::default();
+        let mut tray_options = prismqml::TrayActionOptions::default();
         tray_options.action_id = "probe-action".to_owned();
         tray_options.checkable = true;
         tray_options.tool_tip = "Probe action".to_owned();
         tray.add_action("Probe action", tray_options, || {
-            prism_host::selfcheck::callback_hit(8, 0)
+            prismqml::selfcheck::callback_hit(8, 0)
         });
         tray_failures = tray.run_tray_checks();
         // Always remove the icon; the C++ checks also hide it.
@@ -590,7 +590,7 @@ fn main() {
     // 退出前销毁 prism::App（连同 QML 引擎与 QApplication），让 Qt 干净退出。
     // Attribution experiment: everything from here is App teardown.
     // 归因实验：从这里开始都是 App 拆解阶段。
-    prism_host::selfcheck::set_warning_phase(2);
+    prismqml::selfcheck::set_warning_phase(2);
     drop(app);
 
     // R4-C: the SqlListModel connections must be closed with the engine so the
@@ -612,7 +612,7 @@ fn main() {
     // 仅用于观测：退出阶段的告警发生在最后一次 CHECK 之后。
     println!(
         "SHUTDOWN warnings={}",
-        prism_host::selfcheck::warning_count()
+        prismqml::selfcheck::warning_count()
     );
     let final_code = if exit_code == 0 && tray_failures == 0 && db_removed && icon_failures == 0 {
         0

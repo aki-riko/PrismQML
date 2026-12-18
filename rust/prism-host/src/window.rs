@@ -40,7 +40,7 @@ pub enum NavPosition {
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::Window<'static>>();
+/// assert_send::<prismqml::Window<'static>>();
 /// ```
 pub struct Window<'a> {
     app: &'a mut App,

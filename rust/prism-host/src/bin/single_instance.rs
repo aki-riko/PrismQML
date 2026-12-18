@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use prism_host::{App, SingleInstance};
+use prismqml::{App, SingleInstance};
 
 const APP_ID: &str = "prism.r4a.single-instance-probe";
 
@@ -43,7 +43,7 @@ fn run_first() -> i32 {
     let mut app = create_app();
     let single = match SingleInstance::new(&app, APP_ID, || {
         SECOND_SEEN.fetch_add(1, Ordering::SeqCst);
-        prism_host::quit();
+        prismqml::quit();
     }) {
         Ok(single) => single,
         Err(error) => {

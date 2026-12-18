@@ -23,7 +23,7 @@ use std::rc::Rc;
 #[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
-use prism_host::{selfcheck, App, Updater};
+use prismqml::{selfcheck, App, Updater};
 
 /// Marker wait after the event loop exits, for the detached installer.
 /// macOS skips the marker wait entirely (see run_installer_mode), so the
@@ -202,7 +202,7 @@ fn run_installer_mode(
                 println!("CHECK updater runInstallerAndQuit FAIL error={error}");
                 // Avoid hanging the probe if the product refused to launch.
                 // 产品拒绝启动时避免探针挂死。
-                prism_host::quit();
+                prismqml::quit();
             }
         });
     }

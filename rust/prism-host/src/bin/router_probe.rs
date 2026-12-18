@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use prism_host::{App, DbRouter, SqlListModel, StoreValue};
+use prismqml::{App, DbRouter, SqlListModel, StoreValue};
 
 // Routes by the single bind parameter: 0 = both shards, 1 = shard A,
 // 2 = shard B, anything else = no shard.
@@ -138,8 +138,8 @@ fn main() {
 
     // Shard A holds even ids (2, 4, 6), shard B odd ids (1, 3, 5).
     // shard A 存偶数 id（2、4、6），shard B 存奇数 id（1、3、5）。
-    let created = prism_host::selfcheck::create_router_shard_database(&shard_a, 2, 2, 3)
-        && prism_host::selfcheck::create_router_shard_database(&shard_b, 1, 2, 3);
+    let created = prismqml::selfcheck::create_router_shard_database(&shard_a, 2, 2, 3)
+        && prismqml::selfcheck::create_router_shard_database(&shard_b, 1, 2, 3);
     if !created {
         println!("ROUTER_PROBE_FAIL database creation");
         std::process::exit(1);

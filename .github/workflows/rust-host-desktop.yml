@@ -12,6 +12,7 @@ on:
       - "rust/**"
       - "cpp/**"
       - "prismqml/PrismQML/**"
+      - "scripts/stage_rust_crate.py"
       - ".github/workflows/rust-host-desktop.yml"
   workflow_dispatch:
 
@@ -170,6 +171,21 @@ jobs:
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
           --example basic --example gallery --features selfcheck
+      # crates.io package gate: stage the crate with its vendored C++/QML
+      # sources and let `cargo package` build the packed tarball in isolation,
+      # proving the published crate compiles without the repository tree.
+      # Linux only: one platform proves the file set, and macOS runner
+      # capacity is scarce.
+      # crates.io 发布包门禁：连同内置的 C++/QML 源码暂存 crate，由 `cargo package`
+      # 隔离编译打出的包，证明发布 crate 脱离仓库源码树也能编译。只在 Linux 跑：
+      # 文件集一个平台即可证明，macOS runner 容量紧张。
+      - name: Verify crates.io package builds (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          STAGE="$(python scripts/stage_rust_crate.py --print-dir | tail -n 1)"
+          cd "$STAGE"
+          cargo package --locked
       - name: Run real-window selfcheck (with compiler trace)
         shell: bash
         run: |

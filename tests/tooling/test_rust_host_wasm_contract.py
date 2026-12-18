@@ -100,7 +100,7 @@ def test_demo_crate_is_a_staticlib_wasm_crate():
     # the prism archive, and the links key exports the cxx-qt initializers.
     # path 依赖宿主 crate：其 build.rs 编译 shim 与 prism 归档，links 键导出
     # cxx-qt 初始化器。
-    assert 'prism-host = { path = ".." }' in cargo
+    assert 'prismqml = { path = ".." }' in cargo
     # panic=abort in this workspace root's profiles: the wasm link stays on
     # the Emscripten JS-SjLj EH model (Qt's C libraries need
     # `emscripten_longjmp`), so the Rust CGUs must not reference the wasm EH

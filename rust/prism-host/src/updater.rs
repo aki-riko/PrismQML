@@ -29,7 +29,7 @@ use crate::ffi;
 ///
 /// ```compile_fail,E0277
 /// fn assert_send<T: Send>() {}
-/// assert_send::<prism_host::Updater<'static>>();
+/// assert_send::<prismqml::Updater<'static>>();
 /// ```
 pub struct Updater<'a> {
     app: &'a mut App,

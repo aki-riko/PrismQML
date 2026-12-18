@@ -16,7 +16,7 @@
 #   find_package(prism CONFIG) 失败——build.rs 的 prism 构建在 cargo
 #   OUT_DIR，未安装，prismConfig.cmake 不存在。
 # - prism-host 静态库（cargo rustc --crate-type staticlib 产物
-#   libprism_host.a）由工作流传完整路径（-DPRISM_HOST_LIBRARY=）直接链接：
+#   libprismqml.a）由工作流传完整路径（-DPRISM_HOST_LIBRARY=）直接链接：
 #   build.rs 的
 #   rustc-link-lib=static=prism 只影响 rustc 自身链接（bin 路线，已废），
 #   staticlib 不内联依赖，prism 符号由本工程的 prism 目标提供，无重复。
@@ -26,7 +26,7 @@
 # from the unmodified cpp/ tree (add_subdirectory, options matching build.rs:
 # demo/gallery/tests/mobile-verify all off; CI evidence: find_package(prism
 # CONFIG) failed because build.rs's prism build lives in cargo's OUT_DIR and
-# is never installed). The prism-host static library (libprism_host.a from
+# is never installed). The prism-host static library (libprismqml.a from
 # cargo rustc --crate-type staticlib) is linked directly via the workflow's
 # -DPRISM_HOST_LIBRARY=<full path>: build.rs's rustc-link-lib=static=prism
 # only affected rustc's own
@@ -95,7 +95,7 @@ add_subdirectory(
 # the search into the sysroot. prism is linked once, through the subproject
 # target above.
 if(NOT DEFINED PRISM_HOST_LIBRARY)
-    message(FATAL_ERROR "PRISM_HOST_LIBRARY is required (pass the full path to libprism_host.a)")
+    message(FATAL_ERROR "PRISM_HOST_LIBRARY is required (pass the full path to libprismqml.a)")
 endif()
 if(NOT EXISTS "${PRISM_HOST_LIBRARY}")
     message(FATAL_ERROR "PRISM_HOST_LIBRARY does not exist: ${PRISM_HOST_LIBRARY}")

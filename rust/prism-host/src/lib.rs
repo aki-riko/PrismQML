@@ -18,7 +18,7 @@
 //! facades. 原始 C++ 桥接模块是私有的，下游代码只能使用类型化门面。
 //!
 //! ```compile_fail,E0603
-//! prism_host::ffi::prism_store_unwatch(1);
+//! prismqml::ffi::prism_store_unwatch(1);
 //! ```
 
 #![allow(non_snake_case)]

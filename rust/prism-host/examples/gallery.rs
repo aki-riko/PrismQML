@@ -26,7 +26,7 @@
 
 use std::path::PathBuf;
 
-use prism_host::{logger, App, ConfigManager, NavPosition};
+use prismqml::{logger, App, ConfigManager, NavPosition};
 
 /// The C++ gallery prints the grabbed size as `QPoint::toString()`, i.e.
 /// `QSize(x,y)` with decimal coordinates (cpp/gallery/main.cpp:134).
@@ -337,10 +337,10 @@ fn main() {
     // is safe; basic.rs does the same.
     // 安全性：计数器是进程级 std::atomic（selfcheck_state.cpp 的
     // g_warningCount），不是 Qt 状态，drop(app) 后读取安全；basic.rs 同样。
-    prism_host::selfcheck::set_warning_phase(2);
-    let warnings_before_drop = prism_host::selfcheck::warning_count();
+    prismqml::selfcheck::set_warning_phase(2);
+    let warnings_before_drop = prismqml::selfcheck::warning_count();
     drop(app);
-    let shutdown_warnings = prism_host::selfcheck::warning_count() - warnings_before_drop;
+    let shutdown_warnings = prismqml::selfcheck::warning_count() - warnings_before_drop;
     println!("GALLERY_SHUTDOWN warnings={shutdown_warnings}");
     println!("GALLERY_SHUTDOWN ok");
     std::process::exit(code);
@@ -357,7 +357,7 @@ fn main() {
 /// （0→2→5，两次 goBack 回到 0，第三次返回 false），期间检查 QML/Qt
 /// 告警，打印 GALLERY_SMOKE_PASS / GALLERY_SMOKE_FAIL。返回进程退出码；
 /// 由调用方 drop App 后退出（见 main）。
-fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
+fn run_smoke(window: &mut prismqml::Window<'_>, pages_dir: &str) -> i32 {
     logger::set_level(logger::Level::Warning);
     // Count Qt/QML warnings from here on; the raw lines go to
     // <artifact>/gallery-smoke/warnings.log like the self-check's log.
@@ -375,7 +375,7 @@ fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
     std::fs::create_dir_all(&smoke_dir).unwrap_or_else(|error| {
         fail(&format!("cannot create {}: {error}", smoke_dir.display()))
     });
-    prism_host::selfcheck::install_warning_handler(smoke_dir.to_string_lossy().as_ref());
+    prismqml::selfcheck::install_warning_handler(smoke_dir.to_string_lossy().as_ref());
     // Register the compiled gallery resources (qrc:/image/...) like the Python
     // host does; without them the Carousel/Avatar pages emit image warnings.
     // 与 Python 宿主一致注册编译后的画廊资源（qrc:/image/...）；缺失时
@@ -384,7 +384,7 @@ fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
         .join("..")
         .join("resources")
         .join("gallery.rcc");
-    if !prism_host::selfcheck::register_gallery_resources(rcc_path.to_string_lossy().as_ref()) {
+    if !prismqml::selfcheck::register_gallery_resources(rcc_path.to_string_lossy().as_ref()) {
         fail(&format!("gallery resource registration failed: {}", rcc_path.display()));
     }
     // Page content is heavy: give the first frame and deferred page builds
@@ -495,7 +495,7 @@ fn run_smoke(window: &mut prism_host::Window<'_>, pages_dir: &str) -> i32 {
         }
     }
 
-    let warnings = prism_host::selfcheck::warning_count();
+    let warnings = prismqml::selfcheck::warning_count();
     println!("GALLERY_SMOKE warnings={warnings} pages_dir={pages_dir}");
     match failure {
         Some(reason) => {
@@ -528,7 +528,7 @@ fn last_page_index() -> i32 {
 /// an earlier navigation cannot pass the check.
 /// 导航到 `index`，并要求当前页回调随后观察到恰好该页。先清零计数，
 /// 避免上一次导航的陈旧值通过检查。
-fn navigate_and_observe(window: &mut prism_host::Window<'_>, index: i32) -> bool {
+fn navigate_and_observe(window: &mut prismqml::Window<'_>, index: i32) -> bool {
     LAST_PAGE.store(-1, std::sync::atomic::Ordering::SeqCst);
     window.navigate_to(index);
     window.pump_events(600);

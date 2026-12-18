@@ -5,7 +5,7 @@
 
 #include "consumer_factory.h"
 
-#include "prism-host/examples/basic.cxxqt.h"
+#include "prismqml/examples/basic.cxxqt.h"
 
 #include <cstddef>
 

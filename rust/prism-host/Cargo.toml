@@ -1,8 +1,30 @@
 [package]
-name = "prism-host"
+name = "prismqml"
 version = "0.1.0"
 edition = "2021"
-publish = false
+description = "Rust host for the PrismQML Fluent-style QML component library (cxx-qt over the C++ prism library)"
+license = "MIT"
+repository = "https://github.com/aki-riko/PrismQML"
+readme = "README.md"
+keywords = ["qml", "qt", "gui", "fluent", "cxx-qt"]
+categories = ["gui", "api-bindings"]
+# The published package is assembled by scripts/stage_rust_crate.py, which
+# copies the C++ prism sources and the PrismQML QML module into vendor/;
+# build.rs prefers vendor/ and falls back to the repository tree.
+# 发布包由 scripts/stage_rust_crate.py 组装：把 C++ prism 源码与 PrismQML
+# QML 模块复制进 vendor/；build.rs 优先用 vendor/，否则回退到仓库源码树。
+include = [
+    "Cargo.toml",
+    "build.rs",
+    "README.md",
+    "LICENSE",
+    "src/**",
+    "qml/AndroidProbePage.qml",
+    "examples/basic.rs",
+    "examples/consumer_factory.cpp",
+    "examples/consumer_factory.h",
+    "vendor/**",
+]
 # Required by cxx-qt-build's Interface::export() (the wasm demo crate
 # discovers this crate's initializers through DEP_*_CXX_QT_MANIFEST_PATH);
 # links keys only, so it changes no build behavior elsewhere.

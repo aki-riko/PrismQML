@@ -156,7 +156,7 @@ jobs:
             --target x86_64-apple-ios --lib
           cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
             --target x86_64-apple-ios --lib --crate-type staticlib
-          test -f .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
+          test -f .artifacts/rust/target/x86_64-apple-ios/release/libprismqml.a
 
       # 取证：Qt iOS 包的切片究竟为哪种模拟器编（CI 证据：ld 报
       # QSQLiteDriverPlugin_init.cpp.o built for 'iOS'）。lipo -info 看
@@ -213,7 +213,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DQT_HOST_PATH="$QT_HOST" \
             -DPRISM_CPP_DIR="$GITHUB_WORKSPACE/cpp" \
-            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a" \
+            -DPRISM_HOST_LIBRARY="$GITHUB_WORKSPACE/.artifacts/rust/target/x86_64-apple-ios/release/libprismqml.a" \
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=x86_64
           cd .artifacts/cpp/ci-ios-rust
@@ -553,7 +553,7 @@ jobs:
         with:
           name: rust-host-ios-simulator-probe
           path: |
-            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.rlib
-            .artifacts/rust/target/x86_64-apple-ios/release/libprism_host.a
+            .artifacts/rust/target/x86_64-apple-ios/release/libprismqml.rlib
+            .artifacts/rust/target/x86_64-apple-ios/release/libprismqml.a
             .artifacts/cpp/ci-ios-rust/**/*.app
           if-no-files-found: error

@@ -514,8 +514,8 @@ jobs:
         with:
           name: rust-host-android-arm64
           path: |
-            .artifacts/rust/target/aarch64-linux-android/release/libprism_host.rlib
-            .artifacts/rust/target/aarch64-linux-android/release/libprism_host.a
+            .artifacts/rust/target/aarch64-linux-android/release/libprismqml.rlib
+            .artifacts/rust/target/aarch64-linux-android/release/libprismqml.a
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
@@ -644,7 +644,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rust-host-ios-simulator
-          path: .artifacts/rust/target/aarch64-apple-ios-sim/release/libprism_host.rlib
+          path: .artifacts/rust/target/aarch64-apple-ios-sim/release/libprismqml.rlib
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:

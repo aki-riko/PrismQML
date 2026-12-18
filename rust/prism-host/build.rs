@@ -56,15 +56,25 @@ const PRISM_INPUTS: &[&str] = &[
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest_dir.join("..").join("..");
+    // A published package carries the C++/QML sources in vendor/ (same
+    // cpp/ + prismqml/ layout as the repository, so cpp/CMakeLists.txt's
+    // ../prismqml still resolves); a repository checkout has no vendor/.
+    // 发布包把 C++/QML 源码放在 vendor/（与仓库相同的 cpp/ + prismqml/ 布局，
+    // cpp/CMakeLists.txt 的 ../prismqml 照常解析）；仓库检出中没有 vendor/。
+    let vendor_root = manifest_dir.join("vendor");
+    let source_root = if vendor_root.join("cpp").is_dir() {
+        vendor_root
+    } else {
+        manifest_dir.join("..").join("..")
+    };
     // PRISM_CPP_DIR overrides the cpp/ tree (the iOS probe CMake project passes
     // the same absolute path so build.rs's prism build and the subproject's
-    // point at one tree). Default stays repo_root/cpp.
+    // point at one tree). Default stays source_root/cpp.
     // PRISM_CPP_DIR 覆盖 cpp/ 源码树（iOS 探针 CMake 工程传同一路径，保证
-    // build.rs 的 prism 构建与子工程指向同一棵树）。默认 repo_root/cpp。
+    // build.rs 的 prism 构建与子工程指向同一棵树）。默认 source_root/cpp。
     let cpp_dir = env::var("PRISM_CPP_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| repo_root.join("cpp"));
+        .unwrap_or_else(|_| source_root.join("cpp"));
     let qt_host_path = env::var("QT_HOST_PATH").expect("QT_HOST_PATH is required (Qt MSVC SDK root)");
     // Build scripts see the compile target through CARGO_CFG_TARGET_*, not cfg!.
     // 构建脚本通过 CARGO_CFG_TARGET_* 读取目标平台，不能用 cfg!。
@@ -85,7 +95,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_ROOT");
     println!("cargo:rerun-if-env-changed=ANDROID_SDK_ROOT");
     for input in PRISM_INPUTS {
-        println!("cargo:rerun-if-changed={}", repo_root.join(input).display());
+        println!("cargo:rerun-if-changed={}", source_root.join(input).display());
     }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");

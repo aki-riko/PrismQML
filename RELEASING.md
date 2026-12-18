@@ -136,6 +136,33 @@ wheel 内 Windows 扩展应为无 Python 小版本后缀的 `prismqml_rs.pyd`；
 - 升级 sentry-native 时同时修改 pin 文件的 tag 与完整 commit。sdist 不含运行时，从 sdist 安装时
   `install_crash_reporter()` 返回 `False`。
 
+## Rust crate
+
+`rust/prism-host/` 以 crate 名 `prismqml` 发布到 crates.io。它的 `build.rs` 编译
+`cpp/` 下的 C++ prism 库并内嵌 `prismqml/PrismQML`，二者都在 crate 目录之外，因此
+不能在 `rust/prism-host/` 里直接 `cargo publish`：
+
+```bash
+python scripts/stage_rust_crate.py --print-dir   # 输出暂存目录
+cd .artifacts/rust/crate-stage/prismqml
+cargo package --locked                           # 隔离编译打出的包
+```
+
+- `scripts/stage_rust_crate.py` 只复制 git 跟踪文件，把 C++ 与 QML 源码放进
+  `vendor/`；`build.rs` 在 `vendor/` 存在时优先使用它。
+- `rust-host-desktop.yml` 的 Linux job 每次推送都跑上面的 `cargo package`，失败即说明
+  vendor 文件集缺漏；`tests/tooling/test_rust_crate_publish_contract.py` 锁定文件集与
+  `build.rs`、`cpp/CMakeLists.txt` 的对应关系。
+- crate 版本在 `rust/prism-host/Cargo.toml`，与 Python 包版本独立；同一 crate 版本只能
+  发布一次，未改版本号的 tag 会让 `publish_crate` 失败（PyPI 发布不受影响）。
+- `release.yml` 的 `publish_crate` 在 `v*` tag 上用 crates.io Trusted Publishing 发布，
+  不保存长期 token。首次发布前必须由维护者完成：
+  1. 在 crates.io 用 GitHub 账号登录，本机 `cargo login` 后在暂存目录执行一次
+     `cargo publish --locked`（Trusted Publishing 只能在 crate 已存在后配置）。
+  2. 在 crates.io 的 `prismqml` 设置里添加 Trusted Publisher：仓库
+     `aki-riko/PrismQML`、workflow `release.yml`、environment `crates-io`。
+  3. 在 GitHub 仓库设置里创建 environment `crates-io`。
+
 ## 下游生效
 
 发布 PrismQML 不会自动更新下游应用。Gitora、quicksketch、Kaleidos 等各自使用独立虚拟环境，必须升级依赖并重新打包：
@@ -150,5 +177,6 @@ pip install -U prismqml==x.y.z.n
 
 - PyPI 分发名和 Python 导入名：`prismqml`
 - QML 模块名：`PrismQML`
-- Rust 扩展名：`prismqml_rs`
+- Rust 扩展名：`prismqml_rs`（Python 加速扩展，不发布到 crates.io）
+- Rust 宿主 crate 名：`prismqml`（目录 `rust/prism-host/`，发布到 crates.io）
 - 旧名 `fqml`、`fluentqml`、`FluentQML` 不得重新引入；图标集路径、`as Fluent` 别名和 Fluent Design 致谢除外。
