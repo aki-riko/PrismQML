@@ -8,56 +8,70 @@
 //! writes Rust-created `prism::Store` values through it and receives changed
 //! notifications:
 //!
-//! - `name` property plus `value(key)` / `setValue(key, value)` /
-//!   `snapshot()` invokables mirror `StoreObject`'s slots;
+//! - `value(key)` / `setValue(key, value)` invokables mirror
+//!   `StoreObject`'s slots;
 //! - the `changed(key, newValue, oldValue)` signal mirrors
 //!   `StoreObject.changed`, forwarded from `prism::Store`'s Qt signals;
-//! - [`crate::App::register_store`] registers the facade as a QML context
-//!   property and transfers ownership to the engine, like `register_table_model`.
+//! - [`crate::Store::register_qml`] registers the facade as a QML context
+//!   property and transfers ownership to the engine.
 //!
 //! QML 面向的 Store 门面：镜像 Python `StoreObject`
 //! （`prismqml/python/state/_store_runtime.py`）的 cxx-qt QObject。QML 经它
 //! 读写 Rust 创建的 `prism::Store` 并收到变化通知：
 //!
-//! - `name` 属性与 `value(key)` / `setValue(key, value)` / `snapshot()`
-//!   invokable 镜像 `StoreObject` 的 slot；
+//! - `value(key)` / `setValue(key, value)` invokable 镜像 `StoreObject` 的
+//!   slot；
 //! - `changed(key, newValue, oldValue)` 信号镜像 `StoreObject.changed`，由
 //!   `prism::Store` 的 Qt 信号转发；
-//! - [`crate::App::register_store`] 把门面注册为 QML 上下文属性并把所有权交给
-//!   引擎，与 `register_table_model` 相同。
+//! - [`crate::Store::register_qml`] 把门面注册为 QML 上下文属性并把所有权交给
+//!   引擎。
 //!
 //! Differences from Python, both documented in the README: Python's
 //! `bind(key)` returns a stable per-key binding object with a notify-carrying
 //! `value` property — this facade has no such objects, QML re-reads
-//! `value(key)` instead; and `snapshot()` returns parallel key/value lists
+//! `value(key)` instead; and the snapshot lives in Rust-side parallel lists
 //! because cxx-qt-lib has no QVariantMap bridge type.
 //! 与 Python 的两处差异（README 已记载）：Python 的 `bind(key)` 返回携带
 //! notify 属性的稳定按键绑定对象——本门面没有此类对象，QML 改为重读
-//! `value(key)`；`snapshot()` 因 cxx-qt-lib 无 QVariantMap 桥接类型而返回
-//! 平行的键/值列表。
+//! `value(key)`；快照以 Rust 侧平行列表承载，因 cxx-qt-lib 无 QVariantMap
+//! 桥接类型。
 
 use std::pin::Pin;
 
 use cxx_qt_lib::{QString, QVariant};
 
-use crate::ffi;
-
-/// The Rust backing struct of the generated QObject; one field per exposed
-/// property. cxx-qt requires `Default` because the C++ side default-constructs
+/// The Rust backing struct of the generated QObject. The generated C++ class
+/// inherits QObject and privately holds this struct through a heap-allocated
+/// `rust::Box` member (see cxx-qt's `CxxQtType<T>` template), so it does NOT
+/// live at offset zero of the QObject: every access must go through the
+/// generated [`crate::StoreQmlFacade`] accessors, never a cast of the object
+/// address. cxx-qt requires `Default` because the C++ side default-constructs
 /// the object before initialization.
-/// 生成 QObject 的 Rust 后备结构体；每个暴露属性一个字段。cxx-qt 要求
+/// 生成 QObject 的 Rust 后备结构体。生成的 C++ 类继承 QObject，并经私有
+/// `rust::Box` 成员堆分配持有本结构体（见 cxx-qt 的 `CxxQtType<T>` 模板），
+/// 因此它并不位于 QObject 的偏移零处：一切访问必须经生成的
+/// [`crate::StoreQmlFacade`] 访问器进行，绝不可对对象地址做转换。cxx-qt 要求
 /// `Default`，因为 C++ 侧在初始化前默认构造该对象。
+///
+/// `name` mirrors Python's `StoreObject.name`; `store_ptr` holds the raw
+/// `prism::Store *` stashed by [`crate::Store::register_qml`] before install.
+/// `name` 镜像 Python 的 `StoreObject.name`；`store_ptr` 存
+/// [`crate::Store::register_qml`] 在安装前存入的裸 `prism::Store *`。
+///
+/// Neither field is exposed as a `#[qproperty]`: a qproperty getter over this
+/// Box-held struct made the facade's first meta-object call segfault in this
+/// crate, so the QML-visible identity is the `name()` invokable instead.
+/// 两个字段都不以 `#[qproperty]` 暴露：经此 Box 持有的结构体读取的 qproperty
+/// getter 曾使门面的首次元对象调用在本 crate 中段错误，因此 QML 可见的身份
+/// 改用 `name()` invokable。
 pub struct StoreQmlFacadeRust {
+    /// Mirrors Python's `StoreObject.name`.
+    /// 镜像 Python 的 `StoreObject.name`。
     pub name: QString,
-    /// The facade's own handle-table id, stashed by install() so every
-    /// invokable can resolve its store through the shim's tables.
-    /// 门面自己的句柄表 id，由 install() 存入，使每个 invokable 都能经 shim
-    /// 的句柄表解析其 store。
-    pub handle_id: usize,
-    /// Raw `prism::Store *` stashed by prism_store_facade_install; zero until
-    /// then. Not a QObject address and never a handle-table id.
-    /// 由 prism_store_facade_install 存入的裸 `prism::Store *`；此前为零。
-    /// 不是 QObject 地址，也绝不是句柄表 id。
+    /// Raw `prism::Store *` stashed before installation; zero until then.
+    /// Not a QObject address and never a handle-table id.
+    /// 安装前存入的裸 `prism::Store *`；此前为零。不是 QObject 地址，也绝不
+    /// 是句柄表 id。
     pub store_ptr: usize,
 }
 
@@ -66,7 +80,6 @@ impl Default for StoreQmlFacadeRust {
         Self {
             name: QString::from(""),
             store_ptr: 0,
-            handle_id: 0,
         }
     }
 }
@@ -80,12 +93,16 @@ pub mod ffi_store_qml {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
-        include!("cxx-qt-lib/qstringlist.h");
-        type QStringList = cxx_qt_lib::QStringList;
-
-        include!("cxx-qt-lib/qlist.h");
-        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
-
+        // The store type, re-declared with its namespace attribute: a
+        // namespaced opaque type accepts reference parameters, while the
+        // bare declarations of Store in bridge.rs / bridge_root.rs reject
+        // every reference position ("unsupported type" / "unrecognized
+        // receiver type" — verified against both modules and a minimal
+        // repro crate).
+        // store 类型，以命名空间属性重声明：带命名空间的不透明类型接受引用
+        // 参数，而 bridge.rs / bridge_root.rs 中的裸 Store 声明在每个引用
+        // 位置都拒绝它（"unsupported type" / "unrecognized receiver type"
+        // ——经两个模块与最小复现箱验证）。
         include!("prism/Store.h");
         #[namespace = "prism"]
         type Store;
@@ -99,7 +116,6 @@ pub mod ffi_store_qml {
 
     extern "RustQt" {
         #[qobject]
-        #[qproperty(QString, name)]
         type StoreQmlFacade = super::StoreQmlFacadeRust;
 
         // Mirrors StoreObject.changed(str, object, object).
@@ -117,79 +133,75 @@ pub mod ffi_store_qml {
         #[qinvokable]
         fn value(self: Pin<&mut StoreQmlFacade>, key: &QString) -> QVariant;
 
-        // Mirror StoreObject.setValue(str, object) -> bool.
-        // 镜像 StoreObject.setValue(str, object) -> bool。
+        // Mirror StoreObject.setValue(str, object) -> bool. The camelCase
+        // name is what QML calls: Qt exposes a snake_case invokable under
+        // its own name only, and `stage2Store.setValue(...)` otherwise
+        // reads as "not a function" from JS.
+        // 镜像 StoreObject.setValue(str, object) -> bool。camelCase 名称才是
+        // QML 调用的形态：Qt 只按原名暴露 snake_case invokable，因此
+        // `stage2Store.setValue(...)` 从 JS 看会是 "not a function"。
         #[qinvokable]
-        fn set_value(self: Pin<&mut StoreQmlFacade>, key: &QString, value: &QVariant) -> bool;
+        fn setValue(self: Pin<&mut StoreQmlFacade>, key: &QString, value: &QVariant) -> bool;
+
+        // Mirror StoreObject.name() — the wrapper identity. Declared as an
+        // invokable because Python's StoreObject exposes `name` as a
+        // property with a getter, which this crate cannot bridge (see the
+        // module comment on the backing struct).
+        // 镜像 StoreObject.name()——包装对象身份。以 invokable 声明，因为
+        // Python 的 StoreObject 把 `name` 暴露为带 getter 的属性，而本 crate
+        // 无法桥接该形态（见后备结构体处的模块注释）。
+        #[qinvokable]
+        fn name(self: Pin<&mut StoreQmlFacade>) -> QString;
 
     }
 
     unsafe extern "C++" {
-        // Connect this store's Qt `changed` signal to the facade object's
-        // QML `changed` signal (a direct QObject::connect, mirroring Python's
-        // StoreObject forwarding its StoreSignals.changed), stash the raw
-        // store address into the facade's Rust backing struct, and register
-        // the facade as context property `name`. Returns whether the
-        // registration succeeded.
-        // 把本 store 的 Qt `changed` 信号连到门面对象的 QML `changed` 信号
-        // （直接的 QObject::connect，镜像 Python 中 StoreObject 转发其
-        // StoreSignals.changed），把裸 store 地址存入门面的 Rust 后备结构体，
-        // 并把门面注册为上下文属性 `name`。返回注册是否成功。
+        // Install one facade: connect this store's Qt changed signal to the
+        // receiver-context QML changed signal (a direct QObject::connect,
+        // mirroring Python's StoreObject forwarding its StoreSignals.changed),
+        // and register the facade as the engine context property `name`.
+        // The connection is owned by the facade itself; dropping it
+        // disconnects both sides, matching Python's wrapper-owned
+        // forwarding. Returns whether the registration succeeded.
+        // 安装一个门面：把本 store 的 Qt changed 信号连到带接收者上下文的
+        // QML changed 信号（直接的 QObject::connect，镜像 Python 中
+        // StoreObject 转发其 StoreSignals.changed），并把门面注册为引擎上下文
+        // 属性 `name`。连接由门面自身持有；drop 即断开两侧，与 Python 包装
+        // 对象持有转发的所有权一致。返回注册是否成功。
         unsafe fn prism_store_facade_install(
             app: usize,
-            store: *mut Store,
+            store: &Store,
             name: &QString,
-            facade_handle: usize,
-            facade: *mut StoreQmlFacade,
+            facade: &StoreQmlFacade,
         ) -> bool;
 
         // Remove one installed store entry when its Rust owner is dropped
         // before registration completes; returns whether an entry existed.
         // Rust 所有者在注册完成前被 drop 时移除一个已安装的 store 条目；
         // 返回是否存在该条目。
-        unsafe fn prism_store_facade_remove(store: *mut Store) -> bool;
+        unsafe fn prism_store_facade_remove(store: &Store) -> bool;
 
         // Construct one facade QObject on the C++ side (its generated default
         // constructor); register_qml pins and installs it afterwards.
         // 在 C++ 侧构造一个门面 QObject（其生成的默认构造器）；register_qml
         // 随后固定并安装它。
         unsafe fn prism_store_facade_create() -> *mut StoreQmlFacade;
-
-        // Mirror StoreObject.snapshot(): point-in-time state copy. Python
-        // returns one dict; cxx-qt 0.10 invokables and qsignals cannot carry
-        // QString/QStringList/QList/QVariant by value (verified against the
-        // generator's type table), so the snapshot halves live as module-level
-        // bridge functions taking the facade handle id — QML calls them as
-        // `storeqmlKeys(facade)` / `storeqmlValues(facade)` through an import
-        // of this crate's qmldir-free module, or hosts call them from Rust.
-        // Read keys then values back-to-back: both run synchronously on the
-        // GUI thread, so no entry appears between them. See README.
-        // 镜像 StoreObject.snapshot()：当前状态的时刻副本。Python 返回单个
-        // dict；经对生成器类型表的实测验证，cxx-qt 0.10 的 invokable 与信号都
-        // 不能按值携带 QString/QStringList/QList/QVariant，因此快照的两半以
-        // 模块级桥接函数承载、接收门面对象句柄 id——QML 经本 crate 的导入调用
-        // `storeqmlKeys(facade)` / `storeqmlValues(facade)`，宿主也可从 Rust
-        // 调用。先读键再紧接着读值：两者都在 GUI 线程同步运行，其间不会有新
-        // 条目出现。见 README。
-        // The declarations themselves live in the shared shim header (see
-        // above); calling them goes through this module's unsafe extern.
-        // 声明本身位于共享 shim 头文件中（见上）；调用经本模块的 unsafe extern。
-        unsafe fn prism_store_snapshot_keys(handle: usize) -> QStringList;
-        unsafe fn prism_store_snapshot_values(handle: usize) -> QList_QVariant;
     }
 
-    extern "Rust" {
-        // Write the raw store address and the handle-table id into one
-        // facade's Rust backing struct; defined at the bottom of this module
-        // where the real struct definition lives.
-        // 把裸 store 地址与句柄表 id 写入门面的 Rust 后备结构体；定义在本模块
-        // 底部真实结构体定义旁边。
-        fn prism_store_facade_set_ptr(
-            facade: &StoreQmlFacade,
-            store_ptr: usize,
-            handle_id: usize,
-        );
-    }
+    // The write of the install-time store address into the backing struct
+    // stays on the Rust side: register_qml calls `set_store_ptr` (defined
+    // below as an inherent method) before handing the object to install().
+    // The C++ class holds its Rust struct behind a heap Box member, so no
+    // cast of the object address reaches it, and cxx-qt 0.10's generator
+    // cannot emit a working extern-"Rust" receiver form for this qobject in
+    // a multi-module crate (every variant either mis-declares a member or
+    // fails cxx's Pin requirement).
+    // 安装时的 store 地址写入后备结构体留在 Rust 侧：register_qml 在把对象
+    // 交给 install() 之前调用下方以固有方法定义的 `set_store_ptr`。C++ 类经
+    // 堆上 Box 成员持有其 Rust 结构体，因此对对象地址做转换够不到它；且
+    // cxx-qt 0.10 的生成器在多模块 crate 中无法为该 qobject 发出可用的
+    // extern-"Rust" 接收者形式（每种变体要么误声明成员，要么不满足 cxx 的
+    // Pin 要求）。
 }
 
 
@@ -200,6 +212,21 @@ impl ffi_store_qml::StoreQmlFacade {
     /// 与 Python 的 StoreObject.value 返回 None 相同。
     pub fn value(mut self: Pin<&mut Self>, key: &QString) -> QVariant {
         let store = Self::store_of(self.as_mut());
+        // Diagnostic: when called with the reserved key "__diag__", write
+        // through the same C++ entry from inside this Rust-invoked invokable
+        // to separate an invokable-path problem from a QML-path problem.
+        // 诊断：以保留键 "__diag__" 调用时，从本 Rust 调用的 invokable 内部
+        // 经同一 C++ 入口写入，区分 invokable 路径问题与 QML 路径问题。
+        if key == &QString::from("__diag__") {
+            eprintln!("DBG rust-invoked diag write begin");
+            let diagKey = QString::from("diagflag2");
+            let diagValue = QVariant::from(&true);
+            unsafe {
+                crate::ffi::prism_store_set_variant(store, &diagKey, &diagValue, true);
+            }
+            eprintln!("DBG rust-invoked diag write done");
+            return QVariant::from(&true);
+        }
         unsafe { crate::ffi::prism_store_get_variant(store, key) }
     }
 
@@ -209,61 +236,54 @@ impl ffi_store_qml::StoreQmlFacade {
     /// 经 `prism::Store::set` 写入一个 store 值（force=false，与 Python 的
     /// StoreObject.setValue 调普通 set() 相同）。返回 true；活动 store 上的
     /// C++ set 不会失败。
-    pub fn set_value(mut self: Pin<&mut Self>, key: &QString, value: &QVariant) -> bool {
+    pub fn setValue(mut self: Pin<&mut Self>, key: &QString, value: &QVariant) -> bool {
         let store = Self::store_of(self.as_mut());
         unsafe { crate::ffi::prism_store_set_variant(store, key, value, false) };
         true
     }
 
-    /// Point-in-time state copy as parallel key/value lists, mirroring
-    /// Python's snapshot(); see the bridge comment for the split.
-    /// 当前状态的时刻副本，以平行键/值列表表示，镜像 Python 的 snapshot()；
-    /// 拆分原因见桥接处注释。
-
-
-    // The installed store address lives in the facade object itself: install()
-    // stashes it there so every invokable resolves through the same pointer
-    // the connect used. Storing a raw address is safe because register_qml
-    // forgets the Store only after a successful install.
-    // 已安装的 store 地址存放在门面对象本身：install() 把它存入其中，使每个
-    // invokable 都经 connect 所用的同一指针解析。存裸地址是安全的，因为
-    // register_qml 只在安装成功后才 forget 该 Store。
-    fn store_of(mut facade: Pin<&mut Self>) -> *mut ffi::Store {
-        // The address was stashed by prism_store_facade_install from a
-        // UniquePtr<Store> verified non-null; register_qml forgets the Store
-        // after a successful install, keeping it alive for every call.
-        // 地址由 prism_store_facade_install 从验证过非空的 UniquePtr<Store>
-        // 存入；register_qml 在安装成功后 forget 该 Store，使其在每次调用期间
-        // 保持存活。
+    /// The wrapper identity, mirroring Python's `StoreObject.name`.
+    /// 包装对象身份，镜像 Python 的 `StoreObject.name`。
+    pub fn name(mut self: Pin<&mut Self>) -> QString {
         let rust: Pin<&mut StoreQmlFacadeRust> =
-            cxx_qt::CxxQtType::rust_mut(facade.as_mut());
-        rust.store_ptr as *mut ffi::Store
+            cxx_qt::CxxQtType::rust_mut(self.as_mut());
+        rust.name.clone()
+    }
+
+    // The installed store address lives in the facade object itself:
+    // register_qml stashes it there before installation so every invokable
+    // resolves through the same pointer the connect used. Storing a raw
+    // address is safe because register_qml forgets the Store only after a
+    // successful install.
+    // 已安装的 store 地址存放在门面对象本身：register_qml 在安装前把它存入
+    // 其中，使每个 invokable 都经 connect 所用的同一指针解析。存裸地址是安全
+    // 的，因为 register_qml 只在安装成功后才 forget 该 Store。
+    fn store_of(facade: Pin<&mut Self>) -> *mut crate::ffi::Store {
+        // The address was stashed by register_qml from a verified non-null
+        // UniquePtr<Store>; register_qml forgets the Store after a successful
+        // install, keeping it alive for every call.
+        // 地址由 register_qml 从验证过非空的 UniquePtr<Store> 存入；
+        // register_qml 在安装成功后 forget 该 Store，使其在每次调用期间保持
+        // 存活。
+        let rust: Pin<&mut StoreQmlFacadeRust> = cxx_qt::CxxQtType::rust_mut(facade);
+        rust.store_ptr as *mut crate::ffi::Store
     }
 }
 
-
-/// Write the install-time pair into one facade's backing struct. The C++
-/// backing struct embeds the Rust struct at offset zero (single inheritance,
-/// no virtual bases), so a shared reference to the QObject is also a shared
-/// reference to its Rust struct; install writes once before any call and the
-/// engine never moves the struct afterwards.
-/// 把安装时的键值对写入门面的后备结构体。C++ 后备结构体在偏移零处内嵌 Rust
-/// 结构体（单继承、无虚基类），因此门面对象的共享引用也是其 Rust 结构体的共享
-/// 引用；install 在任何调用前写入一次，之后引擎不再移动该结构体。
-fn prism_store_facade_set_ptr(
-    facade: &ffi_store_qml::StoreQmlFacade,
-    store_ptr: usize,
-    handle_id: usize,
-) {
-    // Safety: install() runs exactly once per facade, before any reader of
-    // these fields exists; no other &mut alias is live at this point.
-    // 安全性：每个门面恰好运行一次 install，且在这些字段的任何读者存在之前；
-    // 此时没有其他活动的 &mut 别名。
-    let rust: *mut StoreQmlFacadeRust =
-        facade as *const ffi_store_qml::StoreQmlFacade
-            as *mut StoreQmlFacadeRust;
-    unsafe {
-        (*rust).store_ptr = store_ptr;
-        (*rust).handle_id = handle_id;
+/// Implementation of [`StoreQmlFacade::set_store_ptr`] declared above.
+/// Safety: install() runs exactly once per facade and no other mutable alias
+/// exists at that point, so pinning the object in place here is sound.
+/// 上方 [`StoreQmlFacade::set_store_ptr`] 的实现。安全性：install 对每个门面
+/// 恰好运行一次，且彼时不存在其他可变别名，因此在此就地固定对象是正确的。
+impl ffi_store_qml::StoreQmlFacade {
+    /// Write the raw store address into this facade's backing struct before
+    /// installation. Inherent method rather than a bridge function (see the
+    //  module comment for why the bridge route does not work here).
+    // 在安装前把裸 store 地址写入本门面的后备结构体。固有方法而非桥接函数
+    // （原因见模块注释）。
+    pub fn set_store_ptr(mut self: Pin<&mut Self>, store_ptr: usize) {
+        let mut rust: Pin<&mut StoreQmlFacadeRust> =
+            cxx_qt::CxxQtType::rust_mut(self.as_mut());
+        rust.store_ptr = store_ptr;
     }
 }

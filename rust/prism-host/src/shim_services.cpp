@@ -110,10 +110,6 @@ ValueParts partsOf(const QVariant &value) {
 // 已安装的 store 门面条目：裸 store 地址 -> 裸门面地址，供 drop 时移除路径
 // 使用。仅在 GUI 线程访问，与所有 store 条目相同。
 std::unordered_map<std::uintptr_t, std::uintptr_t> g_storeFacadeEntries;
-// Facade handle-table id -> facade address, for snapshot global resolution.
-// 门面句柄表 id -> 门面地址，供快照全局函数解析。
-std::unordered_map<std::uintptr_t, std::uintptr_t> g_storeFacadeHandles;
-
 std::mutex g_storeUnwatchMutex;
 std::uint64_t g_storeNextToken = 1;
 std::unordered_map<std::uint64_t, std::function<void()>> g_storeUnwatch;
@@ -655,64 +651,65 @@ bool prism_updater_set_download_failed_callback(
 // 中；像其他 shim 翻译单元一样经 cxx-qt 构建的包含路径引入。
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlEngine>
+#include <QJSEngine>
+#include <QObject>
+#include <QQmlExpression>
 #include "prismqml/src/store_qml.cxxqt.h"
 
-bool prism_store_facade_install(std::size_t appAddress, prism::Store *store,
-                                const QString &name, std::size_t facadeHandle,
-                                StoreQmlFacade *facade) {
+
+
+bool prism_store_facade_install(std::size_t appAddress,
+                                const prism::Store &storeRef,
+                                const QString &name,
+                                const StoreQmlFacade &facadeRef) {
+    prism::Store *store = const_cast<prism::Store *>(&storeRef);
+    StoreQmlFacade *facade = const_cast<StoreQmlFacade *>(&facadeRef);
     const auto *app =
         reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
     QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
     if (!engine || !store || !facade)
         return false;
-    // The Rust backing struct lives inside the generated QObject; writing the
-    // store address there is safe because the engine takes ownership of the
-    // facade within this call and never moves the Rust struct afterwards.
-    // The struct is opaque to this TU (cxx bridges it as rust::Opaque), so
-    // the write goes through the bridge-owned setter that sees the real
-    // definition (implemented in store_qml.rs).
-    // Rust 后备结构体位于生成的 QObject 内部；在这里写入 store 地址是安全的，
-    // 因为引擎在本次调用内接管门面对象，之后不再移动该 Rust 结构体。该结构体
-    // 对本翻译单元不透明（cxx 将其桥接为 rust::Opaque），因此写入经由能看到
-    // 真实定义的桥接侧 setter 完成（实现在 store_qml.rs）。
-    prism_store_facade_set_ptr(*facade,
-                               reinterpret_cast<std::uintptr_t>(store),
-                               facadeHandle);
+    // The store address was written into the facade's Rust backing struct by
+    // register_qml (its inherent Pin-based setter in store_qml.rs) before
+    // this call took over; the C++ class holds its Rust struct behind a heap
+    // Box member, so nothing on this side can or needs to touch it.
+    // store 地址已在本次调用接管之前由 register_qml（store_qml.rs 中的固有
+    // Pin setter）写入门面的 Rust 后备结构体；C++ 类经堆上 Box 成员持有其
+    // Rust 结构体，本侧既不能也无需触碰它。
     // Forward the store's Qt changed signal to the facade QML signal. The
     // receiver-context connect keeps both alive until their owners go away,
     // mirroring Python's StoreObject._forward_changed.
     // 把 store 的 Qt changed 信号转发到门面的 QML 信号。带接收者上下文的
     // connect 让两者存活到各自所有者消失，镜像 Python 的
     // StoreObject._forward_changed。
+    // Capture by value: Qt stores the functor by value inside its connection,
+    // and taking the address of a parameter-bound reference would dangle the
+    // moment the emitter finishes. Copying into locals first keeps every
+    // argument alive for the whole handler body.
+    // 按值捕获：Qt 按其值存储连接内的 functor；对参数绑定引用取地址会在发射方
+    // 结束时立即悬空。先复制进局部变量使每个参数在整个处理器体内存活。
     QObject::connect(store->qtSignals(), &prism::StoreSignals::changed, facade,
                      [facade](const QString &key, const QVariant &newValue,
                               const QVariant &oldValue) {
-                         facade->changed(key, newValue, oldValue);
+                         fprintf(stderr, "DBG store-side changed lambda fired\n");
+                         const QString keyCopy = key;
+                         const QVariant newValueCopy = newValue;
+                         const QVariant oldValueCopy = oldValue;
+                         facade->changed(keyCopy, newValueCopy, oldValueCopy);
+                         fprintf(stderr, "DBG facade changed signal emitted\n");
                      });
     engine->rootContext()->setContextProperty(name, facade);
-    g_storeFacadeEntries.emplace(
-        std::make_pair(reinterpret_cast<std::uintptr_t>(store),
-                       reinterpret_cast<std::uintptr_t>(facade)));
-    // Also key the entry by the facade's handle-table id so snapshot globals
-    // can resolve it; both keys point at the same pair.
-    // 同时以门面的句柄表 id 为键登记条目，使快照全局函数能解析它；两个键指向
-    // 同一对对象。
-    g_storeFacadeHandles.emplace(
-        std::make_pair(facadeHandle, reinterpret_cast<std::uintptr_t>(facade)));
+    g_storeFacadeEntries.emplace(reinterpret_cast<std::uintptr_t>(store),
+                                 reinterpret_cast<std::uintptr_t>(facade));
     return true;
 }
 
-// Construct one facade QObject; the caller (register_qml) pins it and hands
-// it to install(), which reparents it into the engine context.
-// 构造一个门面 QObject；调用方（register_qml）固定它并交给 install()，后者把
-// 它重设父对象进引擎上下文。
 StoreQmlFacade *prism_store_facade_create() { return new StoreQmlFacade(); }
 
-bool prism_store_facade_remove(prism::Store *store) {
-    if (!store)
-        return false;
+bool prism_store_facade_remove(const prism::Store &storeRef) {
     return g_storeFacadeEntries.erase(
-               reinterpret_cast<std::uintptr_t>(store)) > 0;
+               reinterpret_cast<std::uintptr_t>(&storeRef)) > 0;
 }
 
 // QVariant-typed store access for the QML facade invokables: get returns an
@@ -731,40 +728,18 @@ void prism_store_set_variant(prism::Store *store, const QString &key,
         store->set(key, value, force);
 }
 
-// The two calls below read the same QHash twice; both run synchronously on
-// the GUI thread, so the pairs stay consistent. Handles are keyed by the
-// facade's handle-table id in g_storeFacadeHandles.
-// 下方两个调用对同一 QHash 读两次；两者同步运行于 GUI 线程，因此键值对保持
-// 一致。句柄以门面的句柄表 id 为键存于 g_storeFacadeHandles。
-prism::Store *storeForFacadeHandle(std::size_t handle) {
-    const auto entry = g_storeFacadeHandles.find(handle);
-    if (entry == g_storeFacadeHandles.end())
-        return nullptr;
-    const auto storeEntry =
-        g_storeFacadeEntries.find(entry->second);
-    if (storeEntry == g_storeFacadeEntries.end())
-        return nullptr;
-    return reinterpret_cast<prism::Store *>(storeEntry->second);
+// The two snapshot halves copy the same QHash into the caller's out-hash;
+// both run synchronously on the GUI thread, so the pairs stay consistent.
+// 快照两半把同一 QHash 复制进调用方的输出哈希；两者同步运行于 GUI 线程，
+// 因此键值对保持一致。
+void prism_store_facade_snapshot_keys(prism::Store *store,
+                                      QHash<QString, QVariant> &out) {
+    if (store)
+        out = store->values();
 }
 
-QStringList prism_store_snapshot_keys(std::size_t handle) {
-    QStringList result;
-    prism::Store *store = storeForFacadeHandle(handle);
-    if (!store)
-        return result;
-    const QHash<QString, QVariant> values = store->values();
-    for (auto it = values.cbegin(); it != values.cend(); ++it)
-        result.append(it.key());
-    return result;
-}
-
-QList<QVariant> prism_store_snapshot_values(std::size_t handle) {
-    QList<QVariant> result;
-    prism::Store *store = storeForFacadeHandle(handle);
-    if (!store)
-        return result;
-    const QHash<QString, QVariant> values = store->values();
-    for (auto it = values.cbegin(); it != values.cend(); ++it)
-        result.append(it.value());
-    return result;
+void prism_store_facade_snapshot_values(prism::Store *store,
+                                        QHash<QString, QVariant> &out) {
+    if (store)
+        out = store->values();
 }

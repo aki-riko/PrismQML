@@ -30,6 +30,7 @@ extern int g_resumeHits;
 extern int g_trayActivatedHits;
 extern int g_trayMessageClickedHits;
 extern int g_trayActionHits;
+extern int g_trayAboutToShowHits;
 
 void prism_host_install_message_handler();
 void prism_host_reset_callback_counters();

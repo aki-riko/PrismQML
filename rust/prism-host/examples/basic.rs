@@ -570,6 +570,12 @@ fn main() {
             eprintln!("HOST_SELFCHECK_FAIL tray message callback registration failed");
             std::process::exit(2);
         }
+        // Slot 10 backs the aboutToShow check in selfcheck_tray.cpp.
+        // 槽 10 支撑 selfcheck_tray.cpp 中的 aboutToShow 检查。
+        if !tray.on_about_to_show(|| prismqml::selfcheck::callback_hit(10, 0)) {
+            eprintln!("HOST_SELFCHECK_FAIL tray about-to-show callback registration failed");
+            std::process::exit(2);
+        }
         let mut tray_options = prismqml::TrayActionOptions::default();
         tray_options.action_id = "probe-action".to_owned();
         tray_options.checkable = true;

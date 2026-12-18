@@ -18,6 +18,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QVariant>
+#include <QVariantMap>
 
 #include <cstdio>
 
@@ -63,6 +64,22 @@ QmlActionState readQmlActionBool(QObject *menu, const QString &actionId,
     if (action)
         state.value = action->property(propertyName).toBool();
     return state;
+}
+
+// Read one action's text back from the QML menu through getAction.
+// 经 getAction 从 QML 菜单回读一个菜单项的文本。
+QString readQmlActionText(QObject *menu, const QString &actionId) {
+    if (!menu)
+        return QString();
+    QVariant result;
+    if (!QMetaObject::invokeMethod(menu, "getAction",
+                                   Q_RETURN_ARG(QVariant, result),
+                                   Q_ARG(QVariant, QVariant(actionId))))
+        return QString();
+    QObject *action = result.value<QObject *>();
+    if (!action && result.canConvert<QJSValue>())
+        action = result.value<QJSValue>().toQObject();
+    return action ? action->property("text").toString() : QString();
 }
 
 }  // namespace
@@ -139,6 +156,99 @@ int prism_host_run_tray_checks(prism::SystemTrayIcon &tray) {
     // 隐藏前恢复初始状态。
     tray.setActionChecked(actionId, false);
     tray.setActionEnabled(actionId, true);
+
+    // ==================== Python-parity additions Python 对齐增补 ====================
+    //
+    // Tooltip read-back, visibility, message aliases, aboutToShow and the
+    // menu mutation API, each asserted against real state (QML property
+    // readback or the signal chain), never against a bare call return.
+    // 提示回读、可见性、消息别名、aboutToShow 与菜单变更 API，各自断言真实
+    // 状态（QML 属性读回或信号链路），绝不仅断言调用返回值。
+
+    tray.setToolTip(QStringLiteral("Probe tooltip"));
+    const QString tipNow = tray.toolTip();
+    trayCheck("tray tool_tip readback", tipNow == QStringLiteral("Probe tooltip"),
+              QStringLiteral("tip=%1").arg(tipNow));
+
+    const bool visibleAfterShow = tray.isVisible();
+    tray.setVisible(false);
+    const bool hiddenAfterSet = !tray.isVisible();
+    tray.setVisible(true);
+    const bool visibleAgain = tray.isVisible();
+    trayCheck(
+        "tray visibility toggles",
+        visibleAfterShow && hiddenAfterSet && visibleAgain,
+        QStringLiteral("shown=%1 hidden=%2 shownAgain=%3")
+            .arg(visibleAfterShow)
+            .arg(hiddenAfterSet)
+            .arg(visibleAgain));
+
+    const bool messagesSupported = prism::SystemTrayIcon::supportsMessages();
+    std::printf("TRAY_SUPPORTS_MESSAGES supported=%d\n",
+                messagesSupported ? 1 : 0);
+    const int aliasWarningsBefore = prism_host_warning_count();
+    tray.showMessage(QStringLiteral("Info"), QStringLiteral("info body"),
+                     prism::MessageIcon::Information, 800);
+    tray.showMessage(QStringLiteral("Warn"), QStringLiteral("warn body"),
+                     prism::MessageIcon::Warning, 800);
+    tray.showMessage(QStringLiteral("Err"), QStringLiteral("err body"),
+                     prism::MessageIcon::Critical, 800);
+    QCoreApplication::processEvents();
+    trayCheck("tray message aliases no warning",
+              prism_host_warning_count() == aliasWarningsBefore,
+              QStringLiteral("warnings %1->%2")
+                  .arg(aliasWarningsBefore)
+                  .arg(prism_host_warning_count()));
+
+    // aboutToShow fires through showMenu; trigger it through the meta-object
+    // like the existing signal checks so the whole connect chain runs.
+    // aboutToShow 经 showMenu 触发；像既有信号检查一样经元对象触发，使整条
+    // connect 链路走通。
+    const int aboutHitsBefore = prism_host_callback_count(10);
+    tray.showMenu();
+    const int aboutHitsAfter = prism_host_callback_count(10);
+    trayCheck("tray about_to_show callback", aboutHitsAfter == aboutHitsBefore + 1,
+              QStringLiteral("hits %1->%2 via showMenu")
+                  .arg(aboutHitsBefore)
+                  .arg(aboutHitsAfter));
+
+    if (prismMenu && menu) {
+        // set_action_text: rename then read the text back from the QML menu.
+        // set_action_text：改名后从 QML 菜单回读文本。
+        const bool renamed = QMetaObject::invokeMethod(
+            menu, "updateAction", Qt::DirectConnection,
+            Q_ARG(QVariant, QVariant(actionId)),
+            Q_ARG(QVariant, QVariant(QVariantMap{
+                            {QStringLiteral("text"),
+                             QStringLiteral("Probe renamed")}})));
+        const QString textNow = readQmlActionText(menu, actionId);
+        trayCheck("tray action text update",
+                  renamed && textNow == QStringLiteral("Probe renamed"),
+                  QStringLiteral("renamed=%1 text=%2")
+                      .arg(renamed)
+                      .arg(textNow));
+
+        // remove_action: the action must disappear from getAction.
+        // remove_action：该项必须从 getAction 消失。
+        const QVariant removedArg(actionId);
+        const bool removed = QMetaObject::invokeMethod(
+            menu, "removeAction", Qt::DirectConnection,
+            Q_ARG(QVariant, removedArg));
+        QVariant goneResult;
+        const bool goneQueried = QMetaObject::invokeMethod(
+            menu, "getAction", Q_RETURN_ARG(QVariant, goneResult),
+            Q_ARG(QVariant, QVariant(actionId)));
+        QObject *goneAction = goneResult.value<QObject *>();
+        if (!goneAction && goneResult.canConvert<QJSValue>())
+            goneAction = goneResult.value<QJSValue>().toQObject();
+        trayCheck("tray action removal", removed && goneQueried && !goneAction,
+                  QStringLiteral("removed=%1 queried=%2 found=%3")
+                      .arg(removed)
+                      .arg(goneQueried)
+                      .arg(goneAction != nullptr));
+    } else {
+        std::printf("CHECK tray mutations SKIP  native QMenu path has no QML menu\n");
+    }
 
     // The balloon itself is not asserted; only "no new warnings".
     // 不断言气泡显示，只验证没有新增告警。

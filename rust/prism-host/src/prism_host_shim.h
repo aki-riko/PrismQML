@@ -12,6 +12,7 @@
 #include <QMap>
 #include <QStringList>
 #include <QVariant>
+#include <QHash>
 #include <QVariantMap>
 #include <cstddef>
 #include <cstdint>
@@ -148,6 +149,7 @@ std::size_t prism_register_handle(const QObject &object);
 // PRISM_HOST_SELFCHECK 下声明。
 #ifdef PRISM_HOST_SELFCHECK
 void prism_selfcheck_flush_deferred_delete();
+
 #endif
 
 void prism_handles_set_app_alive(bool alive);
@@ -372,21 +374,16 @@ void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
 // Store QML 门面的安装/移除（见 store_qml.rs）；生成的 QObject 类型来自桥接
 // 模块自己的 cxx-qt 头文件。
 class StoreQmlFacade;
-bool prism_store_facade_install(std::size_t appAddress, prism::Store *store,
-                                const QString &name, std::size_t facadeHandle,
-                                StoreQmlFacade *facade);
+bool prism_store_facade_install(std::size_t appAddress,
+                                const prism::Store &store,
+                                const QString &name,
+                                const StoreQmlFacade &facade);
 StoreQmlFacade *prism_store_facade_create();
-bool prism_store_facade_remove(prism::Store *store);
+bool prism_store_facade_remove(const prism::Store &store);
 
 
-// Mint a handle-table id for one QObject (definition lives in
-// shim_rootqml.cpp next to the table); used before facade installation.
-// 为一个 QObject 签发句柄表 id（定义在句柄表旁边的 shim_rootqml.cpp 中）；
-// 在门面安装前使用。
-std::size_t prism_register_handle(const QObject &object);
-
-// QVariant-typed store access used by the QML facade invokables.
-// QML 门面 invokable 使用的 QVariant 型 store 访问。
+// QVariant-typed store access used by the QML facade invokables. QML 门面
+// invokable 使用的 QVariant 型 store 访问。
 QVariant prism_store_get_variant(prism::Store *store, const QString &key);
 void prism_store_set_variant(prism::Store *store, const QString &key,
                              const QVariant &value, bool force);
@@ -405,8 +402,10 @@ bool prism_window_set_parent_item(std::size_t child, std::size_t parent);
 std::size_t prism_window_content_item(std::size_t windowHandle);
 std::size_t prism_app_last_root_handle(std::size_t appAddress);
 
-QStringList prism_store_snapshot_keys(std::size_t handle);
-QList<QVariant> prism_store_snapshot_values(std::size_t handle);
+void prism_store_facade_snapshot_keys(prism::Store *store,
+                                      QHash<QString, QVariant> &out);
+void prism_store_facade_snapshot_values(prism::Store *store,
+                                        QHash<QString, QVariant> &out);
 
 bool prism_tray_set_about_to_show_callback(
     const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback);

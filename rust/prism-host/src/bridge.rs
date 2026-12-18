@@ -581,23 +581,39 @@ pub(crate) mod ffi {
             callback: Box<GlobalWatchCallback>,
         ) -> u64;
         unsafe fn prism_store_unwatch(token: u64);
-        // Mint a handle-table id for one QObject address (public resolver in
-        // shim_rootqml.cpp); used by Store::register_qml before install.
-        // 为一个 QObject 地址签发句柄表 id（shim_rootqml.cpp 的公开解析器）；
-        // Store::register_qml 在 install 前使用。
-        // Register one QObject in the shim's handle table and return its id;
-        // used by Store::register_qml before facade installation. cxx carries
-        // the QObject pointer through the opaque type declared above.
-        // 在 shim 的句柄表中登记一个 QObject 并返回其 id；供
-        // Store::register_qml 在门面安装前使用。cxx 经上方声明的不透明类型
-        // 传递 QObject 指针。
-        unsafe fn prism_register_handle(object: &QObject) -> usize;
         unsafe fn prism_store_get_variant(store: *mut Store, key: &QString) -> QVariant;
         unsafe fn prism_store_set_variant(
             store: *mut Store,
             key: &QString,
             value: &QVariant,
             force: bool,
+        );
+        // The two halves of the point-in-time state copy behind the facade's
+        // snapshot (Store::snapshot_keys/values). Returning the borrowed
+        // QHash view from Store::values() keeps every wrapper identical in
+        // shape to the proven prism_store_*_variant functions above.
+        // 门面快照的两半（Store::snapshot_keys/values）。返回借自
+        // Store::values() 的 QHash 视图，使每个包装与上方已验证成立的
+        // prism_store_*_variant 函数形状一致。
+        include!("cxx-qt-lib/qhash.h");
+        include!("cxx-qt-lib/qhash_QString_QVariant.h");
+        type QHashPair_QString_QVariant = cxx_qt_lib::QHashPair_QString_QVariant;
+        type QHash_QString_QVariant =
+            cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_QString_QVariant>;
+        // `&opaque C++ type` is not a supported cxx parameter, so the store
+        // arrives as a raw pointer like every other prism_store_* function
+        // here; the out-hash keeps the by-reference shape of the proven
+        // variant accessors above.
+        // cxx 不支持 `&不透明 C++ 类型` 参数，因此 store 与此处其他
+        // prism_store_* 函数一样以裸指针传入；输出哈希保留了上方已验证的
+        // 变体访问器的按引用形状。
+        unsafe fn prism_store_facade_snapshot_keys(
+            store: *mut Store,
+            values: &mut QHash_QString_QVariant,
+        );
+        unsafe fn prism_store_facade_snapshot_values(
+            store: *mut Store,
+            values: &mut QHash_QString_QVariant,
         );
 
         fn prism_single_instance_new(

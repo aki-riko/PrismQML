@@ -199,6 +199,82 @@ fn main() {
         failures += check("property write from rust", false, "holder missing");
     }
 
+    // ==================== Stage-2 additions 阶段二增补 ====================
+    //
+    // Real-state assertions for the Python-parity window extensions: the
+    // content container locate path, runtime language switching through the
+    // shell, and the Store QML facade's read/write/notify loop driven through
+    // the QML engine.
+    // 针对 Python 对齐窗口扩展的真实状态断言：内容容器定位路径、经外壳的
+    // 运行时语言切换，以及经 QML 引擎驱动的 Store QML 门面读写/通知闭环。
+
+    // Content container: the named container must exist below the shell
+    // window — the same locate path Python's getContentItem uses.
+    // 内容容器：具名容器必须存在于外壳窗口之下——与 Python 的 getContentItem
+    // 相同的定位路径。
+    failures += check(
+        "content container located",
+        root.find_child_by_name("contentContainer").is_some(),
+        "contentContainer found below shell",
+    );
+
+    // Runtime language switch through the probe wrapper (the same
+    // meta-object path Window::set_language drives), read back via
+    // getLanguage.
+    // 经探针包装的运行时语言切换（Window::set_language 驱动的同一元对象
+    // 路径），经 getLanguage 回读。
+    let language_before = root.property_string("probeLanguage");
+    let language_set = root.invoke_string("probeSetLanguage", "zh_CN");
+    for _ in 0..10 {
+        app.process_events();
+        if root.property_string("probeLanguage").as_deref() == Some("zh_CN") {
+            break;
+        }
+    }
+    let language_now = root.property_string("probeLanguage");
+    failures += check(
+        "language switched at runtime",
+        language_set
+            && language_now.as_deref() == Some("zh_CN")
+            && language_before.as_deref() != Some("zh_CN"),
+        format!("before={language_before:?} now={language_now:?}"),
+    );
+
+    // Store QML facade: register one, then drive value/setValue/changed
+    // entirely through QML-side JS so the whole engine path runs.
+    // Store QML 门面：注册一个，随后完全经 QML 侧 JS 驱动
+    // value/setValue/changed，使整条引擎链路走通。
+    let store = prismqml::Store::new("stage2-probe")
+        .expect("store construction failed");
+    store.define("flag", Some(prismqml::StoreValue::Bool(false)));
+    let registered = store.register_qml(&mut app, "stage2Store");
+    failures += check(
+        "store qml registration",
+        registered,
+        "register_qml returned true",
+    );
+
+    // Drive the facade loop through the QML engine and assert its reported
+    // state: initial false, write accepted, read-back true, changed signal
+    // seen with the old value preserved.
+    // 经 QML 引擎驱动车面闭环并断言其报告的状态：初始 false、写入被接受、
+    // 回读 true、changed 信号触发且保留旧值。
+    app.process_events();
+    let loop_ok = root.invoke("probeStoreLoop");
+    for _ in 0..20 {
+        app.process_events();
+        if root.property_bool("probeStoreChangedSeen") == Some(true) {
+            break;
+        }
+    }
+    let seen = root.property_bool("probeStoreChangedSeen") == Some(true);
+    let old_value = root.property_string("probeStoreOldValue");
+    failures += check(
+        "store facade qml loop",
+        loop_ok && seen && old_value.as_deref() == Some("false"),
+        format!("invoked={loop_ok} changedSeen={seen} oldValue={old_value:?}"),
+    );
+
     // Destroy-observability: hold a child handle, destroy the object through
     // the normal QML path (destroyProbeOverlay -> QObject::destroy(), which
     // queues a DeferredDelete), then deliver the pending deferred deletes with

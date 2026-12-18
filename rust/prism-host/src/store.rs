@@ -372,33 +372,45 @@ impl Store {
     pub fn register_qml(self, app: &mut crate::App, name: &str) -> bool {
         // Construct the QObject on the C++ side, then pin it in place: the
         // allocation is heap-stable, so the Pin address stays valid for the
-        // whole registration.
+        // whole registration. The install call borrows the object by shared
+        // reference; nothing else may drop it while the borrow is live.
         // 在 C++ 侧构造 QObject，然后原地固定：分配在堆上保持稳定，因此 Pin
-        // 地址在整个注册期间有效。
+        // 地址在整个注册期间有效。install 以共享引用借用该对象；借用存活期间
+        // 不得有其他持有者释放它。
         let facade_ptr = unsafe { _store_qml_ffi::prism_store_facade_create() };
         if facade_ptr.is_null() {
             return false;
         }
-        let facade: Pin<Box<crate::StoreQmlFacade>> = unsafe {
+        let mut facade: Pin<Box<crate::StoreQmlFacade>> = unsafe {
             Pin::new_unchecked(Box::from_raw(facade_ptr))
         };
-        // Upcast through the generated QObject type (the Rust backing struct
-        // itself does not implement Upcast), then hand the base reference to
-        // the shim's handle-table registrar.
-        // 经生成的 QObject 类型上转（Rust 后备结构体本身不实现 Upcast），再把
-        // 基类引用交给 shim 的句柄表登记器。
-        let handle_id = unsafe {
-            crate::ffi::prism_register_handle(
-                <crate::StoreQmlFacade as cxx_qt::casting::Upcast<cxx_qt::QObject>>::upcast(&*facade),
-            )
-        };
+        let store_ptr = self.raw() as usize;
+        // Write the store address into the backing struct first, through the
+        // inherent Pin-based setter (the C++ object holds its Rust struct
+        // behind a heap Box member, so no cast of the object address reaches
+        // it). Safety: the box owns the object exclusively here; the mutable
+        // borrow ends before install() takes its shared borrow.
+        // 先把 store 地址经固有 Pin setter 写进后备结构体（C++ 对象经堆上
+        // Box 成员持有其 Rust 结构体，因此对对象地址做转换够不到它）。安全
+        // 性：此刻 box 独占该对象；可变借用在 install() 取得共享借用前结束。
+        crate::StoreQmlFacade::set_store_ptr(Pin::as_mut(&mut facade), store_ptr);
         let installed = unsafe {
+            // The two bridge modules declare their opaque Store as separate
+            // zero-sized Rust types over the same C++ object; the transmute
+            // bridges them (both are repr(transparent) ZSTs). The receiver's
+            // UniquePtr keeps that object alive across the call.
+            // 两个桥接模块把各自的不透明 Store 声明为覆盖同一 C++ 对象的独立
+            // 零大小 Rust 类型；transmute 在两者间转接（均为 repr(transparent)
+            // 的 ZST）。接收者的 UniquePtr 使该对象存活越过本次调用。
+            let store_ref: &_store_qml_ffi::Store =
+                std::mem::transmute::<&ffi::Store, &_store_qml_ffi::Store>(
+                    &*self.raw_const(),
+                );
             _store_qml_ffi::prism_store_facade_install(
                 crate::rootqml::app_address(app),
-                self.raw() as *mut _store_qml_ffi::Store,
+                store_ref,
                 &QString::from(name),
-                handle_id,
-                facade_ptr,
+                &*facade,
             )
         };
         if !installed {
@@ -412,20 +424,16 @@ impl Store {
         // Ownership of the facade transferred to the engine. Keep the store
         // alive alongside it: the connect and every invokable borrow it until
         // the App tears down, exactly like Python retaining its wrapper.
-        // Remember the facade handle so snapshot_keys/values can resolve it.
+        // Remember the store address so snapshot_keys/values can resolve it.
         // 门面所有权已交给引擎。让 store 随其共存：connect 与每个 invokable
-        // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。记住门面
-        // 句柄，使 snapshot_keys/values 能解析它。
+        // 都会借用它直到 App 拆解，与 Python 保留包装的行为相同。记住 store
+        // 地址，使 snapshot_keys/values 能解析它。
         INSTALLED_FACADE_HANDLES.with(|handles| {
-            handles
-                .borrow_mut()
-                .insert(self.raw() as usize, handle_id);
+            handles.borrow_mut().insert(store_ptr);
         });
         std::mem::forget(self);
         true
     }
-
-    /// The two halves of the point-in-time state copy exposed to QML,
     /// mirroring Python's `Store.values()` snapshot: read keys then values
     /// back-to-back (both run synchronously on the GUI thread). Empty before
     /// [`Store::register_qml`] or for an uninstalled store.
@@ -433,39 +441,55 @@ impl Store {
     /// 先读键再紧接着读值（两者同步运行于 GUI 线程）。[`Store::register_qml`]
     /// 之前或未安装的 store 为空。
     pub fn snapshot_keys(&self) -> Vec<String> {
-        Self::installed_facade_handle(self)
-            .map(|handle| {
-                unsafe { _store_qml_ffi::prism_store_snapshot_keys(handle) }
-                    .into_iter()
-                    .map(|key| key.to_string())
-                    .collect()
-            })
+        self.snapshot_hash(true)
+            .map(|hash| hash.iter().map(|(key, _)| key.to_string()).collect())
             .unwrap_or_default()
     }
 
     pub fn snapshot_values(&self) -> Vec<crate::ffi::QVariant> {
-        Self::installed_facade_handle(self)
-            .map(|handle| {
-                let list = unsafe { _store_qml_ffi::prism_store_snapshot_values(handle) };
-                (0..list.len())
-                    .map(|index| list.get(index).cloned().unwrap_or_default())
-                    .collect()
-            })
+        self.snapshot_hash(false)
+            .map(|hash| hash.iter().map(|(_, value)| value.clone()).collect())
             .unwrap_or_default()
     }
 
-    fn installed_facade_handle(store: &Store) -> Option<usize> {
-        INSTALLED_FACADE_HANDLES.with(|handles| {
-            handles.borrow().get(&(store.raw() as usize)).copied()
-        })
+    /// A copy of the live store QHash, or None when the store was never
+    /// registered through [`Store::register_qml`]; the C++ side fills it
+    /// synchronously on the GUI thread.
+    /// 活动 store QHash 的副本；未经 [`Store::register_qml`] 注册时为 None。
+    /// C++ 侧在 GUI 线程同步填充它。
+    fn snapshot_hash(&self, by_key: bool) -> Option<ffi::QHash_QString_QVariant> {
+        Self::is_registered(self)?;
+        // Safety: the out-hash lives only for this call; Store::values() keeps
+        // its QHash alive until the next mutation, and no mutation runs in
+        // between here and the C++ read.
+        // 安全性：输出哈希仅在本调用内存活；Store::values() 保有其 QHash 直到
+        // 下次变更，本处到 C++ 读取之间没有变更发生。
+        let mut hash = ffi::QHash_QString_QVariant::default();
+        unsafe {
+            if by_key {
+                ffi::prism_store_facade_snapshot_keys(self.raw(), &mut hash);
+            } else {
+                ffi::prism_store_facade_snapshot_values(self.raw(), &mut hash);
+            }
+        }
+        Some(hash)
+    }
+
+    /// Whether this store went through [`Store::register_qml`], so its QML
+    /// facade — and with it the connect and every invokable — is alive.
+    /// 本 store 是否经 [`Store::register_qml`] 注册，即其 QML 门面（连同
+    /// connect 与每个 invokable）是否存活。
+    fn is_registered(store: &Store) -> Option<()> {
+        INSTALLED_FACADE_HANDLES
+            .with(|handles| handles.borrow().contains(&(store.raw() as usize)).then_some(()))
     }
 }
 
 thread_local! {
-    /// Raw store address -> installed facade handle id, filled by
-    /// register_qml; GUI-thread only like every other store entry.
-    /// 裸 store 地址 -> 已安装门面句柄 id，由 register_qml 填充；与所有其他
-    /// store 条目一样仅在 GUI 线程访问。
-    static INSTALLED_FACADE_HANDLES: std::cell::RefCell<std::collections::HashMap<usize, usize>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// Raw store addresses of registered stores, filled by register_qml;
+    /// GUI-thread only like every other store entry.
+    /// 已注册 store 的裸地址集合，由 register_qml 填充；与所有其他 store 条目
+    /// 一样仅在 GUI 线程访问。
+    static INSTALLED_FACADE_HANDLES: std::cell::RefCell<std::collections::HashSet<usize>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
