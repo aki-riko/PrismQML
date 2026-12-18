@@ -113,7 +113,7 @@ jobs:
           $grab = Join-Path $env:RUNNER_TEMP "package-smoke.png"
           $env:PRISM_GRAB = $grab
           $env:PRISMQML_QML_DIR = Join-Path $target "qml"
-          $env:PATH = "$((Join-Path $target ""));$env:PATH"
+          $env:PATH = ((Join-Path $target "") + ";" + $env:PATH)
           $log = Join-Path $env:RUNNER_TEMP "package-smoke.log"
           & $exe *> $log
           if ($LASTEXITCODE -ne 0) { throw "installed gallery exited $($LASTEXITCODE)" }
