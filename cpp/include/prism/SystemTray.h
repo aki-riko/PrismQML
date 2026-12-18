@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QtWidgets/QSystemTrayIcon>
 #include <functional>
 
@@ -71,18 +72,54 @@ public:
     void hide();
     bool usesPrismMenu() const { return !m_qmlMenu.isNull(); }
 
-    // The following forwarders mirror the Python SystemTray wrapper
-    // (python/window/system_tray.py): toolTip read-back, visibility, the
-    // QML menu object handle used by host facades to drive MenuCore actions,
-    // and balloon-message support detection. Additive only; existing behavior
+    // The following semantic mutators mirror Python's SystemTrayMenuMixin
+    // (python/window/_system_tray_menu.py). They keep both menus in sync:
+    // the native QMenu bookkeeping in m_actions/m_callbacks and the PrismQML
+    // MenuCore via meta-object calls, exactly like the setActionChecked /
+    // setActionEnabled precedent above. The native QMenu fallback keeps its
+    // existing behavior untouched.
+    // 以下语义变更方法镜像 Python 的 SystemTrayMenuMixin
+    // （python/window/_system_tray_menu.py）。它们同时维护两套菜单：
+    // m_actions/m_callbacks 里的原生 QMenu 记账，以及经元对象调用驱动的
+    // PrismQML MenuCore，与上方 setActionChecked / setActionEnabled 的先例一致。
+    // 原生 QMenu 回退路径保持既有行为不变。
+    void setActionText(const QString &actionId, const QString &text);
+    bool removeAction(const QString &actionId);
+    void clearActions();
+
+    // Update one action's text or tooltip from host code, mirroring Python's
+    // updateAction(actionId, **props). Returns false when the id is unknown
+    // to the native bookkeeping (the PrismQML menu alone degrades like the
+    // setActionChecked precedent does).
+    // 从宿主侧更新单个动作的文本或提示，镜像 Python 的 updateAction(actionId,
+    // **props)。当该 id 不在原生记账中时返回 false（仅存在 PrismQML 菜单时的
+    // 降级行为与 setActionChecked 先例一致）。
+    bool updateAction(const QString &actionId, const QString &property,
+                      const QVariant &value);
+
+    // Data-backed submenu with one level of children, mirroring Python's
+    // addMenu: child options carry actionId/hasSubmenu flags the way
+    // _addActionToQml builds them. Child ids/texts/icons arrays must be
+    // index-aligned; empty entries skip that property. Children deeper than
+    // one level are out of scope for this method.
+    // 数据驱动的一层子菜单，镜像 Python 的 addMenu：子项选项按
+    // _addActionToQml 的构造方式携带 actionId/hasSubmenu 标志。childIds/
+    // childTexts/childIcons 三个数组按索引对齐；空条目跳过对应属性。
+    // 比一层更深的子级不在本方法范围内。
+    void addMenu(const QString &text, const QString &icon,
+                 const QStringList &childIds, const QStringList &childTexts,
+                 const QStringList &childIcons);
+
+    // The remaining forwarders mirror the Python SystemTray wrapper
+    // (python/window/system_tray.py): toolTip read-back, visibility, and
+    // balloon-message support detection. Additive only; existing behavior
     // and visuals are unchanged.
-    // 以下转发器镜像 Python 的 SystemTray 包装（python/window/system_tray.py）：
-    // 提示文本回读、可见性、供宿主门面驱动 MenuCore 菜单项的 QML 菜单对象句柄，
-    // 以及气泡消息支持探测。纯增补；既有行为与视觉不变。
+    // 其余转发器镜像 Python 的 SystemTray 包装
+    // （python/window/system_tray.py）：提示文本回读、可见性与气泡消息
+    // 支持探测。纯增补；既有行为与视觉不变。
     QString toolTip() const { return m_tray ? m_tray->toolTip() : QString(); }
     bool isVisible() const { return m_tray && m_tray->isVisible(); }
     void setVisible(bool visible) { if (m_tray) m_tray->setVisible(visible); }
-    QObject *qmlMenuObject() const { return m_qmlMenu.data(); }
 
     // 托盘是否可用 (无托盘环境返回 false)。
     // wasm 与移动端没有系统托盘, isAvailable() 恒返回 false: show()/hide()/

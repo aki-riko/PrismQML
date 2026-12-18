@@ -34,7 +34,9 @@ add_library(prism STATIC
     src/Store.cpp
     src/Logger.cpp
     src/SystemAndInstance.cpp
+    src/UpdateSlots.cpp
     src/Updater.cpp
+    src/UpdaterSlots.cpp
     src/ScreenEyedropper.cpp
     src/QRCodeGenerator.cpp
     src/QRCodeProtocol_p.cpp
@@ -324,6 +326,11 @@ if(PRISM_BUILD_TESTS)
     qt_add_executable(prism_test_updater tests/test_updater.cpp)
     target_link_libraries(prism_test_updater PRIVATE prism)
     prism_add_cpp_test(prism_test_updater prism_test_updater offscreen)
+
+    # Windows A/B 更新槽规则 (镜像 python/core/update_slots.py 合同)
+    qt_add_executable(prism_test_update_slots tests/test_update_slots.cpp)
+    target_link_libraries(prism_test_update_slots PRIVATE prism)
+    prism_add_cpp_test(prism_test_update_slots prism_test_update_slots offscreen)
 
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)

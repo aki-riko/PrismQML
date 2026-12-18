@@ -135,6 +135,14 @@ void App::onResume(std::function<void()> cb) { m_onResume = std::move(cb); }
 Updater *App::enableAutoUpdate(const QString &repo,
                               const QString &currentVersion,
                               const QString &assetKeyword) {
+    return enableAutoUpdateWithStrategy(repo, currentVersion, assetKeyword,
+                                        QStringLiteral("in_place"));
+}
+
+Updater *App::enableAutoUpdateWithStrategy(const QString &repo,
+                                           const QString &currentVersion,
+                                           const QString &assetKeyword,
+                                           const QString &installStrategy) {
     if (!m_engine) {
         qWarning() << "App::enableAutoUpdate: 引擎未就绪，无法启用自动更新";
         return nullptr;
@@ -143,6 +151,7 @@ Updater *App::enableAutoUpdate(const QString &repo,
     // App 非 QObject，故 parent 传 nullptr，所有权由 m_updater(unique_ptr) 独占。
     m_updater = std::make_unique<Updater>(repo, currentVersion, assetKeyword, nullptr);
     m_updater->setRequireArtifactDigest(true);
+    m_updater->setInstallStrategy(installStrategy);
     m_engine->rootContext()->setContextProperty(QStringLiteral("appUpdater"),
                                                 m_updater.get());
     return m_updater.get();

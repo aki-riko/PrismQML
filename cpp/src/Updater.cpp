@@ -4,6 +4,7 @@
 // This file is part of PrismQML, licensed under MIT.
 // PrismQML C++ 宿主 - Updater 实现 (镜像 Python core/updater.py)
 #include "prism/Updater.h"
+#include "UpdateSlots_p.h"
 
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
