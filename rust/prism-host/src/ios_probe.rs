@@ -313,6 +313,12 @@ extern "C" fn prism_ios_probe_window() -> bool {
     with_probe_or("window", false, |probe| probe.build_window())
 }
 
+/// iOS probe only: the C ABI root export. Gated with the `ios-probe`
+/// feature so regular builds do not carry it; main.cpp links only in the
+/// iOS probe build, which enables the feature.
+/// 仅 iOS 探针：C ABI 根导出。以 `ios-probe` feature 门控，常规构建不携带；
+/// main.cpp 只在启用该 feature 的 iOS 探针构建里链接。
+#[cfg(feature = "ios-probe")]
 #[no_mangle]
 extern "C" fn prism_ios_probe_root() -> usize {
     trace_thread("root");

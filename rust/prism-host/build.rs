@@ -83,6 +83,12 @@ fn main() {
     // The heavy self-check is only compiled when the `selfcheck` feature is on.
     // 仅在 `selfcheck` feature 开启时编译重型自检代码。
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
+    // The iOS-probe handle resolver is gated with its Rust feature, same
+    // pattern as the selfcheck macro: the C++ side sees PRISM_HOST_IOS_PROBE
+    // exactly when the feature is on.
+    // iOS 探针句柄解析器与其 Rust feature 同门控，照搬自检宏的模式：feature
+    // 开启时 C++ 一侧恰好看到 PRISM_HOST_IOS_PROBE。
+    let ios_probe_enabled = env::var_os("CARGO_FEATURE_IOS_PROBE").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     println!("cargo:rerun-if-env-changed=PRISM_CPP_DIR");
@@ -332,6 +338,9 @@ fn main() {
                 // 画廊示例的 bridge 声明以此宏门控（见 selfcheck_attachment.h）；
                 // 在 crate 的 C++ 一侧同样定义，保证两边一致。
                 cc.define("PRISM_HOST_SELFCHECK", None);
+            }
+            if ios_probe_enabled {
+                cc.define("PRISM_HOST_IOS_PROBE", None);
                 cc.file("src/selfcheck.cpp");
                 cc.file("src/selfcheck_closing.cpp");
                 cc.file("src/selfcheck_models.cpp");

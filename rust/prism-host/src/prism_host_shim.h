@@ -138,8 +138,14 @@ QVariantMap prism_app_context_map(std::size_t app,
 QObject *prism_resolve_handle(std::size_t handle);
 
 // C-ABI resolver for hosts outside the typed facade (iOS probe executable).
-// 类型化门面之外宿主使用的 C ABI 解析器（iOS 探针可执行体）。
+// Present only when build.rs defines PRISM_HOST_IOS_PROBE (the cargo
+// `ios-probe` feature), so regular builds do not expose the symbol.
+// 类型化门面之外宿主使用的 C ABI 解析器（iOS 探针可执行体）。仅当 build.rs
+// 定义 PRISM_HOST_IOS_PROBE（cargo `ios-probe` feature）时存在，常规构建不
+// 暴露该符号。
+#ifdef PRISM_HOST_IOS_PROBE
 extern "C" QObject *prism_host_resolve_object(std::size_t handle);
+#endif
 std::size_t prism_register_handle(QObject *object);
 
 // Self-check only: deliver pending DeferredDelete events (see

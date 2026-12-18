@@ -86,13 +86,18 @@ QObject *prism_resolve_handle(std::size_t handle) { return resolveHandle(handle)
 // Same lookup for hosts that store the handle-table id but still need the
 // QObject* — e.g. the iOS probe's Qt executable, whose C ABI consumer
 // reinterprets the exported value as a pointer. Returns nullptr for a dead
-// or unknown id, exactly like prism_resolve_handle.
+// or unknown id, exactly like prism_resolve_handle. Defined only under
+// PRISM_HOST_IOS_PROBE (build.rs mirrors the cargo `ios-probe` feature), so
+// regular builds never expose the symbol.
 // 同样的查找，供保存句柄表 id 但仍需 QObject* 的宿主使用——例如 iOS 探针的
 // Qt 可执行体，其 C ABI 消费者把导出值按指针 reinterpret。id 已失效或未知时
-// 返回 nullptr，与 prism_resolve_handle 一致。
+// 返回 nullptr，与 prism_resolve_handle 一致。仅在 PRISM_HOST_IOS_PROBE 下
+// 定义（build.rs 镜像 cargo `ios-probe` feature），常规构建不暴露该符号。
+#ifdef PRISM_HOST_IOS_PROBE
 extern "C" QObject *prism_host_resolve_object(std::size_t handle) {
     return resolveHandle(handle);
 }
+#endif
 
 std::size_t prism_register_handle(QObject *object) {
     return registerObjectHandle(object);
