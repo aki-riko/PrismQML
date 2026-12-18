@@ -225,11 +225,12 @@ impl TaskHandle {
 
     /// 在 worker 线程上发布一个进度值。Publish one progress value from inside
     /// the running closure — the mirror of Python
-    /// `TaskContext.report_progress`. 运行中的闭包内调用即镜像 Python
-    /// `TaskContext.report_progress`。
-    pub fn report_progress(&self, value: &QString) {
+    /// `TaskContext.report_progress` (Python publishes arbitrary values; this
+    /// facade carries text). 运行中的闭包内调用即镜像 Python
+    /// `TaskContext.report_progress`（Python 发布任意值；本门面承载文本）。
+    pub fn report_progress(&self, value: &str) {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        ffi::prism_task_report_progress(self.id, value);
+        ffi::prism_task_report_progress(self.id, &QString::from(value));
     }
 }
 

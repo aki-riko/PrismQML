@@ -102,6 +102,18 @@ public:
     /// 装入由 ``reportProgress`` 调用的进度汇。
     void setProgressSink(ProgressFn sink);
 
+    /// Store one published progress value without invoking the sink; used by
+    /// shims whose sink writes straight back into this control.
+    /// 存储一个已发布的进度值而不调用汇；供汇直接写回本 control 的 shim 使用。
+    void storeProgressValue(const QVariant &value);
+
+    /// Install a hook invoked once when a REQUIRE_AVAILABLE submission is
+    /// rejected (the task has already settled as cancelled by then). Hosts
+    /// use it to push the terminal outcome into their completion queues.
+    /// 装入一个钩子，在 REQUIRE_AVAILABLE 提交被拒时调用一次（届时任务已结算
+    /// 为取消）。宿主用它把终态推入自己的完成队列。
+    void setRejectionHook(std::function<void()> hook);
+
     // Submit on the calling thread; normally the Qt application thread.
     // 在调用线程提交；通常是 Qt 应用线程。
     void start(int priority, SubmitPolicy policy, TaskBackendKind kind,
@@ -168,6 +180,7 @@ private:
     // 此弱指针仅供调用方丢弃句柄后的迟到查询。
     std::weak_ptr<TaskControl> m_self;
     BackendHandle *m_backend = nullptr;   // non-owning observer 非拥有观察者
+    std::function<void()> m_rejectionHook;   // REQUIRE_AVAILABLE rejection 被拒钩子
 };
 
 /// Active-task registry and bounded shutdown. Mirrors Python

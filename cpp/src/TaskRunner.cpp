@@ -308,6 +308,17 @@ void TaskControl::setProgressSink(ProgressFn sink) {
     m_progress = std::move(sink);
 }
 
+void TaskControl::setRejectionHook(std::function<void()> hook) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_rejectionHook = std::move(hook);
+}
+
+void TaskControl::storeProgressValue(const QVariant &value) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_lastProgress = value;
+    m_hasProgress = true;
+}
+
 std::shared_ptr<TaskControl> TaskControl::sharedSelf() const {
     if (!m_self.expired())
         return m_self.lock();
@@ -343,12 +354,16 @@ void TaskControl::start(int priority, SubmitPolicy policy, TaskBackendKind kind,
         runnable, self, priority, policy == SubmitPolicy::RequireAvailable);
     if (!started) {
         // REQUIRE_AVAILABLE rejected: settle as cancelled right away, like
-        // Python's TaskRejectedError path (_start_pool_backend).
+        // Python's TaskRejectedError path (_start_pool_backend), and notify
+        // the host so the terminal outcome reaches the GUI queue.
         // REQUIRE_AVAILABLE 被拒：立即结算为取消，对齐 Python
-        // TaskRejectedError 路径（_start_pool_backend）。
+        // TaskRejectedError 路径（_start_pool_backend），并通知宿主使终态
+        // 进入 GUI 队列。
         m_backend = nullptr;
         delete runnable;
         settleQueuedCancelled(false);
+        if (m_rejectionHook)
+            m_rejectionHook();
     }
 }
 

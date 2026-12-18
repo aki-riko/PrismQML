@@ -102,6 +102,13 @@ required-features = ["selfcheck"]
 # selfcheck-only bridge helpers, so it never ships in the default build.
 # R4-B 更新器浏览器/安装包绑定的运行时探针；依赖仅 selfcheck 提供的桥接助手，
 # 默认构建不编译。
+# Phase-3 runtime probe for the background task pool; modes are listed in
+# src/bin/task_runner_probe.rs. 阶段 3 后台任务池运行时探针；模式清单见
+# src/bin/task_runner_probe.rs。
+[[bin]]
+name = "task_runner_probe"
+required-features = ["selfcheck"]
+
 [[bin]]
 name = "updater_runtime_probe"
 required-features = ["selfcheck"]

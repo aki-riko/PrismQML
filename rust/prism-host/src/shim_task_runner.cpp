@@ -107,6 +107,11 @@ void prism_task_create(std::uint64_t id, int kind, int priority,
     // C++ 任务函数在 worker 线程上调用 Rust 跳板，然后通知 GUI 线程完成队列。
     // 类型化值不过此边界；只有镜像标记过界。
     std::weak_ptr<TaskEntry> weak = entry;
+    // A REQUIRE_AVAILABLE rejection settles inside start(); push the terminal
+    // outcome into the GUI queue the same way a finished task does.
+    // REQUIRE_AVAILABLE 被拒时在 start() 内结算；以与完成任务相同的方式把终态
+    // 推入 GUI 队列。
+    entry->control->setRejectionHook([id]() { prism_task_notify_finished(id); });
     entry->control->setFunction([weak, id]() -> QVariant {
         const std::shared_ptr<TaskEntry> shared = weak.lock();
         if (!shared || shared->trampoline == nullptr)
@@ -115,10 +120,12 @@ void prism_task_create(std::uint64_t id, int kind, int priority,
         prism_task_notify_finished(id);
         return result;
     });
-    entry->control->setProgressSink([weak](const QVariant &value) {
-        const std::shared_ptr<TaskEntry> shared = weak.lock();
-        if (shared && shared->control)
-            shared->control->reportProgress(value);
+    // The sink publishes directly into the control's stored value: routing
+    // it back through reportProgress would recurse (reportProgress invokes
+    // the sink itself). 汇直接写入 control 的存储值：经 reportProgress 回路由
+    // 会递归（reportProgress 自身调用汇）。
+    entry->control->setProgressSink([control = entry->control](const QVariant &value) {
+        control->storeProgressValue(value);
     });
     table().insert(id, entry); // QHash<u64, shared_ptr<TaskEntry>>
 }
