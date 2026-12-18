@@ -159,6 +159,16 @@ jobs:
           [ -x "$QMAKE" ] || QMAKE="$QT_ROOT_DIR/bin/qmake6"
           echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+          # cpp/CMakeLists.txt's find_program(PRISM_RCC ...) searches
+          # $QT_HOST_PATH/bin then $QT_HOST_PATH/libexec with NO_DEFAULT_PATH;
+          # CI run 50348840197 failed with "Could not find PRISM_RCC" because
+          # the packaging job never put libexec on PATH (the desktop gate does,
+          # rust-host-desktop.yml). Add it for parity.
+          # cpp/CMakeLists.txt 的 find_program(PRISM_RCC ...) 只搜
+          # $QT_HOST_PATH/bin 与 $QT_HOST_PATH/libexec（NO_DEFAULT_PATH）；
+          # CI run 50348840197 因本 job 未把 libexec 加入 PATH 报
+          # "Could not find PRISM_RCC"（desktop 门禁有这一步）。补齐对齐。
+          [ -d "$QT_ROOT_DIR/libexec" ] && echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
       - name: Patch Qt QTBUG-145239 fix (same as desktop gate)
         shell: bash
         run: |
