@@ -13,8 +13,20 @@ backed by page history, and the centred title content carries the search box.
 标题栏居中内容承载搜索框。
 """
 
-from PySide6.QtCore import QPointF, Q_RETURN_ARG, QMetaObject, QObject, Qt, QUrl
+from PySide6.QtCore import (
+    QCoreApplication,
+    QPoint,
+    QPointF,
+    Q_RETURN_ARG,
+    QMetaObject,
+    QObject,
+    Qt,
+    QUrl,
+)
 from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
+
+import time
 
 from windows_split_conventions_shared import (
     INTERNAL_PATH,
@@ -82,6 +94,42 @@ EXPANDED_PANE_WIDTH = 256
 # Enums.controlSize.navIndicatorWidth / navIndicatorHeight
 INDICATOR_BAR_WIDTH = 3
 INDICATOR_BAR_HEIGHT = 16
+# Enums.window.navPanelMinWidth
+NAV_PANEL_MIN_WIDTH = 200
+# Enums.window.navPanelResizeHandleWidth
+RESIZE_HANDLE_WIDTH = 8
+
+
+def _wait_wall(seconds: float) -> None:
+    """Pump events over wall-clock time so QML sees separate pointer moves.
+    按墙钟时间泵事件, 让 QML 看到独立的指针移动。"""
+    deadline = time.perf_counter() + seconds
+    while time.perf_counter() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+
+
+def _drag_resize_handle(window, handle, delta_x: int, steps: int = 8) -> None:
+    """Drag the divider handle horizontally. 水平拖动分隔手柄。"""
+    centre = handle.mapToScene(QPointF(handle.width() / 2, handle.height() / 2))
+    start = QPoint(round(centre.x()), round(centre.y()))
+    QTest.mouseMove(window, start)
+    QCoreApplication.processEvents()
+    QTest.mousePress(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start
+    )
+    for index in range(1, steps + 1):
+        _wait_wall(0.025)
+        QTest.mouseMove(
+            window,
+            QPoint(start.x() + delta_x * index // steps, start.y()),
+        )
+    _wait_wall(0.025)
+    end = QPoint(start.x() + delta_x, start.y())
+    QTest.mouseRelease(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end
+    )
+    QCoreApplication.processEvents()
 
 
 def _walk(item, out):
@@ -197,6 +245,55 @@ def test_left_navigation_centres_the_search_box_in_the_title_bar(monkeypatch, qa
         assert stack is not None
         assert _wait_for(lambda: stack.property("count") == 2)
 
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_divider_handle_resizes_the_pane(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        assert handle is not None
+        assert handle.isVisible()
+        assert round(handle.width()) == RESIZE_HANDLE_WIDTH
+        # The entrance animation scales the frame; geometry and pointer mapping
+        # are only in window pixels once it settles.
+        # 入场动画会缩放窗口框架; 落稳后几何与指针坐标才与窗口像素一致。
+        assert _wait_for(lambda: window.property("_animScale") == 1.0)
+        handle_centre = handle.mapToScene(
+            QPointF(handle.width() / 2, handle.height() / 2)
+        )
+        # The hit area straddles the (invisible) pane divider.
+        # 热区横跨那条不可见的面板分隔线。
+        assert abs(handle_centre.x() - EXPANDED_PANE_WIDTH) <= 1.5
+
+        _drag_resize_handle(window, handle, 80)
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == EXPANDED_PANE_WIDTH + 80
+        )
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        page_a = window.findChild(QQuickItem, "pageA")
+        assert page_a is not None
+        assert page_a.mapToScene(QPointF(0, 0)).x() >= EXPANDED_PANE_WIDTH + 80
+
+        # Dragging far left clamps to the shared minimum pane width.
+        # 向左拖到底夹在共用的最小面板宽度。
+        left_edge_delta = 10 - round(handle_centre.x() + 80)
+        _drag_resize_handle(window, handle, left_edge_delta)
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == NAV_PANEL_MIN_WIDTH
+        )
+
+        # Dragging far right leaves at least one minimum-width content area.
+        # 向右拖到底时内容区至少保留一个最小宽度。
+        _drag_resize_handle(window, handle, window.width())
+        expected_max = window.width() - NAV_PANEL_MIN_WIDTH
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == expected_max
+        )
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)

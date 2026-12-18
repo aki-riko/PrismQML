@@ -41,6 +41,8 @@ NavigationWindowCore {
     navigationView: navigationBar
     // No pane divider; the title bar owns a back control. 无面板分割线; 标题栏带返回按钮。
     panelDividerVisible: false
+    // Divider drag handle resizes the pane at runtime. 分隔拖拽手柄可在运行时调整面板宽度。
+    _leftPanelResizable: true
     titleBarBackButtonVisible: true
     titleBarBackButtonEnabled: pageHistory.canGoBack
     onTitleBarBackRequested: pageHistory.goBack()

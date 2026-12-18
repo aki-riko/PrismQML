@@ -403,6 +403,19 @@ Item {
             border.color: Enums.borderColor
             z: Enums.zIndex.controls
         }
+
+        // Left panel divider drag handle. 左栏分隔拖拽手柄。
+        LeftPanelResizeHandle {
+            objectName: "leftPanelResizeHandle"
+            targetWindow: control
+            anchors.left: verticalDivider.horizontalCenter
+            anchors.leftMargin: -width / 2
+            anchors.top: parent.top
+            anchors.topMargin: control.titleBarHeight
+            anchors.bottom: parent.bottom
+            visible: control._isLeftLayout && control._leftPanelResizable
+            z: Enums.zIndex.controlsAbove
+        }
     }
 
     // Deferred resize handles. 延迟加载的调整大小手柄。
