@@ -66,11 +66,16 @@ pub(crate) mod ffi {
 
         // Dual-slot entry hook (stage-2 parity): the App constructor redirects
         // to the installer-selected A/B slot on Windows. Implemented in
-        // prism_host_shim.cpp over prism::update_slots.
+        // prism_host_shim.cpp over prism::update_slots. Gated to Windows
+        // because the only caller (App::new) is Windows-only, and unused
+        // foreign functions fail the crate's dead_code gate elsewhere.
         // 双槽入口钩子（阶段 2 对齐）：Windows 上 App 构造时切换到安装器选定
         // 的 A/B 槽。实现位于 prism_host_shim.cpp，构建在 prism::update_slots
-        // 之上。
+        // 之上。仅在 Windows 声明，因为唯一调用方（App::new）只在 Windows 生效；
+        // 其它平台上未使用的外来函数会被死代码门禁判为错误。
+        #[cfg(windows)]
         fn prism_app_redirect_to_active_update_slot() -> bool;
+        #[cfg(windows)]
         fn prism_app_read_launch_slot() -> QString;
 
         // Handle-table forms (see bridge_root's QmlObject section): these
