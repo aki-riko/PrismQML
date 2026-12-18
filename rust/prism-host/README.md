@@ -295,6 +295,12 @@ control.show_maximized();
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
 | `prismqml::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
+| `observability::install_crash_reporter(CrashOptions)` | `prism::crash::install`（显式安装；Windows SEH+向量处理器、POSIX sigaction） |
+| `observability::last_crash_record()` / `debug_record_path()` | `prism::crash::readLastRecord` / `recordPath` |
+| `observability::install_panic_hook()` | Rust panic hook → `prism::crash::writeRecord`（同格式 JSON 记录） |
+| `observability::install_qml_warning_listener(cb)` / `collected_warnings()` | `prism::obs::install` / `takeCollectedWarnings`（镜像 Python install_qt_message_handler） |
+| `observability::current_log_level()` / `set_log_level` | `prism::log::resolveLevel(PRISM_LOG_LEVEL)` / `setLevel` |
+| `observability::diagnostic_snapshot()` | `prism::obs::diagnosticSnapshot` |
 | `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
 | `StoreValue`（`Null` / `Bool` / `I32` / `I64` / `F64` / `String`） | 无效 `QVariant` / `bool` / `int` / `qlonglong` / `double` / `QString` |
 | `SingleInstance::new(&App, app_id, cb)` / `is_running` | `prism::SingleInstance` |
@@ -410,6 +416,28 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
   `SystemTray` / `Updater` 借用 `App`，都不能比宿主活得久。
   `cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住“先 drop App 再用
   Window/Tray/Updater”“把 Window 移进线程”“注册模型后继续使用句柄”等误用。
+
+## 崩溃上报与观测（阶段 4）
+
+- 全部权威逻辑在 C++ `prism` 库：`prism::crash`（CrashReporter）与
+  `prism::obs`（QmlObserver），Rust 侧只是类型化门面加 panic hook 胶水。
+- 崩溃记录是唯一固定文件 `<AppLocalDataLocation>/crash/crash.json`（JSON，
+  字段见 `cpp/include/prism/CrashReporter.h`），原子写、新崩溃覆盖旧记录；
+  目录规则镜像 Python `install_crash_reporter` 的应用名判定（解释器名拒绝）。
+  测试/CI 用 `PRISM_CRASH_RECORD_DIR` 覆盖目录。
+- 安装均为显式调用，不在 App 构造时自动生效，Python/C++ 宿主行为不变。
+- 平台差异：
+  - Windows：`SetUnhandledExceptionFilter` + 向量异常处理器双路；实测
+    MSVC 的 `abort()` 经 `__fastfail` 同时绕过两者（入口探针验证），
+    Rust 集成测试因此用空指针故障代表原生崩溃路径；`raise(SIGABRT)`
+    在 POSIX 上照常产生 SIGABRT 记录。
+  - Linux/macOS/Android/iOS：sigaction 处理 SIGSEGV/SIGBUS/SIGFPE/SIGILL/
+    SIGABRT，处理后恢复默认处置并重发以保留 core dump；POSIX 回溯只到
+    地址级（符号化需要 dlopen，刻意不进信号处理器）。`timestamp_iso`
+    在 Windows 上是 UTC（localtime 不在异步信号安全清单内）。
+  - WASM：不适用（无未处理异常链）；仅 QML 告警收集与诊断快照可用。
+- panic hook 记录里的应用名/版本来自环境变量 `PRISM_OBS_APP_NAME` /
+  `PRISM_OBS_APP_VERSION`（hook 不能依赖拆解期的 Qt 字符串）。
 
 ## CI
 

@@ -547,3 +547,85 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected);
+
+// ==================== Observability 观测入口 ====================
+// Include-guarded because two include roots (src/ and the cxx-qt mirror at
+// cxxqtbuild/include/prismqml/) expose this header under different names.
+// 带包含守卫：两个 include 根（src/ 与 cxx-qt 镜像 cxxqtbuild/include/
+// prismqml/）以不同名字暴露同一头文件。
+#ifndef PRISM_HOST_SHIM_H
+#define PRISM_HOST_SHIM_H
+// Flat C ABI surface for one crash record and the observation facades. All
+// pointer parameters are caller-provided output buffers; string fields write
+// NUL-terminated UTF-8. Implemented in shim_observability.cpp on top of
+// prism::crash / prism::obs.
+// 单份崩溃记录与观测门面的扁平 C ABI。所有指针参数均为调用方提供的输出
+// 缓冲；字符串字段写入 NUL 结尾的 UTF-8。实现位于 shim_observability.cpp，
+// 建立在 prism::crash / prism::obs 之上。
+// The flat record layout mirrors bridge_observability.rs verbatim; any
+// change must update both sides.
+// 扁平记录布局逐字镜像 bridge_observability.rs；改动必须同步两侧。
+struct PrismCrashRecordOut {
+    char *kind;
+    size_t kind_cap;
+    char *message;
+    size_t message_cap;
+    char *location;
+    size_t location_cap;
+    char *app;
+    size_t app_cap;
+    char *app_version;
+    size_t app_version_cap;
+    char *thread_name;
+    size_t thread_name_cap;
+    char *timestamp_iso;
+    size_t timestamp_iso_cap;
+    char **backtrace_out;
+    size_t *backtrace_len;
+    char **qml_warnings_out;
+    size_t *qml_warnings_len;
+    int *signal_number;
+    int *signal_code;
+    long long *exception_code;
+    long long *address;
+    long long *pid;
+    long long *tid;
+    long long *timestamp_ms;
+    long long *uptime_ms;
+};
+
+// Obs listener trampoline: severity, tag, rendered message (with the
+// [QtContext] suffix at Warning+), category, file, line, function.
+// 观测 listener trampoline：严重级别、标签、渲染后消息（Warning+ 含
+// [QtContext] 后缀）、类别、文件、行号、函数。
+using PrismObsCallback = void (*)(int, const QString &, const QString &,
+                                  const QString &, const QString &, int,
+                                  const QString &);
+
+bool prism_crash_install(int max_reports, int max_age_days,
+                         long long max_size_mb);
+// Store the Rust listener trampoline and (re)install prism::obs. C linkage
+// with raw pointers so the Rust raw_ffi declaration matches this exact
+// signature (a C++-mangled QString signature would not resolve against it).
+// 存储 Rust listener trampoline 并（重新）安装 prism::obs。C 链接 + 裸指针，
+// 使 Rust raw_ffi 声明与之精确匹配（C++ 修饰的 QString 签名无法对其解析）。
+extern "C" void prism_obs_set_listener(void (*callback)(int, const char *,
+                                                        const char *,
+                                                        const char *,
+                                                        const char *, int,
+                                                        const char *));
+bool prism_crash_write_record(const QString &kind, const QString &json_text);
+// Raw-UTF-8 / C-linkage forms used by the Rust side, which declares them in
+// its raw_ffi extern "C" block; QString-construction-free on purpose.
+// Rust 侧使用的裸 UTF-8 / C 链接形式；Rust 在其 raw_ffi extern "C" 块中声明；
+// 刻意不依赖 QString 构造。
+extern "C" bool prism_host_crash_write_record(const char *kind,
+                                              const char *json_text);
+extern "C" bool prism_host_crash_read_last(PrismCrashRecordOut *out);
+extern "C" void prism_host_free_string(char *text);
+QString prism_host_crash_record_path();
+QString prism_host_obs_diagnostic_snapshot();
+QStringList prism_host_obs_take_collected_warnings();
+QString prism_host_obs_collect_for_record();
+int prism_host_log_resolve_level();
+#endif  // PRISM_HOST_SHIM_H

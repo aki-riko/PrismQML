@@ -43,7 +43,12 @@ const PRISM_QT_MODULES: &[&str] = &[
 ];
 
 // Win32 system libraries prism links publicly. prism 公开链接的 Win32 系统库。
-const PRISM_SYSTEM_LIBS: &[&str] = &["dwmapi", "user32", "shell32"];
+// dbghelp joins the list because prism links it PUBLIC for the crash
+// reporter's best-effort backtraces (see cpp/CMakeLists.txt); the link
+// contract gate keeps both sides in sync.
+// dbghelp 进入列表是因为 prism 为崩溃上报器的尽力栈回溯 PUBLIC 链接它
+// （见 cpp/CMakeLists.txt）；链接合同门禁保持两侧一致。
+const PRISM_SYSTEM_LIBS: &[&str] = &["dwmapi", "user32", "shell32", "dbghelp"];
 
 // Inputs that change the embedded C++/QML runtime. 会改变内嵌 C++/QML 运行时的输入。
 const PRISM_INPUTS: &[&str] = &[
@@ -103,6 +108,21 @@ fn main() {
     for input in PRISM_INPUTS {
         println!("cargo:rerun-if-changed={}", source_root.join(input).display());
     }
+    // Directory mtime alone is unreliable on Windows; watch every file the
+    // build actually consumes so any C++ edit re-runs this script and every
+    // bin/test relinks against the fresh prism.lib.
+    // Windows 上目录 mtime 不可靠；监视构建实际消费的每个文件，使任何 C++
+    // 改动都重跑本脚本并让所有 bin/test 重新链接新的 prism.lib。
+    for watched in ["cpp/src", "cpp/include"] {
+        let watch_root = source_root.join(watched);
+        if let Ok(entries) = std::fs::read_dir(&watch_root) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    println!("cargo:rerun-if-changed={}", entry.path().display());
+                }
+            }
+        }
+    }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
@@ -127,6 +147,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_url_handler.h");
     println!("cargo:rerun-if-changed=src/shim_updater_runtime.cpp");
+    println!("cargo:rerun-if-changed=src/shim_observability.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
@@ -291,7 +312,7 @@ fn main() {
     // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .files(["src/bridge.rs", "src/bridge_root.rs"])
+        .files(["src/bridge.rs", "src/bridge_root.rs", "src/bridge_observability.rs"])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
@@ -331,6 +352,11 @@ fn main() {
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
             cc.file("src/shim_rootqml.cpp");
+            // Crash reporting / diagnostics facade over prism::crash and
+            // prism::obs; default builds link it (no feature gate).
+            // prism::crash 与 prism::obs 之上的崩溃上报/诊断门面；默认构建
+            // 即链接（无 feature 门控）。
+            cc.file("src/shim_observability.cpp");
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

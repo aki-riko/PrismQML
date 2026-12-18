@@ -143,6 +143,13 @@ required-features = ["selfcheck"]
 name = "config"
 required-features = ["selfcheck"]
 
+# Observability probes: crash-record writing and QML warning forwarding run
+# as child processes so a real crash can be asserted across restarts.
+# 观测探针：崩溃记录写入与 QML 告警转发以子进程运行，真实崩溃跨重启断言。
+[[test]]
+name = "observability"
+required-features = ["selfcheck"]
+
 [[test]]
 name = "updater_runtime"
 required-features = ["selfcheck"]

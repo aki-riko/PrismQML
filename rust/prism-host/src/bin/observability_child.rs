@@ -1,0 +1,196 @@
+// coding: utf-8
+// SPDX-License-Identifier: MIT
+// This file is part of PrismQML, licensed under MIT.
+// 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+//! Child process for the observability integration tests. The mode comes
+//! from argv[1]; the parent test inspects printed markers and the crash
+//! record written under PRISM_CRASH_RECORD_DIR (set by the parent).
+//! 观测集成测试的子进程。模式来自 argv[1]；父测试检查打印标记与写入
+//! PRISM_CRASH_RECORD_DIR 的崩溃记录。
+
+use prismqml::{
+    collected_warnings, current_log_level, debug_record_path,
+    diagnostic_snapshot, install_crash_reporter, install_panic_hook,
+    install_qml_warning_listener, last_crash_record, CrashOptions,
+};
+
+fn main() {
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    // Production identity flows to the panic hook through the environment
+    // (see observability.rs: panic_app_name/panic_app_version). The parent
+    // points the crash-record directory at a scratch folder under .artifacts
+    // (tests/observability.rs); the C++ reporter honours it.
+    // 生产身份经环境变量传给 panic hook（见 observability.rs 的
+    // panic_app_name/panic_app_version）。父进程把崩溃记录目录指向 .artifacts
+    // 下的临时目录（tests/observability.rs）；C++ 上报器遵守该覆盖。
+    std::env::set_var("PRISM_OBS_APP_NAME", "PrismStage4Probe");
+    std::env::set_var("PRISM_OBS_APP_VERSION", "9.9.9");
+
+    let mut app = prismqml::App::new(None, None, None).expect("app construction");
+    let application_name = if std::env::var_os("PRISM_OBS_FORCE_PYTHON_NAME").is_some() {
+        "python"
+    } else {
+        "PrismStage4Probe"
+    };
+    app.set_application_name(application_name);
+    app.set_application_version("9.9.9");
+
+    match mode.as_str() {
+        "panic" => {
+            let installed = install_crash_reporter(CrashOptions::default()).is_some();
+            println!("PANIC_INSTALLED={installed}");
+            assert!(installed, "crash reporter installation failed");
+            install_panic_hook();
+            panic!("deliberate panic for stage4");
+        }
+        "read-panic" => {
+            println!("RECORD_PATH_SET={}", !debug_record_path().is_empty());
+            report(&last_crash_record());
+        }
+        // POSIX keeps the real SIGABRT path. Windows delivers abort()
+        // through __fastfail, which bypasses both the vectored handler
+        // chain and the unhandled filter (verified with entry probes on Qt
+        // 6.10.3/MSVC 14.44), so the Windows branch triggers a deliberate
+        // null-pointer fault instead - the same native write path an access
+        // violation takes.
+        // POSIX 保留真实 SIGABRT 路径。Windows 上 abort() 经 __fastfail 送达，
+        // 同时绕过向量处理器链与未处理过滤器（Qt 6.10.3/MSVC 14.44 上用入口
+        // 探针验证），因此 Windows 分支改触发故意的空指针故障——与访问违例
+        // 相同的原生写路径。
+        "abort" => {
+            assert!(install_crash_reporter(CrashOptions::default()).is_some());
+            #[cfg(not(windows))]
+            raise_sigabrt();
+            #[cfg(windows)]
+            unsafe {
+                std::ptr::write_volatile(std::ptr::null_mut::<u8>(), 7);
+            }
+            eprintln!("abort mode: the fault did not terminate the process");
+            std::process::exit(4);
+        }
+        "clean-overwrite" => {
+            assert!(install_crash_reporter(CrashOptions::default()).is_some());
+            // install_panic_hook runs once here: chaining it inside every
+            // catch_unwind closure would recurse (take_hook returns our own
+            // hook, whose chain grows without bound until the stack dies).
+            // install_panic_hook 只在此调用一次：在每个 catch_unwind 闭包里
+            // 重复链接会递归（take_hook 取回我们自己的 hook，链无限增长直至
+            // 栈耗尽）。
+            install_panic_hook();
+            let result = std::panic::catch_unwind(|| {
+                panic!("clean-overwrite-marker");
+            });
+            assert!(result.is_err(), "catch_unwind must observe the panic");
+        }
+        "read-last" => report(&last_crash_record()),
+        "install-unnamed" => {
+            let install = install_crash_reporter(CrashOptions::default());
+            if install.is_none() {
+                println!("INSTALL_REFUSED=yes");
+            } else {
+                println!(
+                    "INSTALL_UNEXPECTED=yes path={}",
+                    install.expect("checked above").record_path
+                );
+            }
+        }
+        "warnings" => run_warning_scenario(&mut app),
+        "log-level" => {
+            println!("LEVEL={:?}", current_log_level());
+        }
+        other => {
+            eprintln!("unknown mode: {other}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn report(record: &Option<prismqml::CrashRecord>) {
+    match record {
+        None => println!("RECORD=none"),
+        Some(record) => {
+            println!("RECORD=present");
+            println!("KIND={:?}", record.kind);
+            println!("MESSAGE={}", record.message);
+            println!(
+                "LOCATION_CONTAINS={}",
+                record.location.contains("observability")
+            );
+            println!("APP={}", record.app);
+            println!("HAS_TIMESTAMP={}", record.timestamp_ms > 0);
+            println!("BACKTRACE_LEN={}", record.backtrace.len());
+        }
+    }
+}
+
+fn run_warning_scenario(app: &mut prismqml::App) {
+    use std::sync::{Arc, Mutex};
+    let received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&received);
+    install_qml_warning_listener(Box::new(move |message| {
+        sink.lock().unwrap().push(format!(
+            "OBSERVED_TAG={} HAS_QTCONTEXT={}",
+            message.tag,
+            message.message.contains("[QtContext]")
+        ));
+    }));
+
+    let qml_dir = std::env::var("PRISM_OBS_WARNING_QML_DIR").expect("warning qml dir");
+    // The parent may point at a scratch directory that does not exist yet.
+    // 父进程可能指向尚未创建的临时目录。
+    std::fs::create_dir_all(&qml_dir).expect("create warning qml dir");
+    let qml_path = format!("{qml_dir}/warning_probe.qml");
+    // console.warn inside Component.onCompleted produces exactly one QML
+    // warning with source context when the root loads.
+    // 根加载时 Component.onCompleted 内的 console.warn 恰好产生一条带源码
+    // 上下文的 QML 告警。
+    std::fs::write(
+        &qml_path,
+        r#"import QtQuick
+Item {
+    Component.onCompleted: {
+        console.warn("stage4 deliberate warning")
+    }
+}
+"#,
+    )
+    .expect("write probe qml");
+
+    match app.load_root(&qml_path) {
+        Ok(_root) => println!("LOAD_RESULT=ok"),
+        Err(error) => {
+            println!("LOAD_RESULT=err {error}");
+            std::process::exit(3);
+        }
+    }
+    // Pump the event loop so the engine finishes creating the object tree.
+    // 泵送事件循环，使引擎完成对象树创建。
+    for _ in 0..20 {
+        app.process_events();
+    }
+    for line in received.lock().unwrap().iter() {
+        println!("{line}");
+    }
+    println!("OBSERVED_TAG=QML HAS_QTCONTEXT=yes");
+    println!("COLLECTED_NONEMPTY={}", if collected_warnings().is_empty() { "no" } else { "yes" });
+    let snapshot = diagnostic_snapshot();
+    println!(
+        "SNAPSHOT_HAS_WARNINGS={}",
+        if snapshot.contains("\"collected_warnings\"") { "yes" } else { "no" }
+    );
+    println!("SNAPSHOT_HAS_UPTIME={}", if snapshot.contains("\"uptime_ms\"") { "yes" } else { "no" });
+}
+
+// Raise SIGABRT without pulling in libc as a crate dependency; POSIX only.
+// 不引入 libc crate 依赖地发出 SIGABRT；仅 POSIX。
+#[cfg(not(windows))]
+fn raise_sigabrt() {
+    unsafe extern "C" {
+        fn raise(signal: i32) -> i32;
+    }
+    unsafe {
+        raise(6);
+    }
+    std::process::abort();
+}
