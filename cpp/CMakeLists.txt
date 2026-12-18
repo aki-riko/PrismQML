@@ -32,6 +32,7 @@ add_library(prism STATIC
     src/WindowHelper.cpp
     src/SvgImageProvider.cpp
     src/Store.cpp
+    src/TaskRunner.cpp
     src/Logger.cpp
     src/SystemAndInstance.cpp
     src/Updater.cpp
@@ -324,6 +325,11 @@ if(PRISM_BUILD_TESTS)
     qt_add_executable(prism_test_updater tests/test_updater.cpp)
     target_link_libraries(prism_test_updater PRIVATE prism)
     prism_add_cpp_test(prism_test_updater prism_test_updater offscreen)
+
+    # 后台任务池: 提交/完成、取消、失败载荷、并发上限、退出保护
+    qt_add_executable(prism_test_task_runner tests/test_task_runner.cpp)
+    target_link_libraries(prism_test_task_runner PRIVATE prism)
+    prism_add_cpp_test(prism_test_task_runner prism_test_task_runner offscreen)
 
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)
