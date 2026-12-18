@@ -69,16 +69,17 @@ void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs
 
 // Install-strategy entry hook and slot launch (UpdateSlots_p.h implementations
 // in prism_host_shim.cpp). Mirrors Python's App auto_update_slot_redirect.
+// `arguments` forward to the target slot process (Python's sys.argv[1:]) and
+// `slotRedirectEnabled` mirrors Python's constructor parameter of the same
+// name, defaulting to enabled.
 // 安装策略入口钩子与槽启动（prism_host_shim.cpp 里的 UpdateSlots_p.h 实现）。
-// 镜像 Python 的 App auto_update_slot_redirect。
-bool prism_app_redirect_to_active_update_slot();
+// 镜像 Python 的 App auto_update_slot_redirect。`arguments` 转发给目标槽进程
+// （Python 的 sys.argv[1:]）；`slotRedirectEnabled` 镜像 Python 的同名构造参数，
+// 默认开启。
+bool prism_app_redirect_to_active_update_slot(const QStringList &arguments,
+                                              bool slotRedirectEnabled);
 bool prism_app_start_slot_executable(const QString &targetPath,
                                      const QStringList &arguments);
-// The launch slot the installer wrote into the state file next to argv[0]
-// ("" when absent or invalid), reported by the entry hook above.
-// 安装器写入 argv[0] 旁状态文件的启动槽（缺失或非法时为 ""），由上方入口钩子
-// 上报。
-QString prism_app_read_launch_slot();
 // Handle-table forms: these return monotonically increasing ids (0 when
 // nothing was found), never raw addresses. Implemented in prism_host_shim.cpp
 // on top of the shared table in shim_rootqml.cpp.

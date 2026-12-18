@@ -59,14 +59,27 @@
 // ==================== Typed host facade 类型化宿主门面 ====================
 
 namespace {
-// The argv[0] string of the single App this process creates, recorded by
-// prism_app_new for the dual-slot entry hook (Windows resolves slot state
-// against it, mirroring Python's sys.executable default). One App per process
-// makes the plain globals exact.
-// 本进程唯一 App 的 argv[0] 字符串，由 prism_app_new 记录供双槽入口钩子使用
-// （Windows 按其解析槽位状态，对应 Python 的 sys.executable 默认值）。每进程
-// 一个 App，普通全局量即精确。
-QString g_prismHostArgv0;
+// Absolute path of the running executable, resolved without a QCoreApplication:
+// the dual-slot entry hook runs before prism::App exists, and QApplication's
+// applicationFilePath() would be empty there. Python's equivalent default is
+// sys.executable, which the slot rule resolves the same way. Empty when the
+// platform call fails, which makes the caller skip the redirect.
+// 运行中可执行文件的绝对路径，不依赖 QCoreApplication 解析：双槽入口钩子跑在
+// prism::App 之前，那时 QApplication 的 applicationFilePath() 还是空的。Python
+// 的等价默认值是 sys.executable，槽规则对两者的解析方式相同。平台调用失败时返回
+// 空串，调用方据此跳过切换。
+QString prismHostExecutablePath() {
+#if defined(Q_OS_WIN)
+    wchar_t buffer[MAX_PATH * 3] = {};
+    const DWORD length =
+        GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+    if (length == 0 || length >= std::size(buffer))
+        return QString();
+    return QString::fromWCharArray(buffer, static_cast<int>(length));
+#else
+    return QString();
+#endif
+}
 }  // namespace
 
 std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
@@ -80,13 +93,7 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
     static char *argv[] = {appName, nullptr};
     const std::optional<bool> persistValue =
         hasPersist ? std::optional<bool>(persist) : std::nullopt;
-    // Remember the argv backing the App so the dual-slot entry hook can
-    // resolve sys.argv equivalents later (mirrors Python's App construction).
-    // 记住支撑本 App 的 argv，供双槽入口钩子解析等价的 sys.argv
-    // （镜像 Python 的 App 构造）。
-    static char *lastArgv[2] = {appName, nullptr};
-    g_prismHostArgv0 = QString::fromUtf8(lastArgv[0]);
-    return std::make_unique<prism::App>(argc, lastArgv, importPath, true,
+    return std::make_unique<prism::App>(argc, argv, importPath, true,
                                         configPath, persistValue);
 }
 
@@ -95,15 +102,35 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
 // Dual-slot slot redirect at startup, mirroring Python's App constructor hook
 // (window/app.py auto_update_slot_redirect). Returns true when the caller must
 // exit without starting the app; only meaningful on Windows.
+// `arguments` are forwarded to the target slot process — the equivalents of
+// Python's sys.argv[1:], which Python's redirect_to_active_update_slot forwards
+// verbatim. Passing them through matters: a slot relaunch that drops e.g. an
+// open-with file argument would behave differently from the original process.
+// `slotRedirectEnabled` mirrors Python's `auto_update_slot_redirect` parameter
+// and defaults to enabled.
 // 启动期的双槽切换，镜像 Python 的 App 构造钩子（window/app.py
 // auto_update_slot_redirect）。返回 true 表示调用方必须直接退出而不启动应用；
-// 仅对 Windows 有意义。
-bool prism_app_redirect_to_active_update_slot() {
-    return prism::update_slots::redirectToActiveUpdateSlot({}, g_prismHostArgv0);
-}
-
-QString prism_app_read_launch_slot() {
-    return prism::update_slots::readLaunchSlot(g_prismHostArgv0);
+// 仅对 Windows 有意义。`arguments` 转发给目标槽进程——对应 Python 的
+// sys.argv[1:]，Python 的 redirect_to_active_update_slot 原样转发它。转发很
+// 重要：槽重启若丢掉例如"用某程序打开"的文件参数，行为就与原进程不同。
+// `slotRedirectEnabled` 镜像 Python 的 `auto_update_slot_redirect` 参数，默认开启。
+bool prism_app_redirect_to_active_update_slot(const QStringList &arguments,
+                                              bool slotRedirectEnabled) {
+    if (!slotRedirectEnabled)
+        return false;
+    // Resolve the running executable rather than the App's fixed argv0 string:
+    // the slot rule reads the parent directory name ("slot-a"/"slot-b"), which
+    // a synthetic argv0 never carries. QCoreApplication::applicationFilePath()
+    // is unavailable this early (the check runs before prism::App exists), so
+    // the platform API is called directly, matching Python's sys.executable.
+    // 解析真正的可执行文件而不是 App 固定的 argv0 字符串：槽规则读父目录名
+    // （"slot-a"/"slot-b"），合成 argv0 永远不带它。此刻 prism::App 还不存在，
+    // QCoreApplication::applicationFilePath() 不可用，故直接调平台 API，
+    // 对应 Python 的 sys.executable。
+    const QString executable = prismHostExecutablePath();
+    if (executable.isEmpty())
+        return false;
+    return prism::update_slots::redirectToActiveUpdateSlot(arguments, executable);
 }
 
 // The forwarded arguments of a slot redirect, resolved against the recorded

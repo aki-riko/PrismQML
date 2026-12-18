@@ -33,7 +33,7 @@ const PAGE_QML_URL: &str = "qrc:/qt/qml/IosProbePage.qml";
 /// prism::App 只允许构造一次；失败即打印 FAIL 并终止进程。
 /// prism::App may only be constructed once; failures print FAIL and exit.
 fn require_app() -> App {
-    match App::new(None, None, None) {
+    match App::new(None, None, None, None) {
         Ok(app) => app,
         Err(reason) => {
             println!("RUST_HOST_IOS check=app result=FAIL error={reason}");

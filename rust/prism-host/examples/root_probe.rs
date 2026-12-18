@@ -65,7 +65,7 @@ fn main() {
     // shape Gitora needs is exercised here (map, list, string, bool, int, f64).
     // 值类型上下文属性必须在根加载前存在；此处覆盖 Gitora 需要的全部形态
     // （map、list、字符串、布尔、整数、浮点）。
-    let mut app = App::new(None, Some(config_text.as_str()), Some(false))
+    let mut app = App::new(None, Some(config_text.as_str()), Some(false), None)
         .expect("prism::App construction failed");
     app.set_application_name("RustRootProbe");
     app.set_application_version("9.9.9");

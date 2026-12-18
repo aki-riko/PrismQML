@@ -64,19 +64,25 @@ pub(crate) mod ffi {
 
         fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
 
-        // Dual-slot entry hook (stage-2 parity): the App constructor redirects
-        // to the installer-selected A/B slot on Windows. Implemented in
-        // prism_host_shim.cpp over prism::update_slots. Gated to Windows
-        // because the only caller (App::new) is Windows-only, and unused
+        // Dual-slot entry hook (stage-2 parity): redirects to the
+        // installer-selected A/B slot on Windows before the App is built.
+        // Implemented in prism_host_shim.cpp over prism::update_slots. Gated to
+        // Windows because the only caller (App::new) is Windows-only, and unused
         // foreign functions fail the crate's dead_code gate elsewhere.
-        // 双槽入口钩子（阶段 2 对齐）：Windows 上 App 构造时切换到安装器选定
-        // 的 A/B 槽。实现位于 prism_host_shim.cpp，构建在 prism::update_slots
+        // `arguments` are forwarded to the target slot process (Python's
+        // sys.argv[1:]); `slotRedirectEnabled` mirrors Python's
+        // `auto_update_slot_redirect`, defaulting to enabled.
+        // 双槽入口钩子（阶段 2 对齐）：在构造 App 之前切换到安装器选定的
+        // A/B 槽。实现位于 prism_host_shim.cpp，构建在 prism::update_slots
         // 之上。仅在 Windows 声明，因为唯一调用方（App::new）只在 Windows 生效；
         // 其它平台上未使用的外来函数会被死代码门禁判为错误。
+        // `arguments` 转发给目标槽进程（Python 的 sys.argv[1:]）；
+        // `slotRedirectEnabled` 镜像 Python 的 `auto_update_slot_redirect`，默认开启。
         #[cfg(windows)]
-        fn prism_app_redirect_to_active_update_slot() -> bool;
-        #[cfg(windows)]
-        fn prism_app_read_launch_slot() -> QString;
+        fn prism_app_redirect_to_active_update_slot(
+            arguments: &QStringList,
+            slot_redirect_enabled: bool,
+        ) -> bool;
 
         // Handle-table forms (see bridge_root's QmlObject section): these
         // return monotonically increasing ids, never raw addresses.

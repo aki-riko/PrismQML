@@ -38,7 +38,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// ```compile_fail,E0505
 /// use prismqml::{App, WindowType};
 ///
-/// let mut app = App::new(None, None, None).unwrap();
+/// let mut app = App::new(None, None, None, None).unwrap();
 /// let mut window = app.create_window(WindowType::Bar);
 /// drop(app);
 /// window.show();
@@ -59,13 +59,47 @@ impl App {
     /// Create the prism application. `import_path` empty lets prism resolve the
     /// QML module directory from its compiled-in default (a source-tree
     /// absolute path, so the binary only runs on the build machine).
+    /// `auto_update_slot_redirect` mirrors Python's constructor parameter of the
+    /// same name (window/app.py) and defaults to enabled.
     /// 创建 prism 应用；`import_path` 为空时由 prism 使用编译期默认值解析 QML
     /// 目录（源码树绝对路径，因此产物只能在构建机上运行）。
+    /// `auto_update_slot_redirect` 镜像 Python 的同名构造参数
+    /// （window/app.py），默认开启。
     pub fn new(
         import_path: Option<&str>,
         config_path: Option<&str>,
         persist_appearance: Option<bool>,
+        auto_update_slot_redirect: Option<bool>,
     ) -> Result<Self, String> {
+        // Dual-slot entry hook, mirroring Python's App auto_update_slot_redirect
+        // (window/app.py): when the running executable sits in one A/B slot and
+        // the installer selected another, start that slot's executable and report
+        // it so the caller exits instead of running the app. The check runs
+        // before prism::App exists — exactly where Python performs it, ahead of
+        // QApplication — so a redirect leaves no constructed-but-abandoned App
+        // behind and returns the error before any Qt object is built.
+        // 双槽入口钩子，镜像 Python 的 App auto_update_slot_redirect
+        // （window/app.py）：运行中的可执行文件位于某个 A/B 槽且安装器选定另一槽
+        // 时，启动那个槽的可执行文件并上报，调用方据此退出而不启动应用。检查跑在
+        // prism::App 之前——正是 Python 做这件事的位置（早于 QApplication）——
+        // 因此切换不会留下一个已构造却被弃用的 App，错误值在任何 Qt 对象建立之前
+        // 就返回。
+        #[cfg(windows)]
+        if auto_update_slot_redirect.unwrap_or(true) {
+            // Python forwards sys.argv[1:] verbatim; the Rust host reads the same
+            // process arguments. Dropping them would change behaviour for
+            // launches whose arguments carry meaning (e.g. open-with file paths).
+            // Python 原样转发 sys.argv[1:]；Rust 宿主读同一份进程参数。丢掉它们
+            // 会改变那些参数本身有意义（例如"用某程序打开"的文件路径）的启动行为。
+            let forwarded: cxx_qt_lib::QStringList = std::env::args()
+                .skip(1)
+                .map(|argument| QString::from(argument))
+                .collect();
+            if ffi::prism_app_redirect_to_active_update_slot(&forwarded, true) {
+                return Err("prism::App deferred to the update slot".to_owned());
+            }
+        }
+
         if APP_CREATED.swap(true, Ordering::SeqCst) {
             return Err("prism::App can only be constructed once per process".to_owned());
         }
@@ -89,35 +123,6 @@ impl App {
         // can resolve through it.
         // 句柄表必须在本 App 存活时被通知，任何 QmlObject 才能经它解析。
         crate::rootqml::mark_app_handles_alive(&app);
-
-        // Dual-slot entry hook, mirroring Python's App auto_update_slot_redirect
-        // (window/app.py): when the running executable sits in one A/B slot and
-        // the installer selected another, start that slot's executable and
-        // report it so the caller exits instead of running the app. The
-        // shim built the App with a fixed single-entry argv, so there are no
-        // forwarded arguments (Python would forward sys.argv[1:]).
-        // 双槽入口钩子，镜像 Python 的 App auto_update_slot_redirect
-        // （window/app.py）：运行中的可执行文件位于某个 A/B 槽且安装器选定
-        // 了另一槽时，启动那个槽的可执行文件并上报，调用方据此退出而不启动应用。
-        // shim 以固定的单条目 argv 构造了 App，因此没有可转发的参数
-        // （Python 会转发 sys.argv[1:]）。
-        //
-        // The App stays constructed on purpose: taking it back out of the
-        // singleton would make Drop run QApplication's destructor against an
-        // already-tearing-down Qt (see README teardown notes), so the redirect
-        // travels as the error value and the caller simply exits.
-        // App 有意保持已构造状态：把它从单例里取回会让 Drop 在 Qt 已在拆卸时
-        // 再跑 QApplication 析构（见 README 析构说明），因此切换以错误值上报，
-        // 调用方直接退出即可。
-        #[cfg(windows)]
-        {
-            if ffi::prism_app_redirect_to_active_update_slot() {
-                let target = ffi::prism_app_read_launch_slot().to_string();
-                return Err(format!(
-                    "prism::App deferred to the update slot: relaunching {target}"
-                ));
-            }
-        }
         Ok(app)
     }
 
@@ -150,7 +155,7 @@ impl App {
     /// 创建由 App 拥有的托盘图标；返回句柄借用 App，不能比 App 活得久。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let tray = app.create_system_tray_icon("", "", true);
     /// drop(app);
     /// tray.show();
@@ -176,7 +181,7 @@ impl App {
     /// 返回 `None`。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let updater = app.enable_auto_update("owner/name", "1.0.0", "Setup").unwrap();
     /// drop(app);
     /// updater.check_for_update();
@@ -251,7 +256,7 @@ impl App {
     /// 因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let model = prismqml::TableListModel::new().unwrap();
     /// app.register_table_model("tableModel", model);
     /// let _ = model.count();
@@ -278,7 +283,7 @@ impl App {
     /// 消费，因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let model = prismqml::SqlListModel::new().unwrap();
     /// app.register_sql_model("sqlModel", model);
     /// let _ = model.count();

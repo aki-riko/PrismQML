@@ -294,14 +294,14 @@ fn main() {
 
     // Keep probe config out of the user's home directory; never persist appearance.
     // 探针配置不写入用户主目录，也不持久化外观。
-    let mut app = App::new(None, Some(config_text.as_str()), Some(false))
+    let mut app = App::new(None, Some(config_text.as_str()), Some(false), None)
         .expect("prism::App construction failed");
 
     // R1 left this unverified: a second App::new must return Err instead of
     // hitting prism's qFatal. The C++ self-check counts the result.
     // R1 遗留未验证项：第二次 App::new 必须返回 Err，而不是触发 prism 的 qFatal。
     // 结果交给 C++ 自检计数。
-    let second_app_rejected = match App::new(None, None, None) {
+    let second_app_rejected = match App::new(None, None, None, None) {
         Ok(_) => {
             eprintln!("HOST_SELFCHECK_FAIL second App::new succeeded");
             std::process::exit(2);
