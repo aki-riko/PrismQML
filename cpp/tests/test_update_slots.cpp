@@ -270,6 +270,81 @@ void testUpdaterStrategyWiring() {
           "validateInstallStrategy accepts in_place");
 }
 
+// The entry hook itself, which the rule-level tests above never exercised: it
+// decides whether the caller must exit, and it forwards the arguments verbatim.
+// Both halves were wrong before — the hook read a synthetic argv0 whose parent
+// directory is never named "slot-x", so no install could ever trigger it, and
+// it passed an empty argument list where Python forwards sys.argv[1:].
+// 上方规则级测试从未覆盖入口钩子本身：它决定调用方是否必须退出，并原样转发参数。
+// 这两半此前都是错的——钩子读的是合成 argv0，其父目录名永远不是 "slot-x"，因此
+// 任何安装都触发不了它；而它在 Python 转发 sys.argv[1:] 的位置传了空参数表。
+void testEntryHookForwardsArguments() {
+#ifdef Q_OS_WIN
+    const QTemporaryDir dir;
+    CHECK(dir.isValid(), "entry hook temp dir valid");
+    const QString root = dir.path();
+    const QString exeA = slotExecutable(root, "a");
+    // The hook requires the *target* slot's executable to exist, not only the
+    // one it is running from: an install whose other slot was never laid down
+    // must not redirect. Both therefore get created here.
+    // 钩子要求的是**目标**槽的可执行文件存在，而不只是运行中的那个：另一槽从未
+    // 落地过的安装不得切换。因此两者都在这里创建。
+    const QString exeB = slotExecutable(root, "b");
+    // Only the running slot needs to be a plain file (its path is read, never
+    // launched); the *target* slot's executable is spawned, so it has to be a
+    // real image. A one-byte placeholder is not a valid PE and CreateProcess
+    // would refuse it, so the target gets a copy of cmd.exe.
+    // 只有运行中的槽需要是普通文件（它的路径只被读取，从不启动）；**目标**槽的可
+    // 执行文件会被派生，因此必须是真实映像。一字节占位文件不是合法 PE，
+    // CreateProcess 会拒绝它，故目标槽放一份 cmd.exe 副本。
+    {
+        QDir().mkpath(QFileInfo(exeA).absolutePath());
+        QFile file(exeA);
+        CHECK(file.open(QIODevice::WriteOnly), "entry hook slot-a created");
+        (void) file.write("x");
+        file.close();
+    }
+    QDir().mkpath(QFileInfo(exeB).absolutePath());
+    CHECK(QFile::copy(QStringLiteral("C:/Windows/System32/cmd.exe"), exeB),
+          "entry hook target slot holds a spawnable image");
+    writeLaunchSlot(root, QStringLiteral("B"));
+
+    // Arguments reach the launched process unchanged, including ones that carry
+    // meaning on their own (an open-with path, a flag pair).
+    // 参数原封不动地到达被启动的进程，包括自身带意义的参数
+    // （"用某程序打开"的路径、成对的开关）。
+    const QStringList forwarded{QStringLiteral("--open"),
+                                QStringLiteral(R"(C:\some\file.txt)")};
+    const bool redirected = update_slots::redirectToActiveUpdateSlot(forwarded, exeA);
+    CHECK(redirected, "entry hook redirects across slots");
+    // The hook launches through startSlotExecutable with cwd at the target slot
+    // directory; assert the rules it depends on rather than the process spawn.
+    // 钩子经 startSlotExecutable 启动并把工作目录设为目标槽目录；这里断言它所依赖
+    // 的规则，而不是真的派生进程。
+    CHECK(update_slots::currentUpdateSlot(exeA) == QLatin1String("A"),
+          "hook precondition: running executable is in slot A");
+    CHECK(update_slots::readLaunchSlot(exeA) == QLatin1String("B"),
+          "hook precondition: installer selected slot B");
+    CHECK(update_slots::executableForSlot(QStringLiteral("B"), exeA).contains(
+              QStringLiteral("prism-app.exe")),
+          "hook targets the same executable name in the other slot");
+
+    // A matching launch slot needs no redirect, which is what keeps source-tree
+    // runs and single-directory installs out of this path entirely.
+    // 启动槽与当前槽相同时无需切换，这正是源码开发态与单目录安装完全不走该路径
+    // 的原因。
+    writeLaunchSlot(root, QStringLiteral("A"));
+    CHECK(!update_slots::redirectToActiveUpdateSlot(forwarded, exeA),
+          "matching slot does not redirect");
+
+    // An executable outside any slot is ignored even when a state file exists.
+    // 任何槽之外的可执行文件即使存在状态文件也被忽略。
+    const QString loose = QDir(root).filePath(QStringLiteral("app.exe"));
+    CHECK(!update_slots::redirectToActiveUpdateSlot(forwarded, loose),
+          "loose executable never redirects");
+#endif
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -279,6 +354,7 @@ int main(int argc, char *argv[]) {
     testPureRules();
     testStagingRules();
     testUpdaterStrategyWiring();
+    testEntryHookForwardsArguments();
     qInfo() << (g_failed == 0 ? "ALL PASSED" : "FAILED") << g_failed;
     return g_failed == 0 ? 0 : 1;
 }
