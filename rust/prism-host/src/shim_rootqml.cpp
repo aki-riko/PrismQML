@@ -87,19 +87,25 @@ std::size_t prism_register_handle(QObject *object) {
     return registerObjectHandle(object);
 }
 
-// Public free used by the R5 self-check: destroy() the object behind one
-// handle from the C++ side. The QML-side deferred destroy/deleteLater queue
-// does not land while the host pumps the engine by hand (measured on Windows
-// Qt 6.10.3), so the destroyed-handle check frees through this entry instead;
-// every handle call must then fail observably.
-// R5 自检使用的公开释放入口：从 C++ 侧销毁一个句柄背后的对象。宿主手工泵引擎时
-// QML 侧延迟的 destroy/deleteLater 队列不落地（Windows Qt 6.10.3 实测），因此
-// 销毁句柄检查改经此入口释放；此后每个句柄调用都必须可观测地失败。
-void prism_object_delete(std::size_t handle) {
-    QObject *target = resolveHandle(handle);
-    if (target)
-        delete target;
+#ifdef PRISM_HOST_SELFCHECK
+// Self-check only: deliver the pending DeferredDelete events, mirroring what
+// a real event loop does when control returns to it. QCoreApplication's
+// documentation states that a local loop driven by consecutive processEvents
+// calls does not process DeferredDelete, and QObject::deleteLater deletes
+// only once control returns to the event loop that queued it; QML destroy()
+// goes through deleteLater. The R5 destroyed-handle check calls this entry
+// after the QML-side destroy(); every handle call must then fail
+// observably. Same mechanism as App::~App's DeferredDelete flush in ac396d44.
+// 仅自检使用：投递挂起的 DeferredDelete 事件，镜像真实事件循环在控制权交还时
+// 的行为。QCoreApplication 文档写明靠连续 processEvents 推进的本地循环不处理
+// DeferredDelete；QObject::deleteLater 只在控制权回到排队它的循环时才删除；
+// QML destroy() 走 deleteLater。R5 销毁句柄检查在 QML 侧 destroy() 后调用本
+// 入口；此后每个句柄调用都必须可观测地失败。与 ac396d44 中 App::~App 的
+// DeferredDelete 冲刷同一机制。
+void prism_selfcheck_flush_deferred_delete() {
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
+#endif
 
 
 namespace {

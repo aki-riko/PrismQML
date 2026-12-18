@@ -138,9 +138,13 @@ QVariantMap prism_app_context_map(std::size_t app,
 QObject *prism_resolve_handle(std::size_t handle);
 std::size_t prism_register_handle(QObject *object);
 
-// Free the object behind one handle-table id (R5 self-check only).
-// 释放一个句柄表 id 背后的对象（仅 R5 自检使用）。
-void prism_object_delete(std::size_t handle);
+// Self-check only: deliver pending DeferredDelete events (see
+// shim_rootqml.cpp). Declared only under PRISM_HOST_SELFCHECK.
+// 仅自检使用：投递挂起的 DeferredDelete 事件（见 shim_rootqml.cpp）。仅在
+// PRISM_HOST_SELFCHECK 下声明。
+#ifdef PRISM_HOST_SELFCHECK
+void prism_selfcheck_flush_deferred_delete();
+#endif
 
 void prism_handles_set_app_alive(bool alive);
 void prism_handles_clear();

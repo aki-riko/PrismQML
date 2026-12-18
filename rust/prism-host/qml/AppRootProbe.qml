@@ -58,21 +58,16 @@ QtObject {
         traceFlag.enabled = enabled
     }
 
-    // Detaches the overlay Item created onto contentItem so the self-check can
-    // free it from the C++ side. Measured on Windows/Qt 6.10.3 with the host
-    // driving the engine by hand: the QML-side deferred destroy()/deleteLater()
-    // queue never lands (tried every pump variant; even inline members stay
-    // alive), while QObject::delete from C++ frees immediately. The check
-    // therefore proves handle liveness against a real free — exactly what the
-    // QPointer-backed table must survive.
-    // 把挂到 contentItem 上的覆盖层 Item 摘下来，供自检从 C++ 侧释放。Windows/
-    // Qt 6.10.3 实测、宿主手工泵引擎时：QML 侧延迟的 destroy()/deleteLater()
-    // 队列从不落地（各种泵送方式均试过，连内联成员也不死），而 C++ 侧的
-    // QObject::delete 立即释放。该检查因此针对真实释放验证句柄存活性——这正是
-    // QPointer 句柄表必须挺过的场景。
-    function detachProbeOverlay() {
+    // Destroys the overlay Item created onto contentItem. destroy() goes
+    // through deleteLater and queues a DeferredDelete; a host that drives the
+    // engine without a real event loop delivers those events itself (the R5
+    // self-check does, through its selfcheck-only flush entry).
+    // 销毁挂到 contentItem 上创建的覆盖层 Item。destroy() 走 deleteLater 并排队
+    // 一个 DeferredDelete；没有真实事件循环、靠手工驱动引擎的宿主须自行投递这些
+    // 事件（R5 自检经其仅自检的冲刷入口投递）。
+    function destroyProbeOverlay() {
         if (probeOverlay.host !== null)
-            probeOverlay.host = null
+            probeOverlay.host.destroy()
     }
 
     // ==================== Content 内容 ====================

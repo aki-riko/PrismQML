@@ -93,9 +93,13 @@ pub(crate) mod ffi_root {
         fn prism_app_root_handle(app: usize) -> usize;
         fn prism_handles_set_app_alive(alive: bool);
         fn prism_handles_clear();
-        // Free the object behind one handle-table id (R5 self-check only).
-        // 释放一个句柄表 id 背后的对象（仅 R5 自检使用）。
-        fn prism_object_delete(handle: usize);
+        // Self-check only: deliver pending DeferredDelete events. Gated on
+        // the same feature as the C++ definition (PRISM_HOST_SELFCHECK is
+        // defined for the crate's C++ side exactly when this cfg is on).
+        // 仅自检使用：投递挂起的 DeferredDelete 事件。与 C++ 定义同门控
+        // （crate C++ 一侧恰在本 cfg 开启时定义 PRISM_HOST_SELFCHECK）。
+        #[cfg(feature = "selfcheck")]
+        fn prism_selfcheck_flush_deferred_delete();
         unsafe fn prism_object_invoke_qarg(
             object: usize,
             name: &QString,

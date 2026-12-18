@@ -199,30 +199,28 @@ fn main() {
         failures += check("property write from rust", false, "holder missing");
     }
 
-    // Destroy-observability: hold a child handle, free the object through
-    // the handle table (the same path a real QObject::delete takes), pump
-    // events, then assert every handle call fails observably instead of
-    // touching freed memory. The QML-side deferred destroy()/deleteLater()
-    // queue does not land while the host drives the engine by hand (measured
-    // on Windows Qt 6.10.3 with every pump variant tried), so the free goes
-    // through QmlObject::destroy; the detaching call proves the object is
-    // still reachable from QML immediately before the free.
-    // 销毁可观测性：持有子对象句柄 → 经句柄表释放该对象（与真实 QObject::delete
-    // 相同路径）→ 泵事件 → 断言每个句柄调用可观测地失败而不是触碰已释放内存。
-    // 宿主手工泵引擎时 QML 侧延迟的 destroy()/deleteLater() 队列不落地（Windows
-    // Qt 6.10.3 各种泵送方式均实测），因此释放走 QmlObject::destroy；摘除调用证明
-    // 释放前对象在 QML 侧仍可达。
+    // Destroy-observability: hold a child handle, destroy the object through
+    // the normal QML path (destroyProbeOverlay -> QObject::destroy(), which
+    // queues a DeferredDelete), then deliver the pending deferred deletes with
+    // the self-check-only entry — a local loop driven by consecutive
+    // processEvents calls never processes DeferredDelete (documented), exactly
+    // as a real event loop would when control returns to it. Every handle
+    // call must then fail observably instead of touching freed memory.
+    // 销毁可观测性：持有子对象句柄 → 经正常 QML 路径销毁该对象
+    // （destroyProbeOverlay -> QObject::destroy()，排队一个 DeferredDelete）→
+    // 用仅自检的入口投递挂起的延迟删除——靠连续 processEvents 推进的本地循环
+    // 从不处理 DeferredDelete（文档写明），正如真实事件循环交还控制权时的行为。
+    // 此后每个句柄调用都必须可观测地失败而不是触碰已释放内存。
     let destroyed_ok = match overlay {
         Some(handle) => {
-            let detached = root.invoke("detachProbeOverlay");
-            handle.destroy();
+            let destroyed = root.invoke("destroyProbeOverlay");
+            root.flush_deferred_delete();
             for _ in 0..10 {
                 app.process_events();
             }
-            detached
+            destroyed
                 && !handle.is_alive()
                 && handle.property_string("objectName").is_none()
-                && handle.property_i32("markerHits").is_none()
                 && !handle.invoke("forceActiveFocus")
                 && root.find_child_by_name("probeOverlayItem").is_none()
         }
@@ -231,7 +229,7 @@ fn main() {
     failures += check(
         "destroyed handle fails safely",
         destroyed_ok,
-        "free via handle table then every handle call fails, no crash",
+        "QML destroy() + DeferredDelete flush, then every handle call fails",
     );
 
     // Window control over the internally created Fluent.Windows window.

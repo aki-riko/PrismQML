@@ -67,24 +67,22 @@ impl QmlObject {
         self.id
     }
 
-    /// Free this object through the handle table (`QObject::delete`). Every
-    /// later call on this handle — or on any handle that reaches it through
-    /// the parent chain — fails observably (false / None) instead of touching
-    /// freed memory. The R5 self-check uses it to prove the destroyed-handle
-    /// contract; the QML-side deferred `destroy()` queue does not land while
-    /// the host drives the engine by hand (measured on Windows Qt 6.10.3).
-    /// 经句柄表释放本对象（`QObject::delete`）。此后本句柄——或经父链到达它的
-    /// 任何句柄——的每次调用都失败（false / None）而不是触碰已释放内存。R5 自检
-    /// 用它证明销毁句柄契约；宿主手工泵引擎时 QML 侧延迟的 `destroy()` 队列不
-    /// 落地（Windows Qt 6.10.3 实测）。
-    pub fn destroy(&self) {
-        if self.id == 0 {
-            return;
-        }
-        // Safety: the shim resolves the id through its table and deletes at
-        // most once per id.
-        // 安全性：shim 经句柄表解析该 id，且每个 id 至多删除一次。
-        _root_ffi::prism_object_delete(self.id);
+    /// Deliver pending `DeferredDelete` events, mirroring what a real event
+    /// loop does when control returns to it. `QCoreApplication::processEvents`
+    /// documentation states a local loop driven by consecutive calls does not
+    /// process `DeferredDelete`, and `QObject::deleteLater` (which QML
+    /// `destroy()` goes through) deletes only once control returns to the
+    /// loop that queued it. Self-check builds only; the R5 destroyed-handle
+    /// check calls it after the QML-side `destroy()`.
+    /// 投递挂起的 `DeferredDelete` 事件，镜像真实事件循环在控制权交还时的行为。
+    /// `QCoreApplication::processEvents` 文档写明靠连续调用推进的本地循环不处理
+    /// `DeferredDelete`；`QObject::deleteLater`（QML `destroy()` 走它）只在控制
+    /// 权回到排队它的循环时才删除。仅自检构建可用；R5 销毁句柄检查在 QML 侧
+    /// `destroy()` 后调用它。
+    #[cfg(feature = "selfcheck")]
+    pub fn flush_deferred_delete(&self) {
+        let _ = self;
+        _root_ffi::prism_selfcheck_flush_deferred_delete();
     }
 
     /// Whether the underlying object is still alive (the App is alive and the
