@@ -183,6 +183,21 @@ public:
     QObject *rootObject() const { return m_root; }
     bool isValid() const { return m_root != nullptr; }
 
+    // ensurePageVisible - 确保该索引的页面已创建并挂进它的 page_N 容器。
+    // 公开的 createPage / hasPage 门面: 供无 Python 侧 PageManager 的宿主
+    // (Rust/C++ 直连) 在导航之外主动建页, 例如低优先级排队建页。已创建时为
+    // 幂等空操作; 窗口未构建或该行不携带页面时返回 false。
+    // Public ensurePage/hasPage facade: hosts without the Python-side
+    // PageManager (the Rust host calling straight into this library) create a
+    // page outside of navigation through it — low-priority queued creation,
+    // for example. Idempotent once created; false while the window is not
+    // built yet or the row holds no page.
+    bool ensurePageVisible(int index);
+    // hasPage - 该索引的页面实例是否已创建。索引越界或该行不携带页面时为 false。
+    // Whether a page instance already exists for this slot. False out of range
+    // or when the row holds no page.
+    bool hasPage(int index) const;
+
 private:
     friend class NavBridge;
     struct NavItem {
