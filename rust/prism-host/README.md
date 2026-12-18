@@ -318,6 +318,11 @@ control.show_maximized();
 | `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
 | `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
 | `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
+| `Window::add_overlay(OverlaySource)` / `content_item` / `set_language` / `set_mica_effect_enabled` / `is_mica_effect_enabled` / `set_lazy_loading` / `set_lazy_loading_style` / `prewarm_page` / `cancel_page_prewarm` / `page_prewarm_state` / `current_index` / `show_splash` | Python `WindowCompatMixin` 同名方法（阶段 2）。差异：`prewarm_page` 只把页面 id 排进宿主队列并按 `PrewarmState` 报告，没有 Python 侧的预算调度器；`set_language` 经元对象写宿主的语言属性，不重翻译已建文本 |
+| `SystemTray` 的 `tool_tip` 回读 / `is_visible` / `set_visible` / `supports_messages` / `set_action_text` / `update_action` / `remove_action` / `clear_actions` / `add_submenu` / `show_info` / `show_warning` / `show_error_message` / `on_about_to_show` | `prism::SystemTrayIcon` 与 QML 菜单同名方法（阶段 2）。差异：`supports_messages` 直接转发 `QSystemTrayIcon::supportsMessages()`，当前平台返回 false |
+| `Updater` 的 `install_strategy` / `enable_auto_update_with_strategy` / `stage_installer_for_next_launch` / `supports_release_cache` / `set_require_artifact_digest` | Python `Updater` 同名成员（阶段 2）。差异：`supports_release_cache` 如实返回 false——C++ 侧没有发布缓存，Python 宿主返回 true |
+| `SingleInstance::app_id` / `try_lock` / `unlock` / `on_activate_requested` | `prism::SingleInstance`（阶段 2）。差异：`on_activate_requested` 连到现有的 `secondInstanceStarted` 信号，没有 Python `_single_instance.py` 的 ack 握手 |
+| `Store::register_qml(app, name)` → QML 上下文属性（门面 invokable `value(key)` / `setValue(key, value)`、信号 `changed(key, newValue, oldValue)`）；`snapshot_keys` / `snapshot_values` | Python `Store.as_qml()` + `StoreObject`（阶段 2）。差异：Python 的 `bind(key)` 返回携带 notify 的稳定按键绑定对象——本门面无此类对象，QML 改为重读 `value(key)`；`snapshot` 以平行键/值列表承载，因 cxx-qt-lib 无 QVariantMap 桥接类型 |
 
 ### 托盘（R4-B）
 
