@@ -44,6 +44,14 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#
+#// backtrace()/backtrace_symbols() ship with glibc; Android Bionic and
+#// musl/wasm targets must stay off this path (see stageBacktracePosix).
+#// backtrace()/backtrace_symbols() 由 glibc 提供；Android Bionic 与
+#// musl/wasm 目标必须避开该路径（见 stageBacktracePosix）。
+#if defined(__GLIBC__) && !defined(__ANDROID__)
+#include <execinfo.h>
+#endif
 #endif
 
 namespace prism {
@@ -358,7 +366,7 @@ size_t captureAndStageBacktrace(size_t maxFrames) {
     if (obtained == 0)
         return 0;
     return stageBacktraceWindows(frames, obtained);
-#else
+#elif defined(__GLIBC__) && !defined(__ANDROID__)
     // backtrace() itself is not on the formal async-signal-safe list but is
     // the only portable option without dlopen; document the caveat in the
     // README platform notes.
@@ -366,6 +374,10 @@ size_t captureAndStageBacktrace(size_t maxFrames) {
     // 选项；README 平台说明记录该权衡。
     const int obtained = ::backtrace(frames, static_cast<int>(frameCount));
     return obtained > 0 ? stageBacktracePosix(frames, static_cast<size_t>(obtained)) : 0;
+#else
+    // No backtrace facility on Bionic/musl/wasm; record an empty array.
+    // Bionic/musl/wasm 无栈回溯设施；记录空数组。
+    return 0;
 #endif
 }
 
@@ -916,12 +928,20 @@ void signalCrashHandler(int signalNumber, siginfo_t *info, void *) {
             std::snprintf(message, sizeof(message), "Signal %d", signalNumber);
     }
     std::snprintf(location, sizeof(location), "");
-    std::snprintf(threadName, sizeof(threadName), "tid=%d",
-                  info != nullptr ? static_cast<int>(info->si_tid) : 0);
+    // si_tid is a GNU extension; Bionic and musl siginfo_t lack it, so the
+    // thread id falls back to the pid there.
+    // si_tid 是 GNU 扩展；Bionic 与 musl 的 siginfo_t 没有该成员，这些平台
+    // 以 pid 回退作为线程标识。
+#if defined(__GLIBC__) && !defined(__ANDROID__)
+    const int faultTid = info != nullptr ? static_cast<int>(info->si_tid) : 0;
+#else
+    const int faultTid = static_cast<int>(getpid());
+#endif
+    std::snprintf(threadName, sizeof(threadName), "tid=%d", faultTid);
     captureAndStageBacktrace(32);
     renderCrashRecord("signal", message, location, signalNumber, code, 0,
                       faultAddress, static_cast<long long>(getpid()),
-                      static_cast<long long>(info != nullptr ? info->si_tid : 0),
+                      static_cast<long long>(faultTid),
                       threadName, "[]");
     writeRecordFilePosix();
     // Restore the default disposition and re-raise so the process dies with
