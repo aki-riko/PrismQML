@@ -164,7 +164,10 @@ jobs:
           if (-not (Select-String -Path $log -Pattern "ROOT_SELFCHECK_OK" -SimpleMatch)) {
             throw "root probe missing ROOT_SELFCHECK_OK"
           }
-          if (Select-String -Path $log -Pattern "FAIL" -SimpleMatch) {
+          # The bare word also matches detail columns like "clash rejected";
+          # only the PASS/FAIL verdict column counts.
+          # 裸词也会命中明细列（如 "clash rejected"）；只认 PASS/FAIL 判定列。
+          if (Select-String -Path $log -Pattern "\sFAIL\s" -Quiet) {
             throw "root probe emitted a FAIL check"
           }
           Write-Host "ROOT_PROBE_OK"

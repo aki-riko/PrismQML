@@ -68,7 +68,9 @@ def test_windows_root_qml_selfcheck_step_runs_and_gates_on_pass():
     assert "root_probe.exe" in root_block
     assert "root-probe.out" in root_block
     assert "ROOT_SELFCHECK_OK" in root_block
-    assert '"FAIL"' in root_block
+    # Verdict-column match only: the bare word would hit detail text.
+    # 只匹配判定列：裸词会命中明细文本。
+    assert '\\sFAIL\\s' in root_block
     assert "$LASTEXITCODE -ne 0" in root_block
     assert "continue-on-error" not in root_block
     upload_block = text[text.index("name: Upload selfcheck logs") :]
@@ -263,7 +265,9 @@ def test_desktop_root_qml_selfcheck_step_runs_under_xvfb_and_gates_on_pass():
     root_block = text[root_start : text.index("name: Teardown comparison", root_start)]
     assert "xvfb-run" in root_block
     assert "ROOT_SELFCHECK_OK" in root_block
-    assert '"FAIL"' in root_block
+    # Verdict-column match only: the bare word would hit detail text.
+    # 只匹配判定列：裸词会命中明细文本。
+    assert "[[:space:]]FAIL[[:space:]]" in root_block
     assert "PIPESTATUS" in root_block
     assert "exit 1" in root_block
     assert "continue-on-error" not in root_block

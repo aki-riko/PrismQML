@@ -293,7 +293,10 @@ jobs:
             echo "root probe missing ROOT_SELFCHECK_OK"
             exit 1
           }
-          if grep -q "FAIL" "$LOG"; then
+          # The bare word also matches detail columns like "clash rejected";
+          # only the PASS/FAIL verdict column counts.
+          # 裸词也会命中明细列（如 "clash rejected"）；只认 PASS/FAIL 判定列。
+          if grep -qE "[[:space:]]FAIL[[:space:]]" "$LOG"; then
             echo "root probe emitted a FAIL check"
             exit 1
           fi
