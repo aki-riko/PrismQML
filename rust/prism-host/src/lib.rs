@@ -37,6 +37,8 @@ mod callbacks;
 mod app;
 mod config;
 mod icon;
+#[path = "listmodel.rs"]
+pub(crate) mod listmodel;
 pub mod logger;
 mod models;
 mod rootqml;
@@ -72,6 +74,7 @@ mod selfcheck_icons;
 
 pub use app::{quit, App};
 pub use config::ConfigManager;
+pub use listmodel::{ListModel, ListModelBackend};
 pub use icon::Icon;
 pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
 pub use single_instance::{SecondInstanceCallback, SingleInstance};

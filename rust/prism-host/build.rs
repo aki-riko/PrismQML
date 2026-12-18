@@ -113,6 +113,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
+    println!("cargo:rerun-if-changed=src/shim_listmodel.cpp");
+    println!("cargo:rerun-if-changed=src/list_model_backend.h");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
@@ -303,6 +305,11 @@ fn main() {
         // 保证 moc 在生成源码里写入可解析的 include。
         builder = builder.cpp_file(manifest_dir.join("src/selfcheck_url_handler.h"));
     }
+    // The generic list model declares Q_OBJECT (cellDataChanged), so its
+    // header goes through moc exactly like the self-check handler header.
+    // 通用列表模型声明了 Q_OBJECT（cellDataChanged），其头文件照自检
+    // handler 头文件的同一模式经 moc 处理。
+    builder = builder.cpp_file(manifest_dir.join("src/list_model_backend.h"));
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
@@ -331,6 +338,7 @@ fn main() {
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
             cc.file("src/shim_rootqml.cpp");
+            cc.file("src/shim_listmodel.cpp");
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

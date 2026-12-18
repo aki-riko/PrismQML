@@ -28,6 +28,9 @@ pub(crate) mod ffi_root {
         type QStringList = cxx_qt_lib::QStringList;
 
         include!("cxx-qt-lib/qvariant.h");
+        // Declaration source for prism_app_register_list_model.
+        // prism_app_register_list_model 的声明来源。
+        include!("list_model_backend.h");
         type QVariant = cxx_qt_lib::QVariant;
 
         include!("cxx-qt-lib/qmap.h");
@@ -121,6 +124,17 @@ pub(crate) mod ffi_root {
             prop: &QString,
             value: &QString,
         );
+        // Generic list-model registration (C++ side declared in
+        // list_model_backend.h); app address is the unique_ptr-field usize,
+        // matching the R5 context-property entries.
+        // 通用列表模型注册（C++ 侧在 list_model_backend.h 声明）；app 地址
+        // 是与 R5 上下文属性条目相同的 unique_ptr 字段 usize。
+        unsafe fn prism_app_register_list_model(
+            app: usize,
+            name: &QString,
+            handle: usize,
+        ) -> bool;
+
         fn prism_app_register_context_string(
             app: usize,
             name: &QString,

@@ -9,6 +9,9 @@
 //! 保持在 700 行硬上限以内。
 
 use crate::*;
+// cxx bridge type resolution for the generic list-model callback.
+// cxx 桥接对通用列表模型回调的类型解析。
+use crate::listmodel::ListModelCallback;
 
 #[cxx_qt::bridge]
 pub(crate) mod ffi {
@@ -104,6 +107,37 @@ pub(crate) mod ffi {
         type QObject = cxx_qt::QObject;
 
         include!("prism_host_shim.h");
+
+        include!("list_model_backend.h");
+        // Opaque handle-table id source for the generic list model; created
+        // and destroyed only through the C++ entries below.
+        // 通用列表模型的不透明句柄表 id 来源；只经下方的 C++ 入口创建与销毁。
+        fn prism_list_model_new(callback: Box<ListModelCallback>) -> usize;
+        fn prism_list_model_destroy(handle: usize);
+        unsafe fn prism_list_model_insert_row(
+            handle: usize,
+            row: usize,
+            cells: Vec<String>,
+        );
+        unsafe fn prism_list_model_remove_row(handle: usize, row: usize);
+        unsafe fn prism_list_model_set_cell(
+            handle: usize,
+            row: usize,
+            column: usize,
+            value: String,
+        );
+        // Rows arrive as a flattened (rowCount, cellCount-per-row is implicit:
+        // every row has the same column count as role_names) payload plus one
+        // concatenated cell vector; cxx 0.10 rejects nested Vec generics.
+        // 行数据以展负载送达（行数列 + 拼接单元格向量；每行列数与
+        // role_names 相同）；cxx 0.10 不接受嵌套 Vec 泛型。
+        unsafe fn prism_list_model_reset_rows(
+            handle: usize,
+            row_count: usize,
+            cells: Vec<String>,
+        );
+        fn prism_list_model_row_count(handle: usize) -> usize;
+        fn prism_list_model_cell(handle: usize, row: usize, column: usize) -> String;
 
         // (The application-root-QML / context-property / window-control /
         // QApplication declarations live in bridge_root.rs; cxx merges both
@@ -546,6 +580,21 @@ pub(crate) mod ffi {
         // `call` 内部捕获。
         type SqlRouterCallback;
         fn call(self: &SqlRouterCallback, params: &QList_QVariant) -> Vec<String>;
+
+        // Generic list-model backend callbacks. Every method guards its
+        // user closure with catch_unwind internally. cxx resolves this type
+        // through `use crate::listmodel::ListModelCallback;` above the mod.
+        // 通用列表模型后端回调。每个方法内部都用 catch_unwind 守护用户闭包。
+        // cxx 经 mod 之上的 `use crate::listmodel::ListModelCallback;` 解析
+        // 该类型。
+        type ListModelCallback;
+        fn lm_role_names(self: &ListModelCallback) -> Vec<String>;
+        fn lm_row_count(self: &ListModelCallback) -> usize;
+        fn lm_cell(self: &ListModelCallback, row: usize, column: usize) -> String;
+        fn lm_insert_row(self: &ListModelCallback, row: usize, cells: &Vec<String>);
+        fn lm_remove_row(self: &ListModelCallback, row: usize);
+        fn lm_set_cell(self: &ListModelCallback, row: usize, column: usize, value: &str);
+        fn lm_reset_rows(self: &ListModelCallback, row_count: usize, cells: &Vec<String>);
 
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);
