@@ -464,20 +464,39 @@ fn mode_drop_count(app: &mut App) -> i32 {
     const TASK_COUNT: i32 = 6;
     let drops = Arc::new(AtomicI32::new(0));
     let finished = Arc::new(AtomicI32::new(0));
+    // Completion notifications, distinct from payload reclamation: used to
+    // wait for each queued cancellation to reach CANCELLED before dropping
+    // its handle (the settled-release branch of the control-table review).
+    // 完成通知，与 payload 回收相区分：用于在丢弃句柄前等到每个排队取消已结算
+    // （控制块审查要求的"已终态释放"分支）。
+    let notified = Arc::new(AtomicI32::new(0));
 
     // Path 1 (indices 0, 3, 5): natural success; index 5 rides the dedicated
-    // thread backend for the same natural settlement.
+    // thread backend for the same natural settlement. Each handle is held in
+    // a Vec and explicitly dropped AFTER the drain completes — with every
+    // completion notification delivered, all six tasks have settled through
+    // the natural path, so dropping the last handle of each must remove its
+    // control-table entry ("settled, entry already drained" branch). No
+    // explicit table clear anywhere in this mode.
     // 路径 1（下标 0、3、5）：自然成功；下标 5 以独立线程后端走同一自然结算。
+    // 每个句柄放进 Vec，排空完成后才显式丢弃——此时每条完成通知都已交达，六个
+    // 任务全部经自然路径结算，逐个丢弃最后一个句柄必须移除其控制块表条目
+    // （"已终态且条目已排空"分支）。本模式任何位置都不做显式清表。
+    let mut handles: Vec<prismqml::TaskHandle> = Vec::with_capacity(TASK_COUNT as usize);
     for index in [0i32, 3, 5] {
         let guard = PayloadDrop(Arc::clone(&drops));
         let done = Arc::clone(&finished);
+        let notify = Arc::clone(&notified);
         let handle = if index == 5 {
             prismqml::run_in_thread_with_keepalive(
                 move || index,
                 move || {
                     let _keep = &guard;
                 },
-                move |_| {
+                move |outcome| {
+                    if matches!(outcome, TaskOutcome::Cancelled) {
+                        notify.fetch_add(1, Ordering::Release);
+                    }
                     done.fetch_add(1, Ordering::Release);
                 },
             )
@@ -487,12 +506,15 @@ fn mode_drop_count(app: &mut App) -> i32 {
                 move || {
                     let _keep = &guard;
                 },
-                move |_| {
+                move |outcome| {
+                    if matches!(outcome, TaskOutcome::Cancelled) {
+                        notify.fetch_add(1, Ordering::Release);
+                    }
                     done.fetch_add(1, Ordering::Release);
                 },
             )
         };
-        let _ = handle;
+        handles.push(handle);
     }
 
     // Path 2 (indices 1, 4): queued cancellation. One worker stays busy with
@@ -507,17 +529,24 @@ fn mode_drop_count(app: &mut App) -> i32 {
         |_| {},
     );
     std::thread::sleep(Duration::from_millis(40));
+    let mut victims = Vec::new();
     for index in [1i32, 4] {
         let guard = PayloadDrop(Arc::clone(&drops));
+        let notify = Arc::clone(&notified);
         let victim = prismqml::run_in_pool_with_keepalive(
             move || index,
             move || {
                 let _keep = &guard;
             },
-            |_| {},
+            move |outcome| {
+                if matches!(outcome, TaskOutcome::Cancelled) {
+                    notify.fetch_add(1, Ordering::Release);
+                }
+            },
         );
         std::thread::sleep(Duration::from_millis(20));
         victim.cancel();
+        victims.push(victim);
     }
 
     // Path 3 (index 2): REQUIRE_AVAILABLE rejection while the single worker
@@ -526,12 +555,17 @@ fn mode_drop_count(app: &mut App) -> i32 {
     // 路径 3（下标 2）：唯一 worker 忙碌时的 REQUIRE_AVAILABLE 拒绝——payload 在
     // 提交时已分配，必须经拒绝路径回收。
     let rejected_guard = PayloadDrop(Arc::clone(&drops));
+    let notify_reject = Arc::clone(&notified);
     let rejected = prismqml::submit_with_keepalive(
         move || 2i32,
         move || {
             let _keep = &rejected_guard;
         },
-        |_| {},
+        move |outcome| {
+            if matches!(outcome, TaskOutcome::Cancelled) {
+                notify_reject.fetch_add(1, Ordering::Release);
+            }
+        },
         prismqml::TaskBackend::Pool,
         prismqml::SubmitPolicy::RequireAvailable,
         0,
@@ -550,16 +584,23 @@ fn mode_drop_count(app: &mut App) -> i32 {
     let early = drops.load(Ordering::Acquire);
     let early_sane = early < TASK_COUNT;
 
-    let all_finished = pump_until(app, || {
-        finished.load(Ordering::Acquire) >= 3 // indices 0, 3, 5 deliver
+    // Wait for every tracked task's completion delivery — three path-1
+    // successes, two queued cancellations, one rejection (the blocker uses a
+    // bare callback and is not counted). Each delivery means its shim entry
+    // has already been retired through the natural path.
+    // 等待每个被跟踪任务的完成交达——路径 1 的三个成功、两个排队取消、一个拒绝
+    // （阻塞任务用裸回调，不计数）。每条交达意味着其 shim 条目已经自然路径退役。
+    let all_delivered = pump_until(app, || {
+        finished.load(Ordering::Acquire) >= 3 && notified.load(Ordering::Acquire) >= 3
     });
+    // >=3 now covers two queued cancellations plus the rejection delivery.
     app.process_events();
     std::thread::sleep(Duration::from_millis(300));
     app.process_events();
 
     let reclaimed = drops.load(Ordering::Acquire);
     let grew_past_snapshot = reclaimed > early;
-    let ok = early_sane && all_finished && grew_past_snapshot && reclaimed >= TASK_COUNT;
+    let ok = early_sane && all_delivered && grew_past_snapshot && reclaimed >= TASK_COUNT;
     let mut failures = check(
         "drop-count.snapshot-sane",
         early_sane,
@@ -574,12 +615,39 @@ fn mode_drop_count(app: &mut App) -> i32 {
         "drop-count.reclaimed-via-natural-path",
         ok,
         format!(
-            "reclaimed={reclaimed} expected>={TASK_COUNT} allFinished={all_finished}"
+            "reclaimed={reclaimed} expected>={TASK_COUNT} allFinished={all_delivered} \
+             finished={} notified={}",
+            finished.load(Ordering::Acquire),
+            notified.load(Ordering::Acquire),
         ),
     );
-    blocker.wait(None);
     prismqml::set_max_thread_count(-1);
-    let _ = rejected;
+    blocker.wait(None);
+
+    // Control-table zeroing (review correction): with every task settled and
+    // every completion delivered, dropping the LAST handle of each task must
+    // remove its control-table entry — including the "settled, entry already
+    // drained" fast path taken here. The count must return to zero without
+    // any explicit clear.
+    // 控制块表归零（审查修正）：全部任务已结算且全部完成通知已交达后，丢弃每
+    // 个任务的最后一个句柄必须移除其控制块表条目——包括此处走的"已终态且条目
+    // 已排空"快速分支。计数必须不经任何显式清理回到零。
+    drop(handles);
+    drop(victims);
+    drop(rejected);
+    drop(blocker);
+    // One more drain cycle: the blocker settles while the main thread waits,
+    // but its queued completion wake-up only runs when the event loop pumps —
+    // give it one chance so its entry retires through the natural path too.
+    // 再来一轮排空：阻塞任务在主线程等待期间结算，但其排队完成唤醒只有在事件
+    // 循环泵送时才会运行——给它一次机会，让它的条目也经自然路径退役。
+    let drained = pump_until(app, || prismqml::selfcheck::task_control_count() == 0);
+    let controls_left = prismqml::selfcheck::task_control_count();
+    failures += check(
+        "drop-count.control-table-zeroed",
+        controls_left == 0 && drained,
+        format!("controlCount={controls_left} drained={drained} expected=0"),
+    );
     failures
 }
 

@@ -98,16 +98,12 @@ public:
             QMutexLocker locker(&m_queueMutex);
             const auto it = m_queued.constFind(runnable);
             if (it == m_queued.cend()) {
-                std::printf("MARKER takeAndSettle not-in-map\n");
-                std::fflush(stdout);
                 return false;
             }
             control = it.value();
             m_queued.erase(it);
         }
         const bool taken = tryTake(runnable);
-        std::printf("MARKER takeAndSettle tryTake=%d\n", taken ? 1 : 0);
-        std::fflush(stdout);
         if (!taken)
             return false;
         if (control)

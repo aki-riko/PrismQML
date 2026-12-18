@@ -264,6 +264,12 @@ pub(crate) mod ffi_root {
         fn prism_task_drop_entry(id: u64);
 
         #[namespace = "prism_shim"]
+        fn prism_task_release_handle(id: u64);
+
+        #[namespace = "prism_shim"]
+        fn prism_task_control_count() -> i32;
+
+        #[namespace = "prism_shim"]
         fn prism_task_clear_entries();
     }
 }

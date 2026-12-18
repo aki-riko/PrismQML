@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QMetaObject>
+#include <QSet>
 #include <QObject>
 #include <QThread>
 
@@ -62,12 +63,24 @@ QHash<std::uint64_t, std::shared_ptr<TaskEntry>> &table() {
 
 /// Controls that outlive their entries: handle queries keep answering after
 /// natural retirement, mirroring Python handles that stay observable after
-/// release. Bounded by shutdownTasks clearing both tables.
+/// release. Unlike Python's reference counting the table would otherwise only
+/// grow, so ``prism_task_release_handle`` removes an entry once the last
+/// public handle is gone (review correction): settled tasks drop immediately,
+/// unsettled ones are recorded here and retired by the drain.
 /// 比条目更长寿的控制块：自然退役后句柄查询继续应答，镜像 Python 释放后仍可观察
-/// 的句柄。由 shutdownTasks 清两张表封顶。
+/// 的句柄。与 Python 的引用计数不同，否则表只增不减，因此
+/// ``prism_task_release_handle`` 在最后一个公开句柄消失后移除条目（审查修正）：
+/// 已结算者立即移除，未结算者记于此并由排空退役。
 QHash<std::uint64_t, std::shared_ptr<prism::TaskControl>> &controlTable() {
     static QHash<std::uint64_t, std::shared_ptr<prism::TaskControl>> controls;
     return controls;
+}
+
+/// Ids whose last handle was released while still unsettled; drained later.
+/// 最后一个句柄已释放但尚未结算的 id；随后排空处理。
+QSet<std::uint64_t> &releasedPending() {
+    static QSet<std::uint64_t> pending;
+    return pending;
 }
 
 std::shared_ptr<prism::TaskControl> resolveControl(std::uint64_t id) {
@@ -296,6 +309,35 @@ int prism_task_active_count() { return prism::taskRunner::activeCount(); }
 void prism_task_drop_entry(std::uint64_t id) {
     std::lock_guard<std::recursive_mutex> lock(tableMutex());
     table().remove(id);
+    // The terminal notification arrives through the same drain; retire the
+    // control-table entry together with it when no handle remains.
+    // 终态通知经同一排空到达；无剩余句柄时随之一并退役控制块表条目。
+    if (releasedPending().contains(id)) {
+        releasedPending().remove(id);
+        controlTable().remove(id);
+    }
+}
+
+void prism_task_release_handle(std::uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(tableMutex());
+    const auto controlIt = controlTable().constFind(id);
+    if (controlIt == controlTable().cend())
+        return;
+    const auto state = controlIt.value()->state();
+    const bool settled = state != prism::TaskState::Pending &&
+                         state != prism::TaskState::Running;
+    if (settled && !table().contains(id)) {
+        // No live entry and a terminal state: nothing left to observe.
+        // 无活动条目且已终态：没有可再观察的东西。
+        controlTable().remove(id);
+        return;
+    }
+    releasedPending().insert(id);
+}
+
+int prism_task_control_count() {
+    std::lock_guard<std::recursive_mutex> lock(tableMutex());
+    return static_cast<int>(controlTable().size());
 }
 
 void prism_task_clear_entries() {

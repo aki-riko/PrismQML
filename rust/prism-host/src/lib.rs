@@ -183,6 +183,15 @@ pub mod selfcheck {
         crate::task_runner::clear_task_entries_for_tests();
     }
 
+    /// Size of the shim-side control block table (test support): one entry
+    /// per submitted task, removed once the last handle drops and completions
+    /// drain through the natural path.
+    /// shim 侧控制块表的大小（测试支持）：每任务一条，最后一个句柄析构且完成
+    /// 通知经自然路径排空后移除。
+    pub fn task_control_count() -> i32 {
+        crate::task_runner::task_control_count_for_tests()
+    }
+
     /// Run the icon facade acceptance checks (real icon path, light/dark icon
     /// color, resource-root round-trip). Returns the failure count.
     /// 运行图标门面验收：真实图标路径、明暗图标色、资源根往返。返回失败数。

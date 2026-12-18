@@ -111,6 +111,21 @@ int prism_task_active_count();
 // 调用，因此仅自然结算即回收 payload（审查要求）。
 void prism_task_drop_entry(std::uint64_t id);
 
+// Release the last public handle's claim on ``id``: when the task already
+// reached a terminal state the control-table entry is removed immediately;
+// otherwise a released-pending flag is recorded and the drain retires it with
+// the entry. Mirrors Python reference-counted handle lifetime instead of
+// growing the table forever (review correction).
+// 释放最后一个公开句柄对 ``id`` 的占用：任务已结算则立即移除控制块表条目；
+// 未结算则记录待释放标志，由排空随条目一并退役。镜像 Python 引用计数的句柄
+// 生命周期，而非让表无限增长（审查修正）。
+void prism_task_release_handle(std::uint64_t id);
+
+/// Test-only: current size of the shim-side control block table. Probes use
+/// it to assert the table returns to zero through the natural path only.
+/// 仅测试：shim 侧控制块表的当前大小。探针用它在自然路径下断言表归零。
+int prism_task_control_count();
+
 // Drop every registered entry, releasing each one's payload through its
 // registered drop function. Called from the App-teardown guard so long-lived
 // handle tables do not outlive the application. 丢弃全部已注册条目，经各自登记

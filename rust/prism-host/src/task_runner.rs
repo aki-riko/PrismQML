@@ -150,7 +150,26 @@ pub enum TaskOutcome<T> {
 /// 而非悬空。
 #[derive(Clone, Debug)]
 pub struct TaskHandle {
+    token: Arc<HandleToken>,
+}
+
+/// Shared handle token: the last clone dropping releases the shim-side claim,
+/// mirroring Python's reference-counted handle lifetime instead of growing the
+/// control table forever (review correction). Queries keep working while any
+/// clone lives.
+/// 共享句柄令牌：最后一个克隆析构时释放 shim 侧占用，镜像 Python 引用计数的
+/// 句柄生命周期而非让控制块表无限增长（审查修正）。任一克隆存活期间查询照常。
+#[derive(Debug)]
+struct HandleToken {
     id: u64,
+}
+
+impl Drop for HandleToken {
+    fn drop(&mut self) {
+        // The generated binding is already an unsafe fn; no extra block.
+        // 生成的绑定本身已是 unsafe fn；无需额外块。
+        crate::bridge_root::ffi_root::prism_task_release_handle(self.id);
+    }
 }
 
 impl TaskHandle {
@@ -158,14 +177,14 @@ impl TaskHandle {
     /// address; arbitrary integers become handles only through crate-private
     /// paths. 不是 QObject 地址：任意整数只能经 crate 私有路径变成句柄。
     pub fn id(&self) -> u64 {
-        self.id
+        self.token.id
     }
 
     /// 当前状态。The current state.
     pub fn state(&self) -> Option<TaskState> {
         // Safety: the state query re-resolves by id; -1 means unknown.
         // 安全性：状态查询按 id 重解析；-1 表示未知。
-        match ffi::prism_task_state(self.id) {
+        match ffi::prism_task_state(self.token.id) {
             0 => Some(TaskState::Pending),
             1 => Some(TaskState::Running),
             2 => Some(TaskState::Succeeded),
@@ -178,7 +197,7 @@ impl TaskHandle {
     /// 是否已请求协作取消。Whether cooperative cancellation was requested.
     pub fn cancel_requested(&self) -> bool {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        ffi::prism_task_cancel_requested(self.id)
+        ffi::prism_task_cancel_requested(self.token.id)
     }
 
     /// 请求一次协作取消；本次确实发起请求时返回 true。Request cooperative
@@ -189,14 +208,14 @@ impl TaskHandle {
     /// 工作协作式观察该标志。
     pub fn cancel(&self) -> bool {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        ffi::prism_task_cancel(self.id)
+        ffi::prism_task_cancel(self.token.id)
     }
 
     /// 等待后端停止。`timeout_ms` 为 `None` 时无限等待（Python `wait(None)`）。
     /// Wait until the backend stopped. `None` waits forever.
     pub fn wait(&self, timeout_ms: Option<i32>) -> bool {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        ffi::prism_task_wait_backend(self.id, timeout_ms.unwrap_or(-1))
+        ffi::prism_task_wait_backend(self.token.id, timeout_ms.unwrap_or(-1))
     }
 
     /// 最近发布的进度值；从未发布过时为 `None`。The latest published progress
@@ -204,7 +223,7 @@ impl TaskHandle {
     pub fn progress(&self) -> Option<QString> {
         let mut has_value = false;
         // Safety: re-resolution contract. 安全性：重解析契约。
-        let value = ffi::prism_task_progress_text(self.id, &mut has_value);
+        let value = ffi::prism_task_progress_text(self.token.id, &mut has_value);
         if has_value {
             Some(value)
         } else {
@@ -216,7 +235,7 @@ impl TaskHandle {
     /// `None` when the task did not fail.
     pub fn failure(&self) -> Option<TaskFailure> {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        let text = ffi::prism_task_failure_text(self.id);
+        let text = ffi::prism_task_failure_text(self.token.id);
         if text.is_empty() {
             None
         } else {
@@ -233,7 +252,7 @@ impl TaskHandle {
     /// `TaskContext.report_progress`（Python 发布任意值；本门面承载文本）。
     pub fn report_progress(&self, value: &str) {
         // Safety: re-resolution contract. 安全性：重解析契约。
-        ffi::prism_task_report_progress(self.id, &QString::from(value));
+        ffi::prism_task_report_progress(self.token.id, &QString::from(value));
     }
 }
 
@@ -325,6 +344,7 @@ where
     submit_task_inner(closure, Some(|| ()), on_done, backend, policy, priority)
 }
 
+#[cfg(feature = "selfcheck")]
 fn submit_task_with_keepalive<T, F, K>(
     closure: F,
     keepalive: Option<K>,
@@ -375,11 +395,19 @@ where
     // payload only when the shim entry is destroyed (review requirement).
     // ``Option<K>`` 擦除进驻留盒子：守卫只在 shim 条目销毁时随 payload 离场
     // （审查要求）。
+    // Product builds (no `selfcheck`) carry no keepalive field at all; the
+    // generic parameter stays in the signature but the box is simply dropped.
+    // 正式构建（无 `selfcheck`）完全不携带 keepalive 字段；泛型参数留在签名里
+    // 但盒子直接丢弃。
+    #[cfg(feature = "selfcheck")]
     let keepalive_box: Option<Box<dyn Fn() + Send>> =
         keepalive.map(|k| Box::new(k) as Box<dyn Fn() + Send>);
+    #[cfg(not(feature = "selfcheck"))]
+    let _ = keepalive;
     let boxed_payload: Box<TrampolinePayload<F, T>> = Box::new(TrampolinePayload {
         closure: Some(closure),
         outcome_slot: worker_slot,
+        #[cfg(feature = "selfcheck")]
         keepalive: keepalive_box,
     });
     let payload_ptr: *const TrampolinePayload<F, T> = Box::into_raw(boxed_payload);
@@ -442,7 +470,9 @@ where
         drain_completions();
     }
 
-    TaskHandle { id }
+    TaskHandle {
+        token: Arc::new(HandleToken { id }),
+    }
 }
 
 /// The type-erased payload the C trampoline receives. C 跳板接收的类型擦除载荷。
@@ -455,9 +485,13 @@ struct TrampolinePayload<F, T> {
     /// when the closure is consumed at call time, so anything whose lifetime
     /// must equal the payload's (the probe's drop guard) rides here instead.
     /// Never read — its only job is to be dropped together with the payload.
+    /// Gated with `selfcheck`: product builds must not carry the field at all
+    /// (review requirement).
     /// 随 payload 离场的驻留数据：`F: FnOnce` 的捕获在调用消费闭包时即析构，
     /// 因此生命周期必须与 payload 等同的东西（探针的 drop 守卫）住在这里。
-    /// 从不被读取——它唯一的职责就是随 payload 一起析构。
+    /// 从不被读取——它唯一的职责就是随 payload 一起析构。以 `selfcheck` 门控：
+    /// 正式构建不得携带该字段（审查要求）。
+    #[cfg(feature = "selfcheck")]
     #[allow(dead_code)]
     keepalive: Option<Box<dyn Fn() + Send>>,
 }
@@ -710,6 +744,19 @@ pub(crate) fn clear_task_entries_for_tests() {
     // The generated binding is already an unsafe fn; no extra block needed.
     // 生成的绑定本身已是 unsafe fn；无需额外块。
     ffi::prism_task_clear_entries();
+}
+
+/// Test-only: current size of the shim-side control block table — the entry
+/// per submitted task that outlived no handle review flagged as the remaining
+/// slow leak (review correction). Probes assert it returns to zero after all
+/// handles drop and completions drain through the natural path.
+/// 仅测试：shim 侧控制块表的当前大小——每任务一条、句柄全部释放后排空归零是
+/// 本轮审查收口的泄漏点（审查修正）。探针断言其自然路径排空后回到零。
+#[cfg(feature = "selfcheck")]
+pub(crate) fn task_control_count_for_tests() -> i32 {
+    // The generated binding is already an unsafe fn; no extra block needed.
+    // 生成的绑定本身已是 unsafe fn；无需额外块。
+    ffi::prism_task_control_count()
 }
 
 // ==================== Pool knobs ====================
