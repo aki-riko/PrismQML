@@ -145,6 +145,87 @@ LeftNavigation}` 对应 `prism::WindowType`（`src/window.rs`）。
   移动端目前只有验证探针，不是可分发应用模板。
 - 三宿主的当前状态与全部已知差异清单见 `docs/rust-host-plan.md` 第 1.3 节。
 
+## 打包（桌面安装包）
+
+`packaging/` 下是三平台的可拷贝模板；下游拷走后只改应用名、图标、版本即可用。
+取舍理由与各平台产物写在 `packaging/README.md`（Windows 选 Inno Setup、Linux
+选 tar.gz 的依据都在那里）。CI 入口是 `.github/workflows/rust-host-package.yml`：
+三平台构建安装包、上传 artifact（**不发布**），并在每平台做一次解包冒烟
+（`PRISM_GRAB` 抓图 + 非纯色断言）。
+
+```powershell
+# Windows（先让 MSVC 与 Qt 就绪）
+$env:APP_NAME = "MyApp"; $env:APP_EXECUTABLE = "my-app"
+powershell -ExecutionPolicy Bypass -File rust\prism-host\packaging\windows\build_win.ps1
+```
+
+```bash
+# macOS / Linux
+APP_NAME=MyApp APP_EXECUTABLE=my-app bash rust/prism-host/packaging/macos/build_mac.sh
+APP_NAME=MyApp APP_EXECUTABLE=my-app bash rust/prism-host/packaging/linux/build_linux.sh
+```
+
+两条必须知道的约束：
+
+- **PrismQML QML 模块必须手工随包**。`windeployqt` / `macdeployqt` 只收集 Qt
+  自己的模块；`App::new(import_path = None)` 又解析编译期源码树路径。分发包里
+  把 `prismqml/PrismQML/`（含 qmldir 与 i18n/*.json）整目录拷进包内，并在运行
+  前设 `PRISMQML_QML_DIR` 指向**它的父目录**——`resolveImportPath` 会自行拼上
+  `/PrismQML`（`cpp/src/Registry.cpp`），指错一层是最常见的失败原因。
+- **产物一律未签名**。Windows 的 `[Code]` 段、macOS 的 codesign/notarize 都
+  需要下游按自己的证书补；`packaging/README.md` 末尾列了三平台的做法。
+
+产物固定落在 `<PRISM_ARTIFACT_ROOT|仓库 .artifacts>/rust/package/<APP_NAME>/`。
+本仓库的 Rust 线不用 Nuitka；Python 打包链路不受影响。
+
+## 自定义列表模型（替代逐对象 C++ factory）
+
+cxx-qt 0.10 没有 item-model 支持（`cxx-qt-lib` 0.10 的 `src/qml/` 只有引擎与
+图片提供者类型），因此下游每种后端对象通常都要写一段 C++ factory。
+`ListModel` 消除这一步：用纯 Rust 实现 `ListModelBackend`，注册一次即可在
+QML `ListView` 中使用。
+
+```rust
+use prismqml::{App, ListModelBackend, WindowType};
+
+struct MyBackend { rows: std::cell::RefCell<Vec<(String, bool)>> }
+
+impl ListModelBackend for MyBackend {
+    fn role_names(&self) -> Vec<String> { vec!["name".into(), "staged".into()] }
+    fn row_count(&self) -> usize { self.rows.borrow().len() }
+    fn cell(&self, row: usize, column: usize) -> String { /* ... */ String::new() }
+    fn insert_row(&mut self, row: usize, cells: Vec<String>) { /* ... */ }
+    fn remove_row(&mut self, row: usize) { /* ... */ }
+    fn set_cell(&mut self, row: usize, column: usize, value: String) { /* ... */ }
+    // reset_rows 有默认实现：清空后逐行 insert_row。
+}
+
+let mut app = App::new(None, None, None)?;
+// 注册即创建 C++ QAbstractListModel 并挂为 context property；所有权交给
+// QML 引擎，返回的句柄在模型存活期间仍可调用变更方法。
+let model = app.register_list_model("myModel", MyBackend { rows: Default::default() });
+model.insert_row(0, &["a.txt", "false"]);
+model.set_cell(0, 1, "true");   // QML 收到 dataChanged
+model.remove_row(0);            // QML 收到 rowsRemoved
+model.reset_rows(&[vec!["only.ts", "false"]]);
+```
+
+要点：
+
+- 单元格是字符串；QML 角色从 `Qt::UserRole + 1` 开始，与
+  `prism::TableListModel` 一致，既有委托表达式可直接沿用。
+- `App::register_list_model` 按值消费后端；返回的 `ListModel` 句柄走阶段 1 的
+  共享句柄表（`QPointer` 支撑），模型销毁后每次调用都可观测地失败而不是崩溃。
+- 回调 panic 由 `catch_unwind` 兜住，不跨 Qt 栈帧：读取失败回退默认值，变更
+  失败保持模型不变。
+- C++ 侧需要读整行时用 `getRow(index)`（`Q_INVOKABLE`，镜像
+  `prism::TableListModel::getRow`）；QML 函数无法经 `QmlObject` 返回数组，所以
+  探针页把聚合结果镜像进字符串属性再读（见
+  `qml/FileChangesProbePage.qml`）。
+- 完整示例：`examples/file_changes.rs` + `qml/FileChangesProbePage.qml`
+  （仿 Gitora 的 `FileChangeListModel`，三角色 path/status/staged），6 项
+  `CHECK` 断言增、删、改、重置后 QML 侧数量与文本跟随变化。
+
 ## 依赖
 
 - Qt 6.11.1 MSVC SDK
@@ -317,6 +398,7 @@ control.show_maximized();
 | `App::set_property_bool/i32/f64/string` | `QObject::setProperty` |
 | `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
 | `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
+| `App::register_list_model(name, backend)` → `ListModel`（`row_count` / `cell` / `insert_row` / `remove_row` / `set_cell` / `reset_rows` / `destroy` / `id`）+ `ListModelBackend` trait（`role_names` / `row_count` / `cell` / `insert_row` / `remove_row` / `set_cell` / `reset_rows`） | `QAbstractListModel` 子类（`rowCount` / `data` / `roleNames` / `getRow`）经 shim 回调进 Rust；结构变化通知用 `begin/endInsertRows`、`begin/endRemoveRows`、`begin/endResetModel` 与 `dataChanged` |
 | `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
 
 ### 托盘（R4-B）
