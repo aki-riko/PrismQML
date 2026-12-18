@@ -40,8 +40,10 @@ struct ResumeCallback;
 struct WatchCallback;
 struct GlobalWatchCallback;
 struct SecondInstanceCallback;
+struct ActivateRequestedCallback;
 struct ActionTriggeredCallback;
 struct TrayActivatedCallback;
+struct AboutToShowCallback;
 struct MessageClickedCallback;
 struct UpdateAvailableCallback;
 struct UpToDateCallback;
@@ -342,6 +344,29 @@ bool prism_tray_set_action_checked(prism::SystemTrayIcon &tray,
                                    const QString &actionId, bool checked);
 bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
                                    const QString &actionId, bool enabled);
+// Tray additions mirroring the Python SystemTray wrapper (see
+// bridge.rs): C++ forwarders plus direct meta-object calls on the QML menu.
+// 镜像 Python SystemTray 包装的托盘增补（见 bridge.rs）：C++ 转发器与对 QML
+// 菜单的直接元对象调用。
+QString prism_tray_tool_tip(const prism::SystemTrayIcon &tray);
+bool prism_tray_is_visible(const prism::SystemTrayIcon &tray);
+void prism_tray_set_visible(prism::SystemTrayIcon &tray, bool visible);
+bool prism_tray_supports_messages();
+void prism_tray_set_action_text(prism::SystemTrayIcon &tray,
+                                const QString &actionId, const QString &text);
+void prism_tray_remove_action(prism::SystemTrayIcon &tray,
+                              const QString &actionId);
+void prism_tray_clear_actions(prism::SystemTrayIcon &tray);
+void prism_tray_update_action_property(prism::SystemTrayIcon &tray,
+                                       const QString &actionId,
+                                       const QString &prop,
+                                       const QVariant &value);
+void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
+                            const QString &icon, const QStringList &childIds,
+                            const QStringList &childTexts,
+                            const QStringList &childIcons);
+bool prism_tray_set_about_to_show_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback);
 void prism_tray_add_separator(prism::SystemTrayIcon &tray);
 void prism_tray_show_message(prism::SystemTrayIcon &tray, const QString &title,
                              const QString &message, int icon, int msecs);
@@ -366,6 +391,8 @@ QString prism_updater_api_base_url(const prism::Updater &updater);
 QString prism_updater_repository(const prism::Updater &updater);
 QString prism_updater_current_version(const prism::Updater &updater);
 bool prism_updater_require_artifact_digest(const prism::Updater &updater);
+void prism_updater_set_require_artifact_digest(prism::Updater &updater,
+                                               bool required);
 void prism_updater_check_for_update(prism::Updater &updater);
 void prism_updater_download_update(prism::Updater &updater, const QString &url);
 bool prism_updater_open_in_browser(prism::Updater &updater, const QString &url);
@@ -514,6 +541,10 @@ void prism_store_unwatch(std::uint64_t token);
 std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
     const QString &appId, rust::Box<SecondInstanceCallback> callback);
 bool prism_single_instance_is_running(const prism::SingleInstance &single);
+bool prism_single_instance_set_activate_callback(
+    const prism::SingleInstance &single,
+    rust::Box<ActivateRequestedCallback> callback);
+QString prism_single_instance_app_id(const prism::SingleInstance &single);
 // Quit the running QCoreApplication; a no-op when none exists.
 // 退出正在运行的 QCoreApplication；没有实例时为空操作。
 void prism_quit();

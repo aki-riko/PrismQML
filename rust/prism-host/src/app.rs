@@ -143,6 +143,31 @@ impl App {
         current_version: &str,
         asset_keyword: &str,
     ) -> Option<Updater<'a>> {
+        self.enable_auto_update_with_strategy(repo, current_version, asset_keyword, crate::updater_slots::INSTALL_STRATEGY_IN_PLACE)
+    }
+
+    /// Like [`App::enable_auto_update`] but with an explicit installer
+    /// strategy (`"in_place"` or `"dual_slot"`, Python's
+    /// `install_strategy` constructor argument). An invalid value yields
+    /// `None`, mirroring Python's ValueError at construction. The C++
+    /// `prism::Updater` ignores the strategy beyond storing it for
+    /// [`Updater::install_strategy`] and
+    /// [`Updater::stage_installer_for_next_launch`].
+    /// 与 [`App::enable_auto_update`] 相同，但显式指定安装策略
+    /// （`"in_place"` 或 `"dual_slot"`，即 Python 的 `install_strategy` 构造
+    /// 参数）。非法值返回 `None`，镜像 Python 构造时的 ValueError。C++ 的
+    /// `prism::Updater` 除存储该策略供 [`Updater::install_strategy`] 与
+    /// [`Updater::stage_installer_for_next_launch`] 使用外忽略它。
+    pub fn enable_auto_update_with_strategy<'a>(
+        &'a mut self,
+        repo: &str,
+        current_version: &str,
+        asset_keyword: &str,
+        install_strategy: &str,
+    ) -> Option<Updater<'a>> {
+        if !crate::updater_slots::validate_install_strategy(install_strategy) {
+            return None;
+        }
         // Safety: the pointer is owned by this App (unique_ptr) and the handle
         // borrows the App for its whole lifetime.
         // 安全性：指针由本 App 的 unique_ptr 持有，句柄在其整个生命周期内借用
@@ -158,7 +183,13 @@ impl App {
         if ptr.is_null() {
             None
         } else {
-            Some(Updater::new(self, ptr as usize))
+            // Record the strategy for stage_installer_for_next_launch before
+            // handing the updater back. One App per process makes the
+            // thread-local slot exact.
+            // 在交回更新器前记录策略，供 stage_installer_for_next_launch
+            // 使用。每进程一个 App，线程本地槽位是精确的。
+            crate::updater_slots::set_active_strategy(install_strategy);
+            Some(Updater::new(self, ptr as usize, install_strategy))
         }
     }
 

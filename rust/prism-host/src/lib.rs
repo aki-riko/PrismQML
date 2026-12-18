@@ -45,6 +45,9 @@ mod store;
 mod system_tray;
 mod theme;
 mod updater;
+#[cfg(windows)]
+mod updater_slots_windows;
+mod updater_slots;
 mod window;
 
 // Android 探针状态机：随 cxx-qt staticlib 导出 prism_app_main（C++ 包装器
@@ -74,13 +77,15 @@ pub use app::{quit, App};
 pub use config::ConfigManager;
 pub use icon::Icon;
 pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
-pub use single_instance::{SecondInstanceCallback, SingleInstance};
+pub use single_instance::{
+    ActivateRequestedCallback, SecondInstanceCallback, SingleInstance,
+};
 pub use store::{
     BatchGuard, GlobalWatchCallback, Store, StoreValue, WatchCallback, WatchGuard,
 };
 pub use system_tray::{
-    ActionTriggeredCallback, MessageClickedCallback, MessageIcon, SystemTray,
-    TrayActionOptions, TrayActivatedCallback,
+    AboutToShowCallback, ActionTriggeredCallback, MessageClickedCallback, MessageIcon,
+    StorePropValue, SystemTray, TrayActionOptions, TrayActivatedCallback, TraySubmenuItem,
 };
 pub use updater::{
     CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,

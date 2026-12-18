@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QString, QStringList, QVariant};
 
 use crate::app::App;
 use crate::callbacks::run_guarded;
@@ -56,6 +56,44 @@ impl Default for TrayActionOptions {
             checked: false,
             enabled: true,
             tool_tip: String::new(),
+        }
+    }
+}
+
+/// One data-backed submenu child for [`SystemTray::add_menu`], mirroring one
+/// entry of Python's `addMenu(..., actions=[...])` list. The `action_id` is
+/// what the QML menu dispatches back through `onQmlActionTriggered`; give
+/// every child a distinct non-empty id when it should carry a callback
+/// registered via [`SystemTray::add_action`].
+/// [`SystemTray::add_menu`] 的一个数据驱动子菜单项，镜像 Python
+/// `addMenu(..., actions=[...])` 列表中的一项。`action_id` 是 QML 菜单经
+/// `onQmlActionTriggered` 分发回来的标识；需要携带回调的每个子项应给一个互不
+/// 相同的非空 id，并用 [`SystemTray::add_action`] 注册。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraySubmenuItem<'a> {
+    pub action_id: &'a str,
+    pub text: &'a str,
+    pub icon: &'a str,
+}
+
+/// One property update for [`SystemTray::update_action`]. The C++ side wraps
+/// it into the single-entry QVariantMap MenuCore's `updateAction` expects.
+/// [`SystemTray::update_action`] 的一次属性更新。C++ 侧把它包装成 MenuCore
+/// `updateAction` 期望的单条目 QVariantMap。
+pub enum StorePropValue<'a> {
+    Bool(bool),
+    I32(i32),
+    F64(f64),
+    String(&'a str),
+}
+
+impl StorePropValue<'_> {
+    fn to_variant(&self) -> QVariant {
+        match self {
+            Self::Bool(value) => QVariant::from(&(*value)),
+            Self::I32(value) => QVariant::from(&(*value)),
+            Self::F64(value) => QVariant::from(&(*value)),
+            Self::String(value) => QVariant::from(&QString::from(*value)),
         }
     }
 }
@@ -114,6 +152,36 @@ impl SystemTray<'_> {
         ffi::prism_tray_set_tool_tip(self.pin(), &QString::from(tooltip));
     }
 
+    /// Read back the tray tooltip; empty when unset or the tray is gone.
+    /// Mirrors Python's `SystemTray.toolTip()`.
+    /// 回读托盘提示文本；未设置或托盘已消失时为空串。镜像 Python 的
+    /// `SystemTray.toolTip()`。
+    pub fn tool_tip(&self) -> String {
+        ffi::prism_tray_tool_tip(self.raw()).to_string()
+    }
+
+    /// Whether the tray icon is currently visible; false when the tray is
+    /// gone. Mirrors Python's `SystemTray.isVisible()`.
+    /// 托盘图标当前是否可见；托盘已消失时为 false。镜像 Python 的
+    /// `SystemTray.isVisible()`。
+    pub fn is_visible(&self) -> bool {
+        ffi::prism_tray_is_visible(self.raw())
+    }
+
+    /// Show or hide the tray icon. Mirrors Python's `SystemTray.setVisible`.
+    /// 显示或隐藏托盘图标。镜像 Python 的 `SystemTray.setVisible`。
+    pub fn set_visible(&mut self, visible: bool) {
+        ffi::prism_tray_set_visible(self.pin(), visible);
+    }
+
+    /// Whether the platform tray supports balloon messages. Mirrors Python's
+    /// static `SystemTray.supportsMessages()` (`QSystemTrayIcon`).
+    /// 平台托盘是否支持气泡消息。镜像 Python 的静态方法
+    /// `SystemTray.supportsMessages()`（`QSystemTrayIcon`）。
+    pub fn supports_messages() -> bool {
+        ffi::prism_tray_supports_messages()
+    }
+
     /// Add a menu action with a `'static` callback.
     /// 添加带 `'static` 回调的菜单项。
     pub fn add_action<F>(&mut self, text: &str, options: TrayActionOptions, callback: F)
@@ -150,6 +218,82 @@ impl SystemTray<'_> {
     /// 在托盘菜单中添加分隔线。
     pub fn add_separator(&mut self) {
         ffi::prism_tray_add_separator(self.pin());
+    }
+
+    /// Change one action's text by id (Python's `setActionText` =
+    /// `updateAction(text=…)`). No-op on the native QMenu fallback path,
+    /// where no QML menu exists — the same degradation Python has without an
+    /// engine.
+    /// 按 id 修改菜单项文本（Python 的 `setActionText` = `updateAction(text=…)`）。
+    /// 原生 QMenu 回退路径上没有 QML 菜单，为空操作——与 Python 无引擎时的
+    /// 既有降级一致。
+    pub fn set_action_text(&mut self, action_id: &str, text: &str) {
+        ffi::prism_tray_set_action_text(
+            self.pin(),
+            &QString::from(action_id),
+            &QString::from(text),
+        );
+    }
+
+    /// Update one property of an action by id: "checked", "enabled" or
+    /// "text". Mirrors Python's `updateAction(actionId, **props)`.
+    /// 按 id 更新菜单项的一个属性："checked"、"enabled" 或 "text"。镜像
+    /// Python 的 `updateAction(actionId, **props)`。
+    pub fn update_action(&mut self, action_id: &str, prop: &str, value: StorePropValue<'_>) {
+        ffi::prism_tray_update_action_property(
+            self.pin(),
+            &QString::from(action_id),
+            &QString::from(prop),
+            &value.to_variant(),
+        );
+    }
+
+    /// Remove one action by id. Mirrors Python's `removeAction`.
+    /// 按 id 删除菜单项。镜像 Python 的 `removeAction`。
+    pub fn remove_action(&mut self, action_id: &str) {
+        ffi::prism_tray_remove_action(self.pin(), &QString::from(action_id));
+    }
+
+    /// Remove every menu action and callback. Mirrors Python's
+    /// `clearActions` (which invokes MenuCore's `clear`).
+    /// 移除全部菜单项与回调。镜像 Python 的 `clearActions`（其调用 MenuCore
+    /// 的 `clear`）。
+    pub fn clear_actions(&mut self) {
+        ffi::prism_tray_clear_actions(self.pin());
+    }
+
+    /// Add a data-backed submenu with one level of child actions, mirroring
+    /// Python's `addMenu(text, icon, actions)`. Child callbacks are registered
+    /// through [`SystemTray::add_action_with_id`] semantics on the Rust side:
+    /// each child needs an explicit id here because the QML menu dispatches
+    /// `actionTriggered(actionId)` back to C++, which only knows ids added
+    /// via [`SystemTray::add_action`].
+    /// 添加数据驱动的子菜单与一层子项，镜像 Python 的
+    /// `addMenu(text, icon, actions)`。子项回调经 Rust 侧以
+    /// [`SystemTray::add_action_with_id`] 的语义注册：每个子项在这里需要显式
+    /// id，因为 QML 菜单把 `actionTriggered(actionId)` 分发回 C++，而 C++ 只
+    /// 认识经 [`SystemTray::add_action`] 添加的 id。
+    pub fn add_menu(
+        &mut self,
+        text: &str,
+        icon: &str,
+        children: &[TraySubmenuItem<'_>],
+    ) {
+        let collect = |items: &[TraySubmenuItem]| -> (QStringList, QStringList, QStringList) {
+            let ids: QStringList = items.iter().map(|c| QString::from(c.action_id)).collect();
+            let texts: QStringList = items.iter().map(|c| QString::from(c.text)).collect();
+            let icons: QStringList = items.iter().map(|c| QString::from(c.icon)).collect();
+            (ids, texts, icons)
+        };
+        let (child_ids, child_texts, child_icons) = collect(children);
+        ffi::prism_tray_add_submenu(
+            self.pin(),
+            &QString::from(text),
+            &QString::from(icon),
+            &child_ids,
+            &child_texts,
+            &child_icons,
+        );
     }
 
     /// Show a notification. The probe only calls it; balloon display is not
@@ -213,6 +357,21 @@ impl SystemTray<'_> {
         )
     }
 
+    /// Register an `aboutToShow` listener: fired right before the tray menu
+    /// is shown (both the QML and the native fallback path), mirroring
+    /// Python's `aboutToShow = Signal()`.
+    /// 注册 `aboutToShow` 监听器：托盘菜单显示前触发（QML 与原生回退路径都
+    /// 会发），镜像 Python 的 `aboutToShow = Signal()`。
+    pub fn on_about_to_show<F>(&self, callback: F) -> bool
+    where
+        F: Fn() + 'static,
+    {
+        ffi::prism_tray_set_about_to_show_callback(
+            self.raw(),
+            Box::new(AboutToShowCallback::new(callback)),
+        )
+    }
+
     /// Run the real-tray self-check (selfcheck feature only). It shows the
     /// icon, triggers the callbacks, reads action state back, hides the icon
     /// and returns the failure count.
@@ -260,5 +419,18 @@ impl MessageClickedCallback {
 
     pub(crate) fn call(&self) {
         run_guarded("systemTray.messageClicked", || (self.0)());
+    }
+}
+
+#[doc(hidden)]
+pub struct AboutToShowCallback(Box<dyn Fn() + 'static>);
+
+impl AboutToShowCallback {
+    pub(crate) fn new<F: Fn() + 'static>(callback: F) -> Self {
+        Self(Box::new(callback))
+    }
+
+    pub(crate) fn call(&self) {
+        run_guarded("systemTray.aboutToShow", || (self.0)());
     }
 }

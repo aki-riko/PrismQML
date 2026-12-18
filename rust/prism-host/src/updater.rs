@@ -34,14 +34,16 @@ use crate::ffi;
 pub struct Updater<'a> {
     app: &'a mut App,
     ptr: usize,
+    install_strategy: String,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl<'a> Updater<'a> {
-    pub(crate) fn new(app: &'a mut App, ptr: usize) -> Self {
+    pub(crate) fn new(app: &'a mut App, ptr: usize, install_strategy: &str) -> Self {
         Self {
             app,
             ptr,
+            install_strategy: install_strategy.to_owned(),
             _not_send_sync: PhantomData,
         }
     }
@@ -97,6 +99,52 @@ impl<'a> Updater<'a> {
     /// 是否强制校验下载摘要（默认 true）。
     pub fn require_artifact_digest(&self) -> bool {
         ffi::prism_updater_require_artifact_digest(self.raw())
+    }
+
+    /// Set whether download digests are mandatory, mirroring Python's
+    /// `set_require_artifact_digest` (trusted host code only, like Python).
+    /// 设置是否强制校验下载摘要，镜像 Python 的 `set_require_artifact_digest`
+    /// （仅可信宿主代码设置，与 Python 一致）。
+    pub fn set_require_artifact_digest(&mut self, required: bool) {
+        ffi::prism_updater_set_require_artifact_digest(self.pin(), required);
+    }
+
+    /// The installer strategy this updater was constructed with, mirroring
+    /// Python's `installStrategy` property (`"in_place"` or `"dual_slot"`).
+    /// 本更新器构造时使用的安装策略，镜像 Python 的 `installStrategy` 属性
+    /// （`"in_place"` 或 `"dual_slot"`）。
+    pub fn install_strategy(&self) -> String {
+        self.install_strategy.clone()
+    }
+
+    /// Stage an installer into the inactive slot for the next launch without
+    /// quitting this process (Windows only). Mirrors Python's
+    /// `stageInstallerForNextLaunch`: returns false with a warning while the
+    /// updater runs under `"in_place"`, exactly like Python when
+    /// `install_strategy != "dual_slot"`.
+    /// 把安装包暂存到非活动槽位供下次启动使用而不退出本进程（仅 Windows）。
+    /// 镜像 Python 的 `stageInstallerForNextLaunch`：更新器运行在
+    /// `"in_place"` 下时告警并返回 false，与 Python 在
+    /// `install_strategy != "dual_slot"` 时的行为一致。
+    pub fn stage_installer_for_next_launch(
+        &mut self,
+        installer_path: &str,
+        silent_args: &str,
+    ) -> bool {
+        crate::updater_slots::set_active_strategy(&self.install_strategy);
+        crate::updater_slots::stage_installer(installer_path, silent_args)
+    }
+
+    /// Whether the host implements release caching (ETag conditional requests
+    /// plus a local cache file), mirroring Python's
+    /// `supports_release_cache = True` class attribute. The C++ `prism`
+    /// updater performs neither, so this reports `false`; Python hosts report
+    /// `true`.
+    /// 宿主是否实现了发布缓存（ETag 条件请求加本地缓存文件），镜像 Python 的
+    /// 类属性 `supports_release_cache = True`。C++ 的 `prism` 更新器两者都不
+    /// 做，因此这里报告 `false`；Python 宿主报告 `true`。
+    pub fn supports_release_cache(&self) -> bool {
+        crate::updater_slots::supports_release_cache()
     }
 
     /// Start an asynchronous release check.

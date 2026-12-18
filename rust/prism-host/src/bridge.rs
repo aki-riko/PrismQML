@@ -16,6 +16,9 @@ pub(crate) mod ffi {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
 
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+
         include!("prism/App.h");
         #[namespace = "prism"]
         type App;
@@ -268,6 +271,46 @@ pub(crate) mod ffi {
             action_id: &QString,
             enabled: bool,
         ) -> bool;
+        // Tray additions mirroring the Python SystemTray wrapper: direct
+        // meta-object calls on the QML menu (SystemTrayMenu/MenuCore), the
+        // C++ forwarders (toolTip/isVisible/setVisible/supportsMessages), and
+        // an aboutToShow listener. The action mutations go straight to the
+        // QML menu object because prism::SystemTrayIcon does not export them;
+        // this mirrors Python, which drives the same QML methods.
+        // 镜像 Python SystemTray 包装的托盘增补：对 QML 菜单（SystemTrayMenu/
+        // MenuCore）的直接元对象调用、C++ 转发器（toolTip/isVisible/
+        // setVisible/supportsMessages）以及 aboutToShow 监听。菜单项变更直接打
+        // 到 QML 菜单对象上，因为 prism::SystemTrayIcon 未导出这些方法；这与
+        // Python 驱动同一组 QML 方法的做法一致。
+        fn prism_tray_tool_tip(tray: &SystemTray) -> QString;
+        fn prism_tray_is_visible(tray: &SystemTray) -> bool;
+        fn prism_tray_set_visible(tray: Pin<&mut SystemTray>, visible: bool);
+        fn prism_tray_supports_messages() -> bool;
+        fn prism_tray_set_action_text(
+            tray: Pin<&mut SystemTray>,
+            action_id: &QString,
+            text: &QString,
+        );
+        fn prism_tray_remove_action(tray: Pin<&mut SystemTray>, action_id: &QString);
+        fn prism_tray_clear_actions(tray: Pin<&mut SystemTray>);
+        fn prism_tray_update_action_property(
+            tray: Pin<&mut SystemTray>,
+            action_id: &QString,
+            prop: &QString,
+            value: &QVariant,
+        );
+        fn prism_tray_add_submenu(
+            tray: Pin<&mut SystemTray>,
+            text: &QString,
+            icon: &QString,
+            child_ids: &QStringList,
+            child_texts: &QStringList,
+            child_icons: &QStringList,
+        );
+        fn prism_tray_set_about_to_show_callback(
+            tray: &SystemTray,
+            callback: Box<AboutToShowCallback>,
+        ) -> bool;
         fn prism_tray_add_separator(tray: Pin<&mut SystemTray>);
         fn prism_tray_show_message(
             tray: Pin<&mut SystemTray>,
@@ -300,6 +343,14 @@ pub(crate) mod ffi {
         fn prism_updater_repository(updater: &Updater) -> QString;
         fn prism_updater_current_version(updater: &Updater) -> QString;
         fn prism_updater_require_artifact_digest(updater: &Updater) -> bool;
+        // Write the digest policy (prism::Updater::setRequireArtifactDigest),
+        // mirroring Python's set_require_artifact_digest.
+        // 写入摘要策略（prism::Updater::setRequireArtifactDigest），镜像 Python
+        // 的 set_require_artifact_digest。
+        fn prism_updater_set_require_artifact_digest(
+            updater: Pin<&mut Updater>,
+            required: bool,
+        );
         fn prism_updater_check_for_update(updater: Pin<&mut Updater>);
         fn prism_updater_download_update(updater: Pin<&mut Updater>, url: &QString);
         fn prism_updater_open_in_browser(updater: Pin<&mut Updater>, url: &QString) -> bool;
@@ -536,6 +587,16 @@ pub(crate) mod ffi {
             callback: Box<SecondInstanceCallback>,
         ) -> UniquePtr<SingleInstance>;
         fn prism_single_instance_is_running(single: &SingleInstance) -> bool;
+        // Connect the second-instance activate listener to the existing
+        // secondInstanceStarted signal, mirroring Python's
+        // activateRequested. The connect lives until the guard is dropped.
+        // 把第二实例激活监听连到现有的 secondInstanceStarted 信号，镜像 Python
+        // 的 activateRequested。connect 存活到守卫被 drop。
+        fn prism_single_instance_set_activate_callback(
+            single: &SingleInstance,
+            callback: Box<ActivateRequestedCallback>,
+        ) -> bool;
+        fn prism_single_instance_app_id(single: &SingleInstance) -> QString;
         fn prism_quit();
     }
 
@@ -603,8 +664,14 @@ pub(crate) mod ffi {
         type SecondInstanceCallback;
         fn call(self: &SecondInstanceCallback);
 
+        type ActivateRequestedCallback;
+        fn call(self: &ActivateRequestedCallback);
+
         type ActionTriggeredCallback;
         fn call(self: &ActionTriggeredCallback);
+
+        type AboutToShowCallback;
+        fn call(self: &AboutToShowCallback);
 
         type TrayActivatedCallback;
         fn call(self: &TrayActivatedCallback, reason: i32);

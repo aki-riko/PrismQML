@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QtWidgets/QSystemTrayIcon>
 #include <functional>
 
 class QAction;
@@ -70,6 +71,19 @@ public:
     void hide();
     bool usesPrismMenu() const { return !m_qmlMenu.isNull(); }
 
+    // The following forwarders mirror the Python SystemTray wrapper
+    // (python/window/system_tray.py): toolTip read-back, visibility, the
+    // QML menu object handle used by host facades to drive MenuCore actions,
+    // and balloon-message support detection. Additive only; existing behavior
+    // and visuals are unchanged.
+    // 以下转发器镜像 Python 的 SystemTray 包装（python/window/system_tray.py）：
+    // 提示文本回读、可见性、供宿主门面驱动 MenuCore 菜单项的 QML 菜单对象句柄，
+    // 以及气泡消息支持探测。纯增补；既有行为与视觉不变。
+    QString toolTip() const { return m_tray ? m_tray->toolTip() : QString(); }
+    bool isVisible() const { return m_tray && m_tray->isVisible(); }
+    void setVisible(bool visible) { if (m_tray) m_tray->setVisible(visible); }
+    QObject *qmlMenuObject() const { return m_qmlMenu.data(); }
+
     // 托盘是否可用 (无托盘环境返回 false)。
     // wasm 与移动端没有系统托盘, isAvailable() 恒返回 false: show()/hide()/
     // showMessage() 不产生系统托盘效果, showMenu() 仍会调用 PrismQML 菜单。
@@ -79,6 +93,12 @@ public:
     // hide() and showMessage() have no tray effect, while showMenu() still
     // opens the PrismQML menu. Callers should gate tray usage on this method.
     static bool isAvailable();
+
+    // Whether the platform tray supports balloon messages, mirroring Python's
+    // SystemTray.supportsMessages() (QSystemTrayIcon::supportsMessages()).
+    // 平台托盘是否支持气泡消息，镜像 Python 的 SystemTray.supportsMessages()
+    // （QSystemTrayIcon::supportsMessages()）。
+    static bool supportsMessages() { return QSystemTrayIcon::supportsMessages(); }
 
 signals:
     // 托盘被激活。reason 值对齐 QSystemTrayIcon::ActivationReason,
