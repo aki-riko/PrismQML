@@ -205,14 +205,31 @@ fn main() {
         visible
     };
     failures += check("window visible after load", was_visible, "isVisible");
-    app.process_events();
+    // Minimize/restore and close land through the platform window server, not
+    // through process_events: on Linux (Xvfb) and macOS (offscreen fallback)
+    // they arrive seconds later. Pump with wall-clock sleeps between rounds —
+    // a QML animation clock does not advance inside a single process_events
+    // call, so pumping alone can spin forever without observing progress.
+    // 最小化/恢复与关闭经平台窗口服务器落地，而不是经 process_events：Linux
+    // （Xvfb）与 macOS（offscreen 回退）上它们晚数秒到达。每轮之间用墙钟
+    // 睡眠泵送——单次 process_events 内 QML 动画时钟不走空转，光泵送可能永远
+    // 观察不到进展。
+    fn pump_with_sleeps(app: &mut prismqml::App, rounds: usize, millis: u64) {
+        for _ in 0..rounds {
+            app.process_events();
+            std::thread::sleep(std::time::Duration::from_millis(millis));
+        }
+    }
+    pump_with_sleeps(&mut app, 20, 100);
     let minimized = {
         let mut control = app.window_control(root.as_raw());
-        let value = control.is_minimized();
-        control.show_normal();
-        value
+        control.is_minimized()
     };
-    app.process_events();
+    {
+        let mut control = app.window_control(root.as_raw());
+        control.show_normal();
+    }
+    pump_with_sleeps(&mut app, 20, 100);
     let restored = {
         let mut control = app.window_control(root.as_raw());
         control.is_visible() && !control.is_minimized()
@@ -249,25 +266,25 @@ fn main() {
     // （WindowsCore 收拢动画）。隐藏被接受后 is_visible() 才翻转，close() 返回
     // QWindow::close 的报告值。窗口服务器不可用的 runner 上表面可能从未可见，
     // 此时只断言 close 调用本身。
+    // The shell's first close delivery is refused on purpose (its onClosing
+    // handler re-issues an accepted close), so the hide lands during the
+    // animation that follows — on Linux/macOS that animation completes
+    // seconds later through the window server. Pump with wall-clock sleeps
+    // until the window disappears or the deadline passes.
+    // 外壳的首次关闭分发会被有意拒绝（其 onClosing 处理器改发一次已接受的
+    // 关闭），隐藏发生在随后的动画期间——Linux/macOS 上该动画经窗口服务器在
+    // 数秒后完成。用墙钟睡眠泵送直到窗口消失或截止期过去。
     let closed = {
         let mut control = app.window_control(root.as_raw());
         control.close()
     };
-    // The shell's first close delivery is refused on purpose (its onClosing
-    // handler re-issues an accepted close), so the hide lands during the
-    // animation that follows. Pump until the window disappears or a short
-    // deadline passes; a headless runner may never show it at all.
-    // 外壳的首次关闭分发会被有意拒绝（其 onClosing 处理器改发一次已接受的
-    // 关闭），隐藏发生在随后的动画期间。泵送直到窗口消失或短截止期过去；
-    // 无头 runner 上窗口可能从未显示过。
     let mut hidden = false;
     for _ in 0..40 {
-        app.process_events();
         if !app.window_control(root.as_raw()).is_visible() {
             hidden = true;
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        pump_with_sleeps(&mut app, 1, 50);
     }
     failures += check(
         "close hides window",
