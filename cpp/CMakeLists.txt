@@ -345,6 +345,12 @@ if(PRISM_BUILD_TESTS)
         prism_test_window_close prism_test_window_close offscreen
         "${CMAKE_CURRENT_SOURCE_DIR}/../prismqml")
 
+    # Window 启动画面配置语义: showSplash 逐字段非空覆盖, setSplashEnabled 只切开关
+    qt_add_executable(prism_test_window_splash tests/test_window_splash.cpp)
+    target_link_libraries(prism_test_window_splash PRIVATE prism Qt6::Test)
+    prism_add_cpp_test(
+        prism_test_window_splash prism_test_window_splash offscreen)
+
     # Window 导航分组: 页面索引坐标、底部分组拒绝、翻译父项与唯一页面历史
     qt_add_executable(prism_test_window_navigation tests/test_window_navigation.cpp)
     target_link_libraries(prism_test_window_navigation PRIVATE prism Qt6::Test)
@@ -509,6 +515,7 @@ if(PRISM_BUILD_TESTS)
         prism_test_theme_manager
         prism_test_window_navigation
         prism_test_window_close
+        prism_test_window_splash
         PROPERTIES LABELS headless
     )
     set_tests_properties(prism_test_qml_runtime_plugin PROPERTIES LABELS headless)
