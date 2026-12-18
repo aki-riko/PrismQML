@@ -330,6 +330,11 @@ if(PRISM_BUILD_TESTS)
     # Windows A/B 更新槽规则 (镜像 python/core/update_slots.py 合同)
     qt_add_executable(prism_test_update_slots tests/test_update_slots.cpp)
     target_link_libraries(prism_test_update_slots PRIVATE prism)
+    # UpdateSlots_p.h 是 src/ 下的内部头, 与 test_native_window 同一做法暴露。
+    # UpdateSlots_p.h is an internal header under src/, exposed the same way
+    # test_native_window does it.
+    target_include_directories(prism_test_update_slots PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
     prism_add_cpp_test(prism_test_update_slots prism_test_update_slots offscreen)
 
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)

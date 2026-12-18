@@ -84,8 +84,16 @@ signals:
     void finished();
     void failed(QString reason);
 
-private:
+    // Test-only seam replacing the installer launch (ShellExecuteW by
+    // default), so contract tests can assert arguments without running an
+    // installer. Same access level as the slots above.
+    // 仅测试用的接缝，替换安装包启动（默认为 ShellExecuteW），使合同测试能在
+    // 不真的运行安装包的情况下断言参数。与上方槽同一访问级别。
+public:
     using Launcher = bool (*)(const QString &path, const QStringList &args);
+    void setUpdaterLaunch(Launcher launcher) { m_launcher = launcher; }
+
+private:
     static bool defaultLaunch(const QString &path, const QStringList &args);
 
 private slots:

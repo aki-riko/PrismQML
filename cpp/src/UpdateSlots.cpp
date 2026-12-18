@@ -50,18 +50,20 @@ static QString resolveExecutablePath(const QString &executablePath) {
                : QFileInfo(executablePath).absoluteFilePath();
 }
 
-// One directory level up of an absolute file path.
-// 绝对文件路径向上一级目录。
+// The directory containing one absolute file path. QFileInfo::absolutePath
+// understands both separators, which Windows backslash paths require.
+// 一个绝对文件路径所在目录。QFileInfo::absolutePath 同时理解两种分隔符，
+// Windows 反斜杠路径需要它。
 static QString parentDirectory(const QString &filePath) {
-    const int slash = filePath.lastIndexOf(QLatin1Char('/'));
-    return slash > 0 ? filePath.left(slash) : QString();
+    return QFileInfo(filePath).absolutePath();
 }
 
 QString currentUpdateSlot(const QString &executablePath) {
     const QFileInfo info(resolveExecutablePath(executablePath));
-    QString slot = info.path();
-    slot = slot.section(QLatin1Char('/'), -1);
-    if (slot.startsWith(QLatin1String("slot-"), Qt::CaseInsensitive))
+    // QDir::dirName handles both separators, so Windows backslash paths work.
+    // QDir::dirName 同时处理两种分隔符，Windows 反斜杠路径因此可用。
+    QString slot = QDir(info.absolutePath()).dirName();
+    if (slot.startsWith(QStringLiteral("slot-"), Qt::CaseInsensitive))
         slot.remove(0, 5);
     else
         slot.clear();
@@ -76,8 +78,8 @@ QString updateRoot(const QString &executablePath) {
     // up (mirrors Python's path.parent.parent).
     // 可执行文件位于 slot-a/slot-b 内；共享根在两级之上（镜像 Python 的
     // path.parent.parent）。
-    return parentDirectory(parentDirectory(
-        resolveExecutablePath(executablePath)));
+    const QString slotDirectory = parentDirectory(resolveExecutablePath(executablePath));
+    return parentDirectory(slotDirectory);
 }
 
 QString slotStatePath(const QString &executablePath) {
@@ -91,10 +93,11 @@ QString executableForSlot(const QString &slot, const QString &executablePath) {
     const QString root = updateRoot(executablePath);
     if (normalized.isEmpty() || root.isEmpty())
         return QString();
-    return QDir(root)
-        .filePath(QStringLiteral("slot-%1").arg(normalized.toLower()))
-        .append(QLatin1Char('/'))
-        .append(QFileInfo(resolveExecutablePath(executablePath)).fileName());
+    const QString relative = QStringLiteral("slot-%1/%2")
+                                 .arg(normalized.toLower(),
+                                      QFileInfo(resolveExecutablePath(executablePath))
+                                          .fileName());
+    return QDir(root).filePath(relative);
 }
 
 QString oppositeSlot(const QString &slot) {
@@ -300,7 +303,10 @@ bool Preparation::stage(const QString &installerPath, const QString &silentArgs,
     m_timer->start();
     qCInfo(lcUpdateSlots) << "[Updater] 已在后台准备 slot-" << targetSlot.toLower()
                           << ",当前进程继续运行";
+    return true;
 #endif
+    // Non-Windows platforms have no A/B slots (mirrors Python's stage guard).
+    // 非 Windows 平台没有 A/B 槽（镜像 Python 的 stage 守卫）。
     return false;
 }
 

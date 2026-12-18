@@ -39,15 +39,26 @@ void writeLaunchSlot(const QString &root, const QString &value,
     QFile file(QDir(root).filePath(QStringLiteral("prism-update-slot.ini")));
     CHECK(file.open(QIODevice::WriteOnly), "state file opens");
     const QByteArray body =
-        QStringLiteral("[Slots]\nLaunchSlot=%1\n").toUtf8();
+        QStringLiteral("[Slots]\nLaunchSlot=%1\n")
+            .arg(value)
+            .toUtf8();
     if (utf16) {
-        QFile::encodeData(body, &file);  // placeholder replaced below
-        file.close();
-        file.open(QIODevice::WriteOnly);
-        const QByteArray wide = body.toUtf16().prepend("\xff\xfe");
-        file.write(wide);
+        // Write UTF-16LE with a leading BOM by hand: the reader under test
+        // detects the BOM and decodes 16-bit units, so only the byte layout
+        // matters here.
+        // 手工写出带前导 BOM 的 UTF-16LE：被测读取方按 BOM 识别并解码 16 位
+        // 单元，因此这里只需字节布局正确。
+        QByteArray wide;
+        wide.append('\xff');
+        wide.append('\xfe');
+        for (char character : body) {
+            const auto unit = static_cast<quint16>(static_cast<quint8>(character));
+            wide.append(static_cast<char>(unit & 0xff));
+            wide.append(static_cast<char>(unit >> 8));
+        }
+        (void) file.write(wide);
     } else {
-        file.write(body);
+        (void) file.write(body);
     }
     file.close();
 }
@@ -74,7 +85,7 @@ void testPureRules() {
     {
         QFile file(exeA);
         CHECK(file.open(QIODevice::WriteOnly), "slot-a executable created");
-        file.write("x");
+        (void) file.write("x");
         file.close();
     }
 
@@ -122,8 +133,8 @@ void testPureRules() {
           "readLaunchSlot parses utf-16 BOM ini");
     {
         QFile garbage(QDir(root).filePath(QStringLiteral("prism-update-slot.ini")));
-        garbage.open(QIODevice::WriteOnly);
-        garbage.write("not an ini at all");
+        (void) garbage.open(QIODevice::WriteOnly);
+        (void) garbage.write("not an ini at all");
         garbage.close();
         CHECK(update_slots::readLaunchSlot(exeA).isEmpty(),
               "readLaunchSlot ignores malformed content");
@@ -133,26 +144,23 @@ void testPureRules() {
           "readLaunchSlot without state file is empty");
 }
 
-#ifndef Q_OS_WIN
 void testStagingRules() {
-#else
-void testStagingRules() {
-#endif
     const QTemporaryDir dir;
+    CHECK(dir.isValid(), "staging temp dir valid");
     const QString root = dir.path();
     const QString exeA = slotExecutable(root, "a");
     QDir().mkpath(QFileInfo(exeA).absolutePath());
     {
         QFile file(exeA);
-        file.open(QIODevice::WriteOnly);
-        file.write("x");
+        (void) file.open(QIODevice::WriteOnly);
+        (void) file.write("x");
         file.close();
     }
     const QString installer = QDir(root).filePath(QStringLiteral("setup.exe"));
     {
         QFile file(installer);
-        file.open(QIODevice::WriteOnly);
-        file.write("x");
+        (void) file.open(QIODevice::WriteOnly);
+        (void) file.write("x");
         file.close();
     }
 
@@ -193,6 +201,7 @@ void testStagingRules() {
     // /PRISMCURRENTSLOT=），随后在状态文件翻到目标槽且其可执行文件存在后报告完成。
     {
         update_slots::Preparation preparation;
+        preparation.setUpdaterLaunch(&testLauncher);
         int finishedHits = 0;
         QObject::connect(&preparation, &update_slots::Preparation::finished,
                          [&]() { ++finishedHits; });
@@ -221,8 +230,8 @@ void testStagingRules() {
         const QString exeB = slotExecutable(root, "b");
         QDir().mkpath(QFileInfo(exeB).absolutePath());
         QFile exeFile(exeB);
-        exeFile.open(QIODevice::WriteOnly);
-        exeFile.write("y");
+        (void) exeFile.open(QIODevice::WriteOnly);
+        (void) exeFile.write("y");
         exeFile.close();
         writeLaunchSlot(root, QStringLiteral("B"));
         QElapsedTimer waitTimer;
@@ -260,6 +269,8 @@ void testUpdaterStrategyWiring() {
     CHECK(validateInstallStrategy(QStringLiteral("in_place")),
           "validateInstallStrategy accepts in_place");
 }
+
+} // namespace
 
 int main(int argc, char *argv[]) {
     if (!prism::test::configureNonInteractiveProcess())
