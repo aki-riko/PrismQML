@@ -9,9 +9,6 @@
 //! 保持在 700 行硬上限以内。
 
 use crate::*;
-// cxx bridge type resolution for the generic list-model callback.
-// cxx 桥接对通用列表模型回调的类型解析。
-use crate::listmodel::ListModelCallback;
 
 #[cxx_qt::bridge]
 pub(crate) mod ffi {
@@ -59,8 +56,10 @@ pub(crate) mod ffi {
 
         fn prism_app_pump_events(app: &UniquePtr<App>, timeout_ms: i32);
 
-        // Handle-table forms: monotonic ids, never raw addresses.
-        // 句柄表形式：单调 id，绝不裸地址。
+        // Handle-table forms (see bridge_root's QmlObject section): these
+        // return monotonically increasing ids, never raw addresses.
+        // 句柄表形式（见 bridge_root 的 QmlObject 一节）：返回单调递增 id，
+        // 绝不返回裸地址。
         fn prism_app_find_item(app: &UniquePtr<App>, name: &QString) -> usize;
 
         fn prism_app_item_property_bool(
@@ -107,44 +106,12 @@ pub(crate) mod ffi {
         include!("prism_host_shim.h");
 
         include!("list_model_backend.h");
-        // Inline: cxx parses literal tokens only (include! never reaches the
-        // Rust side). Kind codes: 0 null, 1 bool, 2 i32, 3 f64, 4 string.
-        // 有意直写：cxx 只解析字面 token。kind 编码：0 空、1 布尔、2 i32、3 f64、4 串。
-        fn prism_list_model_new(callback: Box<ListModelCallback>) -> usize;
-        #[cfg(feature = "selfcheck")]
-        fn prism_list_model_destroy(handle: usize);
-        unsafe fn prism_list_model_insert_row(
-            handle: usize,
-            row: usize,
-            kinds: Vec<i32>,
-            payloads: Vec<String>,
-        );
-        unsafe fn prism_list_model_remove_row(handle: usize, row: usize);
-        unsafe fn prism_list_model_set_cell(
-            handle: usize,
-            row: usize,
-            column: usize,
-            kind: i32,
-            payload: String,
-        );
-        unsafe fn prism_list_model_reset_rows(
-            handle: usize,
-            row_count: usize,
-            kinds: Vec<i32>,
-            payloads: Vec<String>,
-        );
-        fn prism_list_model_row_count(handle: usize) -> usize;
-        unsafe fn prism_list_model_cell(
-            handle: usize,
-            row: usize,
-            column: usize,
-            kind: *mut i32,
-            payload: *mut String,
-        );
 
-        // App-root/QML/window-control/QApplication decls live in
-        // bridge_root.rs; cxx merges both modules into one C++ TU.
-        // 根 QML/窗口控制/QApplication 声明在 bridge_root.rs；cxx 合并为同一 C++ TU。
+        // (The application-root-QML / context-property / window-control /
+        // QApplication declarations live in bridge_root.rs; each cxx-qt
+        // bridge module gets its own C++ translation unit.)
+        // （应用根 QML / 上下文属性 / 窗口控制 / QApplication 声明位于
+        // bridge_root.rs；每个 cxx-qt 桥接模块各自生成一个 C++ 翻译单元。）
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
         fn prism_window_resize(window: Pin<&mut Window>, width: i32, height: i32);
         fn prism_window_set_splash(
@@ -226,9 +193,11 @@ pub(crate) mod ffi {
         // usize 而非 QObject*：iOS 探针在本 crate 之外把它转回根对象。
         fn prism_window_root_object(window: Pin<&mut Window>) -> usize;
 
-        // Save the rendered scene to path; false only when the root is not
-        // a QQuickWindow. The save result is not asserted (see qtbase
-        // qimage.cpp:3951-3957); gallery main prints its marker anyway.
+        // Grab the window's rendered scene and save it to path; false only
+        // when the root is not a QQuickWindow. The save result is not
+        // asserted: QImage::save fails on a null image (qtbase v6.11.1
+        // src/gui/image/qimage.cpp:3951-3957, qimagewriter.cpp:671-678),
+        // and cpp/gallery/main.cpp:126-138 prints its marker line anyway.
         // 抓取窗口渲染场景并存到 path；仅根不是 QQuickWindow 返回 false。
         // 不对 save 的结果下断言：QImage::save 对空图片报失败（qtbase
         // v6.11.1 src/gui/image/qimage.cpp:3951-3957、
@@ -236,16 +205,25 @@ pub(crate) mod ffi {
         // 标记行。
         fn prism_window_grab_save(window: Pin<&mut Window>, path: &QString) -> bool;
 
-        // Android probe: raw root pointer as usize (cxx carries none); the
-        // android cfg gate keeps other builds warning-free.
-        // Android 探针：根指针以 usize（cxx 不支持裸指针）；cfg 门控保零警告。
+        // Android probe: raw root object pointer as usize (0 = nullptr,
+        // before show()); cxx does not carry raw pointers. The android
+        // cfg gate keeps non-android builds warning-free (the declaration
+        // is dead code there).
+        // Android 探针：根对象裸指针以 usize 表示（0 = 空，show() 前）；
+        // cxx 不支持裸指针。android cfg 门控使非 android 构建零警告
+        // （否则该声明在其上是 dead code）。
         #[cfg(target_os = "android")]
         fn prism_window_root_ptr(window: Pin<&mut Window>) -> usize;
 
-        // Android probe: recursive objectName search mirroring
-        // prism::Window::findChildByName (WindowNavigation.cpp:381-398);
-        // C++ walks childItems() only, not children().
-        // Android 探针：镜像 findChildByName 的递归查找；C++ 只走 childItems()。
+        // Android probe page check: recursively look for a QQuickItem with
+        // the given objectName under the window root (mirrors
+        // prism::Window::findChildByName, WindowNavigation.cpp:381-398;
+        // that method is not exported through the Rust facade). The C++
+        // side walks childItems() only, not children().
+        // Android 探针页检查：在窗口根子树中递归查找指定 objectName 的
+        // QQuickItem（镜像 prism::Window::findChildByName，
+        // WindowNavigation.cpp:381-398；该方法未导出到 Rust 门面）。C++ 侧
+        // 只走 childItems() 而非 children()。
         #[cfg(target_os = "android")]
         fn prism_window_has_item_named(
             window: Pin<&mut Window>,
@@ -570,38 +548,6 @@ pub(crate) mod ffi {
         // `call` 内部捕获。
         type SqlRouterCallback;
         fn call(self: &SqlRouterCallback, params: &QList_QVariant) -> Vec<String>;
-
-        // Callbacks; each guards its closure with catch_unwind. 各自 catch_unwind 守护。
-        type ListModelCallback;
-        fn lm_role_names(self: &ListModelCallback) -> Vec<String>;
-        fn lm_row_count(self: &ListModelCallback) -> usize;
-        fn lm_cell(
-            self: &ListModelCallback,
-            row: usize,
-            column: usize,
-            kind: &mut i32,
-            payload: &mut String,
-        );
-        fn lm_insert_row(
-            self: &ListModelCallback,
-            row: usize,
-            kinds: &Vec<i32>,
-            payloads: &Vec<String>,
-        );
-        fn lm_remove_row(self: &ListModelCallback, row: usize);
-        fn lm_set_cell(
-            self: &ListModelCallback,
-            row: usize,
-            column: usize,
-            kind: i32,
-            payload: &str,
-        );
-        fn lm_reset_rows(
-            self: &ListModelCallback,
-            row_count: usize,
-            kinds: &Vec<i32>,
-            payloads: &Vec<String>,
-        );
 
         type BottomClickedCallback;
         fn call(self: &BottomClickedCallback, index: i32);

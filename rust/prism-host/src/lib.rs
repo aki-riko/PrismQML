@@ -25,13 +25,17 @@
 
 mod bridge;
 // Second cxx-qt bridge module (application root QML, context properties,
-// app-window control, QApplication values); cxx merges both into one C++ TU.
+// app-window control, QApplication values); each cxx-qt bridge module gets
+// its own C++ translation unit.
 // 第二个 cxx-qt 桥接模块（应用根 QML、上下文属性、自定义根窗口控制、
-// QApplication 取值）；cxx 把两者合并进同一个 C++ 翻译单元。
+// QApplication 取值）；每个 cxx-qt 桥接模块各自生成一个 C++ 翻译单元。
 #[path = "bridge_root.rs"]
 mod bridge_root;
+#[path = "bridge_listmodel.rs"]
+mod bridge_listmodel;
 
 pub(crate) use bridge::ffi;
+pub(crate) use bridge_listmodel::ffi as listmodel_ffi;
 
 mod callbacks;
 mod app;

@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 
 use crate::callbacks::run_guarded_with;
-use crate::ffi;
+use crate::listmodel_ffi;
 
 /// One typed cell value crossing the FFI boundary.
 /// 跨越 FFI 边界的一个带类型单元格值。
@@ -404,7 +404,7 @@ impl ListModel {
     /// Current row count; 0 when the model is gone.
     /// 当前行数；模型已失效时为 0。
     pub fn row_count(&self) -> usize {
-        ffi::prism_list_model_row_count(self.id)
+        listmodel_ffi::prism_list_model_row_count(self.id)
     }
 
     /// Value of one cell; Null when out of range or the model is gone.
@@ -416,7 +416,7 @@ impl ListModel {
         // parameters are owned locals living for the whole call.
         // 安全性：与下方 insert_row 相同的句柄表契约；两个出参都是覆盖整个
         // 调用存续期的自有局部量。
-        unsafe { ffi::prism_list_model_cell(self.id, row, column, &mut kind, &mut payload) };
+        unsafe { listmodel_ffi::prism_list_model_cell(self.id, row, column, &mut kind, &mut payload) };
         CellValue::from_ffi(kind, &payload)
     }
 
@@ -431,7 +431,7 @@ impl ListModel {
         // model degrades to a no-op inside the C++ entry.
         // 安全性：id 经 shim 的 QPointer 句柄表解析；失效模型在 C++ 入口内
         // 退化为空操作。
-        unsafe { ffi::prism_list_model_insert_row(self.id, row, kinds, payloads) };
+        unsafe { listmodel_ffi::prism_list_model_insert_row(self.id, row, kinds, payloads) };
     }
 
     /// Remove the row at `row`; out-of-range indices are no-ops.
@@ -439,7 +439,7 @@ impl ListModel {
     pub fn remove_row(&self, row: usize) {
         // Safety: same handle-table contract as insert_row above.
         // 安全性：与上方 insert_row 相同的句柄表契约。
-        unsafe { ffi::prism_list_model_remove_row(self.id, row) };
+        unsafe { listmodel_ffi::prism_list_model_remove_row(self.id, row) };
     }
 
     /// Replace one cell's value; QML delegates bound to that role refresh
@@ -449,7 +449,7 @@ impl ListModel {
         let (kind, payload) = value.to_ffi();
         // Safety: same handle-table contract as insert_row above.
         // 安全性：与 insert_row 相同的句柄表契约。
-        unsafe { ffi::prism_list_model_set_cell(self.id, row, column, kind, payload) };
+        unsafe { listmodel_ffi::prism_list_model_set_cell(self.id, row, column, kind, payload) };
     }
 
     /// Replace every row with the given values (role order = columns).
@@ -466,7 +466,7 @@ impl ListModel {
         }
         // Safety: same handle-table contract as insert_row above.
         // 安全性：与 insert_row 相同的句柄表契约。
-        unsafe { ffi::prism_list_model_reset_rows(self.id, rows.len(), kinds, payloads) };
+        unsafe { listmodel_ffi::prism_list_model_reset_rows(self.id, rows.len(), kinds, payloads) };
     }
 
     /// Destroy the model now instead of waiting for the engine. Stage-1's
@@ -482,7 +482,7 @@ impl ListModel {
     #[cfg(feature = "selfcheck")]
     #[allow(dead_code)]
     pub fn destroy(&self) {
-        ffi::prism_list_model_destroy(self.id);
+        listmodel_ffi::prism_list_model_destroy(self.id);
     }
 }
 

@@ -20,7 +20,7 @@
 // 将其留为不完整类型（见该文件注释）。列表模型桥接片段自己的生成头承载完整
 // 的不透明 struct 与 lm_* 方法（源码拆分后它位于独立翻译单元），故也显式
 // 包含。
-#include "prismqml/src/bridge.cxxqt.h"
+#include "prismqml/src/bridge_listmodel.cxxqt.h"
 
 #include "list_model_backend.h"
 #include "moc_list_model_backend.h.cpp"

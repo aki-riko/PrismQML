@@ -105,6 +105,7 @@ std::size_t prism_list_model_row_count(std::size_t handle);
 // Writes the (kind, payload) pair through the out parameters; kind codes are
 // documented at insertRowAt (cxx has no tuple return in this version).
 // 经出参写出 (kind, 负载) 对；kind 编码见 insertRowAt（本版本 cxx 无元组返回）。
+
 void prism_list_model_cell(std::size_t handle, std::size_t row,
                            std::size_t column, std::int32_t *kind,
                            rust::String *payload);

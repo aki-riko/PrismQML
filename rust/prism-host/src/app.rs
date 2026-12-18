@@ -16,6 +16,7 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
+use crate::listmodel_ffi;
 use crate::models::{SqlListModel, TableListModel};
 use crate::rootqml::QmlObject;
 use crate::system_tray::SystemTray;
@@ -235,7 +236,7 @@ impl App {
         // the same object to the engine.
         // cxx-qt 把传 Box 的入口标记为安全函数；`id` 仍经 shim 的 QPointer
         // 句柄表解析，注册把同一对象重新挂到引擎之下。
-        let id = ffi::prism_list_model_new(Box::new(callback));
+        let id = listmodel_ffi::prism_list_model_new(Box::new(callback));
         assert!(id != 0, "prism list model creation failed");
         // Safety: the bridge entry reinterprets `app_address` back into its
         // unique_ptr field, exactly like the R5 context-property entries.
