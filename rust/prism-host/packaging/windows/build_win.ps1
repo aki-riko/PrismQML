@@ -44,16 +44,26 @@ if (-not (Test-Path $WinDeployQt)) { throw "windeployqt not found at $WinDeployQ
 $ArtifactRoot = if ($env:PRISM_ARTIFACT_ROOT) { $env:PRISM_ARTIFACT_ROOT } else { Join-Path $RepoRoot ".artifacts" }
 $StageDir = Join-Path $ArtifactRoot "rust\package\$AppName"
 $AppDir = Join-Path $StageDir "app"
-# Locate the release executable. Cargo derives the target directory from
-# .cargo/config.toml relative to the CWD (the CI runners invoke these
-# scripts from the repo root, so the artifacts stay at <repo>/.artifacts);
-# APP_EXE_DIR overrides for other layouts. Example binaries land under
-# target\release\examples\, [[bin]] targets under target\release\.
-# 定位 release 可执行文件。Cargo 按 CWD 相对解析 .cargo/config.toml 得到目标
-# 目录（CI runner 从仓库根调用本脚本，产物位于 <仓库根>/.artifacts）；其他布局
-# 由 APP_EXE_DIR 覆盖。example 产物在 target\release\examples\，[[bin]] 在
-# target\release\。
-$ExeDir = if ($env:APP_EXE_DIR) { $env:APP_EXE_DIR } else { Join-Path $ArtifactRoot "rust\target\release" }
+# Ask Cargo itself where the release binaries live: its target-dir setting
+# resolves relative to the CWD (and downstream may override CARGO_TARGET_DIR),
+# so the script does not guess the layout. APP_EXE_DIR overrides everything.
+# Example binaries land under <target>\release\examples\, [[bin]] targets
+# under <target>\release\.
+# 直接问 Cargo 可执行文件在哪：其 target-dir 配置相对 CWD 解析（下游还可能覆盖
+# CARGO_TARGET_DIR），脚本侧不猜布局；APP_EXE_DIR 可整体覆盖。example 产物在
+# <target>\release\examples\，[[bin]] 在 <target>\release\。
+if ($env:APP_EXE_DIR) {
+    $ExeDir = $env:APP_EXE_DIR
+} else {
+    Push-Location $RepoRoot
+    try {
+        $MetadataJson = cargo metadata --manifest-path "rust\prism-host\Cargo.toml" --no-deps --format-version 1
+        $TargetDirectory = ($MetadataJson | ConvertFrom-Json).target_directory
+    } finally {
+        Pop-Location
+    }
+    $ExeDir = Join-Path $TargetDirectory "release"
+}
 $Exe = Join-Path $ExeDir "$AppExecutable.exe"
 if (-not (Test-Path $Exe)) {
     # Example-target fallback (cargo writes examples below release/).

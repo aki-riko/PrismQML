@@ -19,6 +19,10 @@ on:
       - "rust/prism-host/**"
       - "cpp/**"
       - "prismqml/PrismQML/**"
+      # The packaging templates resolve Cargo's target directory from the
+      # repo-root config; changes there move the artifacts.
+      # 打包模板按仓库根配置解析 Cargo 目标目录，其变更会移动产物位置。
+      - ".cargo/config.toml"
       - ".github/workflows/rust-host-package.yml"
   workflow_dispatch:
 

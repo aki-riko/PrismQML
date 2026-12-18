@@ -30,7 +30,12 @@ MACDEPLOYQT="$QT_HOST_PATH/bin/macdeployqt"
 # 定位 release 可执行文件。Cargo 按 CWD 相对解析 .cargo/config.toml（CI runner
 # 从仓库根调用本脚本）；example 产物另在 $EXE_DIR/examples/ 下。其他布局由
 # APP_EXE_DIR 覆盖。
-EXE_DIR="${APP_EXE_DIR:-$ARTIFACT_ROOT/rust/target/release}"
+# Ask Cargo itself where the release binaries live (its target-dir setting
+# resolves relative to the CWD, and downstream may override CARGO_TARGET_DIR).
+# 直接问 Cargo 可执行文件在哪：其 target-dir 配置相对 CWD 解析，下游还可能覆盖
+# CARGO_TARGET_DIR，脚本侧不猜布局。
+TARGET_DIR="$(cargo metadata --manifest-path "$REPO_ROOT/rust/prism-host/Cargo.toml" --no-deps --format-version 1 | tr ',' '\n' | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+EXE_DIR="${APP_EXE_DIR:-$TARGET_DIR/release}"
 [ -f "$EXE_DIR/$APP_EXECUTABLE" ] || [ -f "$EXE_DIR/examples/$APP_EXECUTABLE" ] || { echo "release executable not found: $EXE_DIR/$APP_EXECUTABLE (or examples/)" >&2; exit 1; }
 
 # ---- Stage payload + wrap into a .app bundle -------------------------------
