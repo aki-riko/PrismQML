@@ -113,6 +113,16 @@ pub(crate) mod ffi {
         // and destroyed only through the C++ entries below.
         // 通用列表模型的不透明句柄表 id 来源；只经下方的 C++ 入口创建与销毁。
         fn prism_list_model_new(callback: Box<ListModelCallback>) -> usize;
+        // Self-check-only: without the feature no Rust caller reaches this
+        // entry and deny(warnings) would fail every non-selfcheck gate (the
+        // WASM/Android runs did exactly that, 50370396059 / 50370395774).
+        // The C++ definition in shim_listmodel.cpp stays unconditional, so
+        // gating only the declaration is enough - unused statics don't warn.
+        // 仅自检使用：无该 feature 时没有 Rust 调用方触达此入口，deny(warnings)
+        // 会挂掉每一条非自检门禁（WASM/Android 实测 50370396059 /
+        // 50370395774）。shim_listmodel.cpp 的 C++ 定义保持无条件，故只门控
+        // 声明即可——未使用的静态不会告警。
+        #[cfg(feature = "selfcheck")]
         fn prism_list_model_destroy(handle: usize);
         // Typed cells cross as parallel (kind, payload) vectors: kind codes
         // match StoreValue (0 null, 1 bool, 2 int32, 3 float64, 4 string) and
