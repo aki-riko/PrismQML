@@ -21,6 +21,13 @@ void exception(const QString &msg, const QString &tag = QString());
 
 void setLevel(Level level);
 
+// 读取环境变量 PRISM_LOG_LEVEL 解析生效级别 (镜像 Python resolve_log_level):
+// 显式参数优先, 其次级别名或数字, 非法值告警并回退 INFO; 未设置为默认 INFO。
+// Resolve the effective level from PRISM_LOG_LEVEL (mirrors Python's
+// resolve_log_level): explicit argument first, then a level name or number,
+// invalid values warn and fall back to INFO; unset means the default INFO.
+Level resolveLevel(int explicitLevel = -1);
+
 // 安装 Qt 消息处理器: 把 QML/Qt 日志重定向到统一格式 (镜像 install_qt_message_handler)
 void installQtMessageHandler();
 
@@ -44,6 +51,7 @@ public:
     void exception(const QString &msg, const QString &tag = QString()) const { log::exception(msg, tag); }
 
     void setLevel(log::Level level) const { log::setLevel(level); }
+    log::Level resolveLevel(int explicitLevel = -1) const { return log::resolveLevel(explicitLevel); }
     void installQtMessageHandler() const { log::installQtMessageHandler(); }
 
 private:
