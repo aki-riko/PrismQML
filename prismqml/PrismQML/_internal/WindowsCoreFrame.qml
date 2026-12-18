@@ -22,6 +22,11 @@ Item {
     readonly property var control: targetWindow
 
     // ==================== Content 内容 ====================
+    LeftPaneReveal {
+        id: paneReveal
+        objectName: "leftPaneReveal"
+        host: control
+    }
     // Main window frame. 主窗口框架。
     Rectangle {
         id: windowFrame
@@ -269,15 +274,27 @@ Item {
                 }
             }
 
-            // Left panel content container 左侧面板内容容器
+            // Left panel reveal clip and content container 左侧面板揭示裁剪层与内容容器
             Item {
-                id: leftPanelContainer
+                id: leftPanelClip
 
                 anchors.left: parent.left
-                anchors.right: parent.right
                 anchors.top: leftTitleBar.bottom
                 anchors.bottom: parent.bottom
-                visible: control._leftPaneExpanded
+                width: leftPanel.width * paneReveal.progress
+                visible: control._isLeftLayout
+                clip: true
+
+                // Left panel content container 左侧面板内容容器
+                Item {
+                    id: leftPanelContainer
+
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: leftPanel.width
+                    visible: control._leftPaneExpanded || paneReveal.progress > 0
+                }
             }
         }
 
@@ -411,9 +428,10 @@ Item {
 
             objectName: "contentContainer"
             anchors.top: control._isLeftLayout ? parent.top : titleBar.bottom
-            anchors.left: control._isLeftLayout
-                ? (control._leftPaneExpanded ? verticalDivider.right : parent.left)
-                : parent.left
+            anchors.left: parent.left
+            anchors.leftMargin: control._isLeftLayout
+                ? (leftPanel.width + verticalDivider.width) * paneReveal.progress
+                : 0
             anchors.right: parent.right
             anchors.bottom: parent.bottom
 

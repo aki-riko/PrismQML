@@ -15,11 +15,13 @@ backed by page history, and the centred title content carries the search box.
 
 from PySide6.QtCore import (
     QCoreApplication,
+    QEventLoop,
     QPoint,
     QPointF,
     Q_RETURN_ARG,
     QMetaObject,
     QObject,
+    QTimer,
     Qt,
     QUrl,
 )
@@ -98,6 +100,12 @@ INDICATOR_BAR_HEIGHT = 16
 NAV_PANEL_MIN_WIDTH = 200
 # Enums.window.navPanelResizeHandleWidth
 RESIZE_HANDLE_WIDTH = 8
+
+
+def _pump(milliseconds: int = 10) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
 
 
 def _wait_wall(seconds: float) -> None:
@@ -365,6 +373,37 @@ def test_left_navigation_pane_expanded_state_is_configurable(monkeypatch, qapp):
         assert _wait_for(lambda: content.x() == expanded_x)
         assert pane.isVisible() is True
         assert handle.isVisible() is True
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_transition_animates(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        toggle_button = window.findChild(QObject, "leftPaneToggleButton")
+        assert toggle_button is not None
+        reveal = window.findChild(QObject, "leftPaneReveal")
+        assert reveal is not None
+        assert _wait_for(lambda: reveal.property("progress") == 1)
+        # Warm up the first toggles so first-time work cannot swallow a pass.
+        # 预热前两次切换, 避免首次开销吞掉整段动画。
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: reveal.property("progress") == 0)
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: reveal.property("progress") == 1)
+
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        samples = []
+        for _ in range(60):
+            _pump(10)
+            samples.append(float(reveal.property("progress")))
+            if samples[-1] == 0:
+                break
+        assert samples[-1] == 0, samples
+        assert any(0 < value < 1 for value in samples), samples
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)

@@ -116,6 +116,9 @@ def test_left_navigation_window_exposes_initial_pane_state():
     frame = _source(
         "prismqml/PrismQML/_internal/WindowsCoreFrame.qml"
     ).read_text(encoding="utf-8")
+    reveal = _source(
+        "prismqml/PrismQML/_internal/LeftPaneReveal.qml"
+    ).read_text(encoding="utf-8")
 
     # Default expanded; hosts may override at window initialization and toggle
     # at runtime. 默认展开; 宿主可在窗口初始化时覆写并运行期切换。
@@ -125,14 +128,25 @@ def test_left_navigation_window_exposes_initial_pane_state():
     assert "function toggleNavigationPane()" in source
     assert "_leftPaneExpanded: navigationPaneExpanded" in source
     assert "property bool _leftPaneExpanded: true" in core
-    assert "visible: control._leftPaneExpanded" in frame
-    assert "(control._leftPaneExpanded ? verticalDivider.right : parent.left)" in frame
+    assert (
+        "visible: control._leftPaneExpanded || paneReveal.progress > 0" in frame
+    )
+    assert "(leftPanel.width + verticalDivider.width) * paneReveal.progress" in frame
     assert "visible: control._isLeftLayout && control._leftPanelResizable" in frame
     assert "&& control._leftPaneExpanded" in frame
     assert "_leftPaneToggleVisible: true" in source
     assert "property bool _leftPaneToggleVisible: false" in core
     assert 'objectName: "leftPaneToggleButton"' in frame
     assert "onClicked: control.toggleNavigationPane()" in frame
+    # The collapse/expand transition runs through one animated reveal owner.
+    # 收起/展开过渡由单一动画揭示所有者驱动。
+    assert "LeftPaneReveal {" in frame
+    assert "required property var host" in reveal
+    assert "Behavior on progress" in reveal
+    assert "enabled: host._leftPaneToggleVisible && reveal._ready" in reveal
+    assert "Enums.duration.medium" in reveal
+    assert "Easing.OutCubic" in reveal
+    assert "width: leftPanel.width * paneReveal.progress" in frame
 
 
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
