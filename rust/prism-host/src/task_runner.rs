@@ -597,6 +597,7 @@ pub(crate) fn shutdown_on_app_drop() {
 /// same path). Exposed for probes that assert payload reclamation mid-run.
 /// 仅测试：现在释放每个 shim 条目（App 拆除守卫走同一路径）。供断言运行中
 /// payload 回收的探针使用。
+#[cfg(feature = "selfcheck")]
 pub(crate) fn clear_task_entries_for_tests() {
     // The generated binding is already an unsafe fn; no extra block needed.
     // 生成的绑定本身已是 unsafe fn；无需额外块。
