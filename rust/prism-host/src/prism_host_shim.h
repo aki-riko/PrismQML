@@ -247,14 +247,20 @@ void prism_window_set_splash(prism::Window &window, bool enabled,
                              const QString &subtitle);
 // The two semantics Python distinguishes, forwarded one-to-one so both hosts
 // share a single authoritative implementation. prism_window_set_splash_enabled
-// toggles only the switch; prism_window_show_splash overwrites each of the three
-// values only when non-empty and turns the surface on.
+// toggles only the switch; prism_window_configure_splash overwrites each of the
+// three values only when non-empty and turns the surface on. The latter is
+// deliberately not called show_splash: bridge_root.rs already declares a
+// prism_window_show_splash taking an object handle, and both bridge modules
+// merge into one C++ translation unit where cxx emits one symbol per name.
 // Python 区分的两种语义，逐一对应转发，使两个宿主共用同一份权威实现。
-// prism_window_set_splash_enabled 只切开关；prism_window_show_splash 三项分别只在
-// 非空时覆盖并确保开启。
+// prism_window_set_splash_enabled 只切开关；prism_window_configure_splash 三项
+// 分别只在非空时覆盖并确保开启。后者刻意不叫 show_splash：bridge_root.rs 已有
+// 一个收对象句柄的同名声明，两个桥接模块合并进同一 C++ 翻译单元后 cxx 按名字
+// 生成单一符号。
 void prism_window_set_splash_enabled(prism::Window &window, bool enabled);
-void prism_window_show_splash(prism::Window &window, const QString &icon,
-                              const QString &title, const QString &subtitle);
+void prism_window_configure_splash(prism::Window &window, const QString &icon,
+                                   const QString &title,
+                                   const QString &subtitle);
 int prism_window_add_page(prism::Window &window, const QString &url,
                           const QString &icon, const QString &text,
                           int position, bool selectable, bool visible,

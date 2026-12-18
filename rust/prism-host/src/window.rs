@@ -527,7 +527,7 @@ impl Window<'_> {
     /// 非空时覆盖各自已记录的值，因此传空串保留此前配置的值，并且该表面被打开。
     /// 窗口尚不存在时对已记录值为空操作。
     pub fn show_splash(&mut self, icon: &str, title: &str, subtitle: &str) {
-        ffi::prism_window_show_splash(
+        ffi::prism_window_configure_splash(
             self.pin(),
             &QString::from(icon),
             &QString::from(title),

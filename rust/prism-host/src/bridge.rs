@@ -148,7 +148,14 @@ pub(crate) mod ffi {
             subtitle: &QString,
         );
         fn prism_window_set_splash_enabled(window: Pin<&mut Window>, enabled: bool);
-        fn prism_window_show_splash(
+        // Distinctly named because bridge_root.rs already declares a
+        // prism_window_show_splash taking an object handle: both modules merge
+        // into one C++ translation unit, where cxx generates one bridge symbol
+        // per name (CI LNK2005 on the first push of this pair).
+        // 名字刻意不同：bridge_root.rs 已有一个收对象句柄的同名
+        // prism_window_show_splash。两个桥接模块合并进同一 C++ 翻译单元，cxx 按
+        // 名字生成单一 bridge 符号（这条推送首次 CI 即报 LNK2005）。
+        fn prism_window_configure_splash(
             window: Pin<&mut Window>,
             icon: &QString,
             title: &QString,

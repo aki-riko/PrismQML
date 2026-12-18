@@ -307,8 +307,9 @@ void prism_window_set_splash_enabled(prism::Window &window, bool enabled) {
     window.setSplashEnabled(enabled);
 }
 
-void prism_window_show_splash(prism::Window &window, const QString &icon,
-                              const QString &title, const QString &subtitle) {
+void prism_window_configure_splash(prism::Window &window, const QString &icon,
+                                   const QString &title,
+                                   const QString &subtitle) {
     window.showSplash(icon, title, subtitle);
 }
 
