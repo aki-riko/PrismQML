@@ -20,7 +20,16 @@
 //! 终态槽，完成回调在 Qt 事件循环投递唤醒后于 GUI 线程运行。闭包须为
 //! `Send + 'static`：跨线程安全由类型系统保证。
 //!
-//! ```compile_fail,E0277
+//! The snippet below pins the same contract at compile time only
+//! (`no_run`: CI's feature-less full-suite test binary cannot load the Qt
+//! DLLs at run time, and a plain runnable doctest would die on DLL search
+//! with exit 0xC0000135 / dynamic-link failure). It fails to compile if
+//! `TaskHandle` ever stops being `Send`.
+//! 下方片段只在编译期钉住同一契约（`no_run`：CI 无 feature 的全量套件测试
+//! 二进制在运行期加载不了 Qt DLL，普通可运行 doctest 会以 0xC0000135/动态
+//! 链接失败退出）。`TaskHandle` 一旦不再 `Send` 即编译失败。
+//!
+//! ```no_run
 //! fn assert_send<T: Send>() {}
 //! assert_send::<prismqml::TaskHandle>();
 //! ```
