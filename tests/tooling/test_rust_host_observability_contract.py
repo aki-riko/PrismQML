@@ -126,7 +126,6 @@ def test_shim_implements_declared_facades():
     for symbol in (
         "prism_crash_install",
         "prism_crash_is_installed",
-        "prism_capture_panic_frames",
         "prism_host_capture_panic_event_and_abort",
         "prism_host_crash_runtime_dir",
         "prism_host_crash_database_dir",

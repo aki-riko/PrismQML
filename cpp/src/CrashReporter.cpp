@@ -340,52 +340,57 @@ void *resolveRuntimeSymbol(const char *name) {
 // std::backtrace 输出。
 void capturePanicEventAndAbort(const QString &text) {
     if (!g_installedDir.isEmpty()) {
-        // sentry_value_t is `union sentry_value_u { uint64_t _bits; double
-        // _double; }` - an 8-byte value passed by value, not a pointer. Carrying
-        // it as void* mis-passed every argument, which is what made the earlier
-        // capture path fault with 0xC0000005 before writing any event.
-        // sentry_value_t 是 `union sentry_value_u { uint64_t _bits; double
-        // _double; }`——按值传递的 8 字节值，不是指针。以 void* 承载会使每个
-        // 实参传错，这正是先前捕获路径在写出任何事件前即以 0xC0000005 故障的原因。
-        using SentryValue = unsigned long long;
-        using ValueNewObjectFn = SentryValue (*)();
-        using ValueNewStringFn = SentryValue (*)(const char *);
-        using ValueSetKeyFn = int (*)(SentryValue, const char *, SentryValue);
-        // sentry_capture_event returns sentry_uuid_t, a 16-byte struct; taking
-        // it as an 8-byte value reads past the return slot.
-        // sentry_capture_event 返回 16 字节的 sentry_uuid_t 结构；以 8 字节值
-        // 接收会读越返回槽之外。
+        // Local mirrors of the pinned sentry declarations (sentry.h :336,
+        // :2874, :839-841, :3595) so the ABI follows the real signatures
+        // instead of relying on coincidental equivalence:
+        //   typedef union sentry_value_u sentry_value_t;  // uint64_t _bits
+        //   typedef struct sentry_uuid_s { char bytes[16]; } sentry_uuid_t;
+        // 本地镜像固定版本的 sentry 声明（sentry.h :274、:839-841、:2874、
+        // :3595），使 ABI 跟随真实签名而非依赖碰巧等价：
+        struct SentryValue {
+            unsigned long long bits;
+        };
         struct SentryUuid {
             char bytes[16];
         };
-        using CaptureEventFn = SentryUuid (*)(SentryValue);
+        static_assert(sizeof(SentryValue) == 8, "sentry_value_t is 8 bytes");
+        static_assert(sizeof(SentryUuid) == 16, "sentry_uuid_t is 16 bytes");
+        using ValueNewStringFn = SentryValue (*)(const char *);
+        using SetExtraFn = void (*)(const char *, SentryValue);
+        // sentry_attach_bytes returns sentry_uuid_t: the hidden 16-byte return
+        // buffer shifts the argument registers, which is exactly what made the
+        // earlier 8-byte signature fault inside the call.
+        // sentry_attach_bytes 返回 sentry_uuid_t：隐藏的 16 字节返回缓冲会顺延
+        // 参数寄存器，这正是先前 8 字节签名在调用内故障的原因。
+        using AttachBytesFn = SentryUuid (*)(const char *, size_t, const char *);
         // reinterpret_cast, not static_cast: clang rejects void* -> function
         // pointer conversions through static_cast (MSVC tolerates them).
         // 用 reinterpret_cast 而非 static_cast：clang 拒绝经 static_cast 的
         // void* 到函数指针转换（MSVC 容忍）。
-        auto newValueObject = symbolAs<ValueNewObjectFn>(
-                resolveRuntimeSymbol("sentry_value_new_object"));
-        auto newValueString = symbolAs<ValueNewStringFn>(
-                resolveRuntimeSymbol("sentry_value_new_string"));
-        auto setByKey = symbolAs<ValueSetKeyFn>(
-                resolveRuntimeSymbol("sentry_value_set_by_key"));
-        auto captureEvent = symbolAs<CaptureEventFn>(
-                resolveRuntimeSymbol("sentry_capture_event"));
-        if (static_cast<bool>(newValueObject) && static_cast<bool>(newValueString)
-                && static_cast<bool>(setByKey) && static_cast<bool>(captureEvent)) {
-            const QByteArray textUtf8 = text.toUtf8();
-            // Null means the constructor failed; a non-null union bit pattern is
-            // the normal success value for these functions.
-            // 空表示构造失败；这些函数的正常成功返回值是非空的联合体位模式。
-            const SentryValue event = newValueObject();
-            if (event != 0) {
-                const SentryValue messageValue = newValueString(textUtf8.constData());
-                if (messageValue != 0)
-                    setByKey(event, "message", messageValue);
-                const SentryValue platform = newValueString("rust_panic");
-                if (platform != 0)
-                    setByKey(event, "platform", platform);
-                captureEvent(event);
+        // Without a DSN no transport exists, so sentry_capture_event drops the
+        // event. Attachments, however, are read lazily at hard-crash time and
+        // ride along with the minidump (sentry.h "NOTE on attachments"), which
+        // is the path that actually reaches disk here.
+        // 无 DSN 时不存在 transport，sentry_capture_event 的事件会被丢弃；而附件
+        // 在硬崩溃时才被读取并随 minidump 一起落盘（见 sentry.h 的"NOTE on
+        // attachments"），这才是本机真正能落盘的路径。
+        auto attachBytes = symbolAs<AttachBytesFn>(resolveRuntimeSymbol("sentry_attach_bytes"));
+        auto setExtra = symbolAs<SetExtraFn>(resolveRuntimeSymbol("sentry_set_extra"));
+        auto newValueString = symbolAs<ValueNewStringFn>(resolveRuntimeSymbol("sentry_value_new_string"));
+        if (static_cast<bool>(attachBytes) && static_cast<bool>(setExtra)) {
+            const QByteArray reportUtf8 = text.toUtf8();
+            const QByteArray nameUtf8 = QStringLiteral("rust-panic-report.txt").toUtf8();
+            // The attachment itself carries the full report including the
+            // backtrace; the extra key makes it discoverable in the crash
+            // event without duplicating the payload.
+            // 附件本身携带含栈回溯的完整报告；extra 键使它在崩溃事件里可被
+            // 发现，而不重复载荷。
+            attachBytes(reportUtf8.constData(),
+                    static_cast<size_t>(reportUtf8.size()), nameUtf8.constData());
+            if (static_cast<bool>(newValueString)) {
+                const SentryValue marker = newValueString("rust_panic");
+                if (marker.bits != 0)
+                    setExtra("rust_panic", marker);
             }
         }
     }

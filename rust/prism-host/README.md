@@ -433,10 +433,14 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
     退出时 sentry_close）逐条镜像 Python `crash_reporter.py`。
   - Android/iOS/WASM：进程外 Crashpad 组合未随这些平台打包，`install`
     直接返回 false 并记日志；仅 QML 告警收集与诊断快照可用。
-- panic hook：上报器已安装时把 panic（payload、位置、线程身份、std::backtrace 文本）
-  经 `sentry_capture_event` 捕获为一条最小事件后 `abort()`，由 Crashpad
-  产出 minidump；未安装时只链式调用原有 hook。Windows x64 无帧指针且
-  无完整 CFI 遍历，panic 帧刻意留空——minidump 携带权威栈。
+- panic hook：上报器已安装时把 panic 报告（payload、位置、线程身份与
+  `std::backtrace` 输出）写成附件 `rust-panic-report.txt` 并设 extra 键
+  `rust_panic`，随后 `abort()`；Crashpad 在硬崩溃时惰性读取附件，使它随
+  minidump 一起出现在数据库目录。不用 `sentry_capture_event`：未设 DSN 时
+  没有 transport，进程内捕获的事件不会落盘。未安装上报器时只链式调用原有
+  hook。Windows 上 MSVC 的 `abort()` 经 `__fastfail` 结束进程，退出码为
+  0xC0000409（STATUS_STACK_BUFFER_OVERRUN），这是 Windows 的 abort 语义，
+  不是 POSIX 的 3；权威栈以 minidump 为准。
 - “上次是否崩溃”读回 API 未提供（Python 也没有；JSON 记录方案已按协调
   评审裁决作废）。如需要，后续基于转储目录的 minidump 存在性与时间戳
   单独评审。
