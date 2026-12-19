@@ -314,6 +314,14 @@ Window {
         // 原生启动助手会在 winId 可用后完成 attach。
         nativeWindowStartup.start()
         profileTime("nativeWindowStartup.start")
+        // ButtonSurface creates ButtonGlow.qml imperatively on first glow. Preload
+        // its QML before any page switch can overlap a background page load: a
+        // synchronous compile while the async page loader holds the type-loader
+        // lock stalls the GUI thread for the whole page compile.
+        // ButtonSurface 首次发光时用 Qt.createComponent 创建 ButtonGlow.qml。在任何
+        // 切页可能和后台页面加载重叠之前预加载它: 后台加载持有类型加载器锁时,
+        // GUI 线程的同步编译会一直阻塞到整次页面编译结束。
+        Qt.createComponent(Qt.resolvedUrl("controls/buttons/Button/_internal/ButtonGlow.qml"))
         _resizeHandlesTimer.start()
         profileTime("_resizeHandlesTimer.start")
     }
