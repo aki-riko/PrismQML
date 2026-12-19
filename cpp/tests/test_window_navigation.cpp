@@ -30,6 +30,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QtQml/qqmlincubator.h>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -59,21 +60,6 @@ bool writePage(const QTemporaryDir &dir, const QString &fileName, const QString 
         return false;
     const QByteArray qml = QStringLiteral("import QtQuick\nItem { objectName: \"%1\" }\n")
                                .arg(objectName).toUtf8();
-    return file.write(qml) == qml.size();
-}
-
-bool writePageWithRectangles(const QTemporaryDir &dir, const QString &fileName,
-                             const QString &objectName, int rectCount) {
-    QFile file(dir.filePath(fileName));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return false;
-    QByteArray qml = QStringLiteral("import QtQuick\nItem {\n    objectName: \"%1\"\n")
-                         .arg(objectName).toUtf8();
-    for (int i = 0; i < rectCount; ++i) {
-        qml += QStringLiteral(
-                   "    Rectangle { width: 8; height: 8; x: %1 }\n").arg(i * 3).toUtf8();
-    }
-    qml += "}\n";
     return file.write(qml) == qml.size();
 }
 
@@ -541,27 +527,23 @@ void checkAsyncClickAndSyncDedupe(prism::App &app, const QTemporaryDir &dir) {
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
-// User clicks A, then B before A finishes loading: A completing must not release
-// B's loading overlay; only B's own completion may finish it.
-// 用户点 A 页、A 未加载完又点 B: A 完成时不能把 B 的遮罩一起放掉, 只有 B 就绪才收尾。
+// User clicks A, then B while A is still pending: force-completing A must not
+// release B's loading overlay; only B's own completion may finish it. A paused
+// controller keeps A loading without wall-clock timing; B's lazy timer cannot
+// fire before A is driven to completion, so B stays deterministically pending.
+// 用户点 A 页、A 未加载完又点 B: A 强制完成时不能把 B 的遮罩一起放掉, 只有 B 就绪才收尾。
+// 用暂停的控制器把 A 停在加载中, 不靠墙钟; B 的懒加载定时器来不及触发就把 A 推进到完成,
+// B 因此确定停在 pending。
 void checkAsyncClickRetargetKeepsOverlay(prism::App &app, const QTemporaryDir &dir) {
-    const QString quickFile = QStringLiteral("NavPageQuickA.qml");
-    const QString slowFile = QStringLiteral("NavPageSlowB.qml");
-    if (!writePageWithRectangles(dir, quickFile, QStringLiteral("nav_page_1"), 400)
-            || !writePageWithRectangles(dir, slowFile, QStringLiteral("nav_page_2"), 1800)) {
-        CHECK(false, "写入切页重定向用例 A/B 页面 QML 成功");
-        return;
-    }
-
     WindowSlot slot;
     auto *w = new (slot.bytes) prism::Window(
         app.engine(), prism::resolveImportPath(), prism::WindowType::Bar);
     w->setSplash(false);
     w->addPage(dir.filePath(QStringLiteral("NavPage0.qml")), QStringLiteral("Home"),
                QStringLiteral("Retarget 0"));
-    w->addPage(dir.filePath(quickFile), QStringLiteral("Home"),
+    w->addPage(dir.filePath(QStringLiteral("NavPage1.qml")), QStringLiteral("Home"),
                QStringLiteral("Retarget A"));
-    w->addPage(dir.filePath(slowFile), QStringLiteral("Home"),
+    w->addPage(dir.filePath(QStringLiteral("NavPage2.qml")), QStringLiteral("Home"),
                QStringLiteral("Retarget B"));
     QStringList startupWarnings;
     showAndSettle(*w, startupWarnings);
@@ -574,23 +556,33 @@ void checkAsyncClickRetargetKeepsOverlay(prism::App &app, const QTemporaryDir &d
         return;
     }
 
-    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 1));
-    QTest::qWait(20);  // let the 16ms lazy timer start A while A is still loading
-    const bool aPendingWhenBClicked =
-        !containerHoldsPage(root, 1, QStringLiteral("nav_page_1"));
-    CHECK(aPendingWhenBClicked, "前提: 点击 B 时 A 页尚未加载完成");
-    if (!aPendingWhenBClicked) {
+    QQmlIncubationController *original = app.engine()->incubationController();
+    CHECK(original != nullptr, "前提: 引擎已安装分片孵化控制器");
+    if (!original) {
         w->~Window();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         return;
     }
+    // With the default no-op controller installed, queued incubators stay in
+    // Loading indefinitely, so A cannot finish while the event loop runs.
+    // 安装默认空实现的控制器后, 排队的孵化器会一直停在 Loading, 事件循环期间 A 不会完成。
+    QQmlIncubationController paused;
+    app.engine()->setIncubationController(&paused);
+    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 1));
+    CHECK(QTest::qWaitFor([&paused]() {
+              return paused.incubatingObjectCount() > 0;
+          }, kShellReadyTimeoutMs),
+          "前提: 点击 A 后 A 页进入异步孵化");
 
     QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 2));
     CHECK(root->property("_pythonPendingIndex").toInt() == 2,
           "点击 B 后挂起页切换为 B");
-    CHECK(QTest::qWaitFor([root]() {
-              return containerHoldsPage(root, 1, QStringLiteral("nav_page_1"));
-          }, kShellReadyTimeoutMs),
+    // Restore the real controller and complete only A; B's lazy timer has not
+    // fired because no event-loop turn happened since B was clicked.
+    // 恢复真实控制器并只推进 A; 点 B 后未转事件循环, B 的懒加载定时器尚未触发。
+    app.engine()->setIncubationController(original);
+    original->incubateFor(1000);
+    CHECK(containerHoldsPage(root, 1, QStringLiteral("nav_page_1")),
           "A 页在 B 之前加载完成");
     CHECK(!containerHoldsPage(root, 2, QStringLiteral("nav_page_2")),
           "前提: A 完成时 B 仍未加载完成");
