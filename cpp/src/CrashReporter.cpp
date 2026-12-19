@@ -234,7 +234,7 @@ bool install(const Options &options) {
     // clang 拒绝 static_cast<void*(*)()>(void*)；reinterpret_cast 在 MSVC 与
     // clang 上均可移植。
 
-    SentrySymbols symbols;
+    SentrySymbols symbols{};
     symbols.optionsNew =
             symbolAs<void *(*)()>(resolve("sentry_options_new"));
     // Declared before the platform split: both branches assign it.
@@ -262,11 +262,22 @@ bool install(const Options &options) {
                     "sentry_options_set_auto_session_tracking"));
     symbols.init = symbolAs<int (*)(void *)>(resolve("sentry_init"));
     symbols.close = symbolAs<void (*)()>(resolve("sentry_close"));
-    if (symbols.optionsNew == nullptr || symbols.setPathUtf16 == nullptr
-            || symbols.setPathUtf8 == nullptr || handlerSetter == nullptr
-            || keepSetter == nullptr || symbols.setSizeT == nullptr
-            || symbols.setInt64 == nullptr || sizeSetter == nullptr
-            || symbols.setBool == nullptr || symbols.init == nullptr) {
+    // Check only the setters this platform actually resolves: the other
+    // branch's pointer stays null by design, so testing it here would fail
+    // every install on that platform.
+    // 只检查本平台实际解析的 setter：另一分支的指针按设计保持为空，在此一并按
+    // 判会让该平台上每次安装都失败。
+    const bool missingSymbol = symbols.optionsNew == nullptr
+            || symbols.setBool == nullptr || symbols.setSizeT == nullptr
+            || symbols.setInt64 == nullptr || symbols.init == nullptr
+#if defined(_WIN32)
+            || symbols.setPathUtf16 == nullptr
+#else
+            || symbols.setPathUtf8 == nullptr
+#endif
+            || handlerSetter == nullptr || keepSetter == nullptr
+            || sizeSetter == nullptr;
+    if (missingSymbol) {
         log::error(QStringLiteral("[CrashReporter] sentry 符号解析失败"));
         return false;
     }
