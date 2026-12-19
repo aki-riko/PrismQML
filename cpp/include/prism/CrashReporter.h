@@ -18,7 +18,13 @@ struct Options {
     // 按份数 / 天数 / 总大小（MB）限制缓存报告。
     int maxReports = 20;
     int maxAgeDays = 30;
-    long long maxSizeMb = 200;
+    // int, not long long: cxx-qt emits std::int32_t for i32 on every target;
+    // a 64-bit field here made Android clang reject the generated bridge
+    // ("long" vs "long long" mismatch at the third parameter).
+    // int 而非 long long：cxx-qt 在所有目标上为 i32 生成 std::int32_t；
+    // 此处用 64 位字段会让 Android clang 拒绝生成的桥接代码
+    // （第三个参数处 "long" 与 "long long" 不匹配）。
+    int maxSizeMb = 200;
 };
 
 // Resolve the per-application dump directory, or an empty string when the

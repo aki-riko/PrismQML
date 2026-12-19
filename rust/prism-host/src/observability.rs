@@ -78,7 +78,7 @@ pub struct CrashOptions {
     /// Maximum cache age in days 最大缓存天数
     pub max_age_days: i32,
     /// Maximum total cache size in megabytes 最大缓存总大小（MB）
-    pub max_size_mb: i64,
+    pub max_size_mb: i32,
 }
 
 impl Default for CrashOptions {

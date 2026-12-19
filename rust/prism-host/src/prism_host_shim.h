@@ -570,7 +570,7 @@ using PrismObsCallback = void (*)(int, const QString &, const QString &,
                                   const QString &);
 
 bool prism_crash_install(int max_reports, int max_age_days,
-                         long long max_size_mb);
+                         int max_size_mb);
 // Store the Rust listener trampoline and (re)install prism::obs. C linkage
 // with raw pointers so the Rust raw_ffi declaration matches this exact
 // signature (a C++-mangled QString signature would not resolve against it).

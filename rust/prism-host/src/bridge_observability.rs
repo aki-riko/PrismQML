@@ -63,8 +63,11 @@ pub(crate) mod ffi_obs {
         type QStringList = cxx_qt_lib::QStringList;
 
         #[rust_name = "crash_install"]
-        fn prism_crash_install(max_reports: i32, max_age_days: i32, max_size_mb: i64)
-            -> bool;
+        fn prism_crash_install(
+            max_reports: i32,
+            max_age_days: i32,
+            max_size_mb: i32,
+        ) -> bool;
         #[rust_name = "crash_runtime_dir"]
         fn prism_host_crash_runtime_dir() -> QString;
         #[rust_name = "crash_database_dir"]

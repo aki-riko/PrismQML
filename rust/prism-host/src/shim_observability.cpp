@@ -57,7 +57,7 @@ extern "C" bool prism_crash_is_installed() {
 // 声明的 cxx 门面符号：安装并记录启用标志，使 panic hook 能在不用 Qt 字符串
 // 的情况下查询安装状态。
 bool prism_crash_install(int max_reports, int max_age_days,
-                         long long max_size_mb) {
+                         int max_size_mb) {
     prism::crash::Options options;
     options.maxReports = max_reports;
     options.maxAgeDays = max_age_days;
