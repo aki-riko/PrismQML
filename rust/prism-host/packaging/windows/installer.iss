@@ -71,4 +71,3 @@ Name: "{autodesktop}\{#MyAppComponent}"; Filename: "{app}\{#MyAppExeName}"; Task
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppComponent}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-<|fim_middle|>
