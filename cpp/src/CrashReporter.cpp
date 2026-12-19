@@ -340,10 +340,18 @@ void *resolveRuntimeSymbol(const char *name) {
 // std::backtrace 输出。
 void capturePanicEventAndAbort(const QString &text) {
     if (!g_installedDir.isEmpty()) {
-        using ValueNewObjectFn = void *(*)();
-        using ValueNewStringFn = void *(*)(const char *);
-        using ValueSetKeyFn = int (*)(void *, const char *, void *);
-        using CaptureEventFn = void *(*)(void *);
+        // sentry_value_t is `union sentry_value_u { uint64_t _bits; double
+        // _double; }` - an 8-byte value passed by value, not a pointer. Carrying
+        // it as void* mis-passed every argument, which is what made the earlier
+        // capture path fault with 0xC0000005 before writing any event.
+        // sentry_value_t 是 `union sentry_value_u { uint64_t _bits; double
+        // _double; }`——按值传递的 8 字节值，不是指针。以 void* 承载会使每个
+        // 实参传错，这正是先前捕获路径在写出任何事件前即以 0xC0000005 故障的原因。
+        using SentryValue = unsigned long long;
+        using ValueNewObjectFn = SentryValue (*)();
+        using ValueNewStringFn = SentryValue (*)(const char *);
+        using ValueSetKeyFn = int (*)(SentryValue, const char *, SentryValue);
+        using CaptureEventFn = unsigned long long (*)(SentryValue);
         // reinterpret_cast, not static_cast: clang rejects void* -> function
         // pointer conversions through static_cast (MSVC tolerates them).
         // 用 reinterpret_cast 而非 static_cast：clang 拒绝经 static_cast 的
@@ -359,20 +367,17 @@ void capturePanicEventAndAbort(const QString &text) {
         if (newValueObject != nullptr && newValueString != nullptr
                 && setByKey != nullptr && captureEvent != nullptr) {
             const QByteArray textUtf8 = text.toUtf8();
-            void *event = newValueObject();
-            if (event != nullptr) {
-                void *messageValue = newValueString(textUtf8.constData());
-                if (messageValue != nullptr)
+            // Null means the constructor failed; a non-null union bit pattern is
+            // the normal success value for these functions.
+            // 空表示构造失败；这些函数的正常成功返回值是非空的联合体位模式。
+            const SentryValue event = newValueObject();
+            if (event != 0) {
+                const SentryValue messageValue = newValueString(textUtf8.constData());
+                if (messageValue != 0)
                     setByKey(event, "message", messageValue);
-                void *platform = newValueString("rust_panic");
-                if (platform != nullptr)
+                const SentryValue platform = newValueString("rust_panic");
+                if (platform != 0)
                     setByKey(event, "platform", platform);
-                // One extra key carrying the full report text; the backtrace is
-                // already inside it.
-                // 一条附加键携带完整报告文本；栈回溯已在其内。
-                void *report = newValueString(textUtf8.constData());
-                if (report != nullptr)
-                    setByKey(event, "crash_report", report);
                 captureEvent(event);
             }
         }

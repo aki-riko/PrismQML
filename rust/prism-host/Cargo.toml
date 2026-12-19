@@ -86,6 +86,13 @@ required-features = ["selfcheck"]
 name = "model_probe"
 required-features = ["selfcheck"]
 
+# The observability child prints the hook report through the doc-hidden
+# helpers, so it is gated on the same feature as those helpers.
+# 观测子进程经 doc-hidden 助手打印 hook 报告，故与这些助手同受 feature 门控。
+[[bin]]
+name = "observability_child"
+required-features = ["selfcheck"]
+
 # The router probe creates two shard databases with the same QtSql helper.
 # 路由探针用同一个 QtSql 助手创建两个 shard 数据库。
 [[bin]]

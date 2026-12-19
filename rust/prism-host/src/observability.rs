@@ -186,6 +186,7 @@ fn panic_backtrace_text() -> String {
 /// the integration-test child prints it verbatim.
 /// 构造交给原生层的 panic 报告文本：payload、位置、线程身份与捕获的栈回溯。
 /// 公开是因为集成测试子进程会原样打印它。
+#[doc(hidden)]
 pub fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
     let message = format_panic_payload(info.payload());
     // PanicHookInfo::location is Option<Location> on current stable.
@@ -220,6 +221,7 @@ pub fn panic_event_text(info: &panic::PanicHookInfo<'_>) -> String {
 /// backtrace an operator can read.
 /// 在不依赖存活 PanicHookInfo 的情况下构造 hook 将产出的同一报告文本：供集成
 /// 测试子进程打印运维者可读的 payload 与栈回溯。
+#[cfg(feature = "selfcheck")]
 pub fn panic_report_preview() -> String {
     format!(
         "rust panic: {}\nlocation: {}\nthread: {} ({}) pid: {}\nbacktrace:\n{}",
@@ -284,12 +286,13 @@ static HOOK_STATE: AtomicUsize = AtomicUsize::new(0);
 
 /// Install a chained Rust panic hook. When the native crash reporter is
 /// installed it captures the panic as one sentry event (payload, location,
-/// thread identity plus best-effort frames) and aborts so Crashpad produces
-/// a minidump; otherwise it only calls the previous hook. Explicit call
-/// only; installing twice chains again.
+/// thread identity plus the captured backtrace text) and aborts so Crashpad
+/// produces a minidump; otherwise it only calls the previous hook. Explicit
+/// call only; installing twice chains again.
 /// 安装链式 Rust panic hook。原生崩溃上报器已安装时把 panic 捕获为一条
-/// sentry 事件（payload、位置、线程身份加尽力帧）并 abort，使 Crashpad 产出
-/// minidump；否则只调用前一个 hook。仅显式调用；安装两次则再次链接。
+/// sentry 事件（payload、位置、线程身份加捕获的 backtrace 文本）并 abort，
+/// 使 Crashpad 产出 minidump；否则只调用前一个 hook。仅显式调用；安装两次
+/// 则再次链接。
 pub fn install_panic_hook() {
     let previous = panic::take_hook();
     let boxed: Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + 'static> =

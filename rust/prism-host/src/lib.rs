@@ -93,11 +93,18 @@ pub use callbacks::{
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
 pub use observability::{
-    collected_warnings, current_log_level, diagnostic_snapshot, panic_event_text, panic_report_preview,
+    collected_warnings, current_log_level, diagnostic_snapshot,
     install_crash_reporter, install_panic_hook, install_qml_warning_listener,
     set_log_level, CrashInstall, CrashOptions, QmlListener, QmlMessage,
     QmlSeverity,
 };
+// Doc-hidden and selfcheck-gated: the integration-test child prints the hook
+// report verbatim; neither item belongs to the documented public surface.
+// doc 隐藏且受 selfcheck 门控：集成测试子进程原样打印 hook 报告；两项都
+// 不属于文档化公开面。
+#[cfg(feature = "selfcheck")]
+#[doc(hidden)]
+pub use observability::{panic_event_text, panic_report_preview};
 pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};
 pub use window::{NavPosition, Window, WindowType};
