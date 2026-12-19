@@ -191,6 +191,24 @@ jobs:
             cargo test --manifest-path rust/prism-host/Cargo.toml --release \
               --features selfcheck --test observability
           fi
+      # Phase-3 background task pool probe on Linux/macOS: every mode in its
+      # own process (GUI-thread delivery, cancellation, failure payload, panic
+      # containment, progress, dedicated-thread backend, exit guard,
+      # REQUIRE_AVAILABLE rejection). Same headless reason as above.
+      # Linux/macOS 的阶段 3 后台任务池探针：每模式一个进程（回投 GUI 线程、
+      # 取消、失败载荷、panic 兜底、进度、独立线程后端、退出守卫、
+      # REQUIRE_AVAILABLE 拒绝）。与上方同理保持无头运行。
+      - name: Test task pool probe
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test task_runner
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test task_runner
+          fi
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release

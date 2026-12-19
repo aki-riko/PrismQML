@@ -6,7 +6,6 @@ import QtQuick
 import ".."
 import "../controls/navigation/_internal"
 import "_internal"
-import "_internal/NavigationLayout.js" as NavigationLayout
 import "_internal/NavigationTree.js" as NavigationTree
 
 // ToggleNavigationBar - Navigation bar with toggle buttons 切换按钮导航栏
@@ -32,6 +31,9 @@ Item {
     // Animate group expand/collapse row movement and reveal
     // 分组的展开/收起是否有行位移与显形动画
     property bool groupAnimationEnabled: true
+    // Groups expand by default unless toggled; false starts them collapsed.
+    // 分组默认展开（除非被切换）；设为 false 则默认收起。
+    property bool defaultGroupsExpanded: true
     property bool neutralSelection: false // WinUI Left: static row surface + animated accent bar; default accent capsule 中性选中: 行内静态底色+带动画的强调竖条; 默认强调胶囊
 
     // ==================== Internal Props 内部属性 ====================
@@ -81,7 +83,8 @@ Item {
     // no grouping this reproduces the model one-to-one, in order.
     // 由扁平模型与展开集合派生的显示行。没有分组时与模型逐项同序一致。
     readonly property var _displayRows:
-        NavigationTree.buildRows(control._safeModel, control._expandedGroups)
+        NavigationTree.buildRows(control._safeModel, control._expandedGroups,
+                                 control.defaultGroupsExpanded)
     // Model row carrying each page's selection, indexed by page; a page inside a
     // collapsed group is marked on its group row. 每页选中由哪一模型行承载, 以页面
     // 索引为下标; 折叠分组内的页面标在其分组行上。
@@ -133,20 +136,7 @@ Item {
     // 分组开合移动行时, 让胶囊贴住所在行。
     function _syncIndicatorToRows() { _updateIndicator(false) }
 
-    // Build the indicator rect (whole pill, full width, height follows the item) 构造指示器矩形 (整块胶囊, 横向占满, 纵向随 item)
-    function _rectFor(y, h) {
-        return NavigationLayout.selectionRect(control.neutralSelection, Enums.spacing.xs, y,
-            control.width - Enums.spacing.xs * 2, h, Enums.controlSize)
-    }
-
-    function _applyIndicator(y, h, animate) {
-        var endRect = _rectFor(y, h)
-        if (animate && slidingIndicator._initialized) {
-            slidingIndicator.startAnimation(slidingIndicator.getIndicatorRect(), endRect)
-        } else {
-            slidingIndicator.setGeometry(endRect)
-        }
-    }
+    function _applyIndicator(y, h, animate) { indicatorHelper.apply(y, h, animate) }
 
     function _updateIndicator(animate) {
         var item = _carrierItemAt(currentIndex)
@@ -266,6 +256,13 @@ Item {
         id: groupReveal
         host: control
         repeater: topRep
+    }
+
+    // Indicator geometry and motion helper 指示器几何与动画助手
+    ToggleNavigationIndicator {
+        id: indicatorHelper
+        host: control
+        indicator: slidingIndicator
     }
 
     // Passive hover, steals no delegate TapHandler events 被动悬停探测, 不抢委托的 TapHandler 事件

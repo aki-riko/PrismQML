@@ -330,6 +330,9 @@ QtObject {
  readonly property int micaReapplyDelayMs: 16 // First Mica reapply delay after visibility change 可见性变化后的首次 Mica 重应用延迟
  readonly property int micaLateReapplyDelayMs: 180 // Late Mica reapply fallback delay Mica 延迟重应用兜底时间
  readonly property int navPanelMinWidth: 200 // Split-window left panel min width 左侧面板最小宽度
+ readonly property int navPanelResizeHandleWidth: 8 // Left-panel divider drag handle hit width 左栏分隔拖拽手柄热区宽度
+ readonly property int navPanelResizeGripLength: 24 // Divider grip length at rest 分隔抓手静止长度
+ readonly property int navPanelResizeGripLengthActive: 36 // Divider grip length while hovered or pressed 悬停或按压时分隔抓手长度
  readonly property int iconRenderSize: 256 // Icon render size for crisp SVG (fixed high-res) 图标渲染尺寸（固定高分辨率）
  }
 

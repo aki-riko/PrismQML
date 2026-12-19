@@ -167,6 +167,7 @@ NavigationWindowCore {
  width: window.navExpandWidth
  model: window.navigationItems
  bottomItems: window.bottomNavigationItems
+ defaultGroupsExpanded: window.defaultGroupsExpanded
  showReturnButton: true
  returnButtonEnabled: window.pageHistory.canGoBack
  // One-way bind window.currentIndex to navInterface.currentIndex 单向绑定 window.currentIndex → navInterface.currentIndex

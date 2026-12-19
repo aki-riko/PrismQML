@@ -150,11 +150,11 @@ fn setup() {
     // 且失败时会复位「只建一次」标记，因此这里第二次调用合法；下面每项检查都是
     // 尽力而为，各自的结果行会报告失败。
     fn new_app(ok: &mut bool) -> App {
-        match App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true)) {
+        match App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true), None) {
             Ok(app) => app,
             Err(error) => {
                 *ok &= fail("app_new", &error);
-                App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true))
+                App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true), None)
                     .unwrap_or_else(|_| unreachable!("fresh App::new must succeed"))
             }
         }

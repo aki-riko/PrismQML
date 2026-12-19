@@ -32,11 +32,14 @@ add_library(prism STATIC
     src/WindowHelper.cpp
     src/SvgImageProvider.cpp
     src/Store.cpp
+    src/TaskRunner.cpp
     src/Logger.cpp
     src/CrashReporter.cpp
     src/QmlObserver.cpp
     src/SystemAndInstance.cpp
+    src/UpdateSlots.cpp
     src/Updater.cpp
+    src/UpdaterSlots.cpp
     src/ScreenEyedropper.cpp
     src/QRCodeGenerator.cpp
     src/QRCodeProtocol_p.cpp
@@ -352,6 +355,22 @@ if(PRISM_BUILD_TESTS)
     prism_add_cpp_test(
         prism_test_observability_observer prism_test_observability offscreen
         observer)
+    # 后台任务池: 提交/完成、取消、失败载荷、并发上限、退出保护
+    qt_add_executable(prism_test_task_runner tests/test_task_runner.cpp)
+    target_link_libraries(prism_test_task_runner PRIVATE prism)
+    prism_add_cpp_test(prism_test_task_runner prism_test_task_runner offscreen)
+
+    # Windows A/B 更新槽规则 (镜像 python/core/update_slots.py 合同)
+    qt_add_executable(prism_test_update_slots tests/test_update_slots.cpp)
+    target_link_libraries(prism_test_update_slots PRIVATE prism)
+    # UpdateSlots_p.h 是 src/ 下的内部头, 与 test_native_window 同一做法暴露。
+    # UpdateSlots_p.h is an internal header under src/, exposed the same way
+    # test_native_window does it.
+    target_include_directories(prism_test_update_slots PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    prism_add_cpp_test(prism_test_update_slots prism_test_update_slots offscreen)
+
+
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)
     qt_add_executable(prism_test_window_close tests/test_window_close.cpp)
@@ -359,6 +378,12 @@ if(PRISM_BUILD_TESTS)
     prism_add_cpp_test(
         prism_test_window_close prism_test_window_close offscreen
         "${CMAKE_CURRENT_SOURCE_DIR}/../prismqml")
+
+    # Window 启动画面配置语义: showSplash 逐字段非空覆盖, setSplashEnabled 只切开关
+    qt_add_executable(prism_test_window_splash tests/test_window_splash.cpp)
+    target_link_libraries(prism_test_window_splash PRIVATE prism Qt6::Test)
+    prism_add_cpp_test(
+        prism_test_window_splash prism_test_window_splash offscreen)
 
     # Window 导航分组: 页面索引坐标、底部分组拒绝、翻译父项与唯一页面历史
     qt_add_executable(prism_test_window_navigation tests/test_window_navigation.cpp)
@@ -524,6 +549,7 @@ if(PRISM_BUILD_TESTS)
         prism_test_theme_manager
         prism_test_window_navigation
         prism_test_window_close
+        prism_test_window_splash
         PROPERTIES LABELS headless
     )
     set_tests_properties(prism_test_qml_runtime_plugin PROPERTIES LABELS headless)

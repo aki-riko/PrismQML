@@ -64,7 +64,7 @@ fn create_app() -> App {
     }
     let config_path = artifact_dir.join("config.json");
     let config_text = config_path.to_string_lossy();
-    App::new(None, Some(config_text.as_ref()), Some(false)).expect("prism::App construction failed")
+    App::new(None, Some(config_text.as_ref()), Some(false), None).expect("prism::App construction failed")
 }
 
 fn check(name: &str, ok: bool, detail: &str) {

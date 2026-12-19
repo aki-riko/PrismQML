@@ -155,7 +155,7 @@ fn main() {
     // （cpp/src/App.cpp:85），落到主目录配置——与 C++ 版传
     // resolveConfigFilePath() 等价。persist_appearance 保持 None，走 C++
     // 默认（hasExplicitConfig == false）；传 Some(false) 会改变该默认。
-    let mut app = App::new(None, None, None)
+    let mut app = App::new(None, None, None, None)
         .unwrap_or_else(|error| fail(&format!("prism::App construction failed: {error}")));
 
     // Window type from the config, like the C++ gallery's

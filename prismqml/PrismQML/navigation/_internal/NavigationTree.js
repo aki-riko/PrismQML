@@ -124,16 +124,29 @@ function depthOf(items, item) {
     return depth
 }
 
+// Whether a group is expanded, falling back to the component default when the
+// group has no explicit toggle state.
+// 分组是否展开；未显式切换过时回退到组件的默认展开状态。
+function groupExpanded(expandedKeys, text, defaultExpanded) {
+    var openGroups = expandedKeys || {}
+    var key = String(text)
+    if (Object.prototype.hasOwnProperty.call(openGroups, key)) {
+        return openGroups[key] === true
+    }
+    return defaultExpanded === true
+}
+
 // Build display rows from the flat model and the expanded group set.
 // `ancestors` guards the recursion: a cyclic `parent` chain would otherwise
 // re-append the same subtree forever.
 // 依据扁平模型与展开分组集合构建显示行。ancestors 用于防环, 否则成环的 parent
 // 链会无限重复同一子树。
-function buildRows(items, expandedKeys) {
+function buildRows(items, expandedKeys, defaultExpanded) {
     var list = safeList(items)
     // Name the input `openGroups` so the per-row booleans below cannot shadow it.
     // 把入参命名为 openGroups, 避免下方每行的布尔值把它覆盖掉。
     var openGroups = expandedKeys || {}
+    var defaultOpen = defaultExpanded === true
     var rows = []
     // One shared parent map keeps the whole traversal O(n) instead of O(n^2).
     // The name must not shadow the loop index below.
@@ -152,7 +165,8 @@ function buildRows(items, expandedKeys) {
             // 跳过会重新进入祖先或指向自身的行, 以及已作为根行列出的成环项。
             if (ancestors[childText] || isRootRow(list, item)) continue
             var ownsChildren = childrenOf(list, childText, parentMap).length > 0
-            var isExpanded = ownsChildren && openGroups[childText] === true
+            var isExpanded = ownsChildren
+                && groupExpanded(openGroups, childText, defaultOpen)
             rows.push({
                 "modelIndex": modelIndex,
                 "pageIndex": pageIndexForModelIndex(list, modelIndex),
@@ -179,7 +193,8 @@ function buildRows(items, expandedKeys) {
         if (!isRootRow(list, item)) continue
         var rootText = textOf(item)
         var ownsChildren = childrenOf(list, rootText, parentMap).length > 0
-        var expanded = ownsChildren && openGroups[rootText] === true
+        var expanded = ownsChildren
+            && groupExpanded(openGroups, rootText, defaultOpen)
         rows.push({
             "modelIndex": index,
             "pageIndex": pageIndexForModelIndex(list, index),
@@ -413,18 +428,24 @@ function rowsHeight(rows, itemHeight, itemSpacing) {
     return count > 0 ? count * itemHeight + (count - 1) * itemSpacing : 0
 }
 
-// Toggle a group key in the expanded set, returning a new set
-// 在展开集合中切换一个分组键, 返回新集合
-function toggledGroups(expandedKeys, key) {
+// Toggle a group key in the expanded set, returning a new set.
+// Overrides equal to the default are dropped so the model keeps only explicit
+// deviations. 在展开集合中切换一个分组键, 返回新集合。与默认状态相同的覆盖会被移除,
+// 只保留显式偏离默认值的项。
+function toggledGroups(expandedKeys, key, defaultExpanded) {
     var next = {}
     var source = expandedKeys || {}
+    var defaultOpen = defaultExpanded === true
     for (var existing in source) {
-        if (source[existing] === true) next[existing] = true
+        if (source[existing] === true || source[existing] === false) {
+            next[existing] = source[existing]
+        }
     }
     var target = String(key)
     if (target === "") return next
-    if (next[target]) delete next[target]
-    else next[target] = true
+    var nextState = !groupExpanded(source, target, defaultOpen)
+    if (nextState === defaultOpen) delete next[target]
+    else next[target] = nextState
     return next
 }
 

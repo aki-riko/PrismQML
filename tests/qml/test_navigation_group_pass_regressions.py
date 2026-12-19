@@ -82,6 +82,7 @@ Window {{
         id: nav
         objectName: "nav"
         anchors.fill: parent
+        defaultGroupsExpanded: false
         {extra}
         model: {model}
         bottomItems: [{{"text": "Settings", "key": "settings"}}]
