@@ -186,7 +186,7 @@ void Window::ensurePageCreatedAsync(int index) {
         if (pending && pending->index == index)
             return;  // Already loading this page; completion finishes loading.
     }
-    if (!slicedIncubationEnabled() || !m_engine
+    if (!asynchronousPageLoaderEnabled() || !m_engine
             || !m_engine->incubationController()) {
         ensurePageCreated(index);
         finishPythonLoadingIfPending(index);

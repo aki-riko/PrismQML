@@ -107,7 +107,7 @@ App::App(int &argc, char **argv, const QString &importPath,
     // Sliced QML incubation for lazy page creation; Windows Qt 6.11.1 keeps
     // synchronous creation (see QmlIncubationController.cpp).
     // 懒加载页面分片孵化; Windows Qt 6.11.1 保持同步创建。
-    if (slicedIncubationEnabled()) {
+    if (asynchronousPageLoaderEnabled()) {
         m_incubationController = std::make_unique<PrismIncubationController>();
         m_incubationController->installOn(m_engine.get());
     }

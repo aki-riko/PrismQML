@@ -11,7 +11,7 @@
 
 namespace prism {
 
-bool slicedIncubationEnabled() {
+bool asynchronousPageLoaderEnabled() {
 #if defined(Q_OS_WIN) && QT_VERSION == QT_VERSION_CHECK(6, 11, 1)
     // Mirrors prismqml/python/core/incubation.py: Qt 6.11.1 on Windows can return
     // a null VME method while finalizing a function-style Connections handler

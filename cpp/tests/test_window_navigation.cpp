@@ -62,6 +62,21 @@ bool writePage(const QTemporaryDir &dir, const QString &fileName, const QString 
     return file.write(qml) == qml.size();
 }
 
+bool writePageWithRectangles(const QTemporaryDir &dir, const QString &fileName,
+                             const QString &objectName, int rectCount) {
+    QFile file(dir.filePath(fileName));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    QByteArray qml = QStringLiteral("import QtQuick\nItem {\n    objectName: \"%1\"\n")
+                         .arg(objectName).toUtf8();
+    for (int i = 0; i < rectCount; ++i) {
+        qml += QStringLiteral(
+                   "    Rectangle { width: 8; height: 8; x: %1 }\n").arg(i * 3).toUtf8();
+    }
+    qml += "}\n";
+    return file.write(qml) == qml.size();
+}
+
 // `var` properties come back as QJSValue; normalise to a variant list.
 // var 属性读回时是 QJSValue, 统一转成 QVariantList。
 QVariantList qmlList(const QVariant &value) {
@@ -526,6 +541,75 @@ void checkAsyncClickAndSyncDedupe(prism::App &app, const QTemporaryDir &dir) {
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
+// User clicks A, then B before A finishes loading: A completing must not release
+// B's loading overlay; only B's own completion may finish it.
+// 用户点 A 页、A 未加载完又点 B: A 完成时不能把 B 的遮罩一起放掉, 只有 B 就绪才收尾。
+void checkAsyncClickRetargetKeepsOverlay(prism::App &app, const QTemporaryDir &dir) {
+    const QString quickFile = QStringLiteral("NavPageQuickA.qml");
+    const QString slowFile = QStringLiteral("NavPageSlowB.qml");
+    if (!writePageWithRectangles(dir, quickFile, QStringLiteral("nav_page_1"), 400)
+            || !writePageWithRectangles(dir, slowFile, QStringLiteral("nav_page_2"), 1800)) {
+        CHECK(false, "写入切页重定向用例 A/B 页面 QML 成功");
+        return;
+    }
+
+    WindowSlot slot;
+    auto *w = new (slot.bytes) prism::Window(
+        app.engine(), prism::resolveImportPath(), prism::WindowType::Bar);
+    w->setSplash(false);
+    w->addPage(dir.filePath(QStringLiteral("NavPage0.qml")), QStringLiteral("Home"),
+               QStringLiteral("Retarget 0"));
+    w->addPage(dir.filePath(quickFile), QStringLiteral("Home"),
+               QStringLiteral("Retarget A"));
+    w->addPage(dir.filePath(slowFile), QStringLiteral("Home"),
+               QStringLiteral("Retarget B"));
+    QStringList startupWarnings;
+    showAndSettle(*w, startupWarnings);
+    QObject *root = w->rootObject();
+    const bool ready = root && objectProperty(root, "stackedWidget") != nullptr;
+    CHECK(ready, "切页重定向用例: Bar 外壳已就绪");
+    if (!ready) {
+        w->~Window();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return;
+    }
+
+    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 1));
+    QTest::qWait(20);  // let the 16ms lazy timer start A while A is still loading
+    const bool aPendingWhenBClicked =
+        !containerHoldsPage(root, 1, QStringLiteral("nav_page_1"));
+    CHECK(aPendingWhenBClicked, "前提: 点击 B 时 A 页尚未加载完成");
+    if (!aPendingWhenBClicked) {
+        w->~Window();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return;
+    }
+
+    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 2));
+    CHECK(root->property("_pythonPendingIndex").toInt() == 2,
+          "点击 B 后挂起页切换为 B");
+    CHECK(QTest::qWaitFor([root]() {
+              return containerHoldsPage(root, 1, QStringLiteral("nav_page_1"));
+          }, kShellReadyTimeoutMs),
+          "A 页在 B 之前加载完成");
+    CHECK(!containerHoldsPage(root, 2, QStringLiteral("nav_page_2")),
+          "前提: A 完成时 B 仍未加载完成");
+    CHECK(root->property("_pythonPendingIndex").toInt() == 2,
+          "A 完成不清除 B 的挂起索引");
+    CHECK(!root->property("_pythonLoadingFinishRequested").toBool(),
+          "A 完成不触发 B 的遮罩收尾");
+    CHECK(QTest::qWaitFor([root]() {
+              return containerHoldsPage(root, 2, QStringLiteral("nav_page_2"));
+          }, kShellReadyTimeoutMs),
+          "B 页随后自行加载完成");
+    CHECK(QTest::qWaitFor([root]() {
+              return root->property("_pythonPendingIndex").toInt() == -1;
+          }, kShellReadyTimeoutMs),
+          "B 就绪后遮罩正常收尾");
+    w->~Window();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -568,6 +652,7 @@ int main(int argc, char *argv[]) {
     checkCppHistory(app, dir);
     checkWindowLifecycle(app, dir);
     checkAsyncClickAndSyncDedupe(app, dir);
+    checkAsyncClickRetargetKeepsOverlay(app, dir);
 
     qInfo() << "";
     if (g_failed == 0)

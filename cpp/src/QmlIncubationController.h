@@ -12,12 +12,15 @@ class QTimer;
 
 namespace prism {
 
-// Sliced QML incubation is disabled on Windows + Qt 6.11.1: finalizing
-// function-style Connections handlers from incubateFor() crashes there
-// (same native failure as the Python host, see python/core/incubation.py).
-// Windows + Qt 6.11.1 禁用分片孵化: incubateFor() 收尾 function 风格 Connections
-// 会在该平台原生崩溃 (与 Python 宿主同一缺陷, 见 python/core/incubation.py)。
-bool slicedIncubationEnabled();
+// Single gate for async QML page loading/incubation, shared by the
+// PrismQmlAsynchronousPageLoaderEnabled context property (Registry.cpp) and
+// sliced page creation: Windows + Qt 6.11.1 finalizing function-style
+// Connections handlers from incubateFor() crashes there (same native failure
+// as the Python host, see python/core/incubation.py).
+// 异步 QML 页面加载/孵化的唯一门控, PrismQmlAsynchronousPageLoaderEnabled 上下文属性
+// (Registry.cpp) 与分片建页共用: Windows + Qt 6.11.1 在 incubateFor() 收尾 function
+// 风格 Connections 时会原生崩溃 (与 Python 宿主同一缺陷, 见 python/core/incubation.py)。
+bool asynchronousPageLoaderEnabled();
 
 // Bounded-slice QML incubation controller for the prism::App engine.
 // 挂在 prism::App 引擎上的有界分片孵化控制器。
