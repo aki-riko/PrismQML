@@ -44,11 +44,7 @@ stage_payload "$EXE_DIR"
 # distro packages instead - the tarball then documents its own prerequisites.
 # 尽力收集 Qt。linuxdeployqt 可选；下游也可以改用发行版包——那样 tar 包里
 # 只需自带前提说明。
-# PRISM_STAGE_ONLY (1 or true) skips even this best-effort step: the
-# packaging smoke runs wherever the staged payload itself is the claim.
-# PRISM_STAGE_ONLY（1 或 true）连同这一步尽力收集也跳过：打包冒烟以暂存负载
-# 本身为准。
-if [ "${PRISM_STAGE_ONLY:-}" != "1" ] && [ -n "${QT_HOST_PATH:-}" ] && [ -x "$QT_HOST_PATH/bin/linuxdeployqt" ]; then
+if [ -n "${QT_HOST_PATH:-}" ] && [ -x "$QT_HOST_PATH/bin/linuxdeployqt" ]; then
     "$QT_HOST_PATH/bin/linuxdeployqt" "$STAGE_DIR/app/$APP_EXECUTABLE" -qmldir "$REPO_ROOT/prismqml/PrismQML" || true
 fi
 

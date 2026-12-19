@@ -120,11 +120,7 @@ jobs:
         run: |
           export APP_NAME="PrismGallery"
           export APP_EXECUTABLE="gallery"
-          # macdeployqt only collects Qt runtime for the staged bundle; the
-          # smoke steps below launch against the runner's Qt install anyway.
-          # macdeployqt 只为暂存的 .app 收集 Qt 运行时；下方冒烟步骤本来就用
-          # runner 上的 Qt 安装启动。
-          PRISM_STAGE_ONLY=1 bash rust/prism-host/packaging/macos/build_mac.sh
+          bash rust/prism-host/packaging/macos/build_mac.sh
       # ---- Linux: tar.gz ----------------------------------------------------
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -132,11 +128,7 @@ jobs:
         run: |
           export APP_NAME="PrismGallery"
           export APP_EXECUTABLE="gallery"
-          # linuxdeployqt is best-effort (the template already tolerates its
-          # absence); stage-only keeps this step independent of it.
-          # linuxdeployqt 本就是尽力而为（模板已容忍其缺失）；只做暂存使本步
-          # 不依赖它。
-          PRISM_STAGE_ONLY=1 bash rust/prism-host/packaging/linux/build_linux.sh
+          bash rust/prism-host/packaging/linux/build_linux.sh
       # ---- Smoke: unpack to a temp dir, grab the window, check it is not
       # solid. Same判据 as the grab smoke in rust-host-selfcheck.yml.
       # 冒烟：解包到临时目录、抓窗口渲染、确认非纯色。判据与
