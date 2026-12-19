@@ -192,9 +192,19 @@ jobs:
           # 自包含证明：把暂存负载拷到 RUNNER_TEMP 并把 checkout 的 QML 树移开，
           # 使编译期源码树默认值不可能命中。不导出 PRISMQML_QML_DIR：应用必须
           # 自行从 <exe 目录>/qml（macOS 为 Contents/Resources/qml）推算 import 路径。
+          # macOS stages into a .app bundle (the bare app/ directory only
+          # exists on Linux); copy each platform's real artifact instead.
+          # macOS 暂存进 .app 包（裸 app/ 目录仅 Linux 存在）；按平台复制各自
+          # 的真实产物。
           isolated="$RUNNER_TEMP/package-isolated"
           rm -rf "$isolated"; mkdir -p "$isolated"
-          cp -R ".artifacts/rust/package/PrismGallery/app" "$isolated/app"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp -R ".artifacts/rust/package/PrismGallery/app" "$isolated/app"
+            gallery_rel="app/gallery"
+          else
+            cp -R ".artifacts/rust/package/PrismGallery/PrismGallery.app" "$isolated/PrismGallery.app"
+            gallery_rel="PrismGallery.app/Contents/MacOS/PrismGallery"
+          fi
           qml_tree="prismqml/PrismQML"; qml_hidden="$qml_tree.smoke-hidden"
           moved=0
           finish() {
@@ -209,9 +219,9 @@ jobs:
           export PRISM_GRAB="$PWD/$grab"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
-              "$isolated/app/gallery" > "$log" 2>&1 || { cat "$log"; exit 1; }
+              "$isolated/$gallery_rel" > "$log" 2>&1 || { cat "$log"; exit 1; }
           else
-            "$isolated/app/gallery" > "$log" 2>&1 || { cat "$log"; exit 1; }
+            "$isolated/$gallery_rel" > "$log" 2>&1 || { cat "$log"; exit 1; }
           fi
           grep -q "GALLERY_GRAB saved" "$log"
           python - "$grab" <<'PY'
