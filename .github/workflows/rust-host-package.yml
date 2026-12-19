@@ -91,6 +91,15 @@ jobs:
           if [ -d "$QT_ROOT_DIR/libexec" ]; then
             echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
           fi
+          # Same Qt 6.10.3 qyieldcpu.h fix as rust-host-desktop.yml / build-all
+          # (QTBUG-145239 pre-fix branch order fails on the macOS 26 SDK clang).
+          # 与 rust-host-desktop.yml / build-all 相同的 Qt 6.10.3 qyieldcpu.h
+          # 修复（QTBUG-145239 修复前的分支顺序在 macOS 26 SDK clang 下编译失败）。
+          QYIELD="$QT_ROOT_DIR/lib/QtCore.framework/Headers/qyieldcpu.h"
+          if [ -f "$QYIELD" ] && ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
       - name: Build the gallery example (release)
         shell: bash
         run: >-
@@ -111,7 +120,11 @@ jobs:
         run: |
           export APP_NAME="PrismGallery"
           export APP_EXECUTABLE="gallery"
-          bash rust/prism-host/packaging/macos/build_mac.sh
+          # macdeployqt only collects Qt runtime for the staged bundle; the
+          # smoke steps below launch against the runner's Qt install anyway.
+          # macdeployqt 只为暂存的 .app 收集 Qt 运行时；下方冒烟步骤本来就用
+          # runner 上的 Qt 安装启动。
+          PRISM_STAGE_ONLY=1 bash rust/prism-host/packaging/macos/build_mac.sh
       # ---- Linux: tar.gz ----------------------------------------------------
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -119,7 +132,11 @@ jobs:
         run: |
           export APP_NAME="PrismGallery"
           export APP_EXECUTABLE="gallery"
-          bash rust/prism-host/packaging/linux/build_linux.sh
+          # linuxdeployqt is best-effort (the template already tolerates its
+          # absence); stage-only keeps this step independent of it.
+          # linuxdeployqt 本就是尽力而为（模板已容忍其缺失）；只做暂存使本步
+          # 不依赖它。
+          PRISM_STAGE_ONLY=1 bash rust/prism-host/packaging/linux/build_linux.sh
       # ---- Smoke: unpack to a temp dir, grab the window, check it is not
       # solid. Same判据 as the grab smoke in rust-host-selfcheck.yml.
       # 冒烟：解包到临时目录、抓窗口渲染、确认非纯色。判据与

@@ -105,11 +105,19 @@ if ($env:PRISM_CRASH_RUNTIME_DIR -and (Test-Path $env:PRISM_CRASH_RUNTIME_DIR)) 
 
 # ---- Collect the Qt runtime with windeployqt -------------------------------
 # windeployqt does not know the PrismQML module; it only collects Qt's own
-# plugins/QML modules for the executable it is given.
-# windeployqt 不认识 PrismQML 模块；它只为传入的可执行文件收集 Qt 自身的
-# 插件与 QML 模块。
-& $WinDeployQt --release --no-translations --no-system-d3d-compiler --qmldir (Join-Path $RepoRoot "prismqml\PrismQML") (Join-Path $AppDir "$AppExecutable.exe")
-if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+# plugins/QML modules for the executable it is given. PRISM_STAGE_ONLY (1 or
+# true) skips this step: the packaging smoke runs on a machine without the
+# full Qt SDK, and staging suffices to prove the executable was located.
+# windeployqt 不认识 PrismQML 模块；它只为传入的可执行文件收集 Qt 自身的插件
+# 与 QML 模块。PRISM_STAGE_ONLY（1 或 true）跳过本步：打包冒烟所在机器没有
+# 完整 Qt SDK，暂存已足以证明可执行文件定位成功。
+$SkipWinDeploy = [bool]$StageOnly -or ($env:PRISM_STAGE_ONLY -in @("1", "true"))
+if (-not $SkipWinDeploy) {
+    & $WinDeployQt --release --no-translations --no-system-d3d-compiler --qmldir (Join-Path $RepoRoot "prismqml\PrismQML") (Join-Path $AppDir "$AppExecutable.exe")
+    if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+} else {
+    Write-Host "windeployqt skipped (stage-only)"
+}
 
 if ($StageOnly) {
     Write-Host "STAGE_OK $AppDir"
@@ -118,9 +126,14 @@ if ($StageOnly) {
 
 # ---- Build the installer ---------------------------------------------------
 # 生成安装包
+# Inno Setup installs ISCC.exe into either Program Files folder depending on
+# the installer version; search both. "${env:ProgramFiles(x86)}" is the valid
+# variable form for the parenthesized name.
+# Inno Setup 按安装包版本把 ISCC.exe 装进两个 Program Files 目录之一；两处都
+# 找。带括号的变量名必须写成 "${env:ProgramFiles(x86)}" 形式。
 $IscssCandidates = @(
-    (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
-    (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 )
 $Issc = $IscssCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Issc) { throw "ISCC.exe not found (install Inno Setup 6, choco install innosetup)" }

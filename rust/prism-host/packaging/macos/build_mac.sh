@@ -81,7 +81,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-"$MACDEPLOYQT" "$APP_BUNDLE" -always-overwrite
+# PRISM_STAGE_ONLY (1 or true) skips macdeployqt: the packaging smoke launches
+# against the runner's Qt install, so bundle-internal Qt collection is not the
+# claim under test here. The dmg step below reports accordingly.
+# PRISM_STAGE_ONLY（1 或 true）跳过 macdeployqt：打包冒烟用 runner 上的 Qt
+# 安装启动，包内 Qt 收集不是本步的被测断言。下方 dmg 步骤相应说明。
+if [ "${PRISM_STAGE_ONLY:-}" = "1" ]; then
+    echo "macdeployqt skipped (stage-only)"
+else
+    "$MACDEPLOYQT" "$APP_BUNDLE" -always-overwrite
+fi
 
 # ---- Pack the dmg ----------------------------------------------------------
 # 打 dmg
