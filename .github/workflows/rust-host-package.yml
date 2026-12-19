@@ -148,9 +148,15 @@ jobs:
           if (Test-Path $isolated) { Remove-Item -Recurse -Force $isolated }
           New-Item -ItemType Directory -Force -Path $isolated | Out-Null
           Copy-Item -Recurse ".artifacts/rust/package/PrismGallery/app" (Join-Path $isolated "app")
+          # Rename-Item resolves its -NewName against the parent's current
+          # location, but reports "path or device name" when given a value
+          # containing separators; pass the leaf name instead.
+          # Rename-Item 的 -NewName 会按父目录当前位置解析，但传入含分隔符的
+          # 值时报 "path or device name"；只传叶子名。
           $qmlTree = "prismqml\PrismQML"
-          $qmlHidden = "$qmlTree.smoke-hidden"
-          if (Test-Path $qmlTree) { Rename-Item $qmlTree $qmlHidden }
+          $qmlParent = "prismqml"
+          $qmlHidden = "PrismQML.smoke-hidden"
+          if (Test-Path $qmlTree) { Rename-Item -Path $qmlTree -NewName $qmlHidden }
           try {
             $stage = Join-Path $isolated "app"
             $grab = Join-Path $isolated "smoke-grab.png"
@@ -165,7 +171,9 @@ jobs:
             Copy-Item $grab ".artifacts/rust/package/smoke-grab.png" -Force
             Copy-Item $log ".artifacts/rust/package/smoke.log" -Force
           } finally {
-            if (Test-Path $qmlHidden) { Rename-Item $qmlHidden $qmlTree }
+            if (Test-Path (Join-Path $qmlParent $qmlHidden)) {
+                Rename-Item -Path (Join-Path $qmlParent $qmlHidden) -NewName "PrismQML"
+            }
           }
           Add-Type -AssemblyName System.Drawing
           $png = [System.Drawing.Image]::FromFile((Resolve-Path $grab))
