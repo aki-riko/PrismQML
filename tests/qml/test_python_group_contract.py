@@ -118,24 +118,30 @@ def main() -> int:
                    [item.get("text") for item in _to_py(nav.property("model"))],
                    lambda v: v == ["Home", "Group A", "Child A1", "Child A2", "Tail"])
 
-            # Collapsing by default: children must not occupy slots yet.
-            # 默认折叠: 子项此刻不应占据显示槽位。
+            # Expanded by default: children occupy slots immediately.
+            # 默认展开: 子项一开始就占据显示槽位。
             def visible_slots():
                 rows = _to_py(nav.property("_displayRows"))
                 return [r.get("text") for r in rows
                         if r.get("visible") is not False] if rows else []
 
-            _wait(lambda: len(visible_slots()) == 3)
-            expect("collapsed_slots", visible_slots(),
-                   lambda v: v == ["Home", "Group A", "Tail"])
+            _wait(lambda: len(visible_slots()) == 5)
+            expect("expanded_slots_by_default", visible_slots(),
+                   lambda v: v == ["Home", "Group A", "Child A1", "Child A2", "Tail"])
+            expect("default_groups_expanded", window.is_default_groups_expanded(),
+                   lambda v: v is True)
 
-            # Expand through the public toggle and confirm the children appear.
-            # 通过公开切换展开, 确认子项出现。
+            # Toggle through the public path and confirm the children collapse.
+            # 通过公开切换收起, 确认子项让出槽位。
             nav_toggle = nav.metaObject().indexOfMethod("toggleGroup(QVariant)")
             expect("toggle_group_exposed", nav_toggle >= 0, lambda v: v >= 0)
             if nav_toggle >= 0:
                 from PySide6.QtCore import QMetaObject, Q_ARG
 
+                QMetaObject.invokeMethod(nav, "toggleGroup", Q_ARG("QVariant", 1))
+                _wait(lambda: "Child A1" not in visible_slots())
+                expect("collapsed_slots", visible_slots(),
+                       lambda v: v == ["Home", "Group A", "Tail"])
                 QMetaObject.invokeMethod(nav, "toggleGroup", Q_ARG("QVariant", 1))
                 _wait(lambda: "Child A1" in visible_slots())
                 expect("expanded_slots", visible_slots(),

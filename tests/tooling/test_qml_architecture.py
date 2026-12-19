@@ -720,6 +720,35 @@ def test_group_toggles_share_one_combo_box_style_reveal():
         assert "Behavior on rotation {" in source, relative
 
 
+def test_navigation_groups_default_expansion_is_exposed_and_window_bound():
+    for relative in (
+        "prismqml/PrismQML/navigation/NavigationView.qml",
+        "prismqml/PrismQML/navigation/ToggleNavigationBar.qml",
+    ):
+        source = _source(relative).read_text(encoding="utf-8")
+        assert "property bool defaultGroupsExpanded: true" in source, relative
+        assert (
+            "NavigationTree.buildRows(control._safeModel, control._expandedGroups,"
+            in source
+        ), relative
+        assert "control.defaultGroupsExpanded)" in source, relative
+    reveal = _source(
+        "prismqml/PrismQML/navigation/_internal/NavigationGroupReveal.qml"
+    ).read_text(encoding="utf-8")
+    assert "host._expandedGroups, item.text, host.defaultGroupsExpanded)" in reveal
+    assert "host._safeModel, next, host.defaultGroupsExpanded)" in reveal
+    core = _source("prismqml/PrismQML/NavigationWindowCore.qml").read_text(
+        encoding="utf-8"
+    )
+    assert "property bool defaultGroupsExpanded: true" in core
+    for relative in (
+        "prismqml/PrismQML/_internal/WindowsSplit.qml",
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml",
+    ):
+        source = _source(relative).read_text(encoding="utf-8")
+        assert "defaultGroupsExpanded: window.defaultGroupsExpanded" in source, relative
+
+
 def test_flat_navigation_bars_list_page_items_only():
     """紧凑图标栏与底部 Tab 栏平铺页面项, 不渲染分组头。
 

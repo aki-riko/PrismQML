@@ -8,7 +8,6 @@
 
 use cxx_qt_lib::QString;
 
-use crate::ffi;
 
 /// Log level, matching `prism::log::Level`.
 /// 日志级别，与 `prism::log::Level` 对齐。
@@ -22,21 +21,21 @@ pub enum Level {
 }
 
 pub fn debug(message: &str, tag: &str) {
-    ffi::prism_log_debug(&QString::from(message), &QString::from(tag));
+    crate::bridge_services::ffi_services::prism_log_debug(&QString::from(message), &QString::from(tag));
 }
 
 pub fn info(message: &str, tag: &str) {
-    ffi::prism_log_info(&QString::from(message), &QString::from(tag));
+    crate::bridge_services::ffi_services::prism_log_info(&QString::from(message), &QString::from(tag));
 }
 
 pub fn warning(message: &str, tag: &str) {
-    ffi::prism_log_warning(&QString::from(message), &QString::from(tag));
+    crate::bridge_services::ffi_services::prism_log_warning(&QString::from(message), &QString::from(tag));
 }
 
 pub fn error(message: &str, tag: &str) {
-    ffi::prism_log_error(&QString::from(message), &QString::from(tag));
+    crate::bridge_services::ffi_services::prism_log_error(&QString::from(message), &QString::from(tag));
 }
 
 pub fn set_level(level: Level) {
-    ffi::prism_log_set_level(level as i32);
+    crate::bridge_services::ffi_services::prism_log_set_level(level as i32);
 }

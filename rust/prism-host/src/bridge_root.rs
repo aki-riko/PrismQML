@@ -185,6 +185,26 @@ pub(crate) mod ffi_root {
         fn prism_quick_window_title(object: usize) -> QString;
         fn prism_quick_window_resize(object: usize, width: i32, height: i32);
 
+        // Host-shell window extensions mirroring the Python Window API. Every
+        // function takes plain values; the shim resolves object handles through
+        // its handle table and dead handles fail observably.
+        // 镜像 Python Window API 的宿主外壳窗口扩展。所有函数只收发普通值；
+        // shim 经其句柄表解析对象句柄，失效句柄可观测地失败。
+        #[allow(dead_code)]
+        fn prism_window_shell_object(handle: usize) -> usize;
+        fn prism_window_set_language(handle: usize, language: &QString) -> bool;
+        fn prism_window_show_splash(handle: usize);
+        fn prism_window_set_parent_item(
+            child: usize,
+            parent: usize,
+        ) -> bool;
+        fn prism_window_content_item(window_handle: usize) -> usize;
+        // Handle id of the most recently load()-ed root object, or 0 when the
+        // engine has none; used by Window::add_overlay for the URL form.
+        // 最近一次经 load() 加载的根对象的句柄 id；引擎没有时为 0。供
+        // Window::add_overlay 的 URL 形式使用。
+        fn prism_app_last_root_handle(app: usize) -> usize;
+
         // QApplication-level values.
         // QApplication 级取值。
         fn prism_qapp_application_name() -> QString;

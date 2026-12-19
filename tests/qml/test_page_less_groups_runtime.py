@@ -83,6 +83,7 @@ Window {
     NavigationView {
         id: view
         anchors.fill: parent
+        defaultGroupsExpanded: false
         showReturnButton: false
         indicatorAnimationEnabled: false
         // A group header sits in the model but owns no page slot.

@@ -28,6 +28,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSize>
 #include <QVariant>
@@ -557,4 +558,117 @@ void prism_qapp_set_organization_name(const QString &name) {
 
 void prism_qapp_set_application_display_name(const QString &name) {
     QGuiApplication::setApplicationDisplayName(name);
+}
+
+// ==================== Host-shell window extensions 宿主外壳窗口扩展 ====================
+//
+// The QML-side counterparts of the Python Window methods that drive shell
+// properties and content-item parenting. Dead or unknown handles fail
+// observably (false / 0) like every other entry of this file.
+// 驱动外壳属性与内容项父子关系的 Python Window 方法的 QML 侧对应物。失效或
+// 未知句柄与本文件其他入口一样可观测地失败（false / 0）。
+
+// Register the shell root object below one window handle as a new facade
+// handle id, so Rust can address it through QmlObject. 0 when the window has
+// no root yet.
+// 把一个窗口句柄之下的外壳根对象登记为新的门面句柄 id，使 Rust 能经 QmlObject
+// 寻址它。窗口尚无根对象时为 0。
+std::size_t prism_window_shell_object(std::size_t handle) {
+    if (!g_appAlive)
+        return 0;
+    QObject *root = resolveHandle(handle);
+    if (!root)
+        return 0;
+    // The shell root is the window itself for host-created windows; Python's
+    // getContentItem/addOverlay operate on the same object tree.
+    // 对宿主创建的窗口而言，外壳根就是窗口本身；Python 的
+    // getContentItem/addOverlay 作用在同一对象树上。
+    return registerObjectHandle(root);
+}
+
+// Invoke the shell's setLanguage(lang) through the meta-object system — the
+// exact call Python's WindowCompatMixin._invoke_window_method makes. Returns
+// whether the method was found and invoked.
+// 经元对象系统调用外壳的 setLanguage(lang)——与 Python 的
+// WindowCompatMixin._invoke_window_method 完全相同的调用。返回方法是否被找到
+// 并调用。
+bool prism_window_set_language(std::size_t handle, const QString &language) {
+    if (!g_appAlive)
+        return false;
+    QObject *root = resolveHandle(handle);
+    if (!root)
+        return false;
+    const QVariant argument(language);
+    return invokeOne(root, "setLanguage", &argument);
+}
+
+// Mirror Python's Window.showSplash: record the splash state and request a
+// re-show through the pending-property channel every shell setter uses
+// (window_core.py caches values before the window exists and flushes them at
+// build time). The C++ setSplash path only configures the pre-show splash;
+// hosts that need to bring the splash surface back after show() use this.
+// 镜像 Python 的 Window.showSplash：记录启动画面状态，并经所有外壳 setter 使用
+// 的待处理属性通道请求重新显示（window_core.py 在窗口存在前缓存值并在构建期
+// 冲刷）。C++ 的 setSplash 路径只配置 show 前的启动画面；需要在 show() 之后
+// 把启动表面找回来的宿主使用本入口。
+void prism_window_show_splash(std::size_t handle) {
+    if (!g_appAlive)
+        return;
+    QObject *root = resolveHandle(handle);
+    if (!root)
+        return;
+    root->setProperty("splashEnabled", true);
+}
+
+// Re-parent one QML item below another's content area, mirroring Python's
+// addOverlay (widget._qml_item.setParentItem(...)). Both handles must resolve
+// to live QObjects; the child keeps its previous parent otherwise.
+// 把一个 QML 项重设到另一项的内容区之下，镜像 Python 的 addOverlay
+// （widget._qml_item.setParentItem(...)）。两个句柄都必须解析到活动 QObject；
+// 否则子项保持其既有父对象。
+bool prism_window_set_parent_item(std::size_t child, std::size_t parent) {
+    if (!g_appAlive)
+        return false;
+    QObject *childObject = resolveHandle(child);
+    QObject *parentObject = resolveHandle(parent);
+    if (!childObject || !parentObject)
+        return false;
+    auto *childItem = qobject_cast<QQuickItem *>(childObject);
+    auto *parentItem = qobject_cast<QQuickItem *>(parentObject);
+    if (!childItem || !parentItem)
+        return false;
+    childItem->setParentItem(parentItem);
+    return true;
+}
+
+// The content container of a host-created shell window: findChild by the
+// fixed objectName "contentContainer" (WindowsCoreFrame.qml), falling back
+// to the window's own contentItem — exactly Python's getContentItem.
+// 宿主创建的外壳窗口的内容容器：按固定 objectName "contentContainer"
+// findChild（WindowsCoreFrame.qml），找不到时回退到窗口自身的 contentItem
+// ——与 Python 的 getContentItem 完全一致。
+std::size_t prism_window_content_item(std::size_t windowHandle) {
+    if (!g_appAlive)
+        return 0;
+    QObject *window = resolveHandle(windowHandle);
+    if (!window)
+        return 0;
+    if (QObject *container =
+            window->findChild<QObject *>(QStringLiteral("contentContainer")))
+        return registerObjectHandle(container);
+    if (auto *quickWindow = qobject_cast<QQuickWindow *>(window))
+        return registerObjectHandle(quickWindow->contentItem());
+    return 0;
+}
+
+// Handle id of the most recently loaded root object (the tail of the
+// engine's rootObjects list); 0 when the engine has no roots.
+// 最近加载的根对象的句柄 id（引擎 rootObjects 列表的尾部）；引擎没有根对象时
+// 为 0。
+std::size_t prism_app_last_root_handle(std::size_t appAddress) {
+    const auto *app =
+        reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
+    QQmlApplicationEngine *engine = (app && *app) ? (*app)->engine() : nullptr;
+    const QList<QObject *> roots = engine ? engine->rootObjects() : QList<QObject *>();
+    return roots.isEmpty() ? 0 : registerObjectHandle(roots.last());
 }

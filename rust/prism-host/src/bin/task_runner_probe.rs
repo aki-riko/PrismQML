@@ -42,7 +42,7 @@ fn create_app() -> App {
         std::process::exit(3);
     }
     let config_text = dir.join("task-probe-config.json").to_string_lossy().into_owned();
-    App::new(None, Some(config_text.as_ref()), Some(false))
+    App::new(None, Some(config_text.as_ref()), Some(false), None)
         .expect("prism::App construction failed")
 }
 

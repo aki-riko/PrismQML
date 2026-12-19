@@ -44,6 +44,9 @@ def test_windows_core_top_left_and_qml_shadow_geometry(monkeypatch, qapp):
         assert content.y() == pytest.approx(window.property("titleBarHeight"))
         assert content.x() == pytest.approx(0)
         assert not left_probe.parentItem().parentItem().isVisible()
+        resize_handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        assert resize_handle is not None
+        assert not resize_handle.isVisible()
 
         window.setProperty("titleBarPosition", window.property("leftLayout"))
         assert _wait_for(lambda: content.y() == pytest.approx(0))
@@ -52,6 +55,7 @@ def test_windows_core_top_left_and_qml_shadow_geometry(monkeypatch, qapp):
         ) + window.property("dividerWidth")
         assert content.x() == pytest.approx(expected_left)
         assert left_probe.parentItem().parentItem().isVisible()
+        assert not resize_handle.isVisible()
 
         window.setProperty("shadowMode", window.property("qmlShadow"))
         assert _wait_for(

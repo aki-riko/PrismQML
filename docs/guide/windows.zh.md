@@ -22,6 +22,12 @@ window = app.create_window(WindowType.BAR)     # 紧凑侧边导航
 # window = app.create_window(WindowType.LEFT_NAVIGATION) # 左侧常驻展开导航
 ```
 
+`WindowType.LEFT_NAVIGATION` 的左导航栏默认展开，可在窗口初始化时设置 QML 属性
+`navigationPaneExpanded`（默认 `true`）或在 `show()` 前调用
+`window.set_navigation_pane_expanded(False)` 让窗口以收起状态启动。运行期可用窗口方法
+`expandNavigationPane()` / `collapseNavigationPane()` / `toggleNavigationPane()` 切换；左栏标题栏
+最左侧的菜单按钮也可随时切换。收起后导航列表隐藏、内容区占满窗口宽度，标题栏保持不变。
+
 应用图标在 `App` 层配置一次即可；现有窗口、后续窗口、任务栏和默认启动画面会自动
 继承。只有需要单独覆盖某个窗口时，才调用该窗口的 `setWindowIcon()`。
 
@@ -40,9 +46,16 @@ window.show()
 window.addPage(HiddenPage, "Page", "隐藏页面", position="bottom", visible=False)
 ```
 
+导航分组默认展开。可在创建窗口时设置 QML 属性 `defaultGroupsExpanded`（默认 `true`），或在
+`show()` 前调用 `window.set_default_groups_expanded(False)` 覆盖窗口初始化时的默认展开状态；
+逐组开合仍通过 `toggleGroup(modelIndex)` 或点击分组行完成。`WindowsSplit` 与
+`WindowsLeftNavigation` 会将该属性转发给各自的导航组件；直接使用 `NavigationView` 或
+`ToggleNavigationBar` 时也有同名公开属性。
+
 ## 窗口特性
 
 - **懒加载** — 页面内容延迟到首次切换时加载，加快启动
+- **可调整左栏** — `WindowType.LEFT_NAVIGATION` 的左栏与内容区之间有可拖动分隔手柄，左栏宽度夹在 200px 与「窗口宽度 − 200px」之间，双击手柄复位到默认 256px
 - **云母效果（Mica）** — Windows 11 半透明背景（非 Fluent 皮肤下自动关闭，以保持各自表面范式）
 - **系统托盘** — 见 [系统托盘](tray.md)
 - **启动画面** — `SplashScreen` 首屏就绪后自动淡出（默认挂载）

@@ -11,6 +11,18 @@
 #include "prism_host_shim.h"
 
 #include "prismqml/src/bridge.cxxqt.h"
+// The tray callbacks are declared in the fourth bridge module (split out to
+// keep every file under the line limit), so its generated header carries their
+// definitions here as well.
+// 托盘回调声明在第四个桥接模块中（为守住行数上限而拆出），因此其生成头文件
+// 在此同样携带它们的定义。
+#include "prismqml/src/bridge_services.cxxqt.h"
+// The Updater callbacks are declared in the third bridge module (split out to
+// keep every file under the line limit), so its generated header carries their
+// definitions here as well.
+// Updater 回调声明在第三个桥接模块中（为守住行数上限而拆出），因此其生成头
+// 文件在此同样携带它们的定义。
+#include "prismqml/src/bridge_updater.cxx.h"
 
 #include "prism/App.h"
 #include "prism/Logger.h"
@@ -20,9 +32,15 @@
 #include "prism/Updater.h"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QList>
+#include <QMetaObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
+#include <QtGlobal>
+#include <QVariantMap>
 
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 // ==================== Logger ====================
 
@@ -53,205 +72,6 @@ void prism_log_set_level(int level) {
     prism::log::setLevel(static_cast<prism::log::Level>(level));
 }
 
-// ==================== Store ====================
-
-namespace {
-
-// Kind codes shared with Rust `StoreValue::from_parts`:
-// 0 Null, 1 bool, 2 int, 3 double, 4 QString, 5 qlonglong.
-// 与 Rust `StoreValue::from_parts` 共用的 kind 编码：
-// 0 Null、1 bool、2 int、3 double、4 QString、5 qlonglong。
-struct ValueParts {
-    int kind = 0;
-    bool boolValue = false;
-    int intValue = 0;
-    std::int64_t int64Value = 0;
-    double realValue = 0.0;
-    QString stringValue;
-};
-
-ValueParts partsOf(const QVariant &value) {
-    ValueParts parts;
-    switch (value.typeId()) {
-    case QMetaType::Bool:
-        parts.kind = 1;
-        parts.boolValue = value.toBool();
-        break;
-    case QMetaType::Int:
-        parts.kind = 2;
-        parts.intValue = value.toInt();
-        break;
-    case QMetaType::Double:
-        parts.kind = 3;
-        parts.realValue = value.toDouble();
-        break;
-    case QMetaType::QString:
-        parts.kind = 4;
-        parts.stringValue = value.toString();
-        break;
-    case QMetaType::LongLong:
-        parts.kind = 5;
-        parts.int64Value = value.toLongLong();
-        break;
-    default:
-        break;
-    }
-    return parts;
-}
-
-std::mutex g_storeUnwatchMutex;
-std::uint64_t g_storeNextToken = 1;
-std::unordered_map<std::uint64_t, std::function<void()>> g_storeUnwatch;
-
-}  // namespace
-
-std::unique_ptr<prism::Store> prism_store_new(const QString &name) {
-    return std::make_unique<prism::Store>(name);
-}
-
-void prism_store_define(prism::Store *store, const QString &key) {
-    store->define(key);
-}
-
-void prism_store_define_bool(prism::Store *store, const QString &key,
-                             bool value) {
-    store->define(key, QVariant(value));
-}
-
-void prism_store_define_i32(prism::Store *store, const QString &key, int value) {
-    store->define(key, QVariant(value));
-}
-
-void prism_store_define_i64(prism::Store *store, const QString &key,
-                            std::int64_t value) {
-    store->define(key, QVariant(static_cast<qlonglong>(value)));
-}
-
-void prism_store_define_f64(prism::Store *store, const QString &key,
-                            double value) {
-    store->define(key, QVariant(value));
-}
-
-void prism_store_define_string(prism::Store *store, const QString &key,
-                               const QString &value) {
-    store->define(key, QVariant(value));
-}
-
-void prism_store_set_bool(prism::Store *store, const QString &key, bool value,
-                          bool force) {
-    store->set(key, QVariant(value), force);
-}
-
-void prism_store_set_i32(prism::Store *store, const QString &key, int value,
-                         bool force) {
-    store->set(key, QVariant(value), force);
-}
-
-void prism_store_set_i64(prism::Store *store, const QString &key,
-                         std::int64_t value, bool force) {
-    store->set(key, QVariant(static_cast<qlonglong>(value)), force);
-}
-
-void prism_store_set_f64(prism::Store *store, const QString &key, double value,
-                         bool force) {
-    store->set(key, QVariant(value), force);
-}
-
-void prism_store_set_string(prism::Store *store, const QString &key,
-                            const QString &value, bool force) {
-    store->set(key, QVariant(value), force);
-}
-
-void prism_store_set_null(prism::Store *store, const QString &key, bool force) {
-    store->set(key, QVariant(), force);
-}
-
-int prism_store_get_kind(const prism::Store *store, const QString &key) {
-    return partsOf(store->get(key)).kind;
-}
-
-bool prism_store_get_bool(const prism::Store *store, const QString &key) {
-    return store->get(key).toBool();
-}
-
-int prism_store_get_i32(const prism::Store *store, const QString &key) {
-    return store->get(key).toInt();
-}
-
-std::int64_t prism_store_get_i64(const prism::Store *store,
-                                 const QString &key) {
-    return store->get(key).toLongLong();
-}
-
-double prism_store_get_f64(const prism::Store *store, const QString &key) {
-    return store->get(key).toDouble();
-}
-
-QString prism_store_get_string(const prism::Store *store, const QString &key) {
-    return store->get(key).toString();
-}
-
-void prism_store_reset(prism::Store *store, const QString &key) {
-    store->reset(key);
-}
-
-std::unique_ptr<prism::BatchGuard> prism_store_batch(prism::Store *store) {
-    return std::make_unique<prism::BatchGuard>(store);
-}
-
-std::uint64_t prism_store_watch(prism::Store *store, const QString &key,
-                                rust::Box<WatchCallback> callback) {
-    auto holder =
-        std::make_shared<rust::Box<WatchCallback>>(std::move(callback));
-    auto unwatch = store->watch(
-        key, [holder](const QVariant &newValue, const QVariant &oldValue) {
-            const ValueParts n = partsOf(newValue);
-            const ValueParts o = partsOf(oldValue);
-            (*holder)->call(n.kind, n.boolValue, n.intValue, n.int64Value,
-                            n.realValue, n.stringValue, o.kind, o.boolValue,
-                            o.intValue, o.int64Value, o.realValue,
-                            o.stringValue);
-        });
-    std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
-    const std::uint64_t token = g_storeNextToken++;
-    g_storeUnwatch.emplace(token, std::move(unwatch));
-    return token;
-}
-
-std::uint64_t prism_store_watch_all(
-    prism::Store *store, rust::Box<GlobalWatchCallback> callback) {
-    auto holder = std::make_shared<rust::Box<GlobalWatchCallback>>(
-        std::move(callback));
-    auto unwatch = store->watchAll(
-        [holder](const QString &key, const QVariant &newValue,
-                 const QVariant &oldValue) {
-            const ValueParts n = partsOf(newValue);
-            const ValueParts o = partsOf(oldValue);
-            (*holder)->call(key, n.kind, n.boolValue, n.intValue,
-                            n.int64Value, n.realValue, n.stringValue, o.kind,
-                            o.boolValue, o.intValue, o.int64Value, o.realValue,
-                            o.stringValue);
-        });
-    std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
-    const std::uint64_t token = g_storeNextToken++;
-    g_storeUnwatch.emplace(token, std::move(unwatch));
-    return token;
-}
-
-void prism_store_unwatch(std::uint64_t token) {
-    std::function<void()> unwatch;
-    {
-        std::lock_guard<std::mutex> lock(g_storeUnwatchMutex);
-        auto it = g_storeUnwatch.find(token);
-        if (it == g_storeUnwatch.end())
-            return;
-        unwatch = std::move(it->second);
-        g_storeUnwatch.erase(it);
-    }
-    if (unwatch)
-        unwatch();
-}
-
 // ==================== SingleInstance ====================
 
 std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
@@ -264,6 +84,20 @@ std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
 
 bool prism_single_instance_is_running(const prism::SingleInstance &single) {
     return single.isRunning();
+}
+
+bool prism_single_instance_set_activate_callback(
+    const prism::SingleInstance &single,
+    rust::Box<ActivateRequestedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<ActivateRequestedCallback>>(
+        std::move(callback));
+    QObject::connect(&single, &prism::SingleInstance::secondInstanceStarted,
+                     &single, [holder]() { (*holder)->call(); });
+    return true;
+}
+
+QString prism_single_instance_app_id(const prism::SingleInstance &single) {
+    return single.appId();
 }
 
 void prism_quit() {
@@ -325,6 +159,75 @@ bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
     return tray.setActionEnabled(actionId, enabled);
 }
 
+// ==================== Tray additions (Python parity) 托盘增补（Python 对齐） ====================
+//
+// The semantic mutators below live in prism::SystemTrayIcon itself (C++ side)
+// so that both hosts drive the same menu-synchronization rules; this file
+// only forwards to them. The native QMenu fallback path keeps its existing
+// behavior untouched.
+// 下方语义变更方法本体在 prism::SystemTrayIcon（C++ 侧），两个宿主共用同一套
+// 菜单同步规则；本文件只负责转发。原生 QMenu 回退路径保持既有行为不变。
+
+QString prism_tray_tool_tip(const prism::SystemTrayIcon &tray) {
+    return tray.toolTip();
+}
+
+bool prism_tray_is_visible(const prism::SystemTrayIcon &tray) {
+    return tray.isVisible();
+}
+
+void prism_tray_set_visible(prism::SystemTrayIcon &tray, bool visible) {
+    tray.setVisible(visible);
+}
+
+bool prism_tray_supports_messages() {
+    return prism::SystemTrayIcon::supportsMessages();
+}
+
+void prism_tray_set_action_text(prism::SystemTrayIcon &tray,
+                                const QString &actionId, const QString &text) {
+    tray.setActionText(actionId, text);
+}
+
+bool prism_tray_remove_action(prism::SystemTrayIcon &tray,
+                              const QString &actionId) {
+    return tray.removeAction(actionId);
+}
+
+void prism_tray_clear_actions(prism::SystemTrayIcon &tray) {
+    tray.clearActions();
+}
+
+bool prism_tray_update_action_property(prism::SystemTrayIcon &tray,
+                                       const QString &actionId,
+                                       const QString &prop,
+                                       const QVariant &value) {
+    return tray.updateAction(actionId, prop, value);
+}
+
+// Data-backed submenu with one level of children, mirroring Python's
+// addMenu: child options carry actionId/hasSubmenu flags the way
+// _addActionToQml builds them. Children deeper than one level are out of
+// scope for this facade method.
+// 数据驱动的子菜单，支持一层子项，镜像 Python 的 addMenu：子项选项按
+// _addActionToQml 的构造方式携带 actionId/hasSubmenu 标志。比一层更深的
+// 子级不在本门面方法的范围内。
+void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
+                            const QString &icon, const QStringList &childIds,
+                            const QStringList &childTexts,
+                            const QStringList &childIcons) {
+    tray.addMenu(text, icon, childIds, childTexts, childIcons);
+}
+
+bool prism_tray_set_about_to_show_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback) {
+    auto holder = std::make_shared<rust::Box<AboutToShowCallback>>(
+        std::move(callback));
+    QObject::connect(&tray, &prism::SystemTrayIcon::aboutToShow, &tray,
+                     [holder]() { (*holder)->call(); });
+    return true;
+}
+
 void prism_tray_add_separator(prism::SystemTrayIcon &tray) {
     tray.addSeparator();
 }
@@ -365,11 +268,69 @@ bool prism_tray_set_message_clicked_callback(
 
 // ==================== Updater ====================
 
-prism::Updater *prism_app_enable_auto_update(prism::App &app,
+// The App arrives as the address of the caller's unique_ptr (see
+// bridge_updater.rs for why an address rather than a reference crosses here).
+// App 以调用方 unique_ptr 的地址过界（原因见 bridge_updater.rs：此处以地址而
+// 非引用过界）。
+prism::Updater *prism_app_enable_auto_update(std::size_t appAddress,
                                              const QString &repo,
                                              const QString &currentVersion,
                                              const QString &assetKeyword) {
-    return app.enableAutoUpdate(repo, currentVersion, assetKeyword);
+    const auto *app =
+        reinterpret_cast<const std::unique_ptr<prism::App> *>(appAddress);
+    if (!app || !*app)
+        return nullptr;
+    return (*app)->enableAutoUpdate(repo, currentVersion, assetKeyword);
+}
+
+bool prism_updater_install_strategy(const QString &strategy) {
+    // 校验规则是共享自由函数，不读更新器实例 (the rule is a shared free function).
+    return prism::validateInstallStrategy(strategy);
+}
+
+QString prism_updater_get_install_strategy(const prism::Updater &updater) {
+    return updater.installStrategy();
+}
+
+void prism_updater_set_install_strategy(const prism::Updater &updater,
+                                        const QString &strategy) {
+    // setInstallStrategy is a plain member function, not a Qt slot; the
+    // bridge passes a shared reference, so const_cast mirrors the stage path.
+    // setInstallStrategy 是普通成员函数而非 Qt 槽；桥接传入共享引用，
+    // const_cast 与暂存路径同理。
+    const_cast<prism::Updater &>(updater).setInstallStrategy(strategy);
+}
+
+bool prism_updater_stage_installer_for_next_launch(
+    const prism::Updater &updater, const QString &installerPath,
+    const QString &silentArgs) {
+    // The C++ slot is a public slot (Qt meta-object invocation), not a
+    // const member function; the bridge passes a shared reference.
+    // C++ 槽是公开槽（经元对象调用），不是 const 成员函数；桥接传入共享引用。
+    return const_cast<prism::Updater &>(updater).stageInstallerForNextLaunch(
+        installerPath, silentArgs);
+}
+
+bool prism_updater_set_preparation_finished_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFinishedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<PreparationFinishedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::installPreparationFinished,
+                     &updater, [holder]() { (*holder)->call(); });
+    return true;
+}
+
+bool prism_updater_set_preparation_failed_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFailedCallback> callback) {
+    auto holder = std::make_shared<rust::Box<PreparationFailedCallback>>(
+        std::move(callback));
+    QObject::connect(&updater, &prism::Updater::installPreparationFailed,
+                     &updater, [holder](const QString &reason) {
+                         (*holder)->call(reason);
+                     });
+    return true;
 }
 
 void prism_updater_set_api_base_url(prism::Updater &updater,
@@ -391,6 +352,11 @@ QString prism_updater_current_version(const prism::Updater &updater) {
 
 bool prism_updater_require_artifact_digest(const prism::Updater &updater) {
     return updater.requireArtifactDigest();
+}
+
+void prism_updater_set_require_artifact_digest(prism::Updater &updater,
+                                               bool required) {
+    updater.setRequireArtifactDigest(required);
 }
 
 void prism_updater_check_for_update(prism::Updater &updater) {

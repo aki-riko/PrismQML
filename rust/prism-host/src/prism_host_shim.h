@@ -10,10 +10,13 @@
 #include <QString>
 #include <QList>
 #include <QMap>
+#include <QStringList>
 #include <QVariant>
+#include <QHash>
 #include <QVariantMap>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include <memory>
 
 namespace prism {
@@ -40,8 +43,10 @@ struct ResumeCallback;
 struct WatchCallback;
 struct GlobalWatchCallback;
 struct SecondInstanceCallback;
+struct ActivateRequestedCallback;
 struct ActionTriggeredCallback;
 struct TrayActivatedCallback;
+struct AboutToShowCallback;
 struct MessageClickedCallback;
 struct UpdateAvailableCallback;
 struct UpToDateCallback;
@@ -49,6 +54,8 @@ struct CheckFailedCallback;
 struct DownloadProgressCallback;
 struct DownloadFinishedCallback;
 struct DownloadFailedCallback;
+struct PreparationFinishedCallback;
+struct PreparationFailedCallback;
 
 // Typed Rust host facade over prism::App / prism::Window.
 // prism::App / prism::Window 的类型化 Rust 宿主门面。
@@ -59,6 +66,20 @@ std::unique_ptr<prism::App> prism_app_new(const QString &importPath,
 std::size_t prism_app_create_window(prism::App &app, int kind);
 int prism_app_exec(prism::App &app);
 void prism_app_pump_events(const std::unique_ptr<prism::App> &app, int timeoutMs);
+
+// Install-strategy entry hook and slot launch (UpdateSlots_p.h implementations
+// in prism_host_shim.cpp). Mirrors Python's App auto_update_slot_redirect.
+// `arguments` forward to the target slot process (Python's sys.argv[1:]) and
+// `slotRedirectEnabled` mirrors Python's constructor parameter of the same
+// name, defaulting to enabled.
+// 安装策略入口钩子与槽启动（prism_host_shim.cpp 里的 UpdateSlots_p.h 实现）。
+// 镜像 Python 的 App auto_update_slot_redirect。`arguments` 转发给目标槽进程
+// （Python 的 sys.argv[1:]）；`slotRedirectEnabled` 镜像 Python 的同名构造参数，
+// 默认开启。
+bool prism_app_redirect_to_active_update_slot(const QStringList &arguments,
+                                              bool slotRedirectEnabled);
+bool prism_app_start_slot_executable(const QString &targetPath,
+                                     const QStringList &arguments);
 // Handle-table forms: these return monotonically increasing ids (0 when
 // nothing was found), never raw addresses. Implemented in prism_host_shim.cpp
 // on top of the shared table in shim_rootqml.cpp.
@@ -154,6 +175,7 @@ std::size_t prism_register_handle(QObject *object);
 // PRISM_HOST_SELFCHECK 下声明。
 #ifdef PRISM_HOST_SELFCHECK
 void prism_selfcheck_flush_deferred_delete();
+
 #endif
 
 void prism_handles_set_app_alive(bool alive);
@@ -223,12 +245,34 @@ void prism_window_resize(prism::Window &window, int width, int height);
 void prism_window_set_splash(prism::Window &window, bool enabled,
                              const QString &icon, const QString &title,
                              const QString &subtitle);
+// The two semantics Python distinguishes, forwarded one-to-one so both hosts
+// share a single authoritative implementation. prism_window_set_splash_enabled
+// toggles only the switch; prism_window_configure_splash overwrites each of the
+// three values only when non-empty and turns the surface on. The latter is
+// deliberately not called show_splash: bridge_root.rs already declares a
+// prism_window_show_splash taking an object handle, and both bridge modules
+// merge into one C++ translation unit where cxx emits one symbol per name.
+// Python 区分的两种语义，逐一对应转发，使两个宿主共用同一份权威实现。
+// prism_window_set_splash_enabled 只切开关；prism_window_configure_splash 三项
+// 分别只在非空时覆盖并确保开启。后者刻意不叫 show_splash：bridge_root.rs 已有
+// 一个收对象句柄的同名声明，两个桥接模块合并进同一 C++ 翻译单元后 cxx 按名字
+// 生成单一符号。
+void prism_window_set_splash_enabled(prism::Window &window, bool enabled);
+void prism_window_configure_splash(prism::Window &window, const QString &icon,
+                                   const QString &title,
+                                   const QString &subtitle);
 int prism_window_add_page(prism::Window &window, const QString &url,
                           const QString &icon, const QString &text,
                           int position, bool selectable, bool visible,
                           const QString &parentText);
 void prism_window_navigate_to(prism::Window &window, int index);
 void prism_window_show(prism::Window &window);
+
+// 排队建页与页面查询的转发（宿主没有 Python 侧 PageManager，须在导航之外建页）。
+// Forwarding for queued creation and page queries (a host without the
+// Python-side PageManager creates pages outside of navigation).
+bool prism_window_ensure_page(prism::Window &window, int index);
+bool prism_window_has_page(prism::Window &window, int index);
 
 void prism_app_set_application_icon(prism::App &app, const QString &icon,
                                     bool colored);
@@ -352,6 +396,74 @@ bool prism_tray_set_action_checked(prism::SystemTrayIcon &tray,
                                    const QString &actionId, bool checked);
 bool prism_tray_set_action_enabled(prism::SystemTrayIcon &tray,
                                    const QString &actionId, bool enabled);
+// Tray additions mirroring the Python SystemTray wrapper (see
+// bridge.rs): C++ forwarders plus direct meta-object calls on the QML menu.
+// 镜像 Python SystemTray 包装的托盘增补（见 bridge.rs）：C++ 转发器与对 QML
+// 菜单的直接元对象调用。
+QString prism_tray_tool_tip(const prism::SystemTrayIcon &tray);
+bool prism_tray_is_visible(const prism::SystemTrayIcon &tray);
+void prism_tray_set_visible(prism::SystemTrayIcon &tray, bool visible);
+bool prism_tray_supports_messages();
+void prism_tray_set_action_text(prism::SystemTrayIcon &tray,
+                                const QString &actionId, const QString &text);
+bool prism_tray_remove_action(prism::SystemTrayIcon &tray,
+                              const QString &actionId);
+void prism_tray_clear_actions(prism::SystemTrayIcon &tray);
+bool prism_tray_update_action_property(prism::SystemTrayIcon &tray,
+                                       const QString &actionId,
+                                       const QString &prop,
+                                       const QVariant &value);
+void prism_tray_add_submenu(prism::SystemTrayIcon &tray, const QString &text,
+                            const QString &icon, const QStringList &childIds,
+                            const QStringList &childTexts,
+                            const QStringList &childIcons);
+// Store QML facade install/remove (see store_qml.rs); the generated QObject
+// type comes from the bridge module's own cxx-qt header.
+// Store QML 门面的安装/移除（见 store_qml.rs）；生成的 QObject 类型来自桥接
+// 模块自己的 cxx-qt 头文件。
+class StoreQmlFacade;
+bool prism_store_facade_install(std::size_t appAddress,
+                                const prism::Store &store,
+                                const QString &name,
+                                const StoreQmlFacade &facade);
+StoreQmlFacade *prism_store_facade_create();
+class StoreBinding;
+std::size_t prism_store_binding_create();
+bool prism_store_facade_remove(const prism::Store &store);
+
+
+// QVariant-typed store access used by the QML facade invokables. QML 门面
+// invokable 使用的 QVariant 型 store 访问。
+QVariant prism_store_get_variant(prism::Store *store, const QString &key);
+void prism_store_set_variant(prism::Store *store, const QString &key,
+                             const QVariant &value, bool force);
+
+// Per-key binding support used by Store::bind_qml (see store_qml.rs): one
+// watch per (store, key) plus its teardown, mirroring Python's StoreBinding
+// watch subscription and close().
+// Store::bind_qml（见 store_qml.rs）使用的按键绑定支持：每个 (store, 键) 一个
+// watch 及其拆除，镜像 Python 的 StoreBinding watch 订阅与 close()。
+bool prism_store_binding_watch(prism::Store *store, const QString &key);
+bool prism_store_binding_disconnect(prism::Store *store, const QString &key);
+// Keyed by the facade's handle-table id; the implementation resolves it
+// through the installed-entry tables. Returns empty containers for unknown
+// handles.
+// 以门面的句柄表 id 为键；实现经已安装条目表解析。未知句柄返回空容器。
+// Host-shell window extensions mirroring the Python Window API (see
+// bridge_root.rs and shim_rootqml.cpp); dead handles fail observably.
+// 镜像 Python Window API 的宿主外壳窗口扩展（见 bridge_root.rs 与
+// shim_rootqml.cpp）；失效句柄可观测地失败。
+std::size_t prism_window_shell_object(std::size_t handle);
+bool prism_window_set_language(std::size_t handle, const QString &language);
+void prism_window_show_splash(std::size_t handle);
+bool prism_window_set_parent_item(std::size_t child, std::size_t parent);
+std::size_t prism_window_content_item(std::size_t windowHandle);
+std::size_t prism_app_last_root_handle(std::size_t appAddress);
+
+QMap<QString, QVariant> prism_store_facade_snapshot(prism::Store *store);
+
+bool prism_tray_set_about_to_show_callback(
+    const prism::SystemTrayIcon &tray, rust::Box<AboutToShowCallback> callback);
 void prism_tray_add_separator(prism::SystemTrayIcon &tray);
 void prism_tray_show_message(prism::SystemTrayIcon &tray, const QString &title,
                              const QString &message, int icon, int msecs);
@@ -366,7 +478,7 @@ bool prism_tray_set_message_clicked_callback(
 int prism_host_run_tray_checks(prism::SystemTrayIcon &tray);
 int prism_host_callback_count(int kind);
 
-prism::Updater *prism_app_enable_auto_update(prism::App &app,
+prism::Updater *prism_app_enable_auto_update(std::size_t appAddress,
                                              const QString &repo,
                                              const QString &currentVersion,
                                              const QString &assetKeyword);
@@ -376,6 +488,8 @@ QString prism_updater_api_base_url(const prism::Updater &updater);
 QString prism_updater_repository(const prism::Updater &updater);
 QString prism_updater_current_version(const prism::Updater &updater);
 bool prism_updater_require_artifact_digest(const prism::Updater &updater);
+void prism_updater_set_require_artifact_digest(prism::Updater &updater,
+                                               bool required);
 void prism_updater_check_for_update(prism::Updater &updater);
 void prism_updater_download_update(prism::Updater &updater, const QString &url);
 bool prism_updater_open_in_browser(prism::Updater &updater, const QString &url);
@@ -394,6 +508,26 @@ bool prism_updater_set_download_finished_callback(
     const prism::Updater &updater, rust::Box<DownloadFinishedCallback> callback);
 bool prism_updater_set_download_failed_callback(
     const prism::Updater &updater, rust::Box<DownloadFailedCallback> callback);
+
+// Install-strategy support (stage-2 parity): validate one strategy string,
+// set it on the updater, stage an installer for the next launch, and listen
+// to the dual-slot preparation signals. Implemented in shim_services.cpp on
+// top of prism::Updater / update_slots.
+// 安装策略支持（阶段 2 对齐）：校验策略字符串、在更新器上设置策略、把安装包
+// 暂存到下次启动，以及监听双槽准备信号。实现位于 shim_services.cpp，构建在
+// prism::Updater / update_slots 之上。
+bool prism_updater_install_strategy(const QString &strategy);
+QString prism_updater_get_install_strategy(const prism::Updater &updater);
+void prism_updater_set_install_strategy(const prism::Updater &updater,
+                                        const QString &strategy);
+bool prism_updater_stage_installer_for_next_launch(
+    const prism::Updater &updater, const QString &installerPath,
+    const QString &silentArgs);
+bool prism_updater_set_preparation_finished_callback(
+    const prism::Updater &updater,
+    rust::Box<PreparationFinishedCallback> callback);
+bool prism_updater_set_preparation_failed_callback(
+    const prism::Updater &updater, rust::Box<PreparationFailedCallback> callback);
 
 // Updater runtime verification helpers. Implemented in shim_updater_runtime.cpp
 // and compiled only with the `selfcheck` feature.
@@ -524,6 +658,10 @@ void prism_store_unwatch(std::uint64_t token);
 std::unique_ptr<prism::SingleInstance> prism_single_instance_new(
     const QString &appId, rust::Box<SecondInstanceCallback> callback);
 bool prism_single_instance_is_running(const prism::SingleInstance &single);
+bool prism_single_instance_set_activate_callback(
+    const prism::SingleInstance &single,
+    rust::Box<ActivateRequestedCallback> callback);
+QString prism_single_instance_app_id(const prism::SingleInstance &single);
 // Quit the running QCoreApplication; a no-op when none exists.
 // 退出正在运行的 QCoreApplication；没有实例时为空操作。
 void prism_quit();

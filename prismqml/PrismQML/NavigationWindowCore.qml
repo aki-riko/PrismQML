@@ -28,6 +28,9 @@ WindowsCore {
     property bool navigationSmoothScroll: true
     property int navigationScrollDuration: Enums.duration.navigationScroll
     property real navigationScrollStep: Enums.spacing.navigationScrollStep
+    // Navigation groups expand by default; set false to start collapsed.
+    // 导航分组默认展开；设为 false 可默认收起。
+    property bool defaultGroupsExpanded: true
     property bool micaEnabled: false
     property bool lazyLoading: false
     property int lazyAnimationType: Enums.lazyAnimation.lazy_circle

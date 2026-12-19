@@ -251,17 +251,35 @@ void checkGeneratedRows(QObject *root) {
               == QStringLiteral("page_4"),
           "底部功能项的 key 为 page_4");
 
-    // Collapsed groups hide resolved children, so a child that is not a display
-    // row proves NavigationTree found its parent instead of orphaning it.
-    // 收起的分组隐藏已解析的子项; 子项不在显示行中, 说明 NavigationTree 找到了父项而非孤儿。
+    // Groups default to expanded (NavigationView.defaultGroupsExpanded, see
+    // 45543884), so each child appears as a depth-1 display row whose `parent`
+    // is its header's text -- proof NavigationTree hung it under the group
+    // instead of orphaning it at top level.
+    // 分组默认展开(NavigationView.defaultGroupsExpanded, 见 45543884), 子项以
+    // depth>=1 的显示行出现且 `parent` 等于分组头文本——说明 NavigationTree 把
+    // 它挂到了分组之下, 而不是沦为顶层孤儿。
     const QVariantList rows = qmlList(
         objectProperty(root, "navigationView")->property("_displayRows"));
     CHECK(rowFor(rows, 0).value(QStringLiteral("hasChildren")).toBool(),
           "翻译分组头在导航中拥有子项");
-    CHECK(rowFor(rows, 1).isEmpty(), "翻译子项挂在分组头下, 不是顶层孤儿");
+    const QVariantMap translatedChildRow = rowFor(rows, 1);
+    CHECK(!translatedChildRow.isEmpty(), "翻译子项出现在显示行中(分组默认展开)");
+    CHECK(translatedChildRow.value(QStringLiteral("depth")).toInt() >= 1,
+          "翻译子项显示行 depth >= 1, 挂在分组头之下");
+    CHECK(!translatedChildRow.value(QStringLiteral("parent")).toString().isEmpty()
+              && translatedChildRow.value(QStringLiteral("parent")).toString()
+                     == rowFor(rows, 0).value(QStringLiteral("text")).toString(),
+          "翻译子项的 parent 等于分组头文本, 不是顶层孤儿");
     CHECK(rowFor(rows, 2).value(QStringLiteral("hasChildren")).toBool(),
           "字面分组头在导航中拥有子项");
-    CHECK(rowFor(rows, 3).isEmpty(), "字面子项挂在分组头下, 不是顶层孤儿");
+    const QVariantMap literalChildRow = rowFor(rows, 3);
+    CHECK(!literalChildRow.isEmpty(), "字面子项出现在显示行中(分组默认展开)");
+    CHECK(literalChildRow.value(QStringLiteral("depth")).toInt() >= 1,
+          "字面子项显示行 depth >= 1, 挂在分组头之下");
+    CHECK(!literalChildRow.value(QStringLiteral("parent")).toString().isEmpty()
+              && literalChildRow.value(QStringLiteral("parent")).toString()
+                     == rowFor(rows, 2).value(QStringLiteral("text")).toString(),
+          "字面子项的 parent 等于分组头文本, 不是顶层孤儿");
 }
 
 // Bottom clicks report the same page index addPage returned.
@@ -454,6 +472,68 @@ void checkWindowLifecycle(prism::App &app, const QTemporaryDir &dir) {
     CHECK(page.isNull(), "根窗口释放时页面经 QObject 树一并释放");
 }
 
+// Queued page creation outside navigation: ensurePageVisible builds the page
+// into its container even though no navigation ever targeted it, and hasPage
+// reports membership without side effects. This is what the Rust host's
+// queue_page_creation relies on — a queued index must be able to come into
+// existence without being navigated to first.
+// 导航之外的排队建页: ensurePageVisible 在从未导航到该页的情况下把页面建进它的
+// 容器, hasPage 无副作用地报告成员关系。这正是 Rust 宿主 queue_page_creation
+// 所依赖的——排队的索引必须能在不先导航的前提下真的存在。
+void checkQueuedPageCreation(prism::App &app, const QTemporaryDir &dir) {
+    WindowSlot slot;
+    prism::Window *w = constructWindow(slot, app, dir);
+    QStringList startupWarnings;
+    showAndSettle(*w, startupWarnings);
+    QObject *root = w->rootObject();
+    const bool ready = root && objectProperty(root, "stackedWidget") != nullptr;
+    CHECK(ready, "排队建页前提: Bar 外壳已就绪");
+    if (!ready) {
+        w->~Window();
+        return;
+    }
+    // The Bar shell creates only its startup page; find one registered row
+    // that no navigation has touched yet. That is the whole premise: a page
+    // slot whose page does not exist until someone asks for it.
+    // Bar 外壳只创建启动页；找一个登记过但从未被导航触及的行。这正是全部前提：
+    // 一个页面槽位，其页面在有人索取之前并不存在。
+    int target = -1;
+    for (int index = 1; index < 3; ++index) {
+        if (!w->hasPage(index)) {
+            target = index;
+            break;
+        }
+    }
+    CHECK(target >= 0, "前提: 找到尚未创建的页面槽位");
+    if (target < 0) {
+        w->~Window();
+        return;
+    }
+    const QString containerName = QStringLiteral("page_%1").arg(target);
+    const QString pageName = QStringLiteral("nav_page_%1").arg(target);
+    // Before asking, the page really is absent from the visual tree — an
+    // assertion on existence, not only on the return value.
+    // 索取之前，页面确实不在可视树中——断言的是存在性，不只是返回值。
+    CHECK(!containerHoldsPage(root, target, pageName),
+          "前提: 目标页面此刻尚不存在于其容器内");
+    CHECK(w->ensurePageVisible(target), "ensurePageVisible 报告建页成功");
+    CHECK(w->hasPage(target), "建页后 hasPage 为真");
+    CHECK(containerHoldsPage(root, target, pageName),
+          "排队建出的页面确实位于其 page_N 容器内");
+    // Idempotent: a second call leaves the same page in place.
+    // 幂等: 第二次调用保持同一页面不变。
+    bool again = w->ensurePageVisible(target);
+    CHECK(again && w->hasPage(target) && containerHoldsPage(root, target, pageName),
+          "重复 ensurePageVisible 幂等");
+    CHECK(!w->hasPage(-1) && !w->ensurePageVisible(-1), "越界索引被拒绝");
+    // Rows added after show() are refused, so a page-less row cannot be
+    // smuggled in to be created later.
+    // show() 之后登记的行被拒绝, 因此无页面的行无法被偷偷留着稍后再建。
+    CHECK(w->addPage(QString(), QStringLiteral("Person"), QStringLiteral("About")) == -1,
+          "show() 之后 addPage 返回 -1");
+    w->~Window();
+}
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -495,6 +575,7 @@ int main(int argc, char *argv[]) {
     }
     checkCppHistory(app, dir);
     checkWindowLifecycle(app, dir);
+    checkQueuedPageCreation(app, dir);
 
     qInfo() << "";
     if (g_failed == 0)

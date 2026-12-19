@@ -58,6 +58,63 @@ QtObject {
         traceFlag.enabled = enabled
     }
 
+    // Mirror of Python's Window.getContentItem: the named content container
+    // below the shell (objectName "contentContainer", WindowsCoreFrame.qml),
+    // falling back to the window's own contentItem. Exposed as a function so
+    // the R5 self-check can call it through the meta-object.
+    // Python 的 Window.getContentItem 镜像：外壳之下具名的内容容器
+    // （objectName "contentContainer"，WindowsCoreFrame.qml），找不到时回退
+    // 到窗口自身的 contentItem。暴露为函数供 R5 自检经元对象调用。
+    function probeContentItem() {
+        var found = appWindow.children
+        for (var i = 0; i < found.length; ++i) {
+            if (found[i].objectName === "contentContainer")
+                return found[i]
+        }
+        return appWindow.contentItem
+    }
+
+    // Runtime language switch through the shell (Translator singleton), the
+    // exact path prism::Window-side setLanguage drives; getLanguage reads it
+    // back for the self-check assertion.
+    // 经外壳的运行时语言切换（Translator 单例），与外壳侧 setLanguage 驱动的
+    // 路径完全一致；getLanguage 供自检断言回读。
+    function probeSetLanguage(lang) {
+        appWindow.setLanguage(lang)
+    }
+
+    // Mirror of the language value for Rust-side readback: invoke_string can
+    // only write, so the self-check reads this property after switching.
+    // 供 Rust 侧回读的语言值镜像：invoke_string 只能写入，因此自检在切换后
+    // 读取本属性。
+    readonly property string probeLanguage: appWindow.getLanguage()
+
+    // Drive the registered Store QML facade entirely through the engine:
+    // read the initial value, write through setValue, read it back and report
+    // whether the changed signal fired with the expected pair. The Rust side
+    // asserts on these properties only.
+    // 完全经引擎驱动已注册的 Store QML 门面：读初始值、经 setValue 写入、
+    // 回读，并报告 changed 信号是否以期望的新旧值对触发。Rust 侧只对这些
+    // 属性做断言。
+    property bool probeStoreChangedSeen: false
+    property string probeStoreOldValue: ""
+
+    function probeStoreLoop() {
+        if (typeof stage2Store === "undefined" || stage2Store === null)
+            return "missing"
+        var before = String(stage2Store.value("flag"))
+        stage2Store.changed.connect(function (key, newValue, oldValue) {
+            if (key === "flag") {
+                probeStoreChangedSeen = true
+                probeStoreOldValue = String(oldValue)
+            }
+        })
+        var written = String(stage2Store.setValue("flag", true))
+        var after = String(stage2Store.value("flag"))
+        return before + "|" + written + "|" + after + "|"
+            + probeStoreChangedSeen + "|" + probeStoreOldValue
+    }
+
     // Destroys the overlay Item created onto contentItem. destroy() goes
     // through deleteLater and queues a DeferredDelete; a host that drives the
     // engine without a real event loop delivers those events itself (the R5

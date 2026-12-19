@@ -21,6 +21,7 @@ include = [
     "src/**",
     "qml/AndroidProbePage.qml",
     "examples/basic.rs",
+    "examples/page_queue_check.rs",
     "examples/consumer_factory.cpp",
     "examples/consumer_factory.h",
     "vendor/**",
@@ -62,6 +63,17 @@ warnings = "deny"
 # 示例调用 run_selfcheck 与自检计数器。
 [[example]]
 name = "basic"
+required-features = ["selfcheck"]
+
+# Stage-2 queued page creation acceptance, compiled into the `basic` example
+# through its own module declaration. Declared so Cargo does not also treat the
+# file as a standalone example target with no main().
+# 阶段二排队建页验收，经 basic 自己的模块声明编进该示例。显式声明可避免 Cargo
+# 同时把它当作没有 main() 的独立示例目标。
+[[example]]
+name = "page_queue_check"
+path = "examples/page_queue_check.rs"
+crate-type = ["lib"]
 required-features = ["selfcheck"]
 
 # Rust gallery mirror of cpp/gallery/main.cpp. The CI smoke mode reads the

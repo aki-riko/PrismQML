@@ -22,6 +22,14 @@ window = app.create_window(WindowType.BAR)     # compact side nav
 # window = app.create_window(WindowType.LEFT_NAVIGATION) # expanded left nav
 ```
 
+The `WindowType.LEFT_NAVIGATION` left navigation pane is expanded by default. Set the QML
+property `navigationPaneExpanded` (default `true`) when initializing the window, or call
+`window.set_navigation_pane_expanded(False)` before `show()`, to start collapsed. At runtime,
+use the window methods `expandNavigationPane()` / `collapseNavigationPane()` /
+`toggleNavigationPane()`; the menu button at the far left of the pane's title bar toggles it as well.
+Collapsing hides the navigation list and lets content fill the window width while the title bar
+stays unchanged.
+
 Configure the application icon once on `App`; existing windows, future
 windows, the taskbar, and the default splash inherit it automatically. Use a
 window's `setWindowIcon()` only when that window needs an explicit override.
@@ -42,9 +50,17 @@ unchanged:
 window.addPage(HiddenPage, "Page", "Hidden page", position="bottom", visible=False)
 ```
 
+Navigation groups are expanded by default. Set the QML property `defaultGroupsExpanded` (default
+`true`) when initializing the window, or call `window.set_default_groups_expanded(False)` before
+`show()`, to override the initial expanded state. Groups still toggle individually through
+`toggleGroup(modelIndex)` or by clicking the group row. `WindowsSplit` and `WindowsLeftNavigation`
+forward this property to their navigation component; `NavigationView` and `ToggleNavigationBar`
+expose the same public property when used directly.
+
 ## Window features
 
 - **Lazy loading** — page content loads on first switch, speeding up startup
+- **Resizable left pane** — `WindowType.LEFT_NAVIGATION` has a draggable divider handle between the left navigation pane and content, clamping the pane width between 200px and the window width minus 200px; double-clicking the handle resets it to the default 256px
 - **Mica effect** — Windows 11 translucent background (auto-disabled under non-Fluent skins to preserve their surface model)
 - **System tray** — see [System Tray](tray.md)
 - **Splash screen** — `SplashScreen` auto-fades once the first frame is ready (mounted by default)

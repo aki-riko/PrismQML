@@ -13,8 +13,22 @@ backed by page history, and the centred title content carries the search box.
 标题栏居中内容承载搜索框。
 """
 
-from PySide6.QtCore import QPointF, Q_RETURN_ARG, QMetaObject, QObject, Qt, QUrl
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEventLoop,
+    QPoint,
+    QPointF,
+    Q_RETURN_ARG,
+    QMetaObject,
+    QObject,
+    QTimer,
+    Qt,
+    QUrl,
+)
 from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
+
+import time
 
 from windows_split_conventions_shared import (
     INTERNAL_PATH,
@@ -82,6 +96,60 @@ EXPANDED_PANE_WIDTH = 256
 # Enums.controlSize.navIndicatorWidth / navIndicatorHeight
 INDICATOR_BAR_WIDTH = 3
 INDICATOR_BAR_HEIGHT = 16
+# Enums.window.navPanelMinWidth
+NAV_PANEL_MIN_WIDTH = 200
+# Enums.window.navPanelResizeHandleWidth
+RESIZE_HANDLE_WIDTH = 8
+
+
+def _pump(milliseconds: int = 10) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
+
+
+def _wait_wall(seconds: float) -> None:
+    """Pump events over wall-clock time so QML sees separate pointer moves.
+    按墙钟时间泵事件, 让 QML 看到独立的指针移动。"""
+    deadline = time.perf_counter() + seconds
+    while time.perf_counter() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+
+
+def _drag_resize_handle(window, handle, delta_x: int, steps: int = 8) -> None:
+    """Drag the divider handle horizontally. 水平拖动分隔手柄。"""
+    centre = handle.mapToScene(QPointF(handle.width() / 2, handle.height() / 2))
+    start = QPoint(round(centre.x()), round(centre.y()))
+    QTest.mouseMove(window, start)
+    QCoreApplication.processEvents()
+    QTest.mousePress(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start
+    )
+    for index in range(1, steps + 1):
+        _wait_wall(0.025)
+        QTest.mouseMove(
+            window,
+            QPoint(start.x() + delta_x * index // steps, start.y()),
+        )
+    _wait_wall(0.025)
+    end = QPoint(start.x() + delta_x, start.y())
+    QTest.mouseRelease(
+        window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end
+    )
+    QCoreApplication.processEvents()
+
+
+def _double_click_resize_handle(window, handle) -> None:
+    """Double-click the divider handle. 双击分隔手柄。"""
+    centre = handle.mapToScene(QPointF(handle.width() / 2, handle.height() / 2))
+    QTest.mouseDClick(
+        window,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(round(centre.x()), round(centre.y())),
+    )
+    QCoreApplication.processEvents()
 
 
 def _walk(item, out):
@@ -197,6 +265,177 @@ def test_left_navigation_centres_the_search_box_in_the_title_bar(monkeypatch, qa
         assert stack is not None
         assert _wait_for(lambda: stack.property("count") == 2)
 
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_divider_handle_resizes_the_pane(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        assert handle is not None
+        assert handle.isVisible()
+        assert round(handle.width()) == RESIZE_HANDLE_WIDTH
+        # The entrance animation scales the frame; geometry and pointer mapping
+        # are only in window pixels once it settles.
+        # 入场动画会缩放窗口框架; 落稳后几何与指针坐标才与窗口像素一致。
+        assert _wait_for(lambda: window.property("_animScale") == 1.0)
+        handle_centre = handle.mapToScene(
+            QPointF(handle.width() / 2, handle.height() / 2)
+        )
+        # The hit area straddles the (invisible) pane divider.
+        # 热区横跨那条不可见的面板分隔线。
+        assert abs(handle_centre.x() - EXPANDED_PANE_WIDTH) <= 1.5
+
+        _drag_resize_handle(window, handle, 80)
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == EXPANDED_PANE_WIDTH + 80
+        )
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        page_a = window.findChild(QQuickItem, "pageA")
+        assert page_a is not None
+        assert page_a.mapToScene(QPointF(0, 0)).x() >= EXPANDED_PANE_WIDTH + 80
+
+        # Double-clicking the handle resets the pane to the shell default.
+        # 双击手柄复位到外壳默认宽度。
+        _double_click_resize_handle(window, handle)
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == EXPANDED_PANE_WIDTH
+        )
+
+        # Dragging far left clamps to the shared minimum pane width.
+        # 向左拖到底夹在共用的最小面板宽度。
+        current_centre = handle.mapToScene(
+            QPointF(handle.width() / 2, handle.height() / 2)
+        )
+        _drag_resize_handle(window, handle, 10 - round(current_centre.x()))
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == NAV_PANEL_MIN_WIDTH
+        )
+
+        # Dragging far right leaves at least one minimum-width content area.
+        # 向右拖到底时内容区至少保留一个最小宽度。
+        _drag_resize_handle(window, handle, window.width())
+        expected_max = window.width() - NAV_PANEL_MIN_WIDTH
+        assert _wait_for(
+            lambda: window.property("leftPanelWidth") == expected_max
+        )
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_expanded_state_is_configurable(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        assert window.property("navigationPaneExpanded") is True
+        assert _wait_for(lambda: window.property("navigationView") is not None)
+        navigation = window.property("navigationView")
+        pane = navigation.parentItem()
+        content = window.findChild(QQuickItem, "contentContainer")
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        back_button = window.findChild(QObject, "leftTitleBackButton")
+        toggle_button = window.findChild(QObject, "leftPaneToggleButton")
+        assert pane is not None and content is not None
+        assert handle is not None and back_button is not None
+        assert toggle_button is not None
+        assert toggle_button.property("visible") is True
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
+        expanded_x = content.x()
+        assert expanded_x > EXPANDED_PANE_WIDTH
+
+        window.setProperty("leftPanelWidth", 320)
+        assert _wait_for(lambda: content.x() > 320)
+        expanded_x = content.x()
+
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is False)
+        assert _wait_for(lambda: content.x() == 0)
+        assert pane.isVisible() is False
+        assert handle.isVisible() is False
+        assert back_button.isVisible() is True
+        assert toggle_button.property("visible") is True
+
+        # The page follows the full-width content area. 页面跟随占满宽度的内容区。
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+        page_a = window.findChild(QQuickItem, "pageA")
+        assert page_a is not None
+        assert page_a.mapToScene(QPointF(0, 0)).x() <= 1
+
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is True)
+        assert _wait_for(lambda: content.x() == expanded_x)
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_transition_animates(monkeypatch, qapp):
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        toggle_button = window.findChild(QObject, "leftPaneToggleButton")
+        assert toggle_button is not None
+        reveal = window.findChild(QObject, "leftPaneReveal")
+        assert reveal is not None
+        assert _wait_for(lambda: reveal.property("progress") == 1)
+        # Warm up the first toggles so first-time work cannot swallow a pass.
+        # 预热前两次切换, 避免首次开销吞掉整段动画。
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: reveal.property("progress") == 0)
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        assert _wait_for(lambda: reveal.property("progress") == 1)
+
+        assert QMetaObject.invokeMethod(toggle_button, "clicked")
+        samples = []
+        for _ in range(60):
+            _pump(10)
+            samples.append(float(reveal.property("progress")))
+            if samples[-1] == 0:
+                break
+        assert samples[-1] == 0, samples
+        assert any(0 < value < 1 for value in samples), samples
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_can_start_collapsed_at_initialization(monkeypatch, qapp):
+    source = LEFT_NAVIGATION_SCENE_SOURCE.replace(
+        b"    navigationSmoothScroll: false\n",
+        b"    navigationSmoothScroll: false\n    navigationPaneExpanded: false\n",
+    )
+    assert source != LEFT_NAVIGATION_SCENE_SOURCE
+    engine, component, window, warnings = _create_scene(monkeypatch, source)
+    try:
+        assert window.property("navigationPaneExpanded") is False
+        assert _wait_for(lambda: window.property("navigationView") is not None)
+        navigation = window.property("navigationView")
+        pane = navigation.parentItem()
+        content = window.findChild(QQuickItem, "contentContainer")
+        handle = window.findChild(QQuickItem, "leftPanelResizeHandle")
+        back_button = window.findChild(QObject, "leftTitleBackButton")
+        assert pane is not None and content is not None
+        assert handle is not None and back_button is not None
+        assert _wait_for(lambda: content.x() == 0)
+        assert pane.isVisible() is False
+        assert handle.isVisible() is False
+        assert back_button.isVisible() is True
+
+        assert QMetaObject.invokeMethod(window, "expandNavigationPane")
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is True)
+        assert _wait_for(lambda: content.x() > EXPANDED_PANE_WIDTH)
+        assert pane.isVisible() is True
+        assert handle.isVisible() is True
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)

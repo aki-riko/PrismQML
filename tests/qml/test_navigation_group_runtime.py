@@ -63,6 +63,7 @@ Window {
     NavigationView {
         id: view
         anchors.fill: parent
+        defaultGroupsExpanded: false
         showReturnButton: false
         indicatorAnimationEnabled: false
         model: [
