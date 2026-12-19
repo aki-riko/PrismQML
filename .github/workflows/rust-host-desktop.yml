@@ -55,8 +55,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
+          # libcurl-dev: Crashpad's util/CMakeLists.txt does find_package(CURL
+          # REQUIRED) on LINUX/ANDROID and links CURL::libcurl, so building the
+          # pinned sentry runtime fails without it.
+          # libcurl-dev：Crashpad 的 util/CMakeLists.txt 在 LINUX/ANDROID 上
+          # find_package(CURL REQUIRED) 并链接 CURL::libcurl，缺失时构建固定版本
+          # sentry 运行时必然失败。
           sudo apt-get install --yes --no-install-recommends \
-            ninja-build xvfb libegl1 mesa-utils
+            ninja-build xvfb libegl1 mesa-utils libcurl4-openssl-dev
       - name: Export Rust host toolchain variables
         shell: bash
         run: |
