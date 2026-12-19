@@ -341,9 +341,11 @@ if(PRISM_BUILD_TESTS)
     # C++ library.
     qt_add_executable(prism_test_observability tests/test_observability.cpp)
     target_link_libraries(prism_test_observability PRIVATE prism)
-    prism_add_cpp_test(prism_test_observability_read prism_test_observability offscreen
+    prism_add_cpp_test(
+        prism_test_observability prism_test_observability offscreen
         read "${CMAKE_CURRENT_BINARY_DIR}/prism-test-observability-db")
-    prism_add_cpp_test(prism_test_observability_observer prism_test_observability offscreen
+    prism_add_cpp_test(
+        prism_test_observability_observer prism_test_observability offscreen
         observer)
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)
