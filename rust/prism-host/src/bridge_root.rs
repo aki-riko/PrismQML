@@ -199,6 +199,26 @@ pub(crate) mod ffi_root {
         fn prism_quick_window_title(object: usize) -> QString;
         fn prism_quick_window_resize(object: usize, width: i32, height: i32);
 
+        // Host-shell window extensions mirroring the Python Window API. Every
+        // function takes plain values; the shim resolves object handles through
+        // its handle table and dead handles fail observably.
+        // 镜像 Python Window API 的宿主外壳窗口扩展。所有函数只收发普通值；
+        // shim 经其句柄表解析对象句柄，失效句柄可观测地失败。
+        #[allow(dead_code)]
+        fn prism_window_shell_object(handle: usize) -> usize;
+        fn prism_window_set_language(handle: usize, language: &QString) -> bool;
+        fn prism_window_show_splash(handle: usize);
+        fn prism_window_set_parent_item(
+            child: usize,
+            parent: usize,
+        ) -> bool;
+        fn prism_window_content_item(window_handle: usize) -> usize;
+        // Handle id of the most recently load()-ed root object, or 0 when the
+        // engine has none; used by Window::add_overlay for the URL form.
+        // 最近一次经 load() 加载的根对象的句柄 id；引擎没有时为 0。供
+        // Window::add_overlay 的 URL 形式使用。
+        fn prism_app_last_root_handle(app: usize) -> usize;
+
         // QApplication-level values.
         // QApplication 级取值。
         fn prism_qapp_application_name() -> QString;
@@ -210,6 +230,87 @@ pub(crate) mod ffi_root {
         fn prism_qapp_set_application_version(version: &QString);
         fn prism_qapp_set_organization_name(name: &QString);
         fn prism_qapp_set_application_display_name(name: &QString);
+
+        // ==================== 后台任务池 Background task pool ====================
+        // Declarations over the task-pool shims (shim_task_runner.cpp). Every
+        // function re-resolves its task by u64 id on each call; the typed
+        // result never crosses this boundary (phase-3 decision ①). The
+        // trampoline is a plain C function pointer stored by the shim.
+        // 任务池 shim（shim_task_runner.cpp）之上的声明。每个函数在每次调用时
+        // 按 u64 id 重解析任务；类型化结果不过此边界（阶段 3 决策①）。跳板是
+        // shim 存储的普通 C 函数指针。
+        // The payload and trampoline cross as raw addresses: cxx bridges
+        // plain integers verbatim, and the shim reinterprets them back into
+        // pointers on its side (same pattern as the App address above).
+        // payload 与跳板以裸地址过界：cxx 原样传递普通整数，shim 在其一侧把
+        // 它们解释回指针（与上方 App 地址同一模式）。
+        include!("shim_task_runner.h");
+
+        #[namespace = "prism_shim"]
+        unsafe fn prism_task_create(
+            id: u64,
+            kind: i32,
+            priority: i32,
+            payload: usize,
+            trampoline: usize,
+            drop_payload: usize,
+        );
+
+        #[namespace = "prism_shim"]
+        fn prism_task_submit(id: u64, policy: i32) -> bool;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_report_progress(id: u64, value: &QString);
+
+        #[namespace = "prism_shim"]
+        fn prism_task_cancel(id: u64) -> bool;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_cancel_requested(id: u64) -> bool;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_state(id: u64) -> i32;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_failure_text(id: u64) -> QString;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_progress_text(id: u64, out_has_value: &mut bool) -> QString;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_wait_backend(id: u64, timeout_ms: i32) -> bool;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_set_max_thread_count(count: i32);
+
+        #[namespace = "prism_shim"]
+        fn prism_task_shutdown(
+            timeout_ms: i32,
+            out_requested: &mut i32,
+            out_stopped: &mut i32,
+            out_pending: &mut i32,
+        );
+
+        #[namespace = "prism_shim"]
+        fn prism_task_post_wakeup();
+
+        #[namespace = "prism_shim"]
+        fn prism_task_drop_entry(id: u64);
+
+        #[namespace = "prism_shim"]
+        fn prism_task_release_handle(id: u64);
+
+        // Selfcheck-only: probes assert the control table drains to zero.
+        // Gated like the other test-support entries so product builds
+        // (Android/WASM) never see it unused.
+        // 仅自检使用：探针断言控制块表排空归零。与其他测试支持条目同门控，
+        // 使产品构建（Android/WASM）不会见到它未被使用。
+        #[cfg(feature = "selfcheck")]
+        #[namespace = "prism_shim"]
+        fn prism_task_control_count() -> i32;
+
+        #[namespace = "prism_shim"]
+        fn prism_task_clear_entries();
     }
 }
 

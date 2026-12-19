@@ -32,9 +32,14 @@ add_library(prism STATIC
     src/WindowHelper.cpp
     src/SvgImageProvider.cpp
     src/Store.cpp
+    src/TaskRunner.cpp
     src/Logger.cpp
+    src/CrashReporter.cpp
+    src/QmlObserver.cpp
     src/SystemAndInstance.cpp
+    src/UpdateSlots.cpp
     src/Updater.cpp
+    src/UpdaterSlots.cpp
     src/ScreenEyedropper.cpp
     src/QRCodeGenerator.cpp
     src/QRCodeProtocol_p.cpp
@@ -63,6 +68,8 @@ add_library(prism STATIC
     include/prism/SvgImageProvider.h
     include/prism/Store.h
     include/prism/Logger.h
+    include/prism/CrashReporter.h
+    include/prism/QmlObserver.h
     include/prism/SystemTray.h
     include/prism/SingleInstance.h
     include/prism/Updater.h
@@ -102,6 +109,10 @@ target_link_libraries(prism PUBLIC
     Qt6::QuickControls2 Qt6::QuickLayouts Qt6::QuickEffects
 )
 target_link_libraries(prism PRIVATE Qt6::Concurrent)
+# The crash reporter loads sentry-native at runtime (LoadLibraryW/dlopen), so
+# prism keeps no link-time dependency on it and needs no extra system libs.
+# 崩溃上报器在运行期动态加载 sentry-native（LoadLibraryW/dlopen），prism 无链接期依赖，
+# 也无需额外系统库。
 
 # WASM: mount Emscripten IDBFS and restore it before main() so Qt can read the
 # persisted config synchronously. Propagated to every wasm consumer of prism;
@@ -325,6 +336,41 @@ if(PRISM_BUILD_TESTS)
     target_link_libraries(prism_test_updater PRIVATE prism)
     prism_add_cpp_test(prism_test_updater prism_test_updater offscreen)
 
+    # 崩溃上报/观测: read 校验数据库目录、observer 为进程内检查。真实故障
+    # 死亡路径由 Rust 集成套件（tests/observability.rs）用同一 C++ 库覆盖。
+    # Crash reporting / observation: read checks the database directory and
+    # observer runs in-process. The genuine fault-death path is covered by
+    # the Rust integration suite (tests/observability.rs) against the same
+    # C++ library.
+    qt_add_executable(prism_test_observability tests/test_observability.cpp)
+    target_link_libraries(prism_test_observability PRIVATE prism)
+    # The read case installs through prism::crash itself and resolves the
+    # database directory from the product code. It takes the runtime location
+    # from PRISM_CRASH_RUNTIME_DIR in the environment (CI exports it), so no
+    # path argument is passed here.
+    # read 用例自行经 prism::crash 安装并由产品代码解析数据库目录。运行时位置
+    # 取自环境中的 PRISM_CRASH_RUNTIME_DIR（由 CI 导出），故此处不传路径参数。
+    prism_add_cpp_test(
+        prism_test_observability prism_test_observability offscreen read)
+    prism_add_cpp_test(
+        prism_test_observability_observer prism_test_observability offscreen
+        observer)
+    # 后台任务池: 提交/完成、取消、失败载荷、并发上限、退出保护
+    qt_add_executable(prism_test_task_runner tests/test_task_runner.cpp)
+    target_link_libraries(prism_test_task_runner PRIVATE prism)
+    prism_add_cpp_test(prism_test_task_runner prism_test_task_runner offscreen)
+
+    # Windows A/B 更新槽规则 (镜像 python/core/update_slots.py 合同)
+    qt_add_executable(prism_test_update_slots tests/test_update_slots.cpp)
+    target_link_libraries(prism_test_update_slots PRIVATE prism)
+    # UpdateSlots_p.h 是 src/ 下的内部头, 与 test_native_window 同一做法暴露。
+    # UpdateSlots_p.h is an internal header under src/, exposed the same way
+    # test_native_window does it.
+    target_include_directories(prism_test_update_slots PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    prism_add_cpp_test(prism_test_update_slots prism_test_update_slots offscreen)
+
+
     # Window 关闭契约: 宿主回调 + 隐藏式关闭 (镜像 Python closeEvent/requestHideOnClose)
     find_package(Qt6 ${PRISM_MIN_QT_VERSION} REQUIRED COMPONENTS Test)
     qt_add_executable(prism_test_window_close tests/test_window_close.cpp)
@@ -332,6 +378,12 @@ if(PRISM_BUILD_TESTS)
     prism_add_cpp_test(
         prism_test_window_close prism_test_window_close offscreen
         "${CMAKE_CURRENT_SOURCE_DIR}/../prismqml")
+
+    # Window 启动画面配置语义: showSplash 逐字段非空覆盖, setSplashEnabled 只切开关
+    qt_add_executable(prism_test_window_splash tests/test_window_splash.cpp)
+    target_link_libraries(prism_test_window_splash PRIVATE prism Qt6::Test)
+    prism_add_cpp_test(
+        prism_test_window_splash prism_test_window_splash offscreen)
 
     # Window 导航分组: 页面索引坐标、底部分组拒绝、翻译父项与唯一页面历史
     qt_add_executable(prism_test_window_navigation tests/test_window_navigation.cpp)
@@ -497,6 +549,7 @@ if(PRISM_BUILD_TESTS)
         prism_test_theme_manager
         prism_test_window_navigation
         prism_test_window_close
+        prism_test_window_splash
         PROPERTIES LABELS headless
     )
     set_tests_properties(prism_test_qml_runtime_plugin PROPERTIES LABELS headless)

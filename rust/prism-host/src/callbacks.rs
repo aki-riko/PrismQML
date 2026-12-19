@@ -17,7 +17,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 
-use crate::ffi;
+use crate::bridge_services::ffi_services as ffi;
 
 #[doc(hidden)]
 pub struct BottomClickedCallback(Box<dyn Fn(i32) + 'static>);
@@ -72,7 +72,7 @@ impl CloseEvent {
         // duration of the callback.
         // 安全性：指针是回调期间由 prism 提供的活动事件对象。
         unsafe {
-            ffi::prism_close_event_ignore(Pin::new_unchecked(&mut *self.ptr));
+            crate::bridge_services::ffi_services::prism_close_event_ignore(Pin::new_unchecked(&mut *self.ptr));
         }
     }
 
@@ -82,7 +82,7 @@ impl CloseEvent {
         // Safety: same live event as `ignore`.
         // 安全性：与 `ignore` 相同的活动事件对象。
         unsafe {
-            ffi::prism_close_event_request_hide(Pin::new_unchecked(&mut *self.ptr));
+            crate::bridge_services::ffi_services::prism_close_event_request_hide(Pin::new_unchecked(&mut *self.ptr));
         }
     }
 }

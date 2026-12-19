@@ -23,6 +23,13 @@ app = App(application_icon=Path(__file__).with_name("app_icon.png"))
 window = app.create_window(WindowType.BAR)
 ```
 
+`WindowCore.set_navigation_pane_expanded(expanded)` / `is_navigation_pane_expanded()`
+控制 `WindowType.LEFT_NAVIGATION` 左导航栏的展开状态（默认 `True`），仅该窗口类型生效；
+在 `show()` 前调用可覆盖窗口初始化时的默认展开状态。
+
+`WindowCore.set_default_groups_expanded(expanded)` / `is_default_groups_expanded()` 控制导航
+分组初始默认展开状态（默认 `True`）；在 `show()` 前调用可覆盖窗口初始化时的默认展开状态。
+
 `splash_subtitle` 是应用级启动页副标题入口；创建 `App` 时传入后，FastSplash、
 纯 QML 默认窗口、Python 窗口以及内嵌 Splash 回退会共同使用该值。不传入时使用
 引擎默认启动文案和旧版启动时序；窗口级 `splashSubtitle` 或 `showSplash()` 参数

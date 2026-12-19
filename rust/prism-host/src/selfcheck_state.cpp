@@ -34,6 +34,7 @@ int g_resumeHits = 0;
 int g_trayActivatedHits = 0;
 int g_trayMessageClickedHits = 0;
 int g_trayActionHits = 0;
+int g_trayAboutToShowHits = 0;
 
 namespace {
 
@@ -191,6 +192,7 @@ void prism_host_reset_callback_counters() {
     g_trayActivatedHits = 0;
     g_trayMessageClickedHits = 0;
     g_trayActionHits = 0;
+    g_trayAboutToShowHits = 0;
     g_deviceLostCount = 0;
 }
 
@@ -231,6 +233,9 @@ void prism_host_callback_hit(int kind, int value) {
         ++g_currentPageHits;
         g_currentPageIndex = value;
         break;
+    case 10:
+        ++g_trayAboutToShowHits;
+        break;
     default:
         break;
     }
@@ -258,6 +263,8 @@ int prism_host_callback_count(int kind) {
         return g_trayActionHits;
     case 9:
         return g_currentPageHits;
+    case 10:
+        return g_trayAboutToShowHits;
     default:
         return 0;
     }

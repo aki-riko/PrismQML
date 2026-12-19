@@ -61,6 +61,94 @@ def test_left_navigation_window_owns_the_left_navigation_shell():
     assert "LocalSearchBar {" in source
 
 
+def test_left_navigation_window_enables_resizable_pane_handle():
+    source = _source(
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml"
+    ).read_text(encoding="utf-8")
+    core = _source("prismqml/PrismQML/WindowsCore.qml").read_text(
+        encoding="utf-8"
+    )
+    frame = _source(
+        "prismqml/PrismQML/_internal/WindowsCoreFrame.qml"
+    ).read_text(encoding="utf-8")
+    handle = _source(
+        "prismqml/PrismQML/_internal/LeftPanelResizeHandle.qml"
+    ).read_text(encoding="utf-8")
+    metrics = _source(
+        "prismqml/PrismQML/PrismEnums/Metrics.qml"
+    ).read_text(encoding="utf-8")
+
+    # Opt-in only: LeftNavigationWindow turns the divider handle on, the shared
+    # WindowsCore default stays off. 仅按需开启: 左导航窗口打开, WindowsCore 默认保持关闭。
+    assert "_leftPanelResizable: true" in source
+    assert "property bool _leftPanelResizable: false" in core
+    assert "LeftPanelResizeHandle {" in frame
+    assert 'objectName: "leftPanelResizeHandle"' in frame
+    assert "visible: control._isLeftLayout && control._leftPanelResizable" in frame
+    assert "anchors.topMargin: control.titleBarHeight" in frame
+    assert len(frame.splitlines()) < 500
+    # The handle owns drag math, clamping, RTL direction and touch feedback.
+    # 手柄自己持有拖拽计算、夹紧、RTL 方向和触摸反馈。
+    assert "required property var targetWindow" in handle
+    assert "cursorShape: Qt.SplitHCursor" in handle
+    assert "Touch.feedback(" in handle
+    assert "Enums.window.navPanelMinWidth" in handle
+    assert "Enums.isRtl" in handle
+    assert "leftPanelWidth =" in handle
+    assert "onDoubleClicked" in handle
+    assert "Enums.controlSize.navPanelLeftWidth" in handle
+    assert len(handle.splitlines()) < 160
+    for token in (
+        "navPanelResizeHandleWidth",
+        "navPanelResizeGripLength",
+        "navPanelResizeGripLengthActive",
+    ):
+        assert token in metrics, token
+
+
+def test_left_navigation_window_exposes_initial_pane_state():
+    source = _source(
+        "prismqml/PrismQML/_internal/WindowsLeftNavigation.qml"
+    ).read_text(encoding="utf-8")
+    core = _source("prismqml/PrismQML/WindowsCore.qml").read_text(
+        encoding="utf-8"
+    )
+    frame = _source(
+        "prismqml/PrismQML/_internal/WindowsCoreFrame.qml"
+    ).read_text(encoding="utf-8")
+    reveal = _source(
+        "prismqml/PrismQML/_internal/LeftPaneReveal.qml"
+    ).read_text(encoding="utf-8")
+
+    # Default expanded; hosts may override at window initialization and toggle
+    # at runtime. 默认展开; 宿主可在窗口初始化时覆写并运行期切换。
+    assert "property bool navigationPaneExpanded: true" in source
+    assert "function expandNavigationPane()" in source
+    assert "function collapseNavigationPane()" in source
+    assert "function toggleNavigationPane()" in source
+    assert "_leftPaneExpanded: navigationPaneExpanded" in source
+    assert "property bool _leftPaneExpanded: true" in core
+    assert (
+        "visible: control._leftPaneExpanded || paneReveal.progress > 0" in frame
+    )
+    assert "(leftPanel.width + verticalDivider.width) * paneReveal.progress" in frame
+    assert "visible: control._isLeftLayout && control._leftPanelResizable" in frame
+    assert "&& control._leftPaneExpanded" in frame
+    assert "_leftPaneToggleVisible: true" in source
+    assert "property bool _leftPaneToggleVisible: false" in core
+    assert 'objectName: "leftPaneToggleButton"' in frame
+    assert "onClicked: control.toggleNavigationPane()" in frame
+    # The collapse/expand transition runs through one animated reveal owner.
+    # 收起/展开过渡由单一动画揭示所有者驱动。
+    assert "LeftPaneReveal {" in frame
+    assert "required property var host" in reveal
+    assert "Behavior on progress" in reveal
+    assert "enabled: host._leftPaneToggleVisible && reveal._ready" in reveal
+    assert "Enums.duration.medium" in reveal
+    assert "Easing.OutCubic" in reveal
+    assert "width: leftPanel.width * paneReveal.progress" in frame
+
+
 def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
     bar = _source("prismqml/PrismQML/navigation/ToggleNavigationBar.qml").read_text(
         encoding="utf-8"
@@ -74,14 +162,18 @@ def test_toggle_navigation_bar_neutral_selection_uses_the_themed_surface():
     item = _source(
         "prismqml/PrismQML/navigation/ToggleNavigationBarItem.qml"
     ).read_text(encoding="utf-8")
+    indicator = _source(
+        "prismqml/PrismQML/navigation/_internal/ToggleNavigationIndicator.qml"
+    ).read_text(encoding="utf-8")
     assert "property bool neutralSelection: false" in bar
+    assert "ToggleNavigationIndicator {" in bar
     layout = _source(
         "prismqml/PrismQML/navigation/_internal/NavigationLayout.js"
     ).read_text(encoding="utf-8")
     # Neutral mode: the shared SlidingIndicator becomes the 3x16 accent bar and
     # keeps the accent colour; the row surface is static.
     # 中性模式: 共用 SlidingIndicator 变为 3x16 强调竖条并保持强调色; 行底色静态。
-    assert "NavigationLayout.selectionRect(control.neutralSelection" in bar
+    assert "NavigationLayout.selectionRect(host.neutralSelection" in indicator
     assert "indicatorColor:" not in bar
     assert "controlSize.navIndicatorWidth" in layout
     assert "controlSize.navIndicatorHeight" in layout

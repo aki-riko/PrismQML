@@ -39,7 +39,7 @@ static APP_CREATED: AtomicBool = AtomicBool::new(false);
 /// ```compile_fail,E0505
 /// use prismqml::{App, WindowType};
 ///
-/// let mut app = App::new(None, None, None).unwrap();
+/// let mut app = App::new(None, None, None, None).unwrap();
 /// let mut window = app.create_window(WindowType::Bar);
 /// drop(app);
 /// window.show();
@@ -56,17 +56,88 @@ pub struct App {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+// Each bridge module declares its own opaque type per C++ class, so the base
+// module's App/Window and bridge_services' are distinct repr(transparent) ZSTs
+// over one C++ object. Moved declarations take the services-side type, so a
+// caller holding the base handle bridges with transmute (same convention as
+// store.rs's Store against store_qml's module).
+// 每个桥接模块为同一 C++ 类各得一份不透明类型，因此基础模块与 bridge_services
+// 的 App/Window 是覆盖同一 C++ 对象的互不相同的 repr(transparent) 零大小类型。
+// 已迁出的声明取服务侧类型，故持基础句柄的调用方用 transmute 转接（与 store.rs
+// 对 store_qml 模块处理 Store 的惯例相同）。
+/// Re-borrow this App as the services module's opaque type.
+/// 把本 App 重新借为服务模块的不透明类型。
+pub(crate) fn svc_app_ref<'a>(
+    mut app: Pin<&'a mut ffi::App>,
+) -> Pin<&'a mut crate::bridge_services::ffi_services::App> {
+    // Pin<T> does not implement DerefMut here (opaque types are PhantomPinned),
+    // so read the pointer out of the Pin instead of dereferencing it.
+    // 此处 Pin<T> 未实现 DerefMut（不透明类型为 PhantomPinned），故从 Pin
+    // 中取出指针而不解引用。
+    let raw: *mut ffi::App = unsafe { app.as_mut().get_unchecked_mut() };
+    unsafe { Pin::new_unchecked(&mut *(raw as *mut crate::bridge_services::ffi_services::App)) }
+}
+
+/// Re-borrow a Window handle as the services module's opaque type.
+/// 把 Window 句柄重新借为服务模块的不透明类型。
+pub(crate) fn svc_window_ref<'a>(
+    mut window: Pin<&'a mut ffi::Window>,
+) -> Pin<&'a mut crate::bridge_services::ffi_services::Window> {
+    let raw: *mut ffi::Window = unsafe { window.as_mut().get_unchecked_mut() };
+    unsafe { Pin::new_unchecked(&mut *(raw as *mut crate::bridge_services::ffi_services::Window)) }
+}
+
 impl App {
     /// Create the prism application. `import_path` empty lets prism resolve the
     /// QML module directory from its compiled-in default (a source-tree
     /// absolute path, so the binary only runs on the build machine).
+    /// `auto_update_slot_redirect` mirrors Python's constructor parameter of the
+    /// same name (window/app.py) and defaults to enabled.
     /// 创建 prism 应用；`import_path` 为空时由 prism 使用编译期默认值解析 QML
     /// 目录（源码树绝对路径，因此产物只能在构建机上运行）。
+    /// `auto_update_slot_redirect` 镜像 Python 的同名构造参数
+    /// （window/app.py），默认开启。
     pub fn new(
         import_path: Option<&str>,
         config_path: Option<&str>,
         persist_appearance: Option<bool>,
+        auto_update_slot_redirect: Option<bool>,
     ) -> Result<Self, String> {
+        // Dual-slot entry hook, mirroring Python's App auto_update_slot_redirect
+        // (window/app.py): when the running executable sits in one A/B slot and
+        // the installer selected another, start that slot's executable and report
+        // it so the caller exits instead of running the app. The check runs
+        // before prism::App exists — exactly where Python performs it, ahead of
+        // QApplication — so a redirect leaves no constructed-but-abandoned App
+        // behind and returns the error before any Qt object is built.
+        // 双槽入口钩子，镜像 Python 的 App auto_update_slot_redirect
+        // （window/app.py）：运行中的可执行文件位于某个 A/B 槽且安装器选定另一槽
+        // 时，启动那个槽的可执行文件并上报，调用方据此退出而不启动应用。检查跑在
+        // prism::App 之前——正是 Python 做这件事的位置（早于 QApplication）——
+        // 因此切换不会留下一个已构造却被弃用的 App，错误值在任何 Qt 对象建立之前
+        // 就返回。
+        #[cfg(windows)]
+        if auto_update_slot_redirect.unwrap_or(true) {
+            // Python forwards sys.argv[1:] verbatim; the Rust host reads the same
+            // process arguments. Dropping them would change behaviour for
+            // launches whose arguments carry meaning (e.g. open-with file paths).
+            // Python 原样转发 sys.argv[1:]；Rust 宿主读同一份进程参数。丢掉它们
+            // 会改变那些参数本身有意义（例如"用某程序打开"的文件路径）的启动行为。
+            let forwarded: cxx_qt_lib::QStringList = std::env::args()
+                .skip(1)
+                .map(|argument| QString::from(argument))
+                .collect();
+            if ffi::prism_app_redirect_to_active_update_slot(&forwarded, true) {
+                return Err("prism::App deferred to the update slot".to_owned());
+            }
+        }
+        // The rule lives in the C++ library and only compiles there on Windows;
+        // other platforms keep the parameter for signature parity with Python.
+        // 规则本体只在 Windows 上编进 C++ 库；其它平台保留该参数以与 Python 的
+        // 签名保持一致。
+        #[cfg(not(windows))]
+        let _ = auto_update_slot_redirect;
+
         if APP_CREATED.swap(true, Ordering::SeqCst) {
             return Err("prism::App can only be constructed once per process".to_owned());
         }
@@ -93,6 +164,21 @@ impl App {
         Ok(app)
     }
 
+    /// Whether one installer-strategy string belongs to the shared C++
+    /// accepted set (`"in_place"` or `"dual_slot"`). The rule lives in
+    /// `prism::Updater`; this only forwards it, so no updater instance is
+    /// needed.
+    /// 一个安装策略字符串是否属于共享的 C++ 接受集合（`"in_place"` 或
+    /// `"dual_slot"`）。规则本体在 `prism::Updater`；这里只做转发，无需更新器
+    /// 实例。
+    pub fn validate_install_strategy(strategy: &str) -> bool {
+        // 校验规则是 C++ 侧共享自由函数，只读策略字符串 (the rule is a shared
+        // C++ free function reading nothing but the strategy string).
+        crate::bridge_updater::ffi_updater::prism_updater_install_strategy(
+            &QString::from(strategy),
+        )
+    }
+
     /// Create a window owned by this App. The returned handle borrows the App,
     /// so it cannot outlive it or cross a thread boundary.
     /// 创建由 App 持有的窗口；返回句柄借用 App，因此不会比 App 活得更久，
@@ -107,7 +193,7 @@ impl App {
     /// 创建由 App 拥有的托盘图标；返回句柄借用 App，不能比 App 活得久。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let tray = app.create_system_tray_icon("", "", true);
     /// drop(app);
     /// tray.show();
@@ -118,8 +204,8 @@ impl App {
         tooltip: &str,
         menu_on_left_click: bool,
     ) -> SystemTray<'a> {
-        let ptr = ffi::prism_app_create_system_tray(
-            self.inner.pin_mut(),
+        let ptr = crate::bridge_services::ffi_services::prism_app_create_system_tray(
+            svc_app_ref(self.inner.pin_mut()),
             &QString::from(icon),
             &QString::from(tooltip),
             menu_on_left_click,
@@ -133,7 +219,7 @@ impl App {
     /// 返回 `None`。
     ///
     /// ```compile_fail,E0505
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let updater = app.enable_auto_update("owner/name", "1.0.0", "Setup").unwrap();
     /// drop(app);
     /// updater.check_for_update();
@@ -144,23 +230,61 @@ impl App {
         current_version: &str,
         asset_keyword: &str,
     ) -> Option<Updater<'a>> {
+        self.enable_auto_update_with_strategy(repo, current_version, asset_keyword, "in_place")
+    }
+
+    /// Like [`App::enable_auto_update`] but with an explicit installer
+    /// strategy (`"in_place"` or `"dual_slot"`, Python's
+    /// `install_strategy` constructor argument). An invalid value yields
+    /// `None`, mirroring Python's ValueError at construction. The C++
+    /// `prism::Updater` owns the strategy from here on: it backs
+    /// [`Updater::install_strategy`] and
+    /// [`Updater::stage_installer_for_next_launch`], whose dual-slot rules
+    /// are shared with the C++ host.
+    /// 与 [`App::enable_auto_update`] 相同，但显式指定安装策略
+    /// （`"in_place"` 或 `"dual_slot"`，即 Python 的 `install_strategy` 构造
+    /// 参数）。非法值返回 `None`，镜像 Python 构造时的 ValueError。此后策略
+    /// 归 C++ 的 `prism::Updater` 所有：支撑 [`Updater::install_strategy`] 与
+    /// [`Updater::stage_installer_for_next_launch`]，其双槽规则与 C++ 宿主共用。
+    pub fn enable_auto_update_with_strategy<'a>(
+        &'a mut self,
+        repo: &str,
+        current_version: &str,
+        asset_keyword: &str,
+        install_strategy: &str,
+    ) -> Option<Updater<'a>> {
+        // Create the underlying updater first so the shared C++ validator can
+        // run on it, then apply the requested strategy (invalid values fall
+        // back to "in_place" there, matching Python's ValueError split).
+        // 先创建底层更新器，让共享的 C++ 校验器在它上面运行，再套用请求的策略
+        // （非法值在那边回退为 "in_place"，对应 Python 的 ValueError 划分）。
         // Safety: the pointer is owned by this App (unique_ptr) and the handle
         // borrows the App for its whole lifetime.
         // 安全性：指针由本 App 的 unique_ptr 持有，句柄在其整个生命周期内借用
         // 着 App。
         let ptr = unsafe {
-            ffi::prism_app_enable_auto_update(
-                self.inner.pin_mut(),
+            crate::bridge_updater::ffi_updater::prism_app_enable_auto_update(
+                crate::rootqml::app_address(self),
                 &QString::from(repo),
                 &QString::from(current_version),
                 &QString::from(asset_keyword),
             )
         };
         if ptr.is_null() {
-            None
-        } else {
-            Some(Updater::new(self, ptr as usize))
+            return None;
         }
+        let updater_ptr = ptr as usize;
+        let strategy_is_valid =
+            crate::bridge_updater::ffi_updater::prism_updater_install_strategy(
+                &QString::from(install_strategy),
+            );
+        if !strategy_is_valid {
+            return None;
+        }
+        // Hand the validated strategy over before returning the handle; from
+        // here the C++ updater owns it.
+        // 在交回句柄前把已校验的策略写过去；此后归 C++ 更新器所有。
+        Some(Updater::new(self, updater_ptr, install_strategy))
     }
 
     /// Register a table model as a QML context property, transferring ownership
@@ -170,7 +294,7 @@ impl App {
     /// 因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let model = prismqml::TableListModel::new().unwrap();
     /// app.register_table_model("tableModel", model);
     /// let _ = model.count();
@@ -182,8 +306,8 @@ impl App {
         // 安全性：`into_raw` 已释放 Rust 所有权，shim 成为唯一所有者；它会把
         // 模型挂到引擎下（失败时删除）。
         unsafe {
-            ffi::prism_app_register_table_model(
-                self.inner.pin_mut(),
+            crate::bridge_services::ffi_services::prism_app_register_table_model(
+                svc_app_ref(self.inner.pin_mut()),
                 &QString::from(name),
                 raw,
             )
@@ -197,7 +321,7 @@ impl App {
     /// 消费，因此调用后不能再次使用或重复注册。
     ///
     /// ```compile_fail,E0382
-    /// let mut app = prismqml::App::new(None, None, None).unwrap();
+    /// let mut app = prismqml::App::new(None, None, None, None).unwrap();
     /// let model = prismqml::SqlListModel::new().unwrap();
     /// app.register_sql_model("sqlModel", model);
     /// let _ = model.count();
@@ -207,8 +331,8 @@ impl App {
         // Safety: same ownership transfer as `register_table_model`.
         // 安全性：与 `register_table_model` 相同的所有权转移。
         unsafe {
-            ffi::prism_app_register_sql_model(
-                self.inner.pin_mut(),
+            crate::bridge_services::ffi_services::prism_app_register_sql_model(
+                svc_app_ref(self.inner.pin_mut()),
                 &QString::from(name),
                 raw,
             )
@@ -365,8 +489,8 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_app_set_pause_callback(
-            self.inner.pin_mut(),
+        crate::bridge_services::ffi_services::prism_app_set_pause_callback(
+            svc_app_ref(self.inner.pin_mut()),
             Box::new(crate::PauseCallback::new(callback)),
         )
     }
@@ -378,8 +502,8 @@ impl App {
     where
         F: Fn() + 'static,
     {
-        ffi::prism_app_set_resume_callback(
-            self.inner.pin_mut(),
+        crate::bridge_services::ffi_services::prism_app_set_resume_callback(
+            svc_app_ref(self.inner.pin_mut()),
             Box::new(crate::ResumeCallback::new(callback)),
         )
     }
@@ -403,9 +527,9 @@ impl App {
         // 安全性：指针来自本 App 的 create_window，且调用期间 Window 句柄
         // 一直借用着 App。
         let window = unsafe { Pin::new_unchecked(&mut *(window_ptr as *mut ffi::Window)) };
-        ffi::prism_host_run_selfcheck(
-            self.inner.pin_mut(),
-            window,
+        crate::bridge_services::ffi_services::prism_host_run_selfcheck(
+            svc_app_ref(self.inner.pin_mut()),
+            svc_window_ref(window),
             second_index,
             model_index,
             &QString::from(artifact_dir),
@@ -417,10 +541,21 @@ impl App {
 
 impl Drop for App {
     /// Clear the shim's handle table so every [`crate::QmlObject`] held by
-    /// the caller fails observably instead of resolving into freed memory.
+    /// the caller fails observably instead of resolving into freed memory,
+    /// then run the bounded task-shutdown guard. The timeout mirrors Python
+    /// `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`: cancel everything
+    /// still running and wait behind one shared deadline; tasks that outlive
+    /// it only warn, they never hang the teardown. A dedicated QThread still
+    /// running at process teardown aborts on Windows (0xC0000409), which is
+    /// exactly what this guard prevents.
     /// 清空 shim 的句柄表，调用方持有的每个 [`crate::QmlObject`] 都改为可观测地
-    /// 失败，而不是解析进已释放的内存。
+    /// 失败，而不是解析进已释放的内存；随后执行有界任务收尾守卫。超时对齐
+    /// Python `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`：取消全部仍在
+    /// 运行的任务并在同一共享截止后等待；超出者仅告警，绝不挂住拆除。独立
+    /// QThread 在进程拆除时仍在运行会在 Windows 上中止（0xC0000409），此守卫
+    /// 正是为防止它而设。
     fn drop(&mut self) {
+        crate::task_runner::shutdown_on_app_drop();
         crate::rootqml::clear_app_handles();
     }
 }

@@ -92,6 +92,15 @@ Window {
     // control drawn there (WindowsSplit's return button) receives clicks.
     // 顶部标题栏左端不参与拖动的宽度, 让外壳画在那里的控件(如 WindowsSplit 的返回按钮)能收到点击。
     property int _titleBarDragLeftInset: 0
+    // Opt-in divider drag handle for the left layout (LeftNavigationWindow).
+    // 左侧布局分隔拖拽手柄开关(仅 LeftNavigationWindow 启用)。
+    property bool _leftPanelResizable: false
+    // Left layout navigation pane expansion state (LeftNavigationWindow).
+    // 左侧布局导航面板展开状态(LeftNavigationWindow 使用)。
+    property bool _leftPaneExpanded: true
+    // Opt-in left-title-bar button that toggles the pane (LeftNavigationWindow).
+    // 左侧标题栏可选面板开关按钮(仅 LeftNavigationWindow 启用)。
+    property bool _leftPaneToggleVisible: false
     property bool _titleChromeReady: true
     property bool _resizeHandlesReady: false
     property bool _dwmInitializationDone: false

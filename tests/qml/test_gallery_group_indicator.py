@@ -155,9 +155,8 @@ def _assert_indicator_on(indicator, row, label):
     assert row["y"] <= centre <= row["y"] + row["height"], (label, indicator, row)
 
 
-@pytest.fixture
-def gallery(qapp, monkeypatch, tmp_path, request):
-    manager = _GalleryConfig(request.param)
+def _gallery_session(qapp, monkeypatch, tmp_path, window_type, collapse_defaults):
+    manager = _GalleryConfig(window_type)
     monkeypatch.setattr(
         config_module, "getConfigManager", lambda *_args, **_kwargs: manager
     )
@@ -170,6 +169,8 @@ def gallery(qapp, monkeypatch, tmp_path, request):
     root = component.create(engine.rootContext())
     assert root is not None, [error.toString() for error in component.errors()]
     window = root.property("windowInstance")
+    if collapse_defaults:
+        window.setProperty("defaultGroupsExpanded", False)
     window.show()
     nav = None
     for _ in range(300):
@@ -179,14 +180,39 @@ def gallery(qapp, monkeypatch, tmp_path, request):
         _pump(10)
     assert nav is not None
     _pump(SETTLE_MS * 2)
-    yield window, nav
-    window.close()
-    root.deleteLater()
-    component.deleteLater()
-    engine.collectGarbage()
-    engine.clearComponentCache()
-    engine.deleteLater()
-    qapp.processEvents()
+    try:
+        yield window, nav
+    finally:
+        window.close()
+        root.deleteLater()
+        component.deleteLater()
+        engine.collectGarbage()
+        engine.clearComponentCache()
+        engine.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.fixture
+def gallery(qapp, monkeypatch, tmp_path, request):
+    # Legacy geometry/animation cases assume collapsed groups so all rows fit.
+    # 既有几何/动画用例假设分组默认收起, 以便所有行落在视口内。
+    yield from _gallery_session(qapp, monkeypatch, tmp_path, request.param, True)
+
+
+@pytest.fixture
+def expanded_gallery(qapp, monkeypatch, tmp_path):
+    yield from _gallery_session(qapp, monkeypatch, tmp_path, 2, False)
+
+
+def test_gallery_groups_expand_by_default(expanded_gallery) -> None:
+    """Gallery groups start expanded and honor the window-level override."""
+    window, nav = expanded_gallery
+    assert window.property("defaultGroupsExpanded") is True
+    assert nav.property("defaultGroupsExpanded") is True
+    assert _row(nav, LABEL_KEY) is not None
+    window.setProperty("defaultGroupsExpanded", False)
+    _pump(SETTLE_MS // 2)
+    assert _row(nav, LABEL_KEY) is None
 
 
 def _selection_settled(nav) -> bool:

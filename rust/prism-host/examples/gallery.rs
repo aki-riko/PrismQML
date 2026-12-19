@@ -229,7 +229,7 @@ fn main() {
     // import 路径：PRISMQML_QML_DIR 或打包的 <exe 目录>/qml 布局；None 时回退
     // 到 prism 的编译期源码树默认值（开发树）。
     let import_path = resolved_import_path();
-    let mut app = App::new(import_path.as_deref(), None, None)
+    let mut app = App::new(import_path.as_deref(), None, None, None)
         .unwrap_or_else(|error| fail(&format!("prism::App construction failed: {error}")));
 
     // Window type from the config, like the C++ gallery's

@@ -26,7 +26,7 @@ use cxx_qt_lib::{
 };
 
 use crate::callbacks::run_guarded_with;
-use crate::ffi;
+use crate::bridge_services::ffi_services as ffi;
 use crate::store::StoreValue;
 
 /// Multi-shard routing policy for [`SqlListModel`].
@@ -206,7 +206,7 @@ pub struct TableListModel {
 
 impl TableListModel {
     pub fn new() -> Result<Self, String> {
-        let inner = ffi::prism_table_model_new();
+        let inner = crate::bridge_services::ffi_services::prism_table_model_new();
         if inner.is_null() {
             Err("prism::TableListModel construction failed".to_owned())
         } else {
@@ -221,19 +221,19 @@ impl TableListModel {
     /// 替换全部行；角色名来自首行的列名。
     pub fn set_items(&mut self, rows: &[ModelRow]) {
         let items = rows_to_variant_list(rows);
-        ffi::prism_table_model_set_items(self.inner.pin_mut(), &items);
+        crate::bridge_services::ffi_services::prism_table_model_set_items(self.inner.pin_mut(), &items);
     }
 
     pub fn get_row(&self, index: i32) -> Option<ModelRow> {
         if index < 0 || index >= self.count() {
             return None;
         }
-        let map = ffi::prism_table_model_get_row(self.raw(), index);
+        let map = crate::bridge_services::ffi_services::prism_table_model_get_row(self.raw(), index);
         Some(row_from_variant_map(&map))
     }
 
     pub fn count(&self) -> i32 {
-        ffi::prism_table_model_count(self.raw())
+        crate::bridge_services::ffi_services::prism_table_model_count(self.raw())
     }
 
     fn raw(&self) -> &ffi::TableListModel {
@@ -266,7 +266,7 @@ pub struct SqlListModel {
 
 impl SqlListModel {
     pub fn new() -> Result<Self, String> {
-        let inner = ffi::prism_sql_model_new();
+        let inner = crate::bridge_services::ffi_services::prism_sql_model_new();
         if inner.is_null() {
             Err("prism::SqlListModel construction failed".to_owned())
         } else {
@@ -280,14 +280,14 @@ impl SqlListModel {
     /// Open the SQLite database file (single database path).
     /// 打开 SQLite 数据库文件（单库路径）。
     pub fn open_database(&mut self, path: &str) -> bool {
-        ffi::prism_sql_model_open_database(self.inner.pin_mut(), &QString::from(path))
+        crate::bridge_services::ffi_services::prism_sql_model_open_database(self.inner.pin_mut(), &QString::from(path))
     }
 
     /// Page size for LIMIT/OFFSET and keyset paging; must be set before
     /// `set_query`.
     /// LIMIT/OFFSET 与 keyset 分页的页大小；必须在 `set_query` 之前设置。
     pub fn set_page_size(&mut self, page_size: i32) {
-        ffi::prism_sql_model_set_page_size(self.inner.pin_mut(), page_size);
+        crate::bridge_services::ffi_services::prism_sql_model_set_page_size(self.inner.pin_mut(), page_size);
     }
 
     /// keyset cursor columns (ORDER BY prefix); empty restores LIMIT/OFFSET.
@@ -298,7 +298,7 @@ impl SqlListModel {
             list.append_clone(&QString::from(*column));
         }
         let columns = QStringList::from(&list);
-        ffi::prism_sql_model_set_cursor_columns(self.inner.pin_mut(), &columns);
+        crate::bridge_services::ffi_services::prism_sql_model_set_cursor_columns(self.inner.pin_mut(), &columns);
     }
 
     /// Attach a multi-shard router. The C++ bridge owns the callback by taking
@@ -313,7 +313,7 @@ impl SqlListModel {
         R: DbRouter + 'static,
     {
         let callback = SqlRouterCallback::new(move |params| router.route(params));
-        ffi::prism_sql_model_set_router(self.inner.pin_mut(), Box::new(callback));
+        crate::bridge_services::ffi_services::prism_sql_model_set_router(self.inner.pin_mut(), Box::new(callback));
     }
 
     /// Detach the router and drop its callback. The model keeps the shard
@@ -322,14 +322,14 @@ impl SqlListModel {
     /// 解绑路由并释放其回调。模型会保留上一次路由查询打开的 shard 连接，直到
     /// 下一次 `open_database` 或 `set_query`。
     pub fn clear_router(&mut self) {
-        ffi::prism_sql_model_clear_router(self.inner.pin_mut());
+        crate::bridge_services::ffi_services::prism_sql_model_clear_router(self.inner.pin_mut());
     }
 
     /// Set the query without LIMIT/OFFSET plus its COUNT query and parameters.
     /// 设置不含 LIMIT/OFFSET 的查询、COUNT 查询与参数。
     pub fn set_query(&mut self, sql: &str, count_sql: &str, params: &[StoreValue]) {
         let params = values_to_variant_list(params);
-        ffi::prism_sql_model_set_query(
+        crate::bridge_services::ffi_services::prism_sql_model_set_query(
             self.inner.pin_mut(),
             &QString::from(sql),
             &QString::from(count_sql),
@@ -338,18 +338,18 @@ impl SqlListModel {
     }
 
     pub fn refresh(&mut self) {
-        ffi::prism_sql_model_refresh(self.inner.pin_mut());
+        crate::bridge_services::ffi_services::prism_sql_model_refresh(self.inner.pin_mut());
     }
 
     pub fn count(&self) -> i32 {
-        ffi::prism_sql_model_count(self.raw())
+        crate::bridge_services::ffi_services::prism_sql_model_count(self.raw())
     }
 
     pub fn get_row(&mut self, index: i32) -> Option<ModelRow> {
         if index < 0 || index >= self.count() {
             return None;
         }
-        let map = ffi::prism_sql_model_get_row(self.inner.pin_mut(), index);
+        let map = crate::bridge_services::ffi_services::prism_sql_model_get_row(self.inner.pin_mut(), index);
         Some(row_from_variant_map(&map))
     }
 

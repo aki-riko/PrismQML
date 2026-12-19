@@ -39,6 +39,9 @@ NavigationPanelCore {
     // Animate group expand/collapse row movement and reveal
     // 分组的展开/收起是否有行位移与显形动画
     property bool groupAnimationEnabled: true
+    // Groups expand by default unless toggled; false starts them collapsed.
+    // 分组默认展开（除非被切换）；设为 false 则默认收起。
+    property bool defaultGroupsExpanded: true
     // Show item names beside the compact pane on hover 紧凑面板悬停时在右侧显示导航项名称
     property bool showCompactItemToolTips: true
     // Delay before a compact item tooltip appears 紧凑项提示显示前的延迟
@@ -79,7 +82,8 @@ NavigationPanelCore {
     // 由扁平模型与展开集合派生的显示行。没有分组时与模型逐项同序一致, 因此既有的
     // 一切按下标工作的行为都不变。
     readonly property var _displayRows:
-        NavigationTree.buildRows(control._safeModel, control._expandedGroups)
+        NavigationTree.buildRows(control._safeModel, control._expandedGroups,
+                                 control.defaultGroupsExpanded)
     // Rows lay out by these; the reveal holds a collapsing tail group in place.
     // 行据此布局; 收起末尾分组时由 reveal 让它留在原位。
     readonly property var _layoutRows: groupReveal.layoutRows

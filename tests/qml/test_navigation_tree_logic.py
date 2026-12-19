@@ -479,6 +479,26 @@ def main() -> int:
         "0:0:2:1",
     )
 
+    # Default-expanded groups: absence from the override map falls back to the
+    # component default, and toggling stores only deviations.
+    # 默认展开: 未记录覆盖的分组回退到组件默认值, 切换只保存偏离默认值的项。
+    check(
+        "default_expanded_groups",
+        """
+        (function(){
+            var m=[{text:"H",isGroup:true},{text:"A",parent:"H"},{text:"T"}];
+            var open=NavTree.buildRows(m,{},true).filter(function(r){return r.visible!==false;});
+            var closed=NavTree.buildRows(m,{H:false},true).filter(function(r){return r.visible!==false;});
+            var next=NavTree.toggledGroups({},"H",true);
+            var back=NavTree.toggledGroups(next,"H",true);
+            var fallback=NavTree.buildRows(m,{},{});
+            return open.length+":"+open[0].expanded+":"+closed.length+":"+closed[0].expanded
+                 +":"+next.H+":"+Object.keys(back).length+":"+fallback.length;
+        })()
+        """,
+        "3:true:2:false:false:0:2",
+    )
+
     if failures:
         print("\nFAILURES:")
         for item in failures:

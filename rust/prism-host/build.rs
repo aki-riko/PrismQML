@@ -103,10 +103,26 @@ fn main() {
     for input in PRISM_INPUTS {
         println!("cargo:rerun-if-changed={}", source_root.join(input).display());
     }
+    // Directory mtime alone is unreliable on Windows; watch every file the
+    // build actually consumes so any C++ edit re-runs this script and every
+    // bin/test relinks against the fresh prism.lib.
+    // Windows 上目录 mtime 不可靠；监视构建实际消费的每个文件，使任何 C++
+    // 改动都重跑本脚本并让所有 bin/test 重新链接新的 prism.lib。
+    for watched in ["cpp/src", "cpp/include"] {
+        let watch_root = source_root.join(watched);
+        if let Ok(entries) = std::fs::read_dir(&watch_root) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    println!("cargo:rerun-if-changed={}", entry.path().display());
+                }
+            }
+        }
+    }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
+    println!("cargo:rerun-if-changed=src/shim_store_facade.cpp");
     println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/shim_router.cpp");
     println!("cargo:rerun-if-changed=src/shim_config.cpp");
@@ -119,7 +135,10 @@ fn main() {
     // a trigger here, editing it leaves cxx's generated output stale.
     // 桥接的列表模型 C++ 声明在该头文件中；缺少触发器时编辑它会让 cxx 的生成
     // 产物陈旧。
-            println!("cargo:rerun-if-changed=src/selfcheck.cpp");
+    println!("cargo:rerun-if-changed=src/shim_task_runner.cpp");
+    println!("cargo:rerun-if-changed=src/shim_task_runner.h");
+    println!("cargo:rerun-if-changed=src/store_qml.rs");
+    println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
     println!("cargo:rerun-if-changed=src/selfcheck_models.cpp");
@@ -133,6 +152,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_url_handler.h");
     println!("cargo:rerun-if-changed=src/shim_updater_runtime.cpp");
+    println!("cargo:rerun-if-changed=src/shim_observability.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
@@ -297,7 +317,15 @@ fn main() {
     // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .files(["src/bridge.rs", "src/bridge_root.rs", "src/bridge_listmodel.rs"])
+        .files([
+            "src/bridge.rs",
+            "src/bridge_root.rs",
+            "src/bridge_listmodel.rs",
+            "src/store_qml.rs",
+            "src/bridge_updater.rs",
+            "src/bridge_services.rs",
+            "src/bridge_observability.rs",
+        ])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
@@ -318,6 +346,12 @@ fn main() {
         builder = builder.qt_module(module);
     }
     let prism_include = cpp_dir.join("include");
+    // cpp/src carries internal headers (e.g. UpdateSlots_p.h) that the host
+    // shim forwards to; expose the same directory the CMake library compiles
+    // from so `#include "UpdateSlots_p.h"` resolves under cc as well.
+    // cpp/src 承载宿主 shim 需要转发的内部头（如 UpdateSlots_p.h）；把它加入
+    // include 路径，使 `#include "UpdateSlots_p.h"` 在 cc 下同样可解析。
+    let prism_internal_include = cpp_dir.join("src");
     // The host shim is plain C++ (no Q_OBJECT), so it is compiled through cc.
     // 宿主 shim 是纯 C++（无 Q_OBJECT），直接经 cc 编译。
     let builder = unsafe {
@@ -325,6 +359,7 @@ fn main() {
             cc.include("src");
             cc.include("examples");
             cc.include(&prism_include);
+            cc.include(&prism_internal_include);
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
@@ -336,6 +371,7 @@ fn main() {
                 cc.file("src/prism_host_android_main.cpp");
             }
             cc.file("src/shim_services.cpp");
+            cc.file("src/shim_store_facade.cpp");
             cc.file("src/shim_models.cpp");
             cc.file("src/shim_router.cpp");
             cc.file("src/shim_config.cpp");
@@ -343,6 +379,15 @@ fn main() {
             cc.file("src/shim_window_events.cpp");
             cc.file("src/shim_rootqml.cpp");
             cc.file("src/shim_listmodel.cpp");
+            cc.file("src/shim_task_runner.cpp");
+            // Crash reporting / diagnostics facade over prism::crash and
+            // prism::obs; default builds link it (no feature gate).
+            // prism::crash 与 prism::obs 之上的崩溃上报/诊断门面；默认构建
+            // 即链接（无 feature 门控）。
+            cc.file("src/shim_observability.cpp");
+            // Prism links the C++ prism library itself, which resolves its own
+            // system dependencies (dlopen among them) at its link line.
+            // prism 库自身链接时解决自己的系统依赖（含 dlopen）。
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

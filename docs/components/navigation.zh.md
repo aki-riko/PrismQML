@@ -155,10 +155,11 @@ w.addPage("pages/Article.qml", "Document", "文章", NavPosition::Top,
 | 指示条 | 落在承载当前页的行上；当前页在折叠分组里时落在其最近的已显示祖先（分组头）上，与 WinUI 一致 |
 | 开合动画 | 与 `ComboBoxTree` 同节奏：被挤动的行滑到新位置，新出现的行就地透明出现、短暂停顿后淡入；箭头同步转动。开合把选中交给另一行时（展开或收起选中页所在分组），指示条按同一节奏滑过去。滚动渐隐的边缘与内容高度随行一起缓动，跨过溢出阈值或滚动中收起时不会出现一帧跳变。末尾分组下方没有可滑动的行，其子项不再停顿，而由缓动的底边擦入擦出 |
 | `groupAnimationEnabled` | 公开属性，默认 `true`；设为 `false` 时开合直接跳变，行不滑动、新行不淡入 |
+| `defaultGroupsExpanded` | 公开属性，默认 `true`：分组初始展开；设为 `false` 时默认收起。逐组 `toggleGroup(modelIndex)` 仍可切换，显式切换结果独立于默认值保存；窗口外壳通过同名属性转发，可在窗口初始化时覆写 |
 | 底部导航项 | 不支持分组：QML / Python 的 `addGroup(..., "bottom")` 与 C++ 的 `NavPosition::Bottom` 都会输出警告并被拒绝，不添加任何行（Python 返回 -1） |
 | `NavigationBar` / `BottomTabBar` | 不支持分组：分组头被过滤掉，页面项按页面顺序平铺 |
 
-展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键），可用 `toggleGroup(modelIndex)` 以程序方式开合。
+展开状态保存在组件的内部属性 `_expandedGroups`（以分组文本为键）；未显式切换过的分组跟随 `defaultGroupsExpanded`（默认展开），可用 `toggleGroup(modelIndex)` 以程序方式开合。
 
 > **为什么要这样设计**：页面栈的 `count` 直接等于 `pageSources.length`，而 `pageSources[index]` 就是页面索引。如果分组头在模型里占了位置却不占页面，页面就会被错位取到相邻页面。让分组头`占模型位、不占页面槽位`，并在两侧各做一次索引换算，是唯一不破坏既有页面路由的做法。
 

@@ -48,7 +48,10 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "runs-on: windows-latest" in text
     assert 'version: "6.10.3"' in text
     assert "setup-python: false" in text
-    assert "--example basic --example gallery --example root_probe --example file_changes --features selfcheck" in text
+    # The workflow folds this command across lines; match the folded form.
+    # workflow 把该命令折行书写；按折叠形态匹配。
+    assert "--example basic --example gallery --example root_probe --example file_changes" in text
+    assert "--bin task_runner_probe --features selfcheck" in text
     assert 'PRISM_HOST_SELFCHECK_SKIP = "tray,models"' in text
     assert 'PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"' in text
     assert "for ($attempt = 1; $attempt -le 3; $attempt++)" in text

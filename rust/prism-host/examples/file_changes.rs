@@ -300,7 +300,7 @@ fn main() {
         .to_string_lossy()
         .into_owned();
 
-    let mut app = App::new(None, Some(config_text.as_str()), Some(false))
+    let mut app = App::new(None, Some(config_text.as_str()), Some(false), None)
         .expect("prism::App construction failed");
     // Surface QML load warnings during development: the inline window QML
     // fails silently otherwise (basic.rs installs the handler inside

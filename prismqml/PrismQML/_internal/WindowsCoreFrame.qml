@@ -22,6 +22,11 @@ Item {
     readonly property var control: targetWindow
 
     // ==================== Content 内容 ====================
+    LeftPaneReveal {
+        id: paneReveal
+        objectName: "leftPaneReveal"
+        host: control
+    }
     // Main window frame. 主窗口框架。
     Rectangle {
         id: windowFrame
@@ -187,6 +192,23 @@ Item {
                                 enableDoubleClickMaximize: true
                             }
 
+                            // Optional pane toggle control 可选面板开关按钮
+                            TitleBarActionButton {
+                                id: leftPaneToggleButton
+
+                                objectName: "leftPaneToggleButton"
+                                visible: control._leftPaneToggleVisible
+                                targetWindow: control
+                                icon: Enums.icon.navigation
+                                buttonWidth: Enums.window.titleBarBackButtonSize
+                                buttonHeight: Enums.window.titleBarBackButtonSize
+                                buttonRadius: Enums.radius.small
+                                anchors.left: parent.left
+                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                onClicked: control.toggleNavigationPane()
+                            }
+
                             // Optional back control 可选返回按钮
                             TitleBarActionButton {
                                 id: leftTitleBackButton
@@ -199,8 +221,10 @@ Item {
                                 buttonWidth: Enums.window.titleBarBackButtonSize
                                 buttonHeight: Enums.window.titleBarBackButtonSize
                                 buttonRadius: Enums.radius.small
-                                anchors.left: parent.left
-                                anchors.leftMargin: control.titleBarLeftMargin
+                                anchors.left: leftPaneToggleButton.visible
+                                    ? leftPaneToggleButton.right : parent.left
+                                anchors.leftMargin: leftPaneToggleButton.visible
+                                    ? Enums.spacing.xs : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 onClicked: control.titleBarBackRequested()
                             }
@@ -210,8 +234,11 @@ Item {
                                 id: leftTitleIcon
 
                                 anchors.left: leftTitleBackButton.visible
-                                    ? leftTitleBackButton.right : parent.left
+                                    ? leftTitleBackButton.right
+                                    : (leftPaneToggleButton.visible
+                                        ? leftPaneToggleButton.right : parent.left)
                                 anchors.leftMargin: leftTitleBackButton.visible
+                                    || leftPaneToggleButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 source: control.windowIcon
@@ -226,12 +253,18 @@ Item {
                                 anchors.left: leftTitleIcon.visible
                                     ? leftTitleIcon.right
                                     : (leftTitleBackButton.visible
-                                        ? leftTitleBackButton.right : parent.left)
+                                        ? leftTitleBackButton.right
+                                        : (leftPaneToggleButton.visible
+                                            ? leftPaneToggleButton.right : parent.left))
                                 anchors.leftMargin: leftTitleIcon.visible
                                     || leftTitleBackButton.visible
+                                    || leftPaneToggleButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
+                                anchors.right: parent.right
+                                anchors.rightMargin: Enums.spacing.m
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: control.windowTitle
+                                elide: Text.ElideRight
                                 font.family: Enums.fontFamily
                                 font.pixelSize: Enums.typography.body
                                 color: Enums.textColor.primary
@@ -241,14 +274,27 @@ Item {
                 }
             }
 
-            // Left panel content container 左侧面板内容容器
+            // Left panel reveal clip and content container 左侧面板揭示裁剪层与内容容器
             Item {
-                id: leftPanelContainer
+                id: leftPanelClip
 
                 anchors.left: parent.left
-                anchors.right: parent.right
                 anchors.top: leftTitleBar.bottom
                 anchors.bottom: parent.bottom
+                width: leftPanel.width * paneReveal.progress
+                visible: control._isLeftLayout
+                clip: true
+
+                // Left panel content container 左侧面板内容容器
+                Item {
+                    id: leftPanelContainer
+
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: leftPanel.width
+                    visible: control._leftPaneExpanded || paneReveal.progress > 0
+                }
             }
         }
 
@@ -262,7 +308,7 @@ Item {
             width: Enums.border.thin
             color: Enums.stateColor.divider
             visible: control._isLeftLayout && control._titleChromeReady
-                && control.panelDividerVisible
+                && control.panelDividerVisible && control._leftPaneExpanded
             z: Enums.zIndex.controls
         }
 
@@ -382,7 +428,10 @@ Item {
 
             objectName: "contentContainer"
             anchors.top: control._isLeftLayout ? parent.top : titleBar.bottom
-            anchors.left: control._isLeftLayout ? verticalDivider.right : parent.left
+            anchors.left: parent.left
+            anchors.leftMargin: control._isLeftLayout
+                ? (leftPanel.width + verticalDivider.width) * paneReveal.progress
+                : 0
             anchors.right: parent.right
             anchors.bottom: parent.bottom
 
@@ -402,6 +451,20 @@ Item {
             border.width: Enums.border.thin
             border.color: Enums.borderColor
             z: Enums.zIndex.controls
+        }
+
+        // Left panel divider drag handle. 左栏分隔拖拽手柄。
+        LeftPanelResizeHandle {
+            objectName: "leftPanelResizeHandle"
+            targetWindow: control
+            anchors.left: verticalDivider.horizontalCenter
+            anchors.leftMargin: -width / 2
+            anchors.top: parent.top
+            anchors.topMargin: control.titleBarHeight
+            anchors.bottom: parent.bottom
+            visible: control._isLeftLayout && control._leftPanelResizable
+                && control._leftPaneExpanded
+            z: Enums.zIndex.controlsAbove
         }
     }
 

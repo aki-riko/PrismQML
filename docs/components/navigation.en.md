@@ -155,10 +155,11 @@ Behaviour and limits:
 | Indicator | Sits on the row carrying the current page; when that page is inside a collapsed group it sits on the nearest displayed ancestor (the group header), as in WinUI |
 | Toggle animation | Same rhythm as `ComboBoxTree`: displaced rows glide to their new slot, new rows appear in place and fade in after a short pause; the chevron turns with them. When a toggle hands the selection to another row (opening or closing the selected page's group), the indicator glides there on the same rhythm. The scroll-fade edges and the content height ease with the rows, so crossing the overflow threshold or collapsing while scrolled never jumps in one frame. The last group has no rows below it to glide, so its children skip the pause and the eased bottom edge wipes them in and out |
 | `groupAnimationEnabled` | Public property, default `true`; with `false` a toggle jumps straight to the new layout: rows do not glide and new rows do not fade in |
+| `defaultGroupsExpanded` | Public property, default `true`: groups start expanded; set to `false` to start them collapsed. Per-group `toggleGroup(modelIndex)` still toggles, and explicit toggles are stored independently of the default; window shells forward the same property so it can be overridden at window initialization |
 | Bottom items | No grouping: QML / Python `addGroup(..., "bottom")` and C++ `NavPosition::Bottom` log a warning and are rejected, adding nothing (Python returns -1) |
 | `NavigationBar` / `BottomTabBar` | No grouping: group headers are filtered out and page items are listed flat in page order |
 
-Expansion state lives in the internal `_expandedGroups` property, keyed by group text, and can be driven with `toggleGroup(modelIndex)`.
+Expansion state lives in the internal `_expandedGroups` override map, keyed by group text; groups that were never toggled follow `defaultGroupsExpanded` (expanded by default), and `toggleGroup(modelIndex)` toggles a group programmatically.
 
 > **Why it works this way**: the page stack's `count` is exactly `pageSources.length`, and `pageSources[index]` *is* the page index. If a header occupied a model position but not a page, every later page would resolve to its neighbour. Letting headers "take a model row but no page slot", with one index conversion on each side, is the only shape that leaves existing page routing untouched.
 
