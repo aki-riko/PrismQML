@@ -341,6 +341,14 @@ if(PRISM_BUILD_TESTS)
     # C++ library.
     qt_add_executable(prism_test_observability tests/test_observability.cpp)
     target_link_libraries(prism_test_observability PRIVATE prism)
+    # The read case asserts the directory it is handed exists, and nothing on
+    # the product path creates it (CrashReporter only makes the per-application
+    # one under AppLocalDataLocation). Create it at configure time so the test
+    # observes a directory rather than an absent path.
+    # read 用例断言收到的目录存在，而产品路径上无人创建它（CrashReporter 只建
+    # AppLocalDataLocation 下的应用专属目录）。在 configure 期创建，使该用例
+    # 观察到一个目录而非一条不存在的路径。
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/prism-test-observability-db")
     prism_add_cpp_test(
         prism_test_observability prism_test_observability offscreen
         read "${CMAKE_CURRENT_BINARY_DIR}/prism-test-observability-db")
