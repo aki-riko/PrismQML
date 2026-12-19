@@ -6,10 +6,12 @@
 //
 // Modes (passed as the first argument by scripts/test_process.py):
 // 模式（由 scripts/test_process.py 以第一个参数传入）：
-//   read <databaseDir>  verify the database directory exists and report
-//                       its file count (the dump may still be pending).
-//                       The genuine fault-death path lives in the Rust
-//                       integration suite (tests/observability.rs).
+//   read               install through prism::crash with the runtime override
+//                      and verify the reporter resolved its own database
+//                      directory. The genuine fault-death path lives in the
+//                      Rust integration suite (tests/observability.rs).
+//   read <databaseDir> legacy form; the directory argument is unused now that
+//                     the case resolves the path itself.
 //   observer            in-process Qt message handler + listener checks.
 // The runtime files must be staged beforehand with
 // scripts/build_crash_runtime.py and PRISM_CRASH_RUNTIME_DIR exported to
@@ -55,19 +57,39 @@ void applyRuntimeOverride(const QString &directory) {
     qputenv("PRISM_CRASH_RUNTIME_DIR", QFile::encodeName(directory));
 }
 
-// Verify the database directory resolves and report its file count. The
-// dump lands asynchronously, so zero files is reported but not failed here;
-// the Rust integration suite owns the polling assertion.
-// 验证数据库目录可解析并报告文件数。转储异步落盘，故此处零文件只报告不判
-// 失败；轮询断言由 Rust 集成套件负责。
+// Exercise the product path instead of inspecting a path handed in by CMake:
+// install through prism::crash with the runtime override applied, then assert
+// the reporter resolved a database directory of its own and report what it
+// holds. Checking a directory CMake created would verify nothing about the
+// product code.
+// 走产品路径而非检查 CMake 传来的路径：应用运行时覆盖后调 prism::crash 安装，
+// 再断言上报器自己解析出了数据库目录并报告其内容。若只检查 CMake 建好的目录，
+// 产品代码什么都没被验证到。
 int runReadMode(const QStringList &arguments) {
-    const QString database = arguments.value(1);
-    QDir dir(database);
+    // Only override when a directory was actually passed: the environment
+    // already carries PRISM_CRASH_RUNTIME_DIR from CI, and writing an empty
+    // string over it would hide the staged runtime.
+    // 仅在确实传了目录时覆盖：环境里已有 CI 导出的 PRISM_CRASH_RUNTIME_DIR，
+    // 用空串盖掉它会找不到暂存的运行时。
+    const QString runtime = runtimeDirFor(arguments);
+    if (!runtime.isEmpty())
+        applyRuntimeOverride(runtime);
+    // databaseDirectory() refuses an unnamed or shared-fallback application
+    // (see CrashReporter.cpp), so this probe needs its own identity first.
+    // databaseDirectory() 会拒绝未命名或共用回退名的应用（见 CrashReporter.cpp），
+    // 故本探针须先有自己的身份。
+    QCoreApplication::setApplicationName(QStringLiteral("PrismObservabilityProbe"));
+    const bool installed = prism::crash::install(prism::crash::Options{});
+    const QString database = prism::crash::databaseDirectory();
+    CHECK(installed, "install 返回 true");
+    CHECK(!database.isEmpty(), "databaseDirectory 非空");
+    const QDir dir(database);
     CHECK(dir.exists(), "数据库目录存在");
     // Print on stdout as well: ctest harnesses read markers from stdout and
     // qInfo may be filtered before any handler is installed.
     // 同时向 stdout 打印：ctest 框架从 stdout 读标记，且任何处理器安装前
     // qInfo 可能被过滤。
+    std::printf("PRISM_OBSERVABILITY_READ_DB=%s\n", database.toLocal8Bit().constData());
     std::printf("PRISM_OBSERVABILITY_READ_DB_EXISTS=%d\n", dir.exists() ? 1 : 0);
     std::fflush(stdout);
     qInfo() << "PRISM_OBSERVABILITY_READ_FILES=" << dir.entryList(QDir::Files).size()
