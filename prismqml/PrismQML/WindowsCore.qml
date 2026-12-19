@@ -315,13 +315,13 @@ Window {
         nativeWindowStartup.start()
         profileTime("nativeWindowStartup.start")
         // ButtonSurface creates ButtonGlow.qml imperatively on first glow. Preload
-        // its QML before any page switch can overlap a background page load: a
-        // synchronous compile while the async page loader holds the type-loader
-        // lock stalls the GUI thread for the whole page compile.
+        // its QML asynchronously before any page switch can overlap a background
+        // page load: compiling it on the GUI thread would block the main thread or
+        // stall while the async page loader holds the type-loader lock.
         // ButtonSurface 首次发光时用 Qt.createComponent 创建 ButtonGlow.qml。在任何
-        // 切页可能和后台页面加载重叠之前预加载它: 后台加载持有类型加载器锁时,
-        // GUI 线程的同步编译会一直阻塞到整次页面编译结束。
-        Qt.createComponent(Qt.resolvedUrl("controls/buttons/Button/_internal/ButtonGlow.qml"))
+        // 切页可能和后台页面加载重叠之前异步预加载它: 在主线程编译会阻塞主线程,
+        // 或与后台页面加载持有的类型加载器锁相撞而卡住。
+        Qt.createComponent(Qt.resolvedUrl("controls/buttons/Button/_internal/ButtonGlow.qml"), Component.Asynchronous)
         _resizeHandlesTimer.start()
         profileTime("_resizeHandlesTimer.start")
     }
