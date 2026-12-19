@@ -251,17 +251,35 @@ void checkGeneratedRows(QObject *root) {
               == QStringLiteral("page_4"),
           "底部功能项的 key 为 page_4");
 
-    // Collapsed groups hide resolved children, so a child that is not a display
-    // row proves NavigationTree found its parent instead of orphaning it.
-    // 收起的分组隐藏已解析的子项; 子项不在显示行中, 说明 NavigationTree 找到了父项而非孤儿。
+    // Groups default to expanded (NavigationView.defaultGroupsExpanded, see
+    // 45543884), so each child appears as a depth-1 display row whose `parent`
+    // is its header's text -- proof NavigationTree hung it under the group
+    // instead of orphaning it at top level.
+    // 分组默认展开(NavigationView.defaultGroupsExpanded, 见 45543884), 子项以
+    // depth>=1 的显示行出现且 `parent` 等于分组头文本——说明 NavigationTree 把
+    // 它挂到了分组之下, 而不是沦为顶层孤儿。
     const QVariantList rows = qmlList(
         objectProperty(root, "navigationView")->property("_displayRows"));
     CHECK(rowFor(rows, 0).value(QStringLiteral("hasChildren")).toBool(),
           "翻译分组头在导航中拥有子项");
-    CHECK(rowFor(rows, 1).isEmpty(), "翻译子项挂在分组头下, 不是顶层孤儿");
+    const QVariantMap translatedChildRow = rowFor(rows, 1);
+    CHECK(!translatedChildRow.isEmpty(), "翻译子项出现在显示行中(分组默认展开)");
+    CHECK(translatedChildRow.value(QStringLiteral("depth")).toInt() >= 1,
+          "翻译子项显示行 depth >= 1, 挂在分组头之下");
+    CHECK(!translatedChildRow.value(QStringLiteral("parent")).toString().isEmpty()
+              && translatedChildRow.value(QStringLiteral("parent")).toString()
+                     == rowFor(rows, 0).value(QStringLiteral("text")).toString(),
+          "翻译子项的 parent 等于分组头文本, 不是顶层孤儿");
     CHECK(rowFor(rows, 2).value(QStringLiteral("hasChildren")).toBool(),
           "字面分组头在导航中拥有子项");
-    CHECK(rowFor(rows, 3).isEmpty(), "字面子项挂在分组头下, 不是顶层孤儿");
+    const QVariantMap literalChildRow = rowFor(rows, 3);
+    CHECK(!literalChildRow.isEmpty(), "字面子项出现在显示行中(分组默认展开)");
+    CHECK(literalChildRow.value(QStringLiteral("depth")).toInt() >= 1,
+          "字面子项显示行 depth >= 1, 挂在分组头之下");
+    CHECK(!literalChildRow.value(QStringLiteral("parent")).toString().isEmpty()
+              && literalChildRow.value(QStringLiteral("parent")).toString()
+                     == rowFor(rows, 2).value(QStringLiteral("text")).toString(),
+          "字面子项的 parent 等于分组头文本, 不是顶层孤儿");
 }
 
 // Bottom clicks report the same page index addPage returned.
