@@ -429,7 +429,18 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          $env:PRISM_CRASH_RUNTIME_DIR = ".artifacts/cpp/sentry-native/runtime"
+          # Absolute path: CrashReporter resolves PRISM_CRASH_RUNTIME_DIR against
+          # the process working directory, and prism_add_cpp_test does not set
+          # WORKING_DIRECTORY, so ctest launches the executable inside the build
+          # tree. A repo-relative value would resolve to
+          # <build dir>/.artifacts/cpp/sentry-native/runtime and install would
+          # report a missing runtime.
+          # 用绝对路径：CrashReporter 按进程当前工作目录解析
+          # PRISM_CRASH_RUNTIME_DIR，而 prism_add_cpp_test 未设 WORKING_DIRECTORY，
+          # ctest 会在构建树内启动可执行文件。仓库相对值会被解析成
+          # <构建目录>/.artifacts/cpp/sentry-native/runtime，install 遂报运行时缺失。
+          $env:PRISM_CRASH_RUNTIME_DIR =
+            Join-Path $PWD ".artifacts/cpp/sentry-native/runtime"
           ctest --test-dir .artifacts/cpp/ci-observability -R "prism_test_observability(_read|_observer)?$" --output-on-failure
 
   # ==================== Android arm64 ====================
