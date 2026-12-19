@@ -23,6 +23,7 @@
 #include <QSet>
 #include <QStandardPaths>
 
+#include <ctime>
 #include <mutex>
 
 #if defined(_WIN32)
@@ -59,7 +60,7 @@ struct SentrySymbols {
     void (*setPathUtf8)(void *, const char *);       // ..._path (POSIX)
     void (*setBool)(void *, int);                    // auto_session_tracking etc.
     void (*setSizeT)(void *, size_t);                // cache_max_items/_size
-    void (*setInt64)(void *, long long);             // cache_max_age
+    void (*setMaxAge)(void *, time_t);               // cache_max_age
     int (*init)(void *);
     void (*close)();
 };
@@ -253,8 +254,14 @@ bool install(const Options &options) {
     void *keepSetter = resolve("sentry_options_set_cache_keep");
     symbols.setSizeT = symbolAs<void (*)(void *, size_t)>(resolve(
             "sentry_options_set_cache_max_items"));
-    symbols.setInt64 =
-            symbolAs<void (*)(void *, long long)>(resolve(
+    // Copy the header's signature verbatim (sentry.h :2041-2042 takes time_t):
+    // spelling it long long happened to match on every current target because
+    // time_t is 64-bit everywhere, but that is an ABI coincidence, not a
+    // contract.
+    // 照抄头文件签名（sentry.h :2041-2042 取 time_t）：写成 long long 只是在
+    // 当前各目标上碰巧一致（time_t 处处为 64 位），那是 ABI 巧合而非契约。
+    symbols.setMaxAge =
+            symbolAs<void (*)(void *, time_t)>(resolve(
                     "sentry_options_set_cache_max_age"));
     void *sizeSetter = resolve("sentry_options_set_cache_max_size");
     symbols.setBool =
@@ -269,7 +276,7 @@ bool install(const Options &options) {
     // 判会让该平台上每次安装都失败。
     const bool missingSymbol = symbols.optionsNew == nullptr
             || symbols.setBool == nullptr || symbols.setSizeT == nullptr
-            || symbols.setInt64 == nullptr || symbols.init == nullptr
+            || symbols.setMaxAge == nullptr || symbols.init == nullptr
 #if defined(_WIN32)
             || symbols.setPathUtf16 == nullptr
 #else
@@ -306,7 +313,7 @@ bool install(const Options &options) {
     symbols.setBool(opts, 0);
     symbolAs<void (*)(void *, int)>(keepSetter)(opts, kCacheKeepAlways);
     symbols.setSizeT(opts, static_cast<size_t>(options.maxReports));
-    symbols.setInt64(opts, static_cast<long long>(options.maxAgeDays) * kSecondsPerDay);
+    symbols.setMaxAge(opts, static_cast<time_t>(options.maxAgeDays) * kSecondsPerDay);
     symbolAs<void (*)(void *, size_t)>(sizeSetter)(
             opts, static_cast<size_t>(options.maxSizeMb)
                           * static_cast<size_t>(kBytesPerMb));
