@@ -68,7 +68,7 @@ fn main() {
     // The App creates the Qt application and initializes ConfigManager for the
     // same path; the facade below re-attaches without changing the config.
     // App 创建 Qt 应用并以同一路径初始化 ConfigManager；下面的门面只重新挂接。
-    let app = match App::new(None, Some(&config_path), Some(true)) {
+    let app = match App::new(None, Some(&config_path), Some(true), None) {
         Ok(app) => app,
         Err(error) => fail(&format!("App::new failed: {error}")),
     };

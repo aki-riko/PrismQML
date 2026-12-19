@@ -310,4 +310,23 @@ QQuickItem *Window::findChildByName(const QString &name) const {
     return findRec(root);
 }
 
+// 公开的建页/查页门面。ensurePageVisible 复用 ensurePageCreated 的全部路径
+// (槽位解析、容器定位、组件加载、父对象设置), 因此与导航触发的懒加载完全同形。
+// Public create/query facade. ensurePageVisible reuses every step of
+// ensurePageCreated (slot resolution, container location, component load,
+// parenting), so a page created here is identical to one created by
+// navigation-triggered lazy loading.
+bool Window::ensurePageVisible(int index) {
+    if (!m_root || index < 0)
+        return false;
+    ensurePageCreated(index);
+    return m_pages.contains(index);
+}
+
+bool Window::hasPage(int index) const {
+    if (index < 0)
+        return false;
+    return m_pages.contains(index);
+}
+
 }  // namespace prism

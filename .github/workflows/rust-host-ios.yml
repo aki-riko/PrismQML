@@ -153,9 +153,9 @@ jobs:
           # rustc must not link the iOS executable directly — that picks the
           # Qt package's device slice and ld reports iOS vs iOS-simulator).
           cargo build --manifest-path rust/prism-host/Cargo.toml --release \
-            --target x86_64-apple-ios --lib
+            --features ios-probe --target x86_64-apple-ios --lib
           cargo rustc --manifest-path rust/prism-host/Cargo.toml --release \
-            --target x86_64-apple-ios --lib --crate-type staticlib
+            --features ios-probe --target x86_64-apple-ios --lib --crate-type staticlib
           test -f .artifacts/rust/target/x86_64-apple-ios/release/libprismqml.a
 
       # 取证：Qt iOS 包的切片究竟为哪种模拟器编（CI 证据：ld 报

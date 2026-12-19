@@ -81,6 +81,18 @@ public:
                               const QString &currentVersion,
                               const QString &assetKeyword = QStringLiteral("Setup"));
 
+    // 与上者相同,但显式指定安装策略 ("in_place" 或 "dual_slot",对应 Python
+    // Updater 构造参数 install_strategy)。非法值告警并按默认 "in_place" 处理,
+    // 与 C++ API 面一贯的告警回退一致 (Python 抛 ValueError)。
+    // Same as above but with an explicit installer strategy ("in_place" or
+    // "dual_slot", mirroring Python's install_strategy constructor argument).
+    // An invalid value warns and falls back to the default "in_place", unlike
+    // Python which raises ValueError.
+    Updater *enableAutoUpdateWithStrategy(const QString &repo,
+                                          const QString &currentVersion,
+                                          const QString &assetKeyword,
+                                          const QString &installStrategy);
+
     // 逃生口: 直接拿底层引擎/应用 (镜像 Python engine / qapp 属性)
     QQmlApplicationEngine *engine() const { return m_engine.get(); }
     QApplication *qapp() const { return m_app.get(); }

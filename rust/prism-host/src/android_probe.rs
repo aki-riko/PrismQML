@@ -156,7 +156,7 @@ mod tests {
 fn run_android_probe() -> i32 {
     let passed: Rc<Cell<usize>> = Rc::new(Cell::new(0));
 
-    let mut app = match App::new(Some("qrc:/qt/qml"), None, None) {
+    let mut app = match App::new(Some("qrc:/qt/qml"), None, None, None) {
         Ok(app) => {
             emit("app", true);
             passed.set(1);

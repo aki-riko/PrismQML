@@ -21,6 +21,7 @@ include = [
     "src/**",
     "qml/AndroidProbePage.qml",
     "examples/basic.rs",
+    "examples/page_queue_check.rs",
     "examples/consumer_factory.cpp",
     "examples/consumer_factory.h",
     "vendor/**",
@@ -46,6 +47,11 @@ cmake = "0.1"
 # The real-window self-check is a test tool; keep it out of the default API.
 # 真实窗口自检属于测试工具，默认 API 不暴露。
 selfcheck = []
+# The iOS probe executable needs real QObject pointers across its C ABI, not
+# handle-table ids; the raw-pointer accessor stays gated behind this feature.
+# iOS 探针可执行体的 C ABI 需要真实 QObject 指针而非句柄表 id；裸指针访问器
+# 以此 feature 为门控。
+ios-probe = []
 
 # CI requires a warning-free Rust build; deny warnings for this package's
 # targets only, so third-party dependency warnings stay out of the policy.
@@ -59,12 +65,31 @@ warnings = "deny"
 name = "basic"
 required-features = ["selfcheck"]
 
+# Stage-2 queued page creation acceptance, compiled into the `basic` example
+# through its own module declaration. Declared so Cargo does not also treat the
+# file as a standalone example target with no main().
+# 阶段二排队建页验收，经 basic 自己的模块声明编进该示例。显式声明可避免 Cargo
+# 同时把它当作没有 main() 的独立示例目标。
+[[example]]
+name = "page_queue_check"
+path = "examples/page_queue_check.rs"
+crate-type = ["lib"]
+required-features = ["selfcheck"]
+
 # Rust gallery mirror of cpp/gallery/main.cpp. The CI smoke mode reads the
 # selfcheck-only warning counter; interactive mode does not touch it.
 # C++ gallery（cpp/gallery/main.cpp）的 Rust 镜像。CI 冒烟模式读取仅
 # selfcheck 提供的告警计数；交互模式不触碰。
 [[example]]
 name = "gallery"
+required-features = ["selfcheck"]
+
+# R5 self-check example: loads a Gitora-shaped application root QML through
+# load_root and drives window control + value context properties from Rust.
+# R5 自检示例：经 load_root 加载仿 Gitora 的应用根 QML，并从 Rust 驱动窗口控制
+# 与值类型上下文属性。
+[[example]]
+name = "root_probe"
 required-features = ["selfcheck"]
 
 # The model probe creates its database with the selfcheck QtSql helper.

@@ -54,10 +54,18 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
 1. **iOS 真机未验证**：没有 iOS 设备，iOS 只在模拟器上实跑；Android 真机
    只验证了一台 arm64-v8a 设备（OnePlus PKG110，Android 17），且为手动验证，
    CI 无真机门禁，后续提交不会自动复验。
-2. **能力面窄于 Python 宿主**：只能经 `create_window` 生成的外壳加页面，不能加载
-   应用自己的根 QML；上下文属性只能注册 QObject；没有任务池与桌面打包模板。已有
-   PySide6 应用（如自带 `main.qml` 的）不能直接迁移。crate 构建仍需自备 Qt SDK，
-   入门文档见 `rust/prism-host/README.md`。
+2. **能力面仍窄于 Python 宿主（部分补齐）**：应用自有根 QML（`load_root`）、
+   值类型上下文属性（`register_context_*`）、自定义根的窗口控制
+   （`window_control`）与 QApplication 级接口（`process_events` 与应用名/版本/
+   组织/显示名）已于阶段 1 补齐（分支 `claude/rust-parity-1-15793c`，R5 自检
+   `examples/root_probe.rs` 进 CI 门禁），自带 `main.qml` 的 PySide6 应用
+   （如 Gitora）的迁移阻塞已解除。阶段 2 补齐了宿主外壳窗口的 Python 对齐
+   接口（`add_overlay` / `content_item` / `set_language` / Mica 开关 / 懒加载
+   / 排队建页一组 / `current_index` / `show_splash` / 壳窗口的 `window_control`）、
+   托盘增补、更新器双槽安装策略与 Store 的 QML 门面（`register_qml`），差异
+   逐项记在 `rust/prism-host/README.md` 的 API 表。剩余缺口：任务池、崩溃
+   上报、桌面打包模板（阶段 3–5）。crate 构建仍需自备 Qt SDK，入门文档见
+   `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
    不是可分发应用模板；签名、图标、包配置均未产品化。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，
@@ -449,5 +457,15 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
       `GALLERY_SHUTDOWN ok`、退出码 0（3b21a2e7，run 49961205624 与
       49961205549；拆解崩溃修复见第六节第 11 条）；`PRISM_GRAB` 抓图未实现
       （见 1.3 节第 5 条）；
+- [ ] 页面预热调度下沉 C++：Rust 宿主的 `queue_page_creation` 把索引排进队列，实际建页由 C++
+      `prism::Window::ensurePageVisible` 完成，触发点是 `pump_events` 开头的一次冲刷——Rust 宿主没有
+      自己的定时器，调用方驱动的事件循环就是唯一的调度器。因此缺少 Python `_page_prewarm.py` 的帧预算
+      调度（QTimer 排程、`perf_counter` 预算核算、在途索引与超时计数）。统一两者需把该调度搬进
+      `prism::Window`，届时 Python 侧改为转发才不算分裂；阶段 2 按裁决保留 Rust 侧薄实现并改名如实
+      描述（`queue_page_creation` / `create_queued_page_now` / `flush_queued_page_creation` /
+      `has_page_created` / `cancel_queued_page_creation` / `queued_page_creation_state`），
+      差异见 `rust/prism-host/README.md`。
+- [ ] 原生快速启动画面：Python `fast_splash.py` 在 QML 引擎加载前弹出原生启动画面，Rust/C++ 宿主均无对应
+      实现（`show_splash` / `set_splash_enabled` 走的是 `prism::Window::setSplash`，属另一子系统）。
 - [ ] 发布形态（crate 发布、入门文档、移动端应用模板）；
 - [x] 跨平台构建（WASM）：编译、链接与浏览器运行已复验，ConfigManager 与 IDBFS 持久化已修复，体积优化已产品化（217aa128）；托盘菜单已由用户真实输入验证 Esc 关闭与鼠标移动后外部点击关闭；点击菜单项后文本左移已修复（556f46d5），非 Basic `*styleimplplugin` 已移除（f2d824f0），首载异常态 20 次未能复现，点击透明阴影边距关闭已修复（64a989db，5/5 实测）；Particles 已确认未链入。

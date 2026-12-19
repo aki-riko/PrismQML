@@ -27,6 +27,12 @@ public:
     // 是否已有实例在运行 (true = 本进程是第二实例, 应退出)
     bool isRunning() const { return m_isRunning; }
 
+    // The application id this guard was constructed with, mirroring Python's
+    // SingleInstance.app_id property. Read-only accessor, additive only.
+    // 构造时传入的应用唯一标识，镜像 Python 的 SingleInstance.app_id 属性。
+    // 只读访问器，纯增补。
+    QString appId() const { return m_appId; }
+
 signals:
     void secondInstanceStarted();
 

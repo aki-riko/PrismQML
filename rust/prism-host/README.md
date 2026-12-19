@@ -201,6 +201,64 @@ unsafe {
 - 注册后引擎接管所有权；调用方不得再删除对象。
 - 库自身不再定义任何 QObject；`HostBackend` 已移到示例，作为下游用法示范。
 
+## 应用自有根 QML（仿 Gitora 迁移路径）
+
+自带 `main.qml` 的应用（根对象是 `QtObject`，内部创建 `Fluent.Windows`，把
+覆盖层挂到 `window.contentItem`）不需要 `create_window`：
+
+```rust
+let mut app = prismqml::App::new(None, Some(config), Some(false))?;
+
+// 值类型上下文属性必须在加载根之前注册（QML 在加载期解析它们）。
+// 每个 register_context_* 返回 bool：同名已持有其他值类型时为 false。
+// Each register_context_* returns bool: false when the name already holds
+// another value type.
+assert(app.register_context_map("AppInfo", &[("app.name", "my-app")]));
+assert(app.register_context_string_list("AppIconsDir", &["/icons"]));
+assert(app.register_context_string("FluentIconsDir", "/icons/fluent"));
+assert(app.register_context_bool("AppTraceEnabled", true));
+assert(app.register_context_i32("AppBuildNumber", 1));
+assert(app.register_context_f64("AppScaleFactor", 1.0));
+
+// 经 engine()->load() 加载根文档，拿到不透明根句柄。
+let root: prismqml::QmlObject = app.load_root(r"D:\app\main.qml")?;
+let window = root.find_child_by_name("mainWindow");      // Option<QmlObject>，按 objectName 递归查找
+root.invoke("activateWindow");                           // 无参元对象调用 -> bool
+root.invoke_string("setTitle", "x");                     // 字符串/整数/布尔参数同理
+if let Some(holder) = window {
+    app.set_property_string(&holder, "marker", "r");     // 属性写入（bool/i32/f64/String）
+    assert_eq!(holder.property_string("marker").as_deref(), Some("r")); // 读取为 Option<T>
+}
+
+// 对自定义根窗口用同一组 Python Window 兼容控制。
+let mut control = app.window_control(&root);
+control.activate();
+control.show_maximized();
+```
+
+- `QmlObject` 是不透明句柄：只能由宿主函数构造（`load_root` / `find_child_by_name`
+  / `child_at` / `root_object`），外部无法从裸地址伪造。shim 侧每个句柄背后是
+  `QPointer<QObject>` 加单调递增 id；对象销毁或 App drop 后，该句柄的每次调用都
+  失败（`is_alive()` 为 false、`property_*` 为 `None`、`invoke*` 为 `false`）而
+  不是触碰已释放内存。`QmlObject::destroy()` 经句柄表直接释放对象，供自检与
+  嵌入式生命周期管理使用。
+- `invoke*` 经 `QMetaObject::invokeMethod` 以单个 `QVariant` 参数匹配任意单参数
+  QML 方法；方法不存在或调用失败返回 `false`。返回值本身经属性 getter 读取
+  （QML 方法可先写属性）。注意：带必填参数的 QML 函数（如 `function f(a, b)`）
+  不匹配单参数调用，返回 `false`；可选参数（`function f(a)`）可以。
+- 同名上下文属性已持有其他类型时再次注册返回 `false`，不悄悄改类型。
+- `window_control` 每次调用都重新在句柄之下遍历 QObject 子对象定位
+  `QQuickWindow`，因此 QtObject 根内含 `Fluent.Windows` 时无需任何 C++ 转换，
+  取句柄时窗口尚未创建也可以。`close` 直接接受关闭；该路径暂无 Rust 侧
+  `on_closing` 回调。
+- 外壳的 `windowTitle` 属性会同步到原生 `QWindow::title`
+  （`WindowsCore.qml` 的 `title: windowTitle`），改名走该属性即可。
+- QApplication 级：`process_events`、`set_application_name` /
+  `set_application_version` / `set_organization_name` /
+  `set_application_display_name` 与对应回读（`application_name` 等）。
+- 真实窗口验收见 `examples/root_probe.rs` + `qml/AppRootProbe.qml`（R5 自检，
+  CI 门禁 `ROOT_SELFCHECK_OK`）。
+
 ## API 最小集合
 
 | Rust | 对应 `prism` |
@@ -255,6 +313,19 @@ unsafe {
 | `Icon::path` / `get_path` / `is_valid` / `resolve_color` / `set_resource_root` | `prism::Icon` |
 | `Window::on_current_page_changed` | 新增 C++ 公共回调 API（对标 Python `currentIndexChanged`） |
 | `selfcheck::callback_hit` / `warning_count` / `create_model_probe_database` | 自检计数器与测试库（仅 `selfcheck` feature） |
+| `App::load_root(url)` → `QmlObject`（`is_alive` / `destroy` / `find_child_by_name` / `child_at` / `child_count` / `object_name` / `invoke*` / `property_*`；`App::find_item` / `item_property_bool` / `root_object` 同返回 `Option<QmlObject>`） | `App::engine()->load()` + `QObject::children()` + `QMetaObject::invokeMethod` + `QObject::property`，句柄经 shim 句柄表的 `QPointer` 保活 |
+| `App::set_property_bool/i32/f64/string` | `QObject::setProperty` |
+| `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
+| `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
+| `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
+| `Window::add_overlay(OverlaySource)` / `content_item` / `set_language` / `set_mica_effect_enabled` / `is_mica_effect_enabled` / `set_lazy_loading` / `set_lazy_loading_style` / `queue_page_creation` / `create_queued_page_now` / `flush_queued_page_creation` / `has_page_created` / `cancel_queued_page_creation` / `queued_page_creation_state` / `current_index` / `pump_events` / `show_splash` / `set_splash_enabled` | Python `WindowCompatMixin` 同名方法（阶段 2）。命名与语义差异见下四行 |
+| `Window::queue_page_creation(index)` / `create_queued_page_now(index)` / `flush_queued_page_creation()` / `has_page_created(index)` / `cancel_queued_page_creation(index)` / `queued_page_creation_state()` | Python `_page_prewarm.py` 的 `prewarmPage` / `cancelPagePrewarm` / `pagePrewarmState`。**刻意不同名**：排队索引由 C++ `prism::Window::ensurePageVisible` 真正建页（`prism_host_shim.cpp` 转发），触发点是 `pump_events` 开头的一次冲刷——Rust 宿主没有自己的定时器，调用方驱动的事件循环就是唯一的调度器，因此没有 Python 的帧预算调度（`_schedule_page_prewarm` 的 QTimer 排程、`perf_counter` 预算核算、`_page_prewarm_in_flight`/`budgetMs`/`overrunCount` 状态一概没有）。状态类型因此只报告懒加载开关与排队索引两个字段，是 Python 字典的子集。统一两者需把调度下沉到 C++ `prism::Window`，列为后续待办（见 `docs/rust-host-plan.md`） |
+| `Window::show_splash()` / `set_splash_enabled(bool)` | 转发 `prism::Window::setSplash(true/false, …)` 与 `setTranslatedSplash`，语义与 Python `window_core.showSplash` / `setSplash` 一致（配置图标/标题/副标题并确保开启）。Python 另有的 `fast_splash.py` 原生快速启动画面（QML 引擎加载前弹出）为 **Python 独有**，本宿主无对应实现 |
+| `Store::bind_qml(key)` → QML 上下文无关的绑定对象（`key` 常量属性、携带 notify 的 `value` 属性、`close()`）；`snapshot()` 返回单个 map | Python `Store.bind(key)` 与 `StoreObject.snapshot()`（阶段 2）。`snapshot` 在 C++ shim 里组装 `QMap<QString,QVariant>` 后一次过界，不再是平行的键/值列表；绑定对象由 cxx-qt 生成并按 (store, key) 缓存，与 Python 的按键绑定缓存同形 |
+| `SystemTray` 的 `tool_tip` 回读 / `is_visible` / `set_visible` / `supports_messages` / `set_action_text` / `update_action` / `remove_action` / `clear_actions` / `add_submenu` / `show_info` / `show_warning` / `show_error_message` / `on_about_to_show` | `prism::SystemTrayIcon` 与 QML 菜单同名方法（阶段 2）。差异：`supports_messages` 直接转发 `QSystemTrayIcon::supportsMessages()`，当前平台返回 false |
+| `Updater` 的 `install_strategy` / `enable_auto_update_with_strategy` / `stage_installer_for_next_launch` / `supports_release_cache` / `set_require_artifact_digest` | Python `Updater` 同名成员（阶段 2）。差异：`supports_release_cache` 如实返回 false——C++ 侧没有发布缓存，Python 宿主返回 true |
+| `SingleInstance::app_id` / `try_lock` / `unlock` / `on_activate_requested` | `prism::SingleInstance`（阶段 2）。差异：`on_activate_requested` 连到现有的 `secondInstanceStarted` 信号，没有 Python `_single_instance.py` 的 ack 握手 |
+| `Store::register_qml(app, name)` → QML 上下文属性（门面 invokable `value(key)` / `setValue(key, value)`、信号 `changed(key, newValue, oldValue)`）；`snapshot()` | Python `Store.as_qml()` + `StoreObject`（阶段 2）。快照经 C++ shim 组装 `QMap<QString,QVariant>` 一次过界，与 Python 的 QVariantMap 返回同形 |
 
 ### 托盘（R4-B）
 

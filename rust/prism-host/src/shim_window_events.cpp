@@ -11,6 +11,11 @@
 #include "prism_host_shim.h"
 
 #include "prismqml/src/bridge.cxxqt.h"
+// The window callbacks invoked here are declared in bridge_services' bridge
+// module now, so their generated C++ structs live there.
+// 此处调用的窗口回调现已声明在 bridge_services 的桥接模块中，其生成的 C++
+// 结构体也只在那里。
+#include "prismqml/src/bridge_services.cxxqt.h"
 
 #include "prism/Window.h"
 

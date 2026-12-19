@@ -48,13 +48,33 @@ def test_selfcheck_runs_three_attempts_with_expected_skips():
     assert "runs-on: windows-latest" in text
     assert 'version: "6.10.3"' in text
     assert "setup-python: false" in text
-    assert "--example basic --example gallery --features selfcheck" in text
+    assert "--example basic --example gallery --example root_probe --features selfcheck" in text
     assert 'PRISM_HOST_SELFCHECK_SKIP = "tray,models"' in text
     assert 'PRISM_HOST_SELFCHECK_SKIP_PIXELS = "1"' in text
     assert "for ($attempt = 1; $attempt -le 3; $attempt++)" in text
     assert "HOST_SELFCHECK_OK" in text
     assert "SHUTDOWN warnings=0" in text
     assert "continue-on-error" not in text
+
+
+def test_windows_root_qml_selfcheck_step_runs_and_gates_on_pass():
+    """The Windows gate must build and run the R5 root-QML probe and fail
+    without ROOT_SELFCHECK_OK or with any FAIL check line.
+    Windows 门禁必须构建并运行 R5 根 QML 探针，缺少 ROOT_SELFCHECK_OK 或出现
+    任何 FAIL 检查行即失败。"""
+    text = _text()
+    root_start = text.index("name: Run root QML selfcheck")
+    root_block = text[root_start : text.index("name: Upload selfcheck logs", root_start)]
+    assert "root_probe.exe" in root_block
+    assert "root-probe.out" in root_block
+    assert "ROOT_SELFCHECK_OK" in root_block
+    # Verdict-column match only: the bare word would hit detail text.
+    # 只匹配判定列：裸词会命中明细文本。
+    assert '\\sFAIL\\s' in root_block
+    assert "$LASTEXITCODE -ne 0" in root_block
+    assert "continue-on-error" not in root_block
+    upload_block = text[text.index("name: Upload selfcheck logs") :]
+    assert "root-probe.out" in upload_block
 
 
 def test_windows_gallery_smoke_step_runs_and_gates_on_pass():
@@ -144,7 +164,7 @@ def test_desktop_workflow_runs_tests_and_selfcheck_with_expected_skips():
         "--features selfcheck --test router",
         "--features selfcheck --test config",
         "--features selfcheck --test updater_runtime",
-        "--example basic --example gallery --features selfcheck",
+        "--example basic --example gallery --example root_probe --features selfcheck",
     ):
         assert command in text, command
     assert 'PRISM_HOST_SELFCHECK_SKIP="tray,models"' in text
@@ -232,6 +252,25 @@ def test_desktop_gallery_smoke_step_runs_under_xvfb_and_gates_on_pass():
     assert "PRISM_GALLERY_TEST_GOBACK=1" in text
     assert "PRISM_GALLERY_SMOKE_GOBACK_ONLY=1" in text
     assert "GOBACK_ONLY_SUMMARY" in text
+
+
+def test_desktop_root_qml_selfcheck_step_runs_under_xvfb_and_gates_on_pass():
+    """The desktop gate must run the R5 root-QML probe under xvfb-run on Linux
+    (directly on macOS), gated on ROOT_SELFCHECK_OK with no FAIL check line.
+    桌面门禁必须在 Linux 上经 xvfb-run 运行 R5 根 QML 探针（macOS 直接运行），
+    以 ROOT_SELFCHECK_OK 判定且不得出现 FAIL 检查行。"""
+    text = _desktop_text()
+    assert "examples/root_probe" in text
+    root_start = text.index("name: Run root QML selfcheck")
+    root_block = text[root_start : text.index("name: Teardown comparison", root_start)]
+    assert "xvfb-run" in root_block
+    assert "ROOT_SELFCHECK_OK" in root_block
+    # Verdict-column match only: the bare word would hit detail text.
+    # 只匹配判定列：裸词会命中明细文本。
+    assert "[[:space:]]FAIL[[:space:]]" in root_block
+    assert "PIPESTATUS" in root_block
+    assert "exit 1" in root_block
+    assert "continue-on-error" not in root_block
 
 
 def test_macos_font_alias_warning_exemption_is_narrow():

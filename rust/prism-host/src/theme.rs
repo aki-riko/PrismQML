@@ -9,7 +9,6 @@
 use cxx_qt_lib::QString;
 
 use crate::app::App;
-use crate::ffi;
 
 /// Light/dark theme, matching `prism::Theme` (0/1/2).
 /// 明暗主题，与 `prism::Theme`（0/1/2）对齐。
@@ -65,11 +64,11 @@ impl App {
     // 主题函数放在 App 上，使安全代码无法在 Qt 应用存在之前调用；C++ 侧是
     // 进程级自由函数。
     pub fn set_theme(&mut self, theme: Theme) {
-        ffi::prism_set_theme(theme as i32);
+        crate::bridge_services::ffi_services::prism_set_theme(theme as i32);
     }
 
     pub fn get_theme(&self) -> Theme {
-        match Theme::try_from(ffi::prism_get_theme()) {
+        match Theme::try_from(crate::bridge_services::ffi_services::prism_get_theme()) {
             Ok(theme) => theme,
             Err(raw) => {
                 eprintln!("prism-host: prism::Theme returned unknown value {raw}");
@@ -80,11 +79,11 @@ impl App {
     }
 
     pub fn set_skin(&mut self, skin: Skin) {
-        ffi::prism_set_skin(skin as i32);
+        crate::bridge_services::ffi_services::prism_set_skin(skin as i32);
     }
 
     pub fn get_skin(&self) -> Skin {
-        match Skin::try_from(ffi::prism_get_skin()) {
+        match Skin::try_from(crate::bridge_services::ffi_services::prism_get_skin()) {
             Ok(skin) => skin,
             Err(raw) => {
                 eprintln!("prism-host: prism::Skin returned unknown value {raw}");
@@ -95,22 +94,22 @@ impl App {
     }
 
     pub fn is_dark(&self) -> bool {
-        ffi::prism_is_dark()
+        crate::bridge_services::ffi_services::prism_is_dark()
     }
 
     pub fn set_accent_color(&mut self, color: &str) {
-        ffi::prism_set_accent_color(&QString::from(color));
+        crate::bridge_services::ffi_services::prism_set_accent_color(&QString::from(color));
     }
 
     pub fn get_accent_color(&self) -> String {
-        ffi::prism_get_accent_color().to_string()
+        crate::bridge_services::ffi_services::prism_get_accent_color().to_string()
     }
 
     pub fn set_reduce_motion(&mut self, enabled: bool) {
-        ffi::prism_set_reduce_motion(enabled);
+        crate::bridge_services::ffi_services::prism_set_reduce_motion(enabled);
     }
 
     pub fn is_reduce_motion(&self) -> bool {
-        ffi::prism_is_reduce_motion()
+        crate::bridge_services::ffi_services::prism_is_reduce_motion()
     }
 }

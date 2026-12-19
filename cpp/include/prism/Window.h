@@ -22,6 +22,10 @@ class QQuickCloseEvent;
 class QTimer;
 class QUrl;
 
+// Defined by the splash-semantics contract test; see the friend below.
+// 由启动画面语义契约测试定义；见下方友元声明。
+struct SplashProbeAccess;
+
 namespace prism {
 
 class Window;
@@ -143,11 +147,30 @@ public:
 
     // setSplash - 配置启动画面 (镜像 Python setSplash)。show() 前调用。
     // 默认开启, icon/title 空则回退 windowIcon/windowTitle。enabled=false 禁用。
+    // 无条件覆盖三项：传入的空串会把此前配好的值清掉。要"只改开关"或"空串保留
+    // 原值"请用下方 setSplashEnabled / showSplash，它们与 Python 同名同义。
     void setSplash(bool enabled, const QString &icon = QString(),
                    const QString &title = QString(), const QString &subtitle = QString());
     void setTranslatedSplash(bool enabled, const QString &icon = QString(),
                              const QString &titleKey = QString(),
                              const QString &subtitleKey = QString());
+
+    // setSplashEnabled - 只切换启动画面开关，不动已记录的 icon/title/subtitle。
+    // 镜像 Python 的 setSplashEnabled（window_core.py）。show() 前调用。
+    // setSplashEnabled - toggles only the switch, leaving the recorded
+    // icon/title/subtitle untouched. Mirrors Python's setSplashEnabled
+    // (window_core.py). Call before show().
+    void setSplashEnabled(bool enabled);
+
+    // showSplash - 配置 icon/title/subtitle 并确保开启，三项分别只在非空时覆盖，
+    // 因此 showSplash("", "新标题", "") 只改标题。镜像 Python 的 showSplash
+    // （window_core.py 的真值检查）。show() 前调用。
+    // showSplash - configures icon/title/subtitle and ensures the surface is on;
+    // each argument overrides its recorded value only when non-empty, so
+    // showSplash("", "New title", "") changes just the title. Mirrors Python's
+    // showSplash truthiness checks (window_core.py). Call before show().
+    void showSplash(const QString &icon = QString(), const QString &title = QString(),
+                    const QString &subtitle = QString());
 
     // onBottomItemClicked - 底部导航项点击回调 (镜像 QML bottomItemClicked 信号)。
     // 纯功能项(selectable=false, 如 User 头像)点击时触发, 参数为该项的索引;
@@ -189,8 +212,32 @@ public:
     QObject *rootObject() const { return m_root; }
     bool isValid() const { return m_root != nullptr; }
 
+    // ensurePageVisible - 确保该索引的页面已创建并挂进它的 page_N 容器。
+    // 公开的 createPage / hasPage 门面: 供无 Python 侧 PageManager 的宿主
+    // (Rust/C++ 直连) 在导航之外主动建页, 例如低优先级排队建页。已创建时为
+    // 幂等空操作; 窗口未构建或该行不携带页面时返回 false。
+    // Public ensurePage/hasPage facade: hosts without the Python-side
+    // PageManager (the Rust host calling straight into this library) create a
+    // page outside of navigation through it — low-priority queued creation,
+    // for example. Idempotent once created; false while the window is not
+    // built yet or the row holds no page.
+    bool ensurePageVisible(int index);
+    // hasPage - 该索引的页面实例是否已创建。索引越界或该行不携带页面时为 false。
+    // Whether a page instance already exists for this slot. False out of range
+    // or when the row holds no page.
+    bool hasPage(int index) const;
+
 private:
     friend class NavBridge;
+    // The splash-semantics contract test reads the recorded fields directly.
+    // It cannot use `#define private public`: App.h already includes this header,
+    // so the macro would arrive after the class is complete, and MSVC's standard
+    // library rejects macroizing `private` outright (C1189). A global-namespace
+    // helper type is what that test's access goes through.
+    // 启动画面语义契约测试直读已记录的字段。它不能用 `#define private public`：
+    // App.h 已包含本头文件，宏会在类定义完成之后才生效；且 MSVC 标准库直接禁止
+    // 把 private 宏化（C1189）。该测试的访问经由这个全局命名空间的辅助类型。
+    friend struct ::SplashProbeAccess;
     struct NavItem {
         QString pageQmlUrl;
         QString icon;

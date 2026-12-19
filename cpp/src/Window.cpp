@@ -152,6 +152,38 @@ void Window::setTranslatedSplash(bool enabled, const QString &icon,
     m_splashSubtitleTranslated = !subtitleKey.isEmpty();
 }
 
+// 只切换开关，不动已记录的三项。镜像 Python setSplashEnabled：它同样只写
+// _splash_enabled，其余值留给常规绑定路径。
+// Toggle the switch only, leaving the three recorded values alone. Mirrors
+// Python's setSplashEnabled, which likewise writes only _splash_enabled and
+// leaves the rest to the regular binding path.
+void Window::setSplashEnabled(bool enabled) {
+    m_splashEnabled = enabled;
+}
+
+// 非空才覆盖对应项，因此可以逐字段改 branding 而不清掉其余项——正是 Python 的
+// `if icon:` / `if title:` / `if subtitle:` 所做的。
+// Overwrite each field only when non-empty, so one field can change at a time
+// without wiping the others — exactly what Python's `if icon:` / `if title:` /
+// `if subtitle:` checks do. The translation flags follow the value they describe:
+// an argument replacing a previously translated key is a literal, and build()
+// renders it through qmlTextExpression(), which would otherwise emit
+// Translator.tr("新标题") instead of the literal string.
+void Window::showSplash(const QString &icon, const QString &title,
+                        const QString &subtitle) {
+    if (!icon.isEmpty())
+        m_splashIcon = icon;
+    if (!title.isEmpty()) {
+        m_splashTitle = title;
+        m_splashTitleTranslated = false;
+    }
+    if (!subtitle.isEmpty()) {
+        m_splashSubtitle = subtitle;
+        m_splashSubtitleTranslated = false;
+    }
+    m_splashEnabled = true;
+}
+
 void Window::onBottomItemClicked(std::function<void(int)> cb) {
     m_onBottomItemClicked = std::move(cb);
 }
