@@ -32,22 +32,23 @@
 - Rust 宿主天然是独立原生进程/库，不走 `pip install prismqml` 的分发形态；
   它不会替换 Python 或 C++ 宿主。
 
-### 1.3 当前状态（main ac396d44）
+### 1.3 当前状态（main 8c739171）
 
 结论：**Windows 已可用；Linux/macOS 桌面、WASM、Android 模拟器、iOS 模拟器
 均在 CI 上跑通，Android arm64-v8a 已在真机手动实跑通过；已以 crate `prismqml`
 发布到 crates.io（0.10.0，随 v0.10.0.0 经 Trusted Publishing 发布，release run
-50268120301），iOS 真机未验证。** 下表 CI 结论均出自 main 上 ac396d44 的 CI 原文（8 个工作流全部
-success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取消，
-重跑后 success）。
+50268120301）；0.11.0 将随 v0.11.0.0 发布（crate `App::new` 新增第 4 参数
+`auto_update_slot_redirect: Option<bool>`，属破坏性变更，升级时在调用点补
+`None`）；iOS 真机未验证。** 下表 CI 结论均出自 main 上 8c739171 的 CI 原文
+（8 个工作流全部 success）。
 
-| 平台 | 验证到什么程度 | 证据（ac396d44） | 平台文档 |
+| 平台 | 验证到什么程度 | 证据（8c739171） | 平台文档 |
 |------|----------------|------------------|----------|
-| Windows | 真实窗口自检（每次连续 3 次）、gallery 冒烟、Mica 像素与 Python 宿主一致、R1–R4-C 全部能力 | selfcheck run 50004136601；Build All 50004136594 | 本文 |
-| Linux / macOS | 编译、全部 cargo test、真实窗口自检与 gallery 冒烟（Linux 经 xvfb）；拆解期偶发 SIGSEGV 已修复（第六节第 13 条） | run 50004136611 | `rust-host-platform-desktop.md` |
-| WASM | 编译、链接、headless Chrome 真实加载，`check=overall result=OK` | run 50004136663；工具链探针 50004136789 | `rust-host-platform-wasm.md` |
-| Android | x86_64 模拟器实跑 `total=4 passed=4`（CI 门禁）；arm64-v8a 真机实跑 3/3 `total=4 passed=4`（手动，非门禁） | run 50004136676 | `rust-host-platform-android.md` |
-| iOS | 模拟器（x86_64 切片）实跑 `total=5 ok=5` | run 50004136655 | `rust-host-platform-ios.md` |
+| Windows | 真实窗口自检（每次连续 3 次）、gallery 冒烟、Mica 像素与 Python 宿主一致、R1–R4-C 全部能力 | selfcheck run 50484993657；Build All 50484993496 | 本文 |
+| Linux / macOS | 编译、全部 cargo test、真实窗口自检与 gallery 冒烟（Linux 经 xvfb）；拆解期偶发 SIGSEGV 已修复（第六节第 13 条） | run 50484993488 | `rust-host-platform-desktop.md` |
+| WASM | 编译、链接、headless Chrome 真实加载，`check=overall result=OK` | demo run 50484993486；工具链探针 50484993579 | `rust-host-platform-wasm.md` |
+| Android | x86_64 模拟器实跑 `total=4 passed=4`（CI 门禁）；arm64-v8a 真机实跑 3/3 `total=4 passed=4`（手动，非门禁） | run 50484993517 | `rust-host-platform-android.md` |
+| iOS | 模拟器（x86_64 切片）实跑 `total=5 ok=5` | run 50484993577 | `rust-host-platform-ios.md` |
 
 还不能称为正式可用的部分：
 
@@ -57,17 +58,17 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
 2. **能力面仍窄于 Python 宿主（部分补齐）**：应用自有根 QML（`load_root`）、
    值类型上下文属性（`register_context_*`）、自定义根的窗口控制
    （`window_control`）与 QApplication 级接口（`process_events` 与应用名/版本/
-   组织/显示名）已于阶段 1 补齐（分支 `claude/rust-parity-1-15793c`，R5 自检
+   组织/显示名）已于阶段 1 补齐（已合入 main，R5 自检
    `examples/root_probe.rs` 进 CI 门禁），自带 `main.qml` 的 PySide6 应用
    （如 Gitora）的迁移阻塞已解除。阶段 2 补齐了宿主外壳窗口的 Python 对齐
    接口（`add_overlay` / `content_item` / `set_language` / Mica 开关 / 懒加载
    / 排队建页一组 / `current_index` / `show_splash` / 壳窗口的 `window_control`）、
    托盘增补、更新器双槽安装策略与 Store 的 QML 门面（`register_qml`），差异
    逐项记在 `rust/prism-host/README.md` 的 API 表。任务池已于阶段 3 补齐
-   （分支 `claude/rust-parity-3-343d6b`：C++ `prism::TaskControl`/`taskRunner` +
+   （已合入 main：C++ `prism::TaskControl`/`taskRunner` +
    Rust `run_in_pool`/`run_in_thread`/`TaskHandle`，十模式运行时探针进
-   selfcheck/desktop 两条 CI 门禁）。崩溃上报与观测入口（阶段 4）已在分支
-   `claude/rust-parity-4-237f12` 补齐：C++ `prism::crash` 复用仓库固定的
+   selfcheck/desktop 两条 CI 门禁）。崩溃上报与观测入口（阶段 4）已合入
+   main：C++ `prism::crash` 复用仓库固定的
    sentry-native 运行时（pin 0.17.5，动态加载，逐条镜像 Python
    crash_reporter.py；运行时目录约定 `<exe 目录>/crash/`），`prism::obs`
    （Qt/QML 告警收集转发、诊断快照、`PRISM_LOG_LEVEL` 解析），Rust 侧提供
@@ -76,7 +77,7 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
    测试（断言转储目录出现文件）接入 selfcheck/desktop/Build All 三条 CI。
    已知边界：Android/iOS/WASM 无打包的进程外 Crashpad，install 直接返回
    false；Windows 上 abort 经 `__fastfail` 结束进程，退出码为
-   0xC0000409。桌面打包模板与通用列表模型已于阶段 5 补齐（分支 `claude/rust-parity-5-31eef2`）：`rust/prism-host/packaging/` 提供 Windows（Inno Setup）/macOS（dmg）/Linux（tar.gz）三套可拷贝模板，配套 `.github/workflows/rust-host-package.yml` 在三平台构建 artifact 并做解包抓图冒烟（不发布）；`App::register_list_model` + `ListModelBackend` trait 提供通用 Rust 驱动 `QAbstractListModel`，消除"每种后端对象写一段 C++ factory"，示例 `examples/file_changes.rs` 进两条桌面门禁。crate 构建仍需自备 Qt SDK，入门文档见 `rust/prism-host/README.md`。
+   0xC0000409。桌面打包模板与通用列表模型已于阶段 5 补齐（已合入 main）：`rust/prism-host/packaging/` 提供 Windows（Inno Setup）/macOS（dmg）/Linux（tar.gz）三套可拷贝模板，配套 `.github/workflows/rust-host-package.yml` 在三平台构建 artifact 并做解包抓图冒烟（不发布）；`App::register_list_model` + `ListModelBackend` trait 提供通用 Rust 驱动 `QAbstractListModel`，消除"每种后端对象写一段 C++ factory"，示例 `examples/file_changes.rs` 进两条桌面门禁。crate 构建仍需自备 Qt SDK，入门文档见 `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
    不是可分发应用模板；签名、图标、包配置均未产品化。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，

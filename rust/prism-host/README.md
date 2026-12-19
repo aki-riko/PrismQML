@@ -4,6 +4,18 @@
 > （QML 引擎、context、image provider、WindowsCore 窗口、Mica/DWM）全部复用，
 > 不在 Rust 侧重写。crate 名 `prismqml`，源码目录 `rust/prism-host/`。
 
+## 破坏性变更（0.11.0）
+
+`App::new` 自 crate 0.11.0 起新增第 4 个参数 `auto_update_slot_redirect: Option<bool>`
+（镜像 Python 的同名构造参数，双槽安装器的入口重定向开关；默认开启，仅 Windows
+生效）。升级时在既有调用点补 `None` 即可保持原行为：
+
+```rust
+let mut app = App::new(None, None, None, None).expect("prism::App construction failed");
+```
+
+该签名随 v0.11.0.0（PyPI）发布，属不兼容 API 变更，故版本号提升到第二段而非构建号。
+
 ## 入门（从零到跑起示例）
 
 > 发布到 crates.io 后用 `cargo add prismqml` 引入；包内自带 C++ `prism` 与
@@ -93,7 +105,7 @@ use prismqml::{App, NavPosition, WindowType};
 
 fn main() {
     // 空参数走 prism 自己的配置解析（App::new 的 doc 注释）。
-    let mut app = App::new(None, None, None).expect("prism::App construction failed");
+    let mut app = App::new(None, None, None, None).expect("prism::App construction failed");
 
     let mut window = app.create_window(WindowType::Bar); // prism::WindowType 0/1/2
     window.set_window_title("PrismQML Rust host");      // Window::setWindowTitle
@@ -203,7 +215,7 @@ impl ListModelBackend for MyBackend {
     // reset_rows 有默认实现：清空后逐行 insert_row。
 }
 
-let mut app = App::new(None, None, None)?;
+let mut app = App::new(None, None, None, None)?;
 // 注册即创建 C++ QAbstractListModel 并挂为 context property；所有权交给
 // QML 引擎，返回的句柄在模型存活期间仍可调用变更方法。
 let model = app.register_list_model("myModel", MyBackend { rows: Default::default() });
@@ -268,7 +280,7 @@ $env:QT_PLUGIN_PATH = "$env:QT_HOST_PATH\plugins"
 `cxx_qt::Upcast<cxx_qt::QObject>` 的 cxx-qt QObject 的 `Pin<&mut Q>`：
 
 ```rust
-let mut app = prismqml::App::new(None, None, None)?;
+let mut app = prismqml::App::new(None, None, None, None)?;
 unsafe {
     app.register_object("backend", backend_pin);
 }
@@ -291,7 +303,7 @@ unsafe {
 覆盖层挂到 `window.contentItem`）不需要 `create_window`：
 
 ```rust
-let mut app = prismqml::App::new(None, Some(config), Some(false))?;
+let mut app = prismqml::App::new(None, Some(config), Some(false), None)?;
 
 // 值类型上下文属性必须在加载根之前注册（QML 在加载期解析它们）。
 // 每个 register_context_* 返回 bool：同名已持有其他值类型时为 false。
@@ -347,7 +359,7 @@ control.show_maximized();
 
 | Rust | 对应 `prism` |
 |---|---|
-| `App::new(import_path, config_path, persist)` | `prism::App(int&, char**, QString, bool, QString, optional<bool>)` |
+| `App::new(import_path, config_path, persist, auto_update_slot_redirect)` | `prism::App(int&, char**, QString, bool, QString, optional<bool>)`；第 4 参数镜像 Python 同名构造参数（Windows 双槽入口重定向），见「破坏性变更（0.11.0）」 |
 | `App::create_window(WindowType)` | `App::createWindow(WindowType)` |
 | `App::exec()` | `App::exec()` |
 | `App::register_object(name, &QObject)` | `rootContext()->setContextProperty` |

@@ -1,6 +1,6 @@
 [package]
 name = "prismqml"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 description = "Rust host for the PrismQML Fluent-style QML component library (cxx-qt over the C++ prism library)"
 license = "MIT"
