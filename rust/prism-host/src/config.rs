@@ -23,7 +23,6 @@ use std::rc::Rc;
 
 use cxx_qt_lib::QString;
 
-use crate::ffi;
 use crate::window::WindowType;
 
 /// Handle to the process-wide config manager.
@@ -44,7 +43,7 @@ impl ConfigManager {
     /// 在 [`App::new`](crate::App::new) 之后调用，并传入与 App 创建时相同的路径和
     /// `persist_appearance`。不同的一组参数会在 prism 内部触发致命冲突。
     pub fn initialize(config_path: &str, persist_appearance: bool) -> Self {
-        ffi::prism_config_initialize(&QString::from(config_path), persist_appearance);
+        crate::bridge_services::ffi_services::prism_config_initialize(&QString::from(config_path), persist_appearance);
         Self {
             _not_send_sync: PhantomData,
         }
@@ -62,7 +61,7 @@ impl ConfigManager {
     /// [`initialize`](Self::initialize) 会与 App 已解析的主目录路径比较，
     /// 构成致命冲突。
     pub fn initialize_resolved(config_path: &str, persist_appearance: bool) -> Self {
-        ffi::prism_config_initialize_resolved(
+        crate::bridge_services::ffi_services::prism_config_initialize_resolved(
             &QString::from(config_path),
             persist_appearance,
         );
@@ -74,7 +73,7 @@ impl ConfigManager {
     /// Absolute config file path in use.
     /// 当前使用的配置文件绝对路径。
     pub fn config_path(&self) -> String {
-        ffi::prism_config_path().to_string()
+        crate::bridge_services::ffi_services::prism_config_path().to_string()
     }
 
     /// Configured window type, matching the C++ `windowType()` accessor that
@@ -88,7 +87,7 @@ impl ConfigManager {
     /// prism 存 0/1/2；其他值回退到 [`WindowType::Bar`]，即
     /// `m_state.windowType` 默认初始化器的值（cpp/include/prism/ConfigManager.h）。
     pub fn window_type(&self) -> WindowType {
-        match ffi::prism_config_window_type() {
+        match crate::bridge_services::ffi_services::prism_config_window_type() {
             0 => WindowType::Split,
             2 => WindowType::LeftNavigation,
             _ => WindowType::Bar,
@@ -98,43 +97,43 @@ impl ConfigManager {
     /// Whether appearance fields (theme/skin/language/accent) are persisted.
     /// 外观字段（主题/皮肤/语言/强调色）是否参与持久化。
     pub fn appearance_persistence_enabled(&self) -> bool {
-        ffi::prism_config_appearance_persistence_enabled()
+        crate::bridge_services::ffi_services::prism_config_appearance_persistence_enabled()
     }
 
     /// Whether a write is still queued or running.
     /// 是否仍有写入在排队或执行。
     pub fn persistence_pending(&self) -> bool {
-        ffi::prism_config_persistence_pending()
+        crate::bridge_services::ffi_services::prism_config_persistence_pending()
     }
 
     /// Wait for all queued writes, up to `timeout_ms`. Returns true when the
     /// manager is fully settled.
     /// 等待全部排队写入完成，最长 `timeout_ms`；完全落定后返回 true。
     pub fn wait_for_persistence(&self, timeout_ms: i32) -> bool {
-        ffi::prism_config_wait_for_persistence(timeout_ms)
+        crate::bridge_services::ffi_services::prism_config_wait_for_persistence(timeout_ms)
     }
 
     pub fn theme(&self) -> String {
-        ffi::prism_config_theme().to_string()
+        crate::bridge_services::ffi_services::prism_config_theme().to_string()
     }
 
     pub fn set_theme(&self, value: &str) {
-        ffi::prism_config_set_theme(&QString::from(value));
+        crate::bridge_services::ffi_services::prism_config_set_theme(&QString::from(value));
     }
 
     pub fn lazy_loading(&self) -> bool {
-        ffi::prism_config_lazy_loading()
+        crate::bridge_services::ffi_services::prism_config_lazy_loading()
     }
 
     pub fn set_lazy_loading(&self, value: bool) {
-        ffi::prism_config_set_lazy_loading(value);
+        crate::bridge_services::ffi_services::prism_config_set_lazy_loading(value);
     }
 
     pub fn accent_color(&self) -> String {
-        ffi::prism_config_accent_color().to_string()
+        crate::bridge_services::ffi_services::prism_config_accent_color().to_string()
     }
 
     pub fn set_accent_color(&self, value: &str) {
-        ffi::prism_config_set_accent_color(&QString::from(value));
+        crate::bridge_services::ffi_services::prism_config_set_accent_color(&QString::from(value));
     }
 }

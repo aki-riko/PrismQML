@@ -118,7 +118,7 @@ fn pump_until_pages_found(app: &App, names: &[&str]) -> bool {
     let deadline = Instant::now() + Duration::from_millis(PAGE_BUILD_BUDGET_MS);
     loop {
         app.pump_events(50);
-        if names.iter().all(|name| app.find_item(name) != 0) {
+        if names.iter().all(|name| app.find_item(name).is_some()) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -150,11 +150,11 @@ fn setup() {
     // 且失败时会复位「只建一次」标记，因此这里第二次调用合法；下面每项检查都是
     // 尽力而为，各自的结果行会报告失败。
     fn new_app(ok: &mut bool) -> App {
-        match App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true)) {
+        match App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true), None) {
             Ok(app) => app,
             Err(error) => {
                 *ok &= fail("app_new", &error);
-                App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true))
+                App::new(Some("qrc:/qt/qml"), Some(CONFIG_PATH), Some(true), None)
                     .unwrap_or_else(|_| unreachable!("fresh App::new must succeed"))
             }
         }
@@ -409,7 +409,10 @@ fn run_report() {
         }
     };
     let pages_ok = pump_until_pages_found(app, &[HOME_OBJECT, SECOND_OBJECT]);
-    let root_name = app.object_name(app.root_object());
+    let root_name = match app.root_object() {
+        Some(root) => root.object_name(),
+        None => String::new(),
+    };
     let (home, second, config_path) =
         (guard.home, guard.second, guard.config_path.clone());
     let mut ok = check(

@@ -83,6 +83,12 @@ fn main() {
     // The heavy self-check is only compiled when the `selfcheck` feature is on.
     // 仅在 `selfcheck` feature 开启时编译重型自检代码。
     let selfcheck_enabled = env::var_os("CARGO_FEATURE_SELFCHECK").is_some();
+    // The iOS-probe handle resolver is gated with its Rust feature, same
+    // pattern as the selfcheck macro: the C++ side sees PRISM_HOST_IOS_PROBE
+    // exactly when the feature is on.
+    // iOS 探针句柄解析器与其 Rust feature 同门控，照搬自检宏的模式：feature
+    // 开启时 C++ 一侧恰好看到 PRISM_HOST_IOS_PROBE。
+    let ios_probe_enabled = env::var_os("CARGO_FEATURE_IOS_PROBE").is_some();
 
     println!("cargo:rerun-if-env-changed=QT_HOST_PATH");
     println!("cargo:rerun-if-env-changed=PRISM_CPP_DIR");
@@ -101,11 +107,14 @@ fn main() {
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
     println!("cargo:rerun-if-changed=src/shim_services.cpp");
+    println!("cargo:rerun-if-changed=src/shim_store_facade.cpp");
     println!("cargo:rerun-if-changed=src/shim_models.cpp");
     println!("cargo:rerun-if-changed=src/shim_router.cpp");
     println!("cargo:rerun-if-changed=src/shim_config.cpp");
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
+    println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
+    println!("cargo:rerun-if-changed=src/store_qml.rs");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.h");
@@ -284,7 +293,13 @@ fn main() {
     // binaries、cdylib、examples 与 tests，staticlib 不适用。
 
     let mut builder = cxx_qt_build::CxxQtBuilder::new()
-        .file("src/bridge.rs")
+        .files([
+            "src/bridge.rs",
+            "src/bridge_root.rs",
+            "src/store_qml.rs",
+            "src/bridge_updater.rs",
+            "src/bridge_services.rs",
+        ])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
         .file("examples/basic.rs");
@@ -300,6 +315,12 @@ fn main() {
         builder = builder.qt_module(module);
     }
     let prism_include = cpp_dir.join("include");
+    // cpp/src carries internal headers (e.g. UpdateSlots_p.h) that the host
+    // shim forwards to; expose the same directory the CMake library compiles
+    // from so `#include "UpdateSlots_p.h"` resolves under cc as well.
+    // cpp/src 承载宿主 shim 需要转发的内部头（如 UpdateSlots_p.h）；把它加入
+    // include 路径，使 `#include "UpdateSlots_p.h"` 在 cc 下同样可解析。
+    let prism_internal_include = cpp_dir.join("src");
     // The host shim is plain C++ (no Q_OBJECT), so it is compiled through cc.
     // 宿主 shim 是纯 C++（无 Q_OBJECT），直接经 cc 编译。
     let builder = unsafe {
@@ -307,6 +328,7 @@ fn main() {
             cc.include("src");
             cc.include("examples");
             cc.include(&prism_include);
+            cc.include(&prism_internal_include);
             // UTF-8 Chinese comments need /utf-8 under MSVC. 中文注释在 MSVC 下需要 /utf-8。
             cc.flag_if_supported("/utf-8");
             cc.file("src/prism_host_shim.cpp");
@@ -318,11 +340,13 @@ fn main() {
                 cc.file("src/prism_host_android_main.cpp");
             }
             cc.file("src/shim_services.cpp");
+            cc.file("src/shim_store_facade.cpp");
             cc.file("src/shim_models.cpp");
             cc.file("src/shim_router.cpp");
             cc.file("src/shim_config.cpp");
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
+            cc.file("src/shim_rootqml.cpp");
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++
@@ -343,6 +367,13 @@ fn main() {
                 cc.file("src/shim_updater_runtime.cpp");
             } else {
                 cc.file("src/selfcheck_stub.cpp");
+            }
+            if ios_probe_enabled {
+                // Mirror of the Rust `ios-probe` feature: gates the
+                // prism_host_resolve_object declaration and definition.
+                // Rust `ios-probe` feature 的镜像：门控
+                // prism_host_resolve_object 的声明与定义。
+                cc.define("PRISM_HOST_IOS_PROBE", None);
             }
             cc.file("examples/consumer_factory.cpp");
         })

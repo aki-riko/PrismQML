@@ -248,6 +248,93 @@ bool SystemTrayIcon::setActionEnabled(const QString &actionId, bool enabled) {
     return true;
 }
 
+void SystemTrayIcon::setActionText(const QString &actionId,
+                                   const QString &text) {
+    const auto action = m_actions.constFind(actionId);
+    if (action != m_actions.cend() && action.value())
+        action.value()->setText(text);
+    updatePrismAction(actionId, QStringLiteral("text"), text);
+}
+
+bool SystemTrayIcon::removeAction(const QString &actionId) {
+    const auto action = m_actions.take(actionId);
+    m_callbacks.remove(actionId);
+    if (!action)
+        return false;
+    delete action;
+    if (m_qmlMenu) {
+        const QVariant actionArg(actionId);
+        if (!QMetaObject::invokeMethod(
+                m_qmlMenu, "removeAction", Qt::DirectConnection,
+                Q_ARG(QVariant, actionArg))) {
+            qWarning() << "SystemTrayIcon: PrismQML removeAction failed"
+                       << actionId;
+        }
+    }
+    return true;
+}
+
+void SystemTrayIcon::clearActions() {
+    qDeleteAll(m_actions);
+    m_actions.clear();
+    m_callbacks.clear();
+    if (m_qmlMenu) {
+        if (!QMetaObject::invokeMethod(m_qmlMenu, "clear",
+                                       Qt::DirectConnection)) {
+            qWarning() << "SystemTrayIcon: PrismQML clear failed";
+        }
+    }
+}
+
+bool SystemTrayIcon::updateAction(const QString &actionId,
+                                  const QString &property,
+                                  const QVariant &value) {
+    QAction *act = nullptr;
+    const auto found = m_actions.constFind(actionId);
+    if (found != m_actions.cend())
+        act = found.value();
+    if (!act)
+        return false;
+    if (property == QLatin1String("text"))
+        act->setText(value.toString());
+    else if (property == QLatin1String("toolTip"))
+        act->setToolTip(value.toString());
+    updatePrismAction(actionId, property, value);
+    return true;
+}
+
+void SystemTrayIcon::addMenu(const QString &text, const QString &icon,
+                             const QStringList &childIds,
+                             const QStringList &childTexts,
+                             const QStringList &childIcons) {
+    if (!m_qmlMenu)
+        return;
+    QList<QVariant> children;
+    for (int i = 0; i < childIds.size(); ++i) {
+        QVariantMap props;
+        if (i < childTexts.size() && !childTexts.at(i).isEmpty())
+            props.insert(QStringLiteral("text"), childTexts.at(i));
+        if (i < childIcons.size() && !childIcons.at(i).isEmpty())
+            props.insert(QStringLiteral("icon"), childIcons.at(i));
+        if (!childIds.at(i).isEmpty())
+            props.insert(QStringLiteral("actionId"), childIds.at(i));
+        children.append(QVariant(props));
+    }
+    QVariantMap parentProps;
+    if (!icon.isEmpty())
+        parentProps.insert(QStringLiteral("icon"), icon);
+    parentProps.insert(QStringLiteral("text"), text);
+    parentProps.insert(QStringLiteral("hasSubmenu"), true);
+    if (!QMetaObject::invokeMethod(
+            m_qmlMenu, "addSubmenuActions", Qt::DirectConnection,
+            Q_ARG(QVariant, QVariant(parentProps)),
+            Q_ARG(QVariant, QVariant(icon)),
+            Q_ARG(QVariant, QVariant(children)))) {
+        qWarning() << "SystemTrayIcon: PrismQML addSubmenuActions failed"
+                   << text;
+    }
+}
+
 void SystemTrayIcon::addSeparator() {
     m_menu->addSeparator();
     if (m_qmlMenu && !QMetaObject::invokeMethod(

@@ -12,6 +12,11 @@
 #include "prism_host_shim.h"
 
 #include "prismqml/src/bridge.cxxqt.h"
+// SqlRouterCallback is declared in bridge_services' bridge module now, so its
+// generated C++ struct lives there.
+// SqlRouterCallback 现已声明在 bridge_services 的桥接模块中，其生成的 C++
+// 结构体也只在那里。
+#include "prismqml/src/bridge_services.cxxqt.h"
 
 #include "prism/DataModels.h"
 #include "prism/SqlListModel.h"
