@@ -132,11 +132,13 @@ pub(crate) mod ffi {
 
         include!("prism_host_shim.h");
 
+        include!("list_model_backend.h");
+
         // (The application-root-QML / context-property / window-control /
-        // QApplication declarations live in bridge_root.rs; cxx merges both
-        // bridge modules into one C++ translation unit.)
+        // QApplication declarations live in bridge_root.rs; each cxx-qt
+        // bridge module gets its own C++ translation unit.)
         // （应用根 QML / 上下文属性 / 窗口控制 / QApplication 声明位于
-        // bridge_root.rs；cxx 把两个桥接模块合并进同一个 C++ 翻译单元。）
+        // bridge_root.rs；每个 cxx-qt 桥接模块各自生成一个 C++ 翻译单元。）
         fn prism_window_set_title(window: Pin<&mut Window>, title: &QString);
         fn prism_window_resize(window: Pin<&mut Window>, width: i32, height: i32);
         fn prism_window_set_splash(

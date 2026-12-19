@@ -103,6 +103,21 @@ fn main() {
     for input in PRISM_INPUTS {
         println!("cargo:rerun-if-changed={}", source_root.join(input).display());
     }
+    // Directory mtime alone is unreliable on Windows; watch every file the
+    // build actually consumes so any C++ edit re-runs this script and every
+    // bin/test relinks against the fresh prism.lib.
+    // Windows 上目录 mtime 不可靠；监视构建实际消费的每个文件，使任何 C++
+    // 改动都重跑本脚本并让所有 bin/test 重新链接新的 prism.lib。
+    for watched in ["cpp/src", "cpp/include"] {
+        let watch_root = source_root.join(watched);
+        if let Ok(entries) = std::fs::read_dir(&watch_root) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    println!("cargo:rerun-if-changed={}", entry.path().display());
+                }
+            }
+        }
+    }
     println!("cargo:rerun-if-changed=src/prism_host_shim.cpp");
     println!("cargo:rerun-if-changed=src/prism_host_shim.h");
     println!("cargo:rerun-if-changed=src/prism_host_android_main.cpp");
@@ -114,6 +129,14 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim_icons.cpp");
     println!("cargo:rerun-if-changed=src/shim_window_events.cpp");
     println!("cargo:rerun-if-changed=src/shim_rootqml.cpp");
+    println!("cargo:rerun-if-changed=src/shim_listmodel.cpp");
+    println!("cargo:rerun-if-changed=src/list_model_backend.h");
+    // The bridge's list-model C++ declarations live in this header; without
+    // a trigger here, editing it leaves cxx's generated output stale.
+    // 桥接的列表模型 C++ 声明在该头文件中；缺少触发器时编辑它会让 cxx 的生成
+    // 产物陈旧。
+    println!("cargo:rerun-if-changed=src/shim_task_runner.cpp");
+    println!("cargo:rerun-if-changed=src/shim_task_runner.h");
     println!("cargo:rerun-if-changed=src/store_qml.rs");
     println!("cargo:rerun-if-changed=src/selfcheck.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_closing.cpp");
@@ -129,6 +152,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/selfcheck_stub.cpp");
     println!("cargo:rerun-if-changed=src/selfcheck_url_handler.h");
     println!("cargo:rerun-if-changed=src/shim_updater_runtime.cpp");
+    println!("cargo:rerun-if-changed=src/shim_observability.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.cpp");
     println!("cargo:rerun-if-changed=examples/consumer_factory.h");
     println!("cargo:rerun-if-changed=examples/basic.rs");
@@ -296,9 +320,11 @@ fn main() {
         .files([
             "src/bridge.rs",
             "src/bridge_root.rs",
+            "src/bridge_listmodel.rs",
             "src/store_qml.rs",
             "src/bridge_updater.rs",
             "src/bridge_services.rs",
+            "src/bridge_observability.rs",
         ])
         // The example defines its own downstream QObject; cxx-qt builds it too.
         // 示例定义自己的下游 QObject；cxx-qt 一并处理它。
@@ -311,6 +337,11 @@ fn main() {
         // 保证 moc 在生成源码里写入可解析的 include。
         builder = builder.cpp_file(manifest_dir.join("src/selfcheck_url_handler.h"));
     }
+    // The generic list model declares Q_OBJECT (cellDataChanged), so its
+    // header goes through moc exactly like the self-check handler header.
+    // 通用列表模型声明了 Q_OBJECT（cellDataChanged），其头文件照自检
+    // handler 头文件的同一模式经 moc 处理。
+    builder = builder.cpp_file(manifest_dir.join("src/list_model_backend.h"));
     for module in PRISM_QT_MODULES {
         builder = builder.qt_module(module);
     }
@@ -347,6 +378,16 @@ fn main() {
             cc.file("src/shim_icons.cpp");
             cc.file("src/shim_window_events.cpp");
             cc.file("src/shim_rootqml.cpp");
+            cc.file("src/shim_listmodel.cpp");
+            cc.file("src/shim_task_runner.cpp");
+            // Crash reporting / diagnostics facade over prism::crash and
+            // prism::obs; default builds link it (no feature gate).
+            // prism::crash 与 prism::obs 之上的崩溃上报/诊断门面；默认构建
+            // 即链接（无 feature 门控）。
+            cc.file("src/shim_observability.cpp");
+            // Prism links the C++ prism library itself, which resolves its own
+            // system dependencies (dlopen among them) at its link line.
+            // prism 库自身链接时解决自己的系统依赖（含 dlopen）。
             if selfcheck_enabled {
                 // The gallery example's bridge declarations are gated on this
                 // macro (see selfcheck_attachment.h); define it for the C++

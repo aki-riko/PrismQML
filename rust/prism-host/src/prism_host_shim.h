@@ -685,3 +685,56 @@ int prism_host_run_selfcheck(prism::App &app, prism::Window &window,
                              const QString &artifactDir,
                              const QString &backendName,
                              bool secondAppRejected);
+
+// ==================== Observability 观测入口 ====================
+// Include-guarded because two include roots (src/ and the cxx-qt mirror at
+// cxxqtbuild/include/prismqml/) expose this header under different names.
+// 带包含守卫：两个 include 根（src/ 与 cxx-qt 镜像 cxxqtbuild/include/
+// prismqml/）以不同名字暴露同一头文件。
+#ifndef PRISM_HOST_SHIM_H
+#define PRISM_HOST_SHIM_H
+// Facade declarations over prism::crash / prism::obs implemented in
+// shim_observability.cpp. The observation listener uses C linkage with raw
+// pointers so the Rust raw_ffi declaration matches exactly.
+// 建立在 shim_observability.cpp 上的 prism::crash / prism::obs 门面声明。
+// 观测 listener 使用 C 链接 + 裸指针，使 Rust raw_ffi 声明精确匹配。
+
+// Obs listener trampoline: severity, tag, rendered message (with the
+// [QtContext] suffix at Warning+), category, file, line, function.
+// 观测 listener trampoline：严重级别、标签、渲染后消息（Warning+ 含
+// [QtContext] 后缀）、类别、文件、行号、函数。
+using PrismObsCallback = void (*)(int, const QString &, const QString &,
+                                  const QString &, const QString &, int,
+                                  const QString &);
+
+bool prism_crash_install(int max_reports, int max_age_days,
+                         int max_size_mb);
+// Store the Rust listener trampoline and (re)install prism::obs. C linkage
+// with raw pointers so the Rust raw_ffi declaration matches this exact
+// signature (a C++-mangled QString signature would not resolve against it).
+// 存储 Rust listener trampoline 并（重新）安装 prism::obs。C 链接 + 裸指针，
+// 使 Rust raw_ffi 声明与之精确匹配（C++ 修饰的 QString 签名无法对其解析）。
+extern "C" void prism_obs_set_listener(void (*callback)(int, const char *,
+                                                        const char *,
+                                                        const char *,
+                                                        const char *, int,
+                                                        const char *));
+// Raw C-linkage forms used by the Rust raw_ffi block; no QString construction
+// on purpose. The crash reporter now delegates to a dynamically loaded
+// sentry runtime, so only installation state and directory paths remain.
+// Rust raw_ffi 块使用的裸 C 链接形式；刻意不依赖 QString 构造。崩溃上报器现
+// 委托给动态加载的 sentry 运行时，只剩安装状态与目录路径。
+extern "C" bool prism_crash_is_installed();
+// Capture one panic as a sentry event and abort. The backtrace travels inside
+// `text`, captured by the Rust side through std::backtrace; the C++ side takes
+// no frame addresses. Defined in shim_observability.cpp.
+// 把一次 panic 捕获为 sentry 事件后 abort。栈回溯随 `text` 传递（Rust 侧经
+// std::backtrace 捕获）；C++ 侧不接收帧地址。定义在 shim_observability.cpp。
+extern "C" void prism_host_capture_panic_event_and_abort(
+        const char *text, size_t text_len);
+QString prism_host_crash_runtime_dir();
+QString prism_host_crash_database_dir();
+QString prism_host_obs_diagnostic_snapshot();
+QStringList prism_host_obs_take_collected_warnings();
+int prism_host_log_resolve_level();
+#endif  // PRISM_HOST_SHIM_H

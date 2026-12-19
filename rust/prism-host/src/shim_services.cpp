@@ -26,6 +26,7 @@
 
 #include "prism/App.h"
 #include "prism/Logger.h"
+#include "prism/QmlObserver.h"
 #include "prism/SingleInstance.h"
 #include "prism/Store.h"
 #include "prism/SystemTray.h"
@@ -70,6 +71,17 @@ void prism_log_error(const QString &message, const QString &tag) {
 
 void prism_log_set_level(int level) {
     prism::log::setLevel(static_cast<prism::log::Level>(level));
+}
+
+// Resolve the effective log level from PRISM_LOG_LEVEL (mirror of Python's
+// resolve_log_level); see cpp/include/prism/Logger.h. The prism_host_ prefix
+// keeps this facade out of prism's own headers, matching every other
+// crate-owned entry point declared in prism_host_shim.h.
+// 从 PRISM_LOG_LEVEL 解析生效日志级别（镜像 Python 的 resolve_log_level）；
+// 见 cpp/include/prism/Logger.h。prism_host_ 前缀使它不进入 prism 自己的头
+// 文件，与 prism_host_shim.h 声明的其他 crate 自有入口一致。
+int prism_host_log_resolve_level() {
+    return static_cast<int>(prism::log::resolveLevel());
 }
 
 // ==================== SingleInstance ====================

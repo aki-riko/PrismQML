@@ -92,10 +92,28 @@ required-features = ["selfcheck"]
 name = "root_probe"
 required-features = ["selfcheck"]
 
+# Stage-5 example: generic Rust-driven list model (FileChangeListModel shape)
+# displayed in a real-window ListView, with CHECK assertions on insert /
+# remove / update / reset. Needs the selfcheck feature for App construction
+# helpers shared with the other probes.
+# 阶段 5 示例：通用 Rust 驱动列表模型（FileChangeListModel 形态）显示在真实
+# 窗口 ListView 中，对增、删、改、重置做 CHECK 断言。与其他探针共用的 App
+# 构造助手需要 selfcheck feature。
+[[example]]
+name = "file_changes"
+required-features = ["selfcheck"]
+
 # The model probe creates its database with the selfcheck QtSql helper.
 # 模型探针使用 selfcheck 的 QtSql 助手建库。
 [[bin]]
 name = "model_probe"
+required-features = ["selfcheck"]
+
+# The observability child prints the hook report through the doc-hidden
+# helpers, so it is gated on the same feature as those helpers.
+# 观测子进程经 doc-hidden 助手打印 hook 报告，故与这些助手同受 feature 门控。
+[[bin]]
+name = "observability_child"
 required-features = ["selfcheck"]
 
 # The router probe creates two shard databases with the same QtSql helper.
@@ -114,6 +132,13 @@ required-features = ["selfcheck"]
 # selfcheck-only bridge helpers, so it never ships in the default build.
 # R4-B 更新器浏览器/安装包绑定的运行时探针；依赖仅 selfcheck 提供的桥接助手，
 # 默认构建不编译。
+# Phase-3 runtime probe for the background task pool; modes are listed in
+# src/bin/task_runner_probe.rs. 阶段 3 后台任务池运行时探针；模式清单见
+# src/bin/task_runner_probe.rs。
+[[bin]]
+name = "task_runner_probe"
+required-features = ["selfcheck"]
+
 [[bin]]
 name = "updater_runtime_probe"
 required-features = ["selfcheck"]
@@ -153,6 +178,13 @@ required-features = ["selfcheck"]
 
 [[test]]
 name = "config"
+required-features = ["selfcheck"]
+
+# Observability probes: crash-record writing and QML warning forwarding run
+# as child processes so a real crash can be asserted across restarts.
+# 观测探针：崩溃记录写入与 QML 告警转发以子进程运行，真实崩溃跨重启断言。
+[[test]]
+name = "observability"
 required-features = ["selfcheck"]
 
 [[test]]

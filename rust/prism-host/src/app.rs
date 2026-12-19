@@ -16,6 +16,7 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::QString;
 
 use crate::ffi;
+use crate::listmodel_ffi;
 use crate::models::{SqlListModel, TableListModel};
 use crate::rootqml::QmlObject;
 use crate::system_tray::SystemTray;
@@ -338,6 +339,44 @@ impl App {
         }
     }
 
+    /// Register a generic Rust-driven list model as a QML context property.
+    /// The backend is moved into the C++ model; ownership of the QObject
+    /// transfers to the engine (same contract as [`Self::register_table_model`]),
+    /// but the returned [`crate::ListModel`] handle keeps mutation calls
+    /// working for as long as the model lives - a destroyed model makes them
+    /// observably fail instead of crashing.
+    /// 把通用 Rust 驱动列表模型注册为 QML context property。后端被移入 C++
+    /// 模型；QObject 所有权交给引擎（与 [`Self::register_table_model`] 相同
+    /// 契约），但返回的 [`crate::ListModel`] 句柄在模型存活期间保持可调用
+    /// 变更方法——模型销毁后它们可观测地失败而不是崩溃。
+    pub fn register_list_model<B: super::listmodel::ListModelBackend + 'static>(
+        &mut self,
+        name: &str,
+        backend: B,
+    ) -> crate::ListModel {
+        let callback = super::listmodel::ListModelCallback::new(backend);
+        // cxx-qt marks Box-passing entries safe; `id` still resolves through
+        // the shim's QPointer-backed table, and the registration re-parents
+        // the same object to the engine.
+        // cxx-qt 把传 Box 的入口标记为安全函数；`id` 仍经 shim 的 QPointer
+        // 句柄表解析，注册把同一对象重新挂到引擎之下。
+        let id = listmodel_ffi::prism_list_model_new(Box::new(callback));
+        assert!(id != 0, "prism list model creation failed");
+        // Safety: the bridge entry reinterprets `app_address` back into its
+        // unique_ptr field, exactly like the R5 context-property entries.
+        // 安全性：桥接入口把 `app_address` 重新解释回 unique_ptr 字段，与
+        // R5 上下文属性条目完全一致。
+        let registered = unsafe {
+            super::bridge_root::ffi_root::prism_app_register_list_model(
+                super::rootqml::app_address(self),
+                &cxx_qt_lib::QString::from(name),
+                id,
+            )
+        };
+        assert!(registered, "prism list model registration failed");
+        super::ListModel::new(id)
+    }
+
     /// Register a caller-defined cxx-qt QObject as a QML context property.
     /// The QML engine takes ownership of the object.
     /// 把调用方自定义的 cxx-qt QObject 注册为 QML context property。
@@ -502,10 +541,21 @@ impl App {
 
 impl Drop for App {
     /// Clear the shim's handle table so every [`crate::QmlObject`] held by
-    /// the caller fails observably instead of resolving into freed memory.
+    /// the caller fails observably instead of resolving into freed memory,
+    /// then run the bounded task-shutdown guard. The timeout mirrors Python
+    /// `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`: cancel everything
+    /// still running and wait behind one shared deadline; tasks that outlive
+    /// it only warn, they never hang the teardown. A dedicated QThread still
+    /// running at process teardown aborts on Windows (0xC0000409), which is
+    /// exactly what this guard prevents.
     /// 清空 shim 的句柄表，调用方持有的每个 [`crate::QmlObject`] 都改为可观测地
-    /// 失败，而不是解析进已释放的内存。
+    /// 失败，而不是解析进已释放的内存；随后执行有界任务收尾守卫。超时对齐
+    /// Python `_task_exit_guard.EXIT_GUARD_TIMEOUT_MS = 5000`：取消全部仍在
+    /// 运行的任务并在同一共享截止后等待；超出者仅告警，绝不挂住拆除。独立
+    /// QThread 在进程拆除时仍在运行会在 Windows 上中止（0xC0000409），此守卫
+    /// 正是为防止它而设。
     fn drop(&mut self) {
+        crate::task_runner::shutdown_on_app_drop();
         crate::rootqml::clear_app_handles();
     }
 }

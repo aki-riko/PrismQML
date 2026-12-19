@@ -145,6 +145,90 @@ LeftNavigation}` 对应 `prism::WindowType`（`src/window.rs`）。
   移动端目前只有验证探针，不是可分发应用模板。
 - 三宿主的当前状态与全部已知差异清单见 `docs/rust-host-plan.md` 第 1.3 节。
 
+## 打包（桌面安装包）
+
+`packaging/` 下是三平台的可拷贝模板；下游拷走后只改应用名、图标、版本即可用。
+取舍理由与各平台产物写在 `packaging/README.md`（Windows 选 Inno Setup、Linux
+选 tar.gz 的依据都在那里）。CI 入口是 `.github/workflows/rust-host-package.yml`：
+三平台构建安装包、上传 artifact（**不发布**），并在每平台做一次解包冒烟
+（`PRISM_GRAB` 抓图 + 非纯色断言）。
+
+```powershell
+# Windows（先让 MSVC 与 Qt 就绪）
+$env:APP_NAME = "MyApp"; $env:APP_EXECUTABLE = "my-app"
+powershell -ExecutionPolicy Bypass -File rust\prism-host\packaging\windows\build_win.ps1
+```
+
+```bash
+# macOS / Linux
+APP_NAME=MyApp APP_EXECUTABLE=my-app bash rust/prism-host/packaging/macos/build_mac.sh
+APP_NAME=MyApp APP_EXECUTABLE=my-app bash rust/prism-host/packaging/linux/build_linux.sh
+```
+
+两条必须知道的约束：
+
+- **PrismQML QML 模块必须手工随包**。`windeployqt` / `macdeployqt` 只收集 Qt
+  自己的模块；`App::new(import_path = None)` 又解析编译期源码树路径。分发包里
+  把 `prismqml/PrismQML/`（含 qmldir 与 i18n/*.json）整目录拷进包内 `qml/`
+  子目录（macOS 为 `Contents/Resources/qml/`），应用从 `current_exe()` 推导
+  `<exe 目录>/qml` 并显式传给 `App::new(Some(path), …)`——参考
+  `examples/gallery.rs` 的 `resolved_import_path`；`resolveImportPath` 会自行拼上
+  `/PrismQML`（`cpp/src/Registry.cpp`），指错一层是最常见的失败原因。
+  `PRISMQML_QML_DIR` 仅作调试覆盖，正常分发包不设它。
+- **产物一律未签名**。Windows 的 `[Code]` 段、macOS 的 codesign/notarize 都
+  需要下游按自己的证书补；`packaging/README.md` 末尾列了三平台的做法。
+
+产物固定落在 `<PRISM_ARTIFACT_ROOT|仓库 .artifacts>/rust/package/<APP_NAME>/`。
+本仓库的 Rust 线不用 Nuitka；Python 打包链路不受影响。
+
+## 自定义列表模型（替代逐对象 C++ factory）
+
+cxx-qt 0.10 没有 item-model 支持（`cxx-qt-lib` 0.10 的 `src/qml/` 只有引擎与
+图片提供者类型），因此下游每种后端对象通常都要写一段 C++ factory。
+`ListModel` 消除这一步：用纯 Rust 实现 `ListModelBackend`，注册一次即可在
+QML `ListView` 中使用。
+
+```rust
+use prismqml::{App, ListModelBackend, WindowType};
+
+struct MyBackend { rows: std::cell::RefCell<Vec<(String, bool)>> }
+
+impl ListModelBackend for MyBackend {
+    fn role_names(&self) -> Vec<String> { vec!["name".into(), "staged".into()] }
+    fn row_count(&self) -> usize { self.rows.borrow().len() }
+    fn cell(&self, row: usize, column: usize) -> String { /* ... */ String::new() }
+    fn insert_row(&mut self, row: usize, cells: Vec<String>) { /* ... */ }
+    fn remove_row(&mut self, row: usize) { /* ... */ }
+    fn set_cell(&mut self, row: usize, column: usize, value: String) { /* ... */ }
+    // reset_rows 有默认实现：清空后逐行 insert_row。
+}
+
+let mut app = App::new(None, None, None)?;
+// 注册即创建 C++ QAbstractListModel 并挂为 context property；所有权交给
+// QML 引擎，返回的句柄在模型存活期间仍可调用变更方法。
+let model = app.register_list_model("myModel", MyBackend { rows: Default::default() });
+model.insert_row(0, &["a.txt", "false"]);
+model.set_cell(0, 1, "true");   // QML 收到 dataChanged
+model.remove_row(0);            // QML 收到 rowsRemoved
+model.reset_rows(&[vec!["only.ts", "false"]]);
+```
+
+要点：
+
+- 单元格是字符串；QML 角色从 `Qt::UserRole + 1` 开始，与
+  `prism::TableListModel` 一致，既有委托表达式可直接沿用。
+- `App::register_list_model` 按值消费后端；返回的 `ListModel` 句柄走阶段 1 的
+  共享句柄表（`QPointer` 支撑），模型销毁后每次调用都可观测地失败而不是崩溃。
+- 回调 panic 由 `catch_unwind` 兜住，不跨 Qt 栈帧：读取失败回退默认值，变更
+  失败保持模型不变。
+- C++ 侧需要读整行时用 `getRow(index)`（`Q_INVOKABLE`，镜像
+  `prism::TableListModel::getRow`）；QML 函数无法经 `QmlObject` 返回数组，所以
+  探针页把聚合结果镜像进字符串属性再读（见
+  `qml/FileChangesProbePage.qml`）。
+- 完整示例：`examples/file_changes.rs` + `qml/FileChangesProbePage.qml`
+  （仿 Gitora 的 `FileChangeListModel`，三角色 path/status/staged），6 项
+  `CHECK` 断言增、删、改、重置后 QML 侧数量与文本跟随变化。
+
 ## 依赖
 
 - Qt 6.11.1 MSVC SDK
@@ -295,6 +379,11 @@ control.show_maximized();
 | `App::on_pause` / `on_resume` | `App::onPause` / `onResume` |
 | `prismqml::quit()` | `QCoreApplication::quit()`（无实例时 no-op） |
 | `logger::debug` / `info` / `warning` / `error` / `set_level` | `prism::log::*` |
+| `observability::install_crash_reporter(CrashOptions)` | `prism::crash::install`（显式安装；动态加载固定版本 sentry-native 运行时，逐条镜像 Python crash_reporter.py） |
+| `observability::install_panic_hook()` | Rust panic hook：已安装上报器时经 `prism::crash::capturePanicEventAndAbort` 捕获一条 sentry 事件后 abort（Crashpad 产出 minidump）；未安装时只链式调用原 hook |
+| `observability::install_qml_warning_listener(cb)` / `collected_warnings()` | `prism::obs::install` / `takeCollectedWarnings`（镜像 Python install_qt_message_handler） |
+| `observability::current_log_level()` / `set_log_level` | `prism::log::resolveLevel(PRISM_LOG_LEVEL)` / `setLevel` |
+| `observability::diagnostic_snapshot()` | `prism::obs::diagnosticSnapshot` |
 | `Store::new` / `define` / `get` / `set` / `reset` / `batch` / `watch` / `watch_all` | `prism::Store` |
 | `StoreValue`（`Null` / `Bool` / `I32` / `I64` / `F64` / `String`） | 无效 `QVariant` / `bool` / `int` / `qlonglong` / `double` / `QString` |
 | `SingleInstance::new(&App, app_id, cb)` / `is_running` | `prism::SingleInstance` |
@@ -317,6 +406,7 @@ control.show_maximized();
 | `App::set_property_bool/i32/f64/string` | `QObject::setProperty` |
 | `App::register_context_string/bool/i32/f64/string_list/map` + `context_*` 回读 | `rootContext()->setContextProperty`（值类型，加载前注册；同名异型拒绝） |
 | `App::window_control(handle)` → `QuickWindowControl`（`show/activate/raise/hide/close/show_maximized/show_minimized/show_normal/is_visible/is_maximized/is_minimized/set_minimum_size/set_maximum_size/window_title/resize`） | Python `WindowCompatMixin` 对 `QQuickWindow` 的同组转发 |
+| `App::register_list_model(name, backend)` → `ListModel`（`row_count` / `cell` / `insert_row` / `remove_row` / `set_cell` / `reset_rows` / `destroy` / `id`）+ `ListModelBackend` trait（`role_names` / `row_count` / `cell` / `insert_row` / `remove_row` / `set_cell` / `reset_rows`） | `QAbstractListModel` 子类（`rowCount` / `data` / `roleNames` / `getRow`）经 shim 回调进 Rust；结构变化通知用 `begin/endInsertRows`、`begin/endRemoveRows`、`begin/endResetModel` 与 `dataChanged` |
 | `App::process_events` / `set_application_name` / `set_application_version` / `set_organization_name` / `set_application_display_name` + 回读 | `QCoreApplication`/`QGuiApplication` 静态方法（Python `App` 同名转发） |
 | `Window::add_overlay(OverlaySource)` / `content_item` / `set_language` / `set_mica_effect_enabled` / `is_mica_effect_enabled` / `set_lazy_loading` / `set_lazy_loading_style` / `queue_page_creation` / `create_queued_page_now` / `flush_queued_page_creation` / `has_page_created` / `cancel_queued_page_creation` / `queued_page_creation_state` / `current_index` / `pump_events` / `show_splash` / `set_splash_enabled` | Python `WindowCompatMixin` 同名方法（阶段 2）。命名与语义差异见下四行 |
 | `Window::queue_page_creation(index)` / `create_queued_page_now(index)` / `flush_queued_page_creation()` / `has_page_created(index)` / `cancel_queued_page_creation(index)` / `queued_page_creation_state()` | Python `_page_prewarm.py` 的 `prewarmPage` / `cancelPagePrewarm` / `pagePrewarmState`。**刻意不同名**：排队索引由 C++ `prism::Window::ensurePageVisible` 真正建页（`prism_host_shim.cpp` 转发），触发点是 `pump_events` 开头的一次冲刷——Rust 宿主没有自己的定时器，调用方驱动的事件循环就是唯一的调度器，因此没有 Python 的帧预算调度（`_schedule_page_prewarm` 的 QTimer 排程、`perf_counter` 预算核算、`_page_prewarm_in_flight`/`budgetMs`/`overrunCount` 状态一概没有）。状态类型因此只报告懒加载开关与排队索引两个字段，是 Python 字典的子集。统一两者需把调度下沉到 C++ `prism::Window`，列为后续待办（见 `docs/rust-host-plan.md`） |
@@ -326,6 +416,7 @@ control.show_maximized();
 | `Updater` 的 `install_strategy` / `enable_auto_update_with_strategy` / `stage_installer_for_next_launch` / `supports_release_cache` / `set_require_artifact_digest` | Python `Updater` 同名成员（阶段 2）。差异：`supports_release_cache` 如实返回 false——C++ 侧没有发布缓存，Python 宿主返回 true |
 | `SingleInstance::app_id` / `try_lock` / `unlock` / `on_activate_requested` | `prism::SingleInstance`（阶段 2）。差异：`on_activate_requested` 连到现有的 `secondInstanceStarted` 信号，没有 Python `_single_instance.py` 的 ack 握手 |
 | `Store::register_qml(app, name)` → QML 上下文属性（门面 invokable `value(key)` / `setValue(key, value)`、信号 `changed(key, newValue, oldValue)`）；`snapshot()` | Python `Store.as_qml()` + `StoreObject`（阶段 2）。快照经 C++ shim 组装 `QMap<QString,QVariant>` 一次过界，与 Python 的 QVariantMap 返回同形 |
+| `run_in_pool(closure, on_done)` / `run_in_thread(...)` → `TaskHandle`（`state` / `cancel` / `cancel_requested` / `wait` / `progress` / `failure` / `report_progress` / `id`）；`submit(..., backend, policy, priority)`；`shutdown_tasks(timeout)` → `ShutdownReport`；`set_max_thread_count(n)`；`TaskOutcome`（`Succeeded` / `Failed(TaskFailure)` / `Cancelled`） | `prism::TaskControl` / `prism::taskRunner::shutdownTasks` / `globalTaskPool`（C++ 新增，镜像 Python `core/task_runner.py`：池与独立线程两种后端、协作取消、排队取消即时结算、REQUIRE_AVAILABLE 拒绝、失败载荷、进度上报、5000ms 退出守卫）。泛型结果不过 FFI——留在 Rust 自有槽中，完成回调经 Qt 排队连接在 GUI 线程调用，panic 由 `catch_unwind` 兜住 |
 
 ### 托盘（R4-B）
 
@@ -419,6 +510,40 @@ bridge 内所有带所有权转移或裸指针语义的函数（`register_object
   `cargo test --doc` 用 `compile_fail` 锁住这些边界，并锁住“先 drop App 再用
   Window/Tray/Updater”“把 Window 移进线程”“注册模型后继续使用句柄”等误用。
 
+## 崩溃上报与观测（阶段 4）
+
+- 全部权威逻辑在 C++ `prism` 库：`prism::crash`（CrashReporter）与
+  `prism::obs`（QmlObserver），Rust 侧只是类型化门面加 panic hook 胶水。
+- 崩溃上报复用仓库固定的 sentry-native 运行时（pin 见
+  `scripts/crash_runtime_pin.json`，tag 0.17.5），与 Python 宿主同一套：
+  - 运行时动态加载（Windows `LoadLibraryW` / POSIX `dlopen`），prism 库无
+    链接期依赖；文件缺失记日志并返回 false，与 Python 一致。
+  - 运行时目录约定（供打包模板使用）：`<可执行文件目录>/crash/`；macOS
+    .app 内为 `Contents/Frameworks/crash/`。开发/测试覆盖用
+    `PRISM_CRASH_RUNTIME_DIR`（镜像 Python 的同名环境变量）。
+  - 转储目录为 `<AppLocalDataLocation>/<应用名>/crashpad`，应用名判定
+    （空名、python/pythonw、程序名回退拒绝）与限额（20 份 / 30 天 /
+    200MB、cache_keep=SENTRY_CACHE_KEEP_ALWAYS、auto_session_tracking 关、
+    退出时 sentry_close）逐条镜像 Python `crash_reporter.py`。
+  - Android/iOS/WASM：进程外 Crashpad 组合未随这些平台打包，`install`
+    直接返回 false 并记日志；仅 QML 告警收集与诊断快照可用。
+- panic hook：上报器已安装时把 panic 报告（payload、位置、线程身份与
+  `std::backtrace` 输出）写成附件 `rust-panic-report.txt` 并设 extra 键
+  `rust_panic`，随后 `abort()`；Crashpad 在硬崩溃时惰性读取附件，使它随
+  minidump 一起出现在数据库目录。不用 `sentry_capture_event`：未设 DSN 时
+  没有 transport，进程内捕获的事件不会落盘。未安装上报器时只链式调用原有
+  hook。Windows 上 MSVC 的 `abort()` 经 `__fastfail` 结束进程，退出码为
+  0xC0000409（STATUS_STACK_BUFFER_OVERRUN），这是 Windows 的 abort 语义，
+  不是 POSIX 的 3；权威栈以 minidump 为准。
+- “上次是否崩溃”读回 API 未提供（Python 也没有；JSON 记录方案已按协调
+  评审裁决作废）。如需要，后续基于转储目录的 minidump 存在性与时间戳
+  单独评审。
+- **C++ 宿主行为变更**（相对旧版 prism）：日志默认级别从 DEBUG 改为
+  INFO，并新增读取 `PRISM_LOG_LEVEL`（名称或数值，非法值告警回退
+  INFO）——对齐 AGENTS.md 4.7 与 Python logger 的解析时机（单例首次构造）。
+- `diagnostic_snapshot()` 是 Python 没有的新增能力；内容仅含级别名、
+  计数、运行时长与平台名，不含环境变量值或路径之外的用户数据。
+- 安装均为显式调用，不在 App 构造时自动生效，既有宿主行为不变。
 ## CI
 
 `.github/workflows/build-all.yml` 的 `rust_host` job 在 `windows-latest` 上运行：
@@ -465,8 +590,10 @@ router / config / updater_runtime）/ debug 版真实窗口 `basic.exe` 全部�
 ## import path 警告
 
 `App::new(import_path = None)` 使用 `prism` 编译期写入的**源码树绝对路径**
-（`PRISM_QML_DIR_DEFAULT`），因此产物只能在构建机上运行。分发时必须传入
-明确的 `import_path`，或设置 `PRISMQML_QML_DIR`。
+（`PRISM_QML_DIR_DEFAULT`），因此产物只能在构建机上运行。分发时要么传入明确的
+`import_path`（打包场景推荐：从 `current_exe()` 推导 `<exe 目录>/qml`，见
+`examples/gallery.rs` 与 `packaging/README.md`），要么设置 `PRISMQML_QML_DIR`
+（仅作调试覆盖）。
 
 ## 自检
 

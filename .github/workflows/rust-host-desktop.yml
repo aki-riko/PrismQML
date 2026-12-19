@@ -55,8 +55,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
+          # libcurl-dev: Crashpad's util/CMakeLists.txt does find_package(CURL
+          # REQUIRED) on LINUX/ANDROID and links CURL::libcurl, so building the
+          # pinned sentry runtime fails without it.
+          # libcurl-dev：Crashpad 的 util/CMakeLists.txt 在 LINUX/ANDROID 上
+          # find_package(CURL REQUIRED) 并链接 CURL::libcurl，缺失时构建固定版本
+          # sentry 运行时必然失败。
           sudo apt-get install --yes --no-install-recommends \
-            ninja-build xvfb libegl1 mesa-utils
+            ninja-build xvfb libegl1 mesa-utils libcurl4-openssl-dev
       - name: Export Rust host toolchain variables
         shell: bash
         run: |
@@ -167,10 +173,46 @@ jobs:
             cargo test --manifest-path rust/prism-host/Cargo.toml --release \
               --features selfcheck --test updater_runtime
           fi
+      - name: Build pinned sentry crash runtime
+        run: python scripts/build_crash_runtime.py
+      - name: Test observability probes
+        shell: bash
+        env:
+          PRISM_CRASH_RUNTIME_DIR: .artifacts/cpp/sentry-native/runtime
+        run: |
+          # Crash/warning probes also spawn QApplication children; same
+          # headless requirement as the steps above.
+          # 崩溃/告警探针同样拉起 QApplication 子进程；与上方步骤同为无头要求。
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test observability
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test observability
+          fi
+      # Phase-3 background task pool probe on Linux/macOS: every mode in its
+      # own process (GUI-thread delivery, cancellation, failure payload, panic
+      # containment, progress, dedicated-thread backend, exit guard,
+      # REQUIRE_AVAILABLE rejection). Same headless reason as above.
+      # Linux/macOS 的阶段 3 后台任务池探针：每模式一个进程（回投 GUI 线程、
+      # 取消、失败载荷、panic 兜底、进度、独立线程后端、退出守卫、
+      # REQUIRE_AVAILABLE 拒绝）。与上方同理保持无头运行。
+      - name: Test task pool probe
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test task_runner
+          else
+            cargo test --manifest-path rust/prism-host/Cargo.toml --release \
+              --features selfcheck --test task_runner
+          fi
       - name: Compile selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --example root_probe --features selfcheck
+          --example basic --example gallery --example root_probe --example file_changes --features selfcheck
       # crates.io package gate: stage the crate with its vendored C++/QML
       # sources and let `cargo package` build the packed tarball in isolation,
       # proving the published crate compiles without the repository tree.
@@ -298,6 +340,37 @@ jobs:
           # 裸词也会命中明细列（如 "clash rejected"）；只认 PASS/FAIL 判定列。
           if grep -qE "[[:space:]]FAIL[[:space:]]" "$LOG"; then
             echo "root probe emitted a FAIL check"
+            exit 1
+          fi
+      # Stage-5 list-model probe: drives insert / remove / update / reset from
+      # Rust against a real-window ListView. Same display setup as the probes
+      # above; any FAIL line or missing FILE_CHANGES_PROBE_OK fails the job.
+      # 阶段 5 列表模型探针：从 Rust 驱动增、删、改、重置并对真实窗口 ListView
+      # 断言。显示环境与上方探针一致；任何 FAIL 行或缺少
+      # FILE_CHANGES_PROBE_OK 即失败。
+      - name: Run file changes list-model probe
+        shell: bash
+        run: |
+          export PRISMQML_QML_DIR="$PWD/prismqml"
+          LOG=".artifacts/rust/prism-host/file-changes-probe.out"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              .artifacts/rust/target/release/examples/file_changes 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          else
+            .artifacts/rust/target/release/examples/file_changes 2>&1 | tee "$LOG"
+            RUN_STATUS=${PIPESTATUS[0]}
+          fi
+          if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "file changes probe failed with exit code $RUN_STATUS"
+            exit 1
+          fi
+          grep -q "FILE_CHANGES_PROBE_OK" "$LOG" || {
+            echo "file changes probe missing FILE_CHANGES_PROBE_OK"
+            exit 1
+          }
+          if grep -qE "[[:space:]]FAIL[[:space:]]" "$LOG"; then
+            echo "file changes probe emitted a FAIL check"
             exit 1
           fi
       # Reporting loops: the crash is intermittent (roughly one run in two),

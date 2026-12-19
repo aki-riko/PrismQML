@@ -397,6 +397,51 @@ jobs:
         run: >-
           python scripts/test_process.py --timeout 300 --
           python -m pytest tests/tooling/test_rust_host_link_contract.py -q
+      - name: Run Rust host observability contract gate
+        run: >-
+          python scripts/test_process.py --timeout 300 --
+          python -m pytest tests/tooling/test_rust_host_observability_contract.py -q
+      - name: Test observability probes (Rust integration)
+        shell: pwsh
+        env:
+          PRISM_CRASH_RUNTIME_DIR: .artifacts/cpp/sentry-native/runtime
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test observability
+      # 固定版本 sentry 运行时: build_crash_runtime.py 的产物同时供 C++ ctest
+      # 与 Rust 集成测试使用（PRISM_CRASH_RUNTIME_DIR）。
+      # Pinned sentry runtime: build_crash_runtime.py output serves both the
+      # C++ ctest cases and the Rust integration tests via
+      # PRISM_CRASH_RUNTIME_DIR.
+      - name: Build pinned sentry crash runtime
+        shell: pwsh
+        run: python scripts/build_crash_runtime.py
+      - name: Configure prism C++ tests
+        run: >-
+          cmake -S cpp -B .artifacts/cpp/ci-observability -G Ninja
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+          -DPRISM_BUILD_DEMO=OFF -DPRISM_BUILD_GALLERY=OFF
+          -DPRISM_BUILD_TESTS=ON -DPRISM_VERIFY_MOBILE=OFF
+        shell: pwsh
+      - name: Build prism_test_observability
+        run: cmake --build .artifacts/cpp/ci-observability --target prism_test_observability --parallel 4
+      - name: Run C++ observability ctest cases
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          # Absolute path: CrashReporter resolves PRISM_CRASH_RUNTIME_DIR against
+          # the process working directory, and prism_add_cpp_test does not set
+          # WORKING_DIRECTORY, so ctest launches the executable inside the build
+          # tree. A repo-relative value would resolve to
+          # <build dir>/.artifacts/cpp/sentry-native/runtime and install would
+          # report a missing runtime.
+          # 用绝对路径：CrashReporter 按进程当前工作目录解析
+          # PRISM_CRASH_RUNTIME_DIR，而 prism_add_cpp_test 未设 WORKING_DIRECTORY，
+          # ctest 会在构建树内启动可执行文件。仓库相对值会被解析成
+          # <构建目录>/.artifacts/cpp/sentry-native/runtime，install 遂报运行时缺失。
+          $env:PRISM_CRASH_RUNTIME_DIR =
+            Join-Path $PWD ".artifacts/cpp/sentry-native/runtime"
+          ctest --test-dir .artifacts/cpp/ci-observability -R "prism_test_observability(_read|_observer)?$" --output-on-failure
 
   # ==================== Android arm64 ====================
   android:

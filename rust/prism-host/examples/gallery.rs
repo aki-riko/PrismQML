@@ -109,6 +109,64 @@ fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
+/// Import path for a packaged deployment: the directory that CONTAINS the
+/// PrismQML module, derived from the executable's own location. prism's
+/// resolveImportPath appends "/PrismQML" itself, so a distribution ships
+/// <exe dir>/qml/PrismQML and passes <exe dir>/qml here. Preference order:
+/// PRISMQML_QML_DIR override first (development convenience), then the
+/// exe-relative layout, so the binary never depends on the compile-time
+/// source-tree default once packaged.
+/// 打包部署用的 import 路径：从可执行文件自身位置推算包含 PrismQML 模块的
+/// 目录。prism 的 resolveImportPath 自行拼接 "/PrismQML"，因此分发布局是
+/// <exe 目录>/qml/PrismQML，这里传 <exe 目录>/qml。优先顺序：先用
+/// PRISMQML_QML_DIR 覆盖（开发便利），再用 exe 相对布局——打包后的二进制
+/// 从此不依赖编译期源码树默认值。
+fn resolved_import_path() -> Option<String> {
+    if let Some(dir) = env_value("PRISMQML_QML_DIR") {
+        if !dir.is_empty() {
+            return Some(dir);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    // macOS bundles place resources under Contents/Resources.
+    // macOS .app 把资源放在 Contents/Resources 下。
+    // In a .app bundle the exe lives in Contents/MacOS while resources live
+    // in Contents/Resources, so climb one level first on macOS.
+    // .app 包里 exe 在 Contents/MacOS、资源在 Contents/Resources，因此 macOS
+    // 上先上行一层。
+    let candidate = if cfg!(target_os = "macos") {
+        exe_dir.join("..").join("Resources").join("qml")
+    } else {
+        exe_dir.join("qml")
+    };
+    if candidate.join("PrismQML").is_dir() {
+        Some(candidate.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+/// Resource directory of the current deployment: alongside the executable
+/// on Windows/Linux, one level up (Contents/Resources) inside a .app bundle.
+/// Mirrors the layout check in resolved_import_path so pages, gallery.rcc and
+/// the QML module all resolve from the same base. Returns None when the
+/// executable path cannot be determined; callers fall back to the source
+/// tree.
+/// 当前部署的资源目录：Windows/Linux 与可执行文件同级；.app 包内为上行的
+/// Contents/Resources。与 resolved_import_path 的布局判断保持一致，使页面、
+/// gallery.rcc 与 QML 模块都从同一基目录解析。可执行文件路径不可得时为
+/// None，调用方回退到源码树。
+fn resource_base() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if cfg!(target_os = "macos") {
+        Some(dir.join("..").join("Resources"))
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
 /// Resolve one page file path. Disk directory joined with the file name; the
 /// C++ gallery does the same via `QDir(pagesDir).filePath(name)` in its
 /// non-qrc desktop branch.
@@ -128,8 +186,18 @@ fn main() {
     // 的 PRISM_GALLERY_PAGES_DIR / PRISM_GALLERY_ICON_DEFAULT 一致。
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.join("..").join("..");
-    let pages_dir = env_value("PRISM_GALLERY_PAGES")
-        .unwrap_or_else(|| repo_root.join("examples").join("pages").to_string_lossy().into_owned());
+    // Packaged deployments ship pages under <exe dir>/pages (see the
+    // packaging templates); prefer that over the compile-time source tree so
+    // the distributed binary stays self-contained.
+    // 打包部署把页面放在 <exe 目录>/pages（见打包模板）；优先于编译期源码树，
+    // 使分发二进制保持自包含。resource_base 处理 macOS .app 的上行布局。
+    let packaged_pages = resource_base()
+        .map(|base| base.join("pages"))
+        .filter(|path| path.is_dir());
+    let pages_dir = env_value("PRISM_GALLERY_PAGES").unwrap_or_else(|| match packaged_pages {
+        Some(dir) => dir.to_string_lossy().into_owned(),
+        None => repo_root.join("examples").join("pages").to_string_lossy().into_owned(),
+    });
     // The C++ desktop branch feeds "file:///" + its CMake-injected absolute
     // path to setWindowIcon; mirror that exactly. A bare Windows path is not
     // equivalent: QML's Image resolves it as scheme-relative and warns
@@ -155,7 +223,13 @@ fn main() {
     // （cpp/src/App.cpp:85），落到主目录配置——与 C++ 版传
     // resolveConfigFilePath() 等价。persist_appearance 保持 None，走 C++
     // 默认（hasExplicitConfig == false）；传 Some(false) 会改变该默认。
-    let mut app = App::new(None, None, None, None)
+    //
+    // import path: PRISMQML_QML_DIR or the packaged <exe dir>/qml layout;
+    // None falls back to prism's compile-time source-tree default (dev tree).
+    // import 路径：PRISMQML_QML_DIR 或打包的 <exe 目录>/qml 布局；None 时回退
+    // 到 prism 的编译期源码树默认值（开发树）。
+    let import_path = resolved_import_path();
+    let mut app = App::new(import_path.as_deref(), None, None, None)
         .unwrap_or_else(|error| fail(&format!("prism::App construction failed: {error}")));
 
     // Window type from the config, like the C++ gallery's
@@ -380,10 +454,20 @@ fn run_smoke(window: &mut prismqml::Window<'_>, pages_dir: &str) -> i32 {
     // host does; without them the Carousel/Avatar pages emit image warnings.
     // 与 Python 宿主一致注册编译后的画廊资源（qrc:/image/...）；缺失时
     // 轮播/头像页会产生图片告警。
-    let rcc_path = PathBuf::from(pages_dir)
-        .join("..")
-        .join("resources")
-        .join("gallery.rcc");
+    // Packaged deployments ship gallery.rcc beside the executable; prefer it
+    // over the source-tree layout for the same self-containment reason as
+    // the import path and pages above.
+    // 打包部署把 gallery.rcc 放在可执行文件旁；与上方 import 路径、页面目录
+    // 同样的自包含理由，优先于源码树布局。
+    let rcc_path = resource_base()
+        .map(|base| base.join("gallery.rcc"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(pages_dir)
+                .join("..")
+                .join("resources")
+                .join("gallery.rcc")
+        });
     if !prismqml::selfcheck::register_gallery_resources(rcc_path.to_string_lossy().as_ref()) {
         fail(&format!("gallery resource registration failed: {}", rcc_path.display()));
     }

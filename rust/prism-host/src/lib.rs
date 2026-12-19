@@ -26,11 +26,14 @@
 
 mod bridge;
 // Second cxx-qt bridge module (application root QML, context properties,
-// app-window control, QApplication values); cxx merges both into one C++ TU.
+// app-window control, QApplication values); each cxx-qt bridge module gets
+// its own C++ translation unit.
 // 第二个 cxx-qt 桥接模块（应用根 QML、上下文属性、自定义根窗口控制、
-// QApplication 取值）；cxx 把两者合并进同一个 C++ 翻译单元。
+// QApplication 取值）；每个 cxx-qt 桥接模块各自生成一个 C++ 翻译单元。
 #[path = "bridge_root.rs"]
 mod bridge_root;
+#[path = "bridge_listmodel.rs"]
+mod bridge_listmodel;
 
 // Third cxx-qt bridge module (Updater surface); cxx merges it into the same
 // C++ translation unit as the others.
@@ -49,17 +52,26 @@ mod bridge_services;
 pub mod store_qml;
 
 pub(crate) use bridge::ffi;
+pub(crate) use bridge_listmodel::ffi as listmodel_ffi;
 
 mod callbacks;
 mod app;
 mod config;
 mod icon;
+#[path = "listmodel.rs"]
+// The module stays crate-private; only the documented names below are
+// re-exported as public API.
+// 模块保持 crate 私有；只有下方再导出的具名条目构成公开 API。
+pub(crate) mod listmodel;
 pub mod logger;
 mod models;
+mod bridge_observability;
+mod observability;
 mod rootqml;
 mod single_instance;
 mod store;
 mod system_tray;
+mod task_runner;
 mod theme;
 mod updater;
 mod window;
@@ -90,6 +102,13 @@ mod selfcheck_icons;
 
 pub use app::{quit, App};
 pub use config::ConfigManager;
+pub use listmodel::{CellValue, ListModel, ListModelBackend};
+// Reentrancy exercise path for self-check examples: lets an example register
+// a backend whose own callbacks mutate too, exercising the documented
+// BorrowMutError degradation that App::register_list_model does not expose.
+// 自检示例的重入演练入口：允许注册自身回调内再变更的后端，演练已记载的
+// BorrowMutError 降级——App::register_list_model 不暴露该路径。
+pub use listmodel::ListModelEntry;
 pub use icon::Icon;
 pub use models::{DbRouter, ModelRow, SqlListModel, SqlRouterCallback, TableListModel};
 pub use single_instance::{
@@ -104,6 +123,13 @@ pub use system_tray::{
     AboutToShowCallback, ActionTriggeredCallback, MessageClickedCallback, MessageIcon,
     StorePropValue, SystemTray, TrayActionOptions, TrayActivatedCallback, TraySubmenuItem,
 };
+pub use task_runner::{
+    run_in_pool, run_in_thread, shutdown_tasks, set_max_thread_count, submit, ShutdownReport,
+    SubmitPolicy, TaskBackend, TaskFailure, TaskHandle, TaskOutcome, TaskState,
+    TASK_EXIT_GUARD_TIMEOUT_MS,
+};
+#[cfg(feature = "selfcheck")]
+pub use task_runner::{run_in_pool_with_keepalive, run_in_thread_with_keepalive, submit_with_keepalive};
 pub use updater::{
     CheckFailedCallback, DownloadFailedCallback, DownloadFinishedCallback,
     DownloadProgressCallback, UpToDateCallback, UpdateAvailableCallback, Updater,
@@ -112,6 +138,19 @@ pub use callbacks::{
     BottomClickedCallback, CaptionActionCallback, CloseEvent, ClosingCallback,
     CurrentPageChangedCallback, PauseCallback, ResumeCallback,
 };
+pub use observability::{
+    collected_warnings, current_log_level, diagnostic_snapshot,
+    install_crash_reporter, install_panic_hook, install_qml_warning_listener,
+    set_log_level, CrashInstall, CrashOptions, QmlListener, QmlMessage,
+    QmlSeverity,
+};
+// Doc-hidden and selfcheck-gated: the integration-test child prints the hook
+// report verbatim; neither item belongs to the documented public surface.
+// doc 隐藏且受 selfcheck 门控：集成测试子进程原样打印 hook 报告；两项都
+// 不属于文档化公开面。
+#[cfg(feature = "selfcheck")]
+#[doc(hidden)]
+pub use observability::{panic_event_text, panic_report_preview};
 pub use rootqml::{QmlObject, QuickWindowControl};
 pub use theme::{Skin, Theme};
 pub use window::{
@@ -189,6 +228,23 @@ pub mod selfcheck {
     /// 缺失时返回 false。
     pub fn register_gallery_resources(rcc_path: &str) -> bool {
         crate::bridge_services::ffi_services::prism_host_gallery_register_resources(&cxx_qt_lib::QString::from(rcc_path))
+    }
+
+    /// Release every registered task-pool shim entry, reclaiming each
+    /// payload through its registered drop function (test support).
+    /// 释放全部已注册的任务池 shim 条目，经各自登记的回收函数回收每份 payload
+    /// （测试支持）。
+    pub fn drop_all_task_entries() {
+        crate::task_runner::clear_task_entries_for_tests();
+    }
+
+    /// Size of the shim-side control block table (test support): one entry
+    /// per submitted task, removed once the last handle drops and completions
+    /// drain through the natural path.
+    /// shim 侧控制块表的大小（测试支持）：每任务一条，最后一个句柄析构且完成
+    /// 通知经自然路径排空后移除。
+    pub fn task_control_count() -> i32 {
+        crate::task_runner::task_control_count_for_tests()
     }
 
     /// Run the icon facade acceptance checks (real icon path, light/dark icon

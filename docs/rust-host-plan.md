@@ -63,9 +63,20 @@ success；Build All 的 iOS job 因 macOS arm64 runner 容量不足首次被取�
    接口（`add_overlay` / `content_item` / `set_language` / Mica 开关 / 懒加载
    / 排队建页一组 / `current_index` / `show_splash` / 壳窗口的 `window_control`）、
    托盘增补、更新器双槽安装策略与 Store 的 QML 门面（`register_qml`），差异
-   逐项记在 `rust/prism-host/README.md` 的 API 表。剩余缺口：任务池、崩溃
-   上报、桌面打包模板（阶段 3–5）。crate 构建仍需自备 Qt SDK，入门文档见
-   `rust/prism-host/README.md`。
+   逐项记在 `rust/prism-host/README.md` 的 API 表。任务池已于阶段 3 补齐
+   （分支 `claude/rust-parity-3-343d6b`：C++ `prism::TaskControl`/`taskRunner` +
+   Rust `run_in_pool`/`run_in_thread`/`TaskHandle`，十模式运行时探针进
+   selfcheck/desktop 两条 CI 门禁）。崩溃上报与观测入口（阶段 4）已在分支
+   `claude/rust-parity-4-237f12` 补齐：C++ `prism::crash` 复用仓库固定的
+   sentry-native 运行时（pin 0.17.5，动态加载，逐条镜像 Python
+   crash_reporter.py；运行时目录约定 `<exe 目录>/crash/`），`prism::obs`
+   （Qt/QML 告警收集转发、诊断快照、`PRISM_LOG_LEVEL` 解析），Rust 侧提供
+   panic hook（把报告写成附件并设 extra 键后 abort，Crashpad 于硬崩溃时读取
+   附件使其随 minidump 落盘）、日志级别与 QML warning 回调，真实崩溃集成
+   测试（断言转储目录出现文件）接入 selfcheck/desktop/Build All 三条 CI。
+   已知边界：Android/iOS/WASM 无打包的进程外 Crashpad，install 直接返回
+   false；Windows 上 abort 经 `__fastfail` 结束进程，退出码为
+   0xC0000409。桌面打包模板与通用列表模型已于阶段 5 补齐（分支 `claude/rust-parity-5-31eef2`）：`rust/prism-host/packaging/` 提供 Windows（Inno Setup）/macOS（dmg）/Linux（tar.gz）三套可拷贝模板，配套 `.github/workflows/rust-host-package.yml` 在三平台构建 artifact 并做解包抓图冒烟（不发布）；`App::register_list_model` + `ListModelBackend` trait 提供通用 Rust 驱动 `QAbstractListModel`，消除"每种后端对象写一段 C++ factory"，示例 `examples/file_changes.rs` 进两条桌面门禁。crate 构建仍需自备 Qt SDK，入门文档见 `rust/prism-host/README.md`。
 3. **移动端只有探针**：Android/iOS 运行的是验证用探针（启动、窗口、QML、页面、首帧），
    不是可分发应用模板；签名、图标、包配置均未产品化。
 4. **平台差异**：WASM 单线程、托盘 `isAvailable()==false`、Controls 样式仅 Basic，

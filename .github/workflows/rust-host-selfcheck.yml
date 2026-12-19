@@ -48,7 +48,19 @@ jobs:
       - name: Build prism-host and selfcheck example
         run: >-
           cargo build --manifest-path rust/prism-host/Cargo.toml --release
-          --example basic --example gallery --example root_probe --features selfcheck
+          --example basic --example gallery --example root_probe --example file_changes
+          --bin task_runner_probe --features selfcheck
+      # 固定版本 sentry 运行时 + 崩溃/告警探针: 子进程真实崩溃后断言转储目录;
+      # Pinned sentry runtime + crash/warning probes: children crash for real
+      # and the dump directory is asserted; same gate as the selfcheck.
+      - name: Build pinned sentry crash runtime
+        run: python scripts/build_crash_runtime.py
+      - name: Test observability probes
+        env:
+          PRISM_CRASH_RUNTIME_DIR: .artifacts/cpp/sentry-native/runtime
+        run: >-
+          cargo test --manifest-path rust/prism-host/Cargo.toml --release
+          --features selfcheck --test observability
       # Tray and model checks need host services that may be absent on a runner;
       # screen-pixel checks need a reliable foreground desktop. Everything else
       # (engine, window shell, callbacks, navigation, QML wiring, warnings) runs.
@@ -171,6 +183,57 @@ jobs:
             throw "root probe emitted a FAIL check"
           }
           Write-Host "ROOT_PROBE_OK"
+      # Stage-5 list-model probe: drives insert / remove / update / reset from
+      # Rust against a real-window ListView and fails on any FAIL line.
+      # 阶段 5 列表模型探针：从 Rust 驱动增、删、改、重置并对真实窗口 ListView
+      # 断言；任何 FAIL 行即失败。
+      - name: Run file changes list-model probe
+        shell: pwsh
+        run: |
+          $env:PRISMQML_QML_DIR = (Resolve-Path "prismqml").Path
+          $exe = ".artifacts/rust/target/release/examples/file_changes.exe"
+          $log = ".artifacts/rust/prism-host/file-changes-probe.out"
+          & $exe *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "file changes probe failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Select-String -Path $log -Pattern "FILE_CHANGES_PROBE_OK" -SimpleMatch)) {
+            throw "file changes probe missing FILE_CHANGES_PROBE_OK"
+          }
+          if (Select-String -Path $log -Pattern "\sFAIL\s" -Quiet) {
+            throw "file changes probe emitted a FAIL check"
+          }
+          Write-Host "FILE_CHANGES_PROBE_OK"
+
+      # Phase-3 background task pool probe
+      # Phase-3 background task pool probe: one process per mode covering
+      # delivery back on the GUI thread, cancellation, failure payload, panic
+      # containment, progress, the dedicated-thread backend, the exit guard
+      # and REQUIRE_AVAILABLE rejection. Any FAIL line fails the job.
+      # 阶段 3 后台任务池探针：每模式一个进程，覆盖回投 GUI 线程、取消、失败
+      # 载荷、panic 兜底、进度、独立线程后端、退出守卫与 REQUIRE_AVAILABLE
+      # 拒绝。任何 FAIL 行即失败。
+      - name: Run task pool probe
+        shell: pwsh
+        run: |
+          $exe = ".artifacts/rust/target/release/task_runner_probe.exe"
+          $modes = @("success","failure","cancel-running","cancel-queued",
+                     "panic","progress","thread-backend","exit-guard","rejection",
+                     "drop-count")
+          foreach ($mode in $modes) {
+            $log = ".artifacts/rust/prism-host/task-probe-$mode.out"
+            & $exe $mode *>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) {
+              throw "task probe mode $mode failed with exit code $LASTEXITCODE"
+            }
+            if (-not (Select-String -Path $log -Pattern "TASK_RUNNER_PROBE_OK" -SimpleMatch)) {
+              throw "task probe mode $mode missing TASK_RUNNER_PROBE_OK"
+            }
+            if (Select-String -Path $log -Pattern "\sFAIL\s" -Quiet) {
+              throw "task probe mode $mode emitted a FAIL check"
+            }
+          }
+          Write-Host "TASK_POOL_PROBE_OK"
       - name: Upload selfcheck logs
         if: always()
         uses: actions/upload-artifact@v4

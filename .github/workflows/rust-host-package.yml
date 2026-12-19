@@ -1,0 +1,275 @@
+# coding: utf-8
+# SPDX-License-Identifier: MIT
+# This file is part of PrismQML, licensed under MIT.
+# 本文件是 PrismQML 的一部分，采用 MIT 许可证授权。
+
+# rust-host-package.yml - desktop installer artifacts for the Rust host.
+# Builds the gallery example through the packaging templates on Windows,
+# macOS and Linux, uploads the installers as artifacts (no publish step), and
+# runs one smoke per platform: unpack to a temp dir, launch the gallery with
+# PRISM_GRAB, assert the grab marker and that the PNG is not a solid color.
+# rust-host-package.yml —— Rust 宿主桌面安装包产物。三平台经打包模板构建
+# gallery 示例并上传安装包 artifact（不发布）；每平台做一次冒烟：解包到临时
+# 目录、以 PRISM_GRAB 启动 gallery、断言抓图标记且 PNG 不是纯色。
+name: Rust host package
+
+on:
+  push:
+    paths:
+      - "rust/prism-host/**"
+      - "cpp/**"
+      - "prismqml/PrismQML/**"
+      # The packaging templates resolve Cargo's target directory from the
+      # repo-root config; changes there move the artifacts.
+      # 打包模板按仓库根配置解析 Cargo 目标目录，其变更会移动产物位置。
+      - ".cargo/config.toml"
+      - ".github/workflows/rust-host-package.yml"
+  workflow_dispatch:
+
+env:
+  QT_VERSION: "6.10.3"
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust host build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .artifacts/rust/target
+          key: ${{ runner.os }}-prism-host-package-${{ hashFiles('rust/prism-host/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prism-host-package-
+      - name: Set up Python for install-qt-action
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt (desktop)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtshadertools
+          setup-python: false
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            ninja-build xvfb libegl1 mesa-utils
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress
+      - name: Install create-dmg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install create-dmg
+      - name: Export Rust host toolchain variables
+        shell: bash
+        run: |
+          # Same QMAKE/layout convention as rust-host-desktop.yml.
+          # 与 rust-host-desktop.yml 相同的 QMAKE/套件布局约定。
+          if [ -x "$QT_ROOT_DIR/bin/qmake6" ]; then
+            QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          else
+            QMAKE="$QT_ROOT_DIR/bin/qmake"
+          fi
+          test -x "$QMAKE"
+          echo "QT_HOST_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+          if [ -d "$QT_ROOT_DIR/libexec" ]; then
+            echo "$QT_ROOT_DIR/libexec" >> "$GITHUB_PATH"
+          fi
+          # Same Qt 6.10.3 qyieldcpu.h fix as rust-host-desktop.yml / build-all
+          # (QTBUG-145239 pre-fix branch order fails on the macOS 26 SDK clang).
+          # 与 rust-host-desktop.yml / build-all 相同的 Qt 6.10.3 qyieldcpu.h
+          # 修复（QTBUG-145239 修复前的分支顺序在 macOS 26 SDK clang 下编译失败）。
+          QYIELD="$QT_ROOT_DIR/lib/QtCore.framework/Headers/qyieldcpu.h"
+          if [ -f "$QYIELD" ] && ! grep -q '^#if __has_builtin(__builtin_arm_yield)' "$QYIELD"; then
+            perl -0pi -e 's/#if __has_builtin\(__yield\)(\r?\n)/#if __has_builtin(__builtin_arm_yield)$1    __builtin_arm_yield();$1#elif __has_builtin(__yield)$1/' "$QYIELD"
+            perl -0pi -e 's/\r?\n#elif __has_builtin\(__builtin_arm_yield\)\r?\n    __builtin_arm_yield\(\);\r?\n//' "$QYIELD"
+          fi
+      - name: Build the gallery example (release)
+        shell: bash
+        run: >-
+          cargo build --manifest-path rust/prism-host/Cargo.toml --release
+          --example gallery --features selfcheck
+      # ---- Windows: stage with windeployqt, compile installer.iss ----------
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:APP_NAME = "PrismGallery"
+          $env:APP_EXECUTABLE = "gallery"
+          powershell -ExecutionPolicy Bypass -File rust\prism-host\packaging\windows\build_win.ps1
+      # ---- macOS: stage .app, macdeployqt, dmg -----------------------------
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export APP_NAME="PrismGallery"
+          export APP_EXECUTABLE="gallery"
+          bash rust/prism-host/packaging/macos/build_mac.sh
+      # ---- Linux: tar.gz ----------------------------------------------------
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export APP_NAME="PrismGallery"
+          export APP_EXECUTABLE="gallery"
+          bash rust/prism-host/packaging/linux/build_linux.sh
+      # ---- Smoke: unpack to a temp dir, grab the window, check it is not
+      # solid. Same判据 as the grab smoke in rust-host-selfcheck.yml.
+      # 冒烟：解包到临时目录、抓窗口渲染、确认非纯色。判据与
+      # rust-host-selfcheck.yml 的抓图冒烟一致。
+      - name: Smoke - grab the packaged gallery (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Self-containment proof: copy the package to RUNNER_TEMP and rename
+          # the checkout's QML tree so the compile-time source-tree default
+          # cannot be hit; the exe must resolve <exe dir>\qml on its own. No
+          # PRISMQML_QML_DIR is set.
+          # 自包含证明：把包拷到 RUNNER_TEMP 并把 checkout 的 QML 树改名，使
+          # 编译期源码树默认值不可能命中；exe 必须自行解析 <exe 目录>\qml。
+          # 不设 PRISMQML_QML_DIR。
+          $isolated = Join-Path $env:RUNNER_TEMP "package-isolated"
+          if (Test-Path $isolated) { Remove-Item -Recurse -Force $isolated }
+          New-Item -ItemType Directory -Force -Path $isolated | Out-Null
+          Copy-Item -Recurse ".artifacts/rust/package/PrismGallery/app" (Join-Path $isolated "app")
+          # Rename-Item resolves its -NewName against the parent's current
+          # location, but reports "path or device name" when given a value
+          # containing separators; pass the leaf name instead.
+          # Rename-Item 的 -NewName 会按父目录当前位置解析，但传入含分隔符的
+          # 值时报 "path or device name"；只传叶子名。
+          $qmlTree = "prismqml\PrismQML"
+          $qmlParent = "prismqml"
+          $qmlHidden = "PrismQML.smoke-hidden"
+          if (Test-Path $qmlTree) { Rename-Item -Path $qmlTree -NewName $qmlHidden }
+          try {
+            $stage = Join-Path $isolated "app"
+            $grab = Join-Path $isolated "smoke-grab.png"
+            $log = Join-Path $isolated "smoke.log"
+            Remove-Item -Force $grab, $log -ErrorAction SilentlyContinue
+            $env:PRISM_GRAB = $grab
+            $env:PATH = "$stage;$env:PATH"
+            & "$stage\gallery.exe" *>&1 | Tee-Object -FilePath $log
+            if (-not (Select-String -Path $log -Pattern "GALLERY_GRAB saved" -SimpleMatch)) {
+              throw "smoke missing GALLERY_GRAB saved (package not self-contained?)"
+            }
+            Copy-Item $grab ".artifacts/rust/package/smoke-grab.png" -Force
+            Copy-Item $log ".artifacts/rust/package/smoke.log" -Force
+          } finally {
+            if (Test-Path (Join-Path $qmlParent $qmlHidden)) {
+                Rename-Item -Path (Join-Path $qmlParent $qmlHidden) -NewName "PrismQML"
+            }
+          }
+          Add-Type -AssemblyName System.Drawing
+          $png = [System.Drawing.Image]::FromFile((Resolve-Path $grab))
+          try {
+            $colors = New-Object System.Collections.Generic.HashSet[string]
+            for ($x = 0; $x -lt $png.Width; $x += [math]::Max(1, [int]($png.Width / 24))) {
+              for ($y = 0; $y -lt $png.Height; $y += [math]::Max(1, [int]($png.Height / 24))) {
+                $colors.Add(([string]$png.GetPixel($x, $y)).ToString()) | Out-Null
+              }
+            }
+            Write-Host "SMOKE_GRAB_OK size=$($png.Width)x$($png.Height) distinctColors=$($colors.Count)"
+            if ($colors.Count -lt 3) { throw "grabbed png looks solid (distinct sampled colors = $($colors.Count))" }
+          } finally { $png.Dispose() }
+      - name: Smoke - grab the packaged gallery (macOS/Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Self-containment proof: copy the staged payload to RUNNER_TEMP and
+          # move the checkout's QML tree aside, so the compile-time source-tree
+          # default cannot be hit. No PRISMQML_QML_DIR is exported: the app must
+          # derive its import path from <exe dir>/qml (macOS:
+          # Contents/Resources/qml) on its own.
+          # 自包含证明：把暂存负载拷到 RUNNER_TEMP 并把 checkout 的 QML 树移开，
+          # 使编译期源码树默认值不可能命中。不导出 PRISMQML_QML_DIR：应用必须
+          # 自行从 <exe 目录>/qml（macOS 为 Contents/Resources/qml）推算 import 路径。
+          # macOS stages into a .app bundle (the bare app/ directory only
+          # exists on Linux); copy each platform's real artifact instead.
+          # macOS 暂存进 .app 包（裸 app/ 目录仅 Linux 存在）；按平台复制各自
+          # 的真实产物。
+          isolated="$RUNNER_TEMP/package-isolated"
+          rm -rf "$isolated"; mkdir -p "$isolated"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp -R ".artifacts/rust/package/PrismGallery/app" "$isolated/app"
+            gallery_rel="app/gallery"
+          else
+            cp -R ".artifacts/rust/package/PrismGallery/PrismGallery.app" "$isolated/PrismGallery.app"
+            gallery_rel="PrismGallery.app/Contents/MacOS/PrismGallery"
+          fi
+          qml_tree="prismqml/PrismQML"; qml_hidden="$qml_tree.smoke-hidden"
+          moved=0
+          finish() {
+            if [ "$moved" = "1" ] && [ -e "$qml_hidden" ]; then mv "$qml_hidden" "$qml_tree"; fi
+            rm -rf "$isolated"
+          }
+          trap finish EXIT
+          if [ -e "$qml_tree" ]; then mv "$qml_tree" "$qml_hidden"; moved=1; fi
+          grab=".artifacts/rust/package/smoke-grab.png"
+          log=".artifacts/rust/package/smoke.log"
+          rm -f "$grab" "$log"
+          export PRISM_GRAB="$PWD/$grab"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+              "$isolated/$gallery_rel" > "$log" 2>&1 || { cat "$log"; exit 1; }
+          else
+            "$isolated/$gallery_rel" > "$log" 2>&1 || { cat "$log"; exit 1; }
+          fi
+          grep -q "GALLERY_GRAB saved" "$log"
+          python - "$grab" <<'PY'
+          import struct, sys, zlib
+          path = sys.argv[1]
+          data = open(path, "rb").read()
+          assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a png"
+          width, height = struct.unpack(">II", data[16:24])
+          assert width > 0 and height > 0, "zero size"
+          # Decode with stdlib only: find IDAT, decompress, sample pixels by
+          # scanning raw scanlines is overkill - count distinct bytes of the
+          # decompressed stream instead: a solid image compresses to almost
+          # nothing repeating per row.
+          pos = 8
+          idat = b""
+          while pos < len(data):
+              length = struct.unpack(">I", data[pos:pos+4])[0]
+              chunk = data[pos+4:pos+8]
+              payload = data[pos+8:pos+8+length]
+              if chunk == b"IDAT":
+                  idat += payload
+              pos += 12 + length
+          raw = zlib.decompress(idat)
+          # A solid-color PNG has long constant runs; sample distinct pixel
+          # bytes across rows to prove the frame carries content.
+          row_len = width * 4 + 1
+          seen = set()
+          for offset in range(row_len, min(len(raw), row_len * height), max(1, row_len)):
+              seen.add(raw[offset:offset+16])
+              if len(seen) >= 3:
+                  break
+          print(f"SMOKE_GRAB_OK size={width}x{height} distinctChunks={len(seen)}")
+          assert len(seen) >= 3, "grabbed png looks solid"
+          PY
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-host-package-${{ matrix.os }}
+          path: |
+            .artifacts/rust/package/PrismGallery/*.exe
+            .artifacts/rust/package/PrismGallery/*.dmg
+            .artifacts/rust/package/PrismGallery/*.tar.gz
+          if-no-files-found: error
