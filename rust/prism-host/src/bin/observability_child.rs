@@ -38,7 +38,8 @@ fn main() {
     std::env::set_var("PRISM_OBS_APP_NAME", "PrismStage4Probe");
     std::env::set_var("PRISM_OBS_APP_VERSION", "9.9.9");
 
-    let mut app = prismqml::App::new(None, None, None).expect("app construction");
+    let mut app =
+        prismqml::App::new(None, None, None, None).expect("app construction");
     let application_name = if std::env::var_os("PRISM_OBS_FORCE_PYTHON_NAME").is_some() {
         "python"
     } else {
