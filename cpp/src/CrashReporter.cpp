@@ -351,7 +351,14 @@ void capturePanicEventAndAbort(const QString &text) {
         using ValueNewObjectFn = SentryValue (*)();
         using ValueNewStringFn = SentryValue (*)(const char *);
         using ValueSetKeyFn = int (*)(SentryValue, const char *, SentryValue);
-        using CaptureEventFn = unsigned long long (*)(SentryValue);
+        // sentry_capture_event returns sentry_uuid_t, a 16-byte struct; taking
+        // it as an 8-byte value reads past the return slot.
+        // sentry_capture_event 返回 16 字节的 sentry_uuid_t 结构；以 8 字节值
+        // 接收会读越返回槽之外。
+        struct SentryUuid {
+            char bytes[16];
+        };
+        using CaptureEventFn = SentryUuid (*)(SentryValue);
         // reinterpret_cast, not static_cast: clang rejects void* -> function
         // pointer conversions through static_cast (MSVC tolerates them).
         // 用 reinterpret_cast 而非 static_cast：clang 拒绝经 static_cast 的
@@ -364,8 +371,8 @@ void capturePanicEventAndAbort(const QString &text) {
                 resolveRuntimeSymbol("sentry_value_set_by_key"));
         auto captureEvent = symbolAs<CaptureEventFn>(
                 resolveRuntimeSymbol("sentry_capture_event"));
-        if (newValueObject != nullptr && newValueString != nullptr
-                && setByKey != nullptr && captureEvent != nullptr) {
+        if (static_cast<bool>(newValueObject) && static_cast<bool>(newValueString)
+                && static_cast<bool>(setByKey) && static_cast<bool>(captureEvent)) {
             const QByteArray textUtf8 = text.toUtf8();
             // Null means the constructor failed; a non-null union bit pattern is
             // the normal success value for these functions.
