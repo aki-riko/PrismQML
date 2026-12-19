@@ -45,8 +45,10 @@ add_library(prism STATIC
     src/Registry.cpp
     src/QmlRuntimePlugin.cpp
     src/App.cpp
+    src/QmlIncubationController.cpp
     src/Window.cpp
     src/WindowNavigation.cpp
+    src/WindowPageCreation.cpp
     # 第三方: nayuki QR-Code-generator (MIT), QRCodeGenerator 编码后端
     third_party/qrcodegen/qrcodegen.cpp
     # 头文件显式列入: 确保 AUTOMOC 扫描到含 Q_OBJECT 的头

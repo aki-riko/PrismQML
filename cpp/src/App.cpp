@@ -10,6 +10,7 @@
 #include "prism/ShadowManager.h"
 #include "prism/Updater.h"
 #include "prism/WindowHelper.h"
+#include "QmlIncubationController.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -103,6 +104,14 @@ App::App(int &argc, char **argv, const QString &importPath,
     // 注入装配 (镜像 Python register_types(engine))
     registerTypes(m_engine.get(), m_importPath);
 
+    // Sliced QML incubation for lazy page creation; Windows Qt 6.11.1 keeps
+    // synchronous creation (see QmlIncubationController.cpp).
+    // 懒加载页面分片孵化; Windows Qt 6.11.1 保持同步创建。
+    if (slicedIncubationEnabled()) {
+        m_incubationController = std::make_unique<PrismIncubationController>();
+        m_incubationController->installOn(m_engine.get());
+    }
+
     // 安装 DWM 同步过滤器 (镜像 Python app.py: installDwmSyncFilter())。
     // 消除无边框窗口 resize 撕裂; 非 Windows 内部 no-op。
     ShadowManager::installDwmSyncFilter();
@@ -127,6 +136,10 @@ App::~App() {
     // 删除无父对象的 QQuickShaderEffect 并重入 QML 绑定导致 SIGSEGV。
     m_windows.clear();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    // Detach and drop the incubation controller before the engine goes away;
+    // windows cancelled their pending incubators above.
+    // 引擎销毁前先摘除并释放孵化控制器; 窗口已在上面取消各自待完成的孵化。
+    m_incubationController.reset();
 }
 
 void App::onPause(std::function<void()> cb) { m_onPause = std::move(cb); }

@@ -79,6 +79,10 @@ bool Window::dispatchClose(WindowCloseEvent &event) {
 }
 
 Window::~Window() {
+    // Abort async page creations while the engine is still alive; the
+    // incubators must not outlive this Window or report into freed memory.
+    // 在引擎仍存活时取消异步建页; 孵化器不得比本 Window 活得更久或回调已释放内存。
+    cancelPendingPageCreations();
     // m_root and its child NavBridge survive until the deferred delete runs; cut
     // the bridge's back pointer first so queued slots and timers stop here.
     // m_root 及其子对象 NavBridge 要等延迟删除才释放; 先切断桥接的回指, 让排队中的槽函数

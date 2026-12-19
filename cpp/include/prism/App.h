@@ -20,6 +20,7 @@ namespace prism {
 
 class AppLifecycleBridge;  // 内部: 中转 Qt applicationStateChanged 信号
 class Updater;             // 自动更新底层 (enableAutoUpdate 使用)
+class PrismIncubationController;  // 内部: 分片 QML 孵化控制器
 
 inline constexpr char kQmlXhrAllowFileReadEnvironment[] = "QML_XHR_ALLOW_FILE_READ";
 
@@ -96,6 +97,10 @@ private:
     static App *s_instance;
     std::unique_ptr<QApplication> m_app;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
+    // Sliced incubation controller installed on m_engine when safe; declared
+    // after m_engine so it is detached before the engine is destroyed.
+    // 安全时挂到 m_engine 上的分片孵化控制器; 声明在 m_engine 之后, 先于引擎摘除。
+    std::unique_ptr<PrismIncubationController> m_incubationController;
     std::vector<std::unique_ptr<Window>> m_windows;
     std::vector<std::unique_ptr<SystemTrayIcon>> m_systemTrays;
     QString m_importPath;

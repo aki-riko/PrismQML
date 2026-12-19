@@ -101,6 +101,20 @@ bool containerHoldsPage(QObject *root, int index, const QString &pageName) {
     return pageInContainer(root, index, pageName) != nullptr;
 }
 
+int countPagesInContainer(QObject *root, int index, const QString &pageName) {
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    QQuickItem *container = window
+        ? findItem(window->contentItem(), QStringLiteral("page_%1").arg(index)) : nullptr;
+    if (!container)
+        return 0;
+    int count = 0;
+    for (QQuickItem *child : container->childItems()) {
+        if (child->objectName() == pageName)
+            ++count;
+    }
+    return count;
+}
+
 // Whether any message holds `text`; matches are echoed so a failure shows them.
 // 是否有消息包含 text; 命中的消息会回显, 失败时可直接看到原文。
 bool mentions(const QStringList &messages, const QString &text) {
@@ -454,6 +468,64 @@ void checkWindowLifecycle(prism::App &app, const QTemporaryDir &dir) {
     CHECK(page.isNull(), "根窗口释放时页面经 QObject 树一并释放");
 }
 
+// Click path creates pages asynchronously; a synchronous navigateTo() for the
+// same page while it is incubating must force-complete and never create twice.
+// 点击路径异步创建页面; 同一页孵化中又收到同步 navigateTo() 时必须强制完成且不重复创建。
+void checkAsyncClickAndSyncDedupe(prism::App &app, const QTemporaryDir &dir) {
+    const QString heavyFile = QStringLiteral("NavPageHeavy2.qml");
+    {
+        QFile file(dir.filePath(heavyFile));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            CHECK(false, "写入重页面 QML 成功");
+            return;
+        }
+        QByteArray qml = "import QtQuick\nItem {\n    objectName: \"nav_page_2\"\n";
+        for (int i = 0; i < 300; ++i) {
+            qml += QStringLiteral(
+                       "    Rectangle { width: 8; height: 8; x: %1 }\n").arg(i * 3).toUtf8();
+        }
+        qml += "}\n";
+        file.write(qml);
+    }
+
+    WindowSlot slot;
+    auto *w = new (slot.bytes) prism::Window(
+        app.engine(), prism::resolveImportPath(), prism::WindowType::Bar);
+    w->setSplash(false);
+    w->addPage(dir.filePath(QStringLiteral("NavPage0.qml")), QStringLiteral("Home"),
+               QStringLiteral("Async 0"));
+    w->addPage(dir.filePath(QStringLiteral("NavPage1.qml")), QStringLiteral("Home"),
+               QStringLiteral("Async 1"));
+    w->addPage(dir.filePath(heavyFile), QStringLiteral("Home"),
+               QStringLiteral("Async 2"));
+    QStringList startupWarnings;
+    showAndSettle(*w, startupWarnings);
+    QObject *root = w->rootObject();
+    const bool ready = root && objectProperty(root, "stackedWidget") != nullptr;
+    CHECK(ready, "异步点击用例: Bar 外壳已就绪");
+    if (!ready) {
+        w->~Window();
+        return;
+    }
+
+    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 1));
+    CHECK(QTest::qWaitFor([root]() {
+              return containerHoldsPage(root, 1, QStringLiteral("nav_page_1"));
+          }, kShellReadyTimeoutMs),
+          "点击路径异步创建 page_1");
+
+    QMetaObject::invokeMethod(root, "currentPageChanged", Q_ARG(int, 2));
+    QTest::qWait(25);  // let the 16ms lazy-page timer start async creation
+    w->navigateTo(2);
+    CHECK(pageInContainer(root, 2, QStringLiteral("nav_page_2")) != nullptr,
+          "异步孵化中同步 navigateTo(2) 立即得到 page_2");
+    QTest::qWait(150);
+    CHECK(countPagesInContainer(root, 2, QStringLiteral("nav_page_2")) == 1,
+          "forceCompletion 后 page_2 只创建一次");
+    w->~Window();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -495,6 +567,7 @@ int main(int argc, char *argv[]) {
     }
     checkCppHistory(app, dir);
     checkWindowLifecycle(app, dir);
+    checkAsyncClickAndSyncDedupe(app, dir);
 
     qInfo() << "";
     if (g_failed == 0)

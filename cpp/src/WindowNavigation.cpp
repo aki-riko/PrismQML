@@ -202,7 +202,8 @@ void Window::handleCurrentPageChanged(int index) {
     recordVisit(index);
 
     // 异步懒加载(镜像 Python _async_load_page): 页面未建时先显示 loading 遮罩, 延迟
-    // 16ms 让遮罩动画渲染一帧, 再建页, 完成后隐藏遮罩。避免同步建页阻塞 UI 造成卡顿。
+    // 16ms 让遮罩动画渲染一帧, 再以分片孵化异步创建页面(不阻塞 GUI 主线程)。创建完成
+    // 后由 ensurePageCreatedAsync 在 _pythonPendingIndex==index 时调用 _finishPythonLoading。
     // 已建过的页不再重建(切换由 QML StackedWidget 处理)。
     if (index >= 0 && !m_pages.contains(index) && m_root) {
         // The context is m_navBridge, a child of m_root. ~Window only schedules
@@ -219,9 +220,7 @@ void Window::handleCurrentPageChanged(int index) {
             Window *owner = bridge->owner();
             if (!owner)
                 return;
-            owner->ensurePageCreated(index);
-            if (owner->m_root)
-                QMetaObject::invokeMethod(owner->m_root, "_finishPythonLoading");
+            owner->ensurePageCreatedAsync(index);
         });
     }
 
@@ -267,92 +266,6 @@ bool Window::goBack() {
     }
     return true;
 }
-// 确保页面已创建并挂入 page_N 容器 (镜像 _create_page)
-void Window::ensurePageCreated(int index) {
-    if (m_pages.contains(index))
-        return;
-    // `index` is a page slot: group headers are skipped, not consumed.
-    // index 是页面槽位: 分组头被跳过而不是占用。
-    const int topPageSlots = pageSlotCount(m_navItems);
-    const NavItem *item = nullptr;
-    if (index < topPageSlots) {
-        int slot = 0;
-        for (int i = 0; i < m_navItems.size(); ++i) {
-            if (m_navItems.at(i).isGroup)
-                continue;
-            if (slot == index) {
-                item = &m_navItems[i];
-                break;
-            }
-            slot += 1;
-        }
-    } else {
-        int slot = topPageSlots;
-        for (int i = 0; i < m_bottomNavItems.size(); ++i) {
-            if (m_bottomNavItems.at(i).isGroup)
-                continue;
-            if (slot == index) {
-                item = &m_bottomNavItems[i];
-                break;
-            }
-            slot += 1;
-        }
-    }
-    if (!item || item->pageQmlUrl.isEmpty())
-        return;  // 纯功能项无页面
-
-    QQuickItem *container = pageContainer(index);
-    if (!container) {
-        qWarning() << "prism::Window: 未找到页面容器 page_" << index;
-        return;
-    }
-
-    // 加载页面 QML 组件
-    // qrc:/ (Android资源) 或含 scheme:// 的用 QUrl 直接构造, 否则当本地磁盘路径
-    QUrl url = (item->pageQmlUrl.startsWith(QStringLiteral("qrc:"))
-                || item->pageQmlUrl.contains(QStringLiteral("://")))
-                   ? QUrl(item->pageQmlUrl)
-                   : QUrl::fromLocalFile(item->pageQmlUrl);
-    auto *comp = new QQmlComponent(m_engine, url);
-    if (comp->isError()) {
-        qWarning() << "prism::Window: 页面加载失败 page_" << index;
-        for (const auto &e : comp->errors())
-            qWarning().noquote() << "  " << e.toString();
-        comp->deleteLater();
-        return;
-    }
-    QObject *pageObj = comp->create();
-    auto *pageItem = qobject_cast<QQuickItem *>(pageObj);
-    if (!pageItem) {
-        qWarning() << "prism::Window: 页面根非 Item page_" << index;
-        if (pageObj) pageObj->deleteLater();
-        comp->deleteLater();
-        return;
-    }
-    comp->setParent(pageItem);
-    // The container owns the page as a QObject child as well as visually, so the
-    // page goes with the root window's QObject tree. comp->create() leaves no
-    // QObject parent, and Qt documents that Quick items need both parents. The
-    // engine treats a parented object as C++-owned, so the QML GC never frees
-    // it; m_pages only keeps a lookup pointer and never deletes.
-    // 容器既是页面的视觉父项, 也是其 QObject 父对象, 页面因此随根窗口的 QObject 树释放。
-    // comp->create() 不设 QObject 父对象, 而 Qt 文档要求 Quick 项两者都要设置。设了父对象
-    // 的对象被引擎视为 C++ 所有, QML GC 不会回收它; m_pages 只保存查找用指针, 从不 delete。
-    pageItem->setParent(container);
-    pageItem->setParentItem(container);
-    // 绑定尺寸到容器 (镜像 Python bind_size)
-    pageItem->setWidth(container->width());
-    pageItem->setHeight(container->height());
-    QObject::connect(container, &QQuickItem::widthChanged, pageItem,
-                     [pageItem, container]() { pageItem->setWidth(container->width()); });
-    QObject::connect(container, &QQuickItem::heightChanged, pageItem,
-                     [pageItem, container]() { pageItem->setHeight(container->height()); });
-
-    m_pages.insert(index, pageItem);
-    qDebug().noquote() << "prism::Window 页面已创建 page_" << index
-                       << "from" << item->pageQmlUrl;
-}
-
 // build() declares the page_N containers as the shell's default children, so they
 // sit in its `pages` list until the content loader moves them into the stack; the
 // loader starts from a timer after show(). Look in the visual tree first, then in

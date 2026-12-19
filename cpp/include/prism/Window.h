@@ -10,11 +10,17 @@
 #include <QHash>
 #include <QObject>
 #include <functional>
+#include <memory>
+#include <vector>
 
 class QQmlEngine;
+class QQmlComponent;
+class QQmlIncubator;
 class QObject;
 class QQuickItem;
 class QQuickCloseEvent;
+class QTimer;
+class QUrl;
 
 namespace prism {
 
@@ -217,6 +223,24 @@ private:
     QList<NavItem> m_navItems;          // 顶部导航
     QList<NavItem> m_bottomNavItems;    // 底部导航
     QHash<int, QObject *> m_pages;      // 已创建的页面实例
+    // Asynchronous page creations started by the click path only; build() and
+    // navigateTo() keep synchronous creation. Click path pending entries own
+    // one QQmlComponent, one incubator and one watchdog timer each.
+    // 仅点击路径启动的异步页面创建; build()/navigateTo() 保持同步创建。
+    class PageIncubator;
+    struct PendingPage {
+        int index = -1;
+        quint64 generation = 0;
+        QQmlComponent *component = nullptr;
+        PageIncubator *incubator = nullptr;
+        QTimer *watchdog = nullptr;
+        QQuickItem *container = nullptr;
+        QString pageQmlUrl;
+    };
+    std::vector<std::unique_ptr<PendingPage>> m_pendingPages;
+    std::vector<PageIncubator *> m_retiredIncubators;
+    quint64 m_nextPageGeneration = 0;
+    bool m_reapScheduled = false;
     // 导航历史栈(页面索引), 供 goBack; 外壳自带 pageHistory 时不使用
     QList<int> m_navHistory;
     bool m_inGoBack = false;            // goBack 期间抑制历史压栈, 防自压
@@ -248,6 +272,27 @@ private:
     // 分发一次关闭请求给所有回调并写回 QML 决定, 返回事件是否仍被接受。
     bool dispatchClose(WindowCloseEvent &event);
     void ensurePageCreated(int index);
+    // Async click-path entry: sliced incubation (falls back to synchronous
+    // ensurePageCreated when sliced incubation is disabled, e.g. Windows 6.11.1).
+    // 点击路径异步入口: 分片孵化 (分片被禁用时回退同步 ensurePageCreated)。
+    void ensurePageCreatedAsync(int index);
+    void cancelPendingPageCreations();
+    void forceCompletePendingPage(int index);
+    void finishPythonLoadingIfPending(int index);
+    bool resolvePageTarget(int index, QUrl *url, QQuickItem **container,
+                           QString *pageQmlUrl) const;
+    void attachPageItem(int index, QQuickItem *container,
+                        QQmlComponent *component, QObject *pageObj,
+                        const QString &pageQmlUrl);
+    void onPageComponentStatusChanged(int index, quint64 generation,
+                                      QQmlComponent *component,
+                                      int status);
+    void completeAsyncPageCreation(int index, quint64 generation,
+                                   QQmlIncubator *incubator, bool ready);
+    void onPageCreationTimeout(int index, quint64 generation);
+    void removePendingPage(int index, quint64 generation);
+    void retireIncubator(PageIncubator *incubator);
+    void reapRetiredIncubators();
     // The page_N container: in the visual tree once the shell's content loader
     // has moved it in, otherwise still staged in the shell's `pages` list.
     // page_N 容器: 外壳内容 Loader 迁入后在可视树中, 之前仍暂存在外壳的 pages 列表里。
