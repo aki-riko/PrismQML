@@ -32,8 +32,10 @@ import time
 
 from windows_split_conventions_shared import (
     INTERNAL_PATH,
+    QGuiApplication,
     _create_scene,
     _dispose_scene,
+    _new_visible_windows,
     _wait_for,
 )
 
@@ -345,6 +347,11 @@ def test_left_navigation_pane_expanded_state_is_configurable(monkeypatch, qapp):
         assert handle is not None and back_button is not None
         assert toggle_button is not None
         assert toggle_button.property("visible") is True
+        # WinUI TitleBar order: the back control leads, the pane toggle follows.
+        # WinUI 标题栏顺序: 返回控件在前, 面板开关随后。
+        back_x = back_button.mapToScene(QPointF(0, 0)).x()
+        toggle_x = toggle_button.mapToScene(QPointF(0, 0)).x()
+        assert back_x < toggle_x, (back_x, toggle_x)
         assert pane.isVisible() is True
         assert handle.isVisible() is True
         expanded_x = content.x()
@@ -405,6 +412,45 @@ def test_left_navigation_pane_transition_animates(monkeypatch, qapp):
         assert samples[-1] == 0, samples
         assert any(0 < value < 1 for value in samples), samples
         assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)
+
+
+def test_left_navigation_pane_toggle_click_is_not_swallowed_by_drag_area(
+        monkeypatch, qapp):
+    """The WinUI-order buttons receive clicks; the drag area stays behind them.
+
+    按 WinUI 顺序排列的两个按钮必须收到点击; 拖动区留在它们下层。
+    """
+    windows_before = tuple(QGuiApplication.topLevelWindows())
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        toggle_button = window.findChild(QObject, "leftPaneToggleButton")
+        back_button = window.findChild(QObject, "leftTitleBackButton")
+        assert toggle_button is not None and back_button is not None
+        # Wait past the entrance animation so window pixels are stable.
+        # 等入场动画结束, 窗口像素坐标才稳定。
+        assert _wait_for(lambda: window.property("_animScale") == 1.0)
+
+        def _click(button):
+            centre = button.mapToScene(
+                QPointF(button.width() / 2, button.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=centre)
+            QCoreApplication.processEvents()
+
+        _click(toggle_button)
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is False)
+        _click(toggle_button)
+        assert _wait_for(lambda: window.property("navigationPaneExpanded") is True)
+
+        window.setProperty("currentIndex", 1)
+        assert _wait_for(lambda: back_button.property("actionEnabled") is True)
+        _click(back_button)
+        assert _wait_for(lambda: window.property("currentIndex") == 0)
+        assert warnings == []
+        assert _new_visible_windows(windows_before, window) == []
     finally:
         _dispose_scene(engine, component, window)
 

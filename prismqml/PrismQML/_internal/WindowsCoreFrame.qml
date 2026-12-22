@@ -192,23 +192,6 @@ Item {
                                 enableDoubleClickMaximize: true
                             }
 
-                            // Optional pane toggle control 可选面板开关按钮
-                            TitleBarActionButton {
-                                id: leftPaneToggleButton
-
-                                objectName: "leftPaneToggleButton"
-                                visible: control._leftPaneToggleVisible
-                                targetWindow: control
-                                icon: Enums.icon.navigation
-                                buttonWidth: Enums.window.titleBarBackButtonSize
-                                buttonHeight: Enums.window.titleBarBackButtonSize
-                                buttonRadius: Enums.radius.small
-                                anchors.left: parent.left
-                                anchors.leftMargin: control.titleBarLeftMargin
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: control.toggleNavigationPane()
-                            }
-
                             // Optional back control 可选返回按钮
                             TitleBarActionButton {
                                 id: leftTitleBackButton
@@ -221,12 +204,29 @@ Item {
                                 buttonWidth: Enums.window.titleBarBackButtonSize
                                 buttonHeight: Enums.window.titleBarBackButtonSize
                                 buttonRadius: Enums.radius.small
-                                anchors.left: leftPaneToggleButton.visible
-                                    ? leftPaneToggleButton.right : parent.left
-                                anchors.leftMargin: leftPaneToggleButton.visible
-                                    ? Enums.spacing.xs : control.titleBarLeftMargin
+                                anchors.left: parent.left
+                                anchors.leftMargin: control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 onClicked: control.titleBarBackRequested()
+                            }
+
+                            // Optional pane toggle control 可选面板开关按钮
+                            TitleBarActionButton {
+                                id: leftPaneToggleButton
+
+                                objectName: "leftPaneToggleButton"
+                                visible: control._leftPaneToggleVisible
+                                targetWindow: control
+                                icon: Enums.icon.navigation
+                                buttonWidth: Enums.window.titleBarBackButtonSize
+                                buttonHeight: Enums.window.titleBarBackButtonSize
+                                buttonRadius: Enums.radius.small
+                                anchors.left: leftTitleBackButton.visible
+                                    ? leftTitleBackButton.right : parent.left
+                                anchors.leftMargin: leftTitleBackButton.visible
+                                    ? Enums.spacing.xs : control.titleBarLeftMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                onClicked: control.toggleNavigationPane()
                             }
 
                             // Window icon 窗口图标

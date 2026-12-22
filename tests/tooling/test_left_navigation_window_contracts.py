@@ -138,6 +138,22 @@ def test_left_navigation_window_exposes_initial_pane_state():
     assert "property bool _leftPaneToggleVisible: false" in core
     assert 'objectName: "leftPaneToggleButton"' in frame
     assert "onClicked: control.toggleNavigationPane()" in frame
+    # WinUI TitleBar order: back button first, pane toggle second.
+    # WinUI 标题栏顺序: 返回在前, 面板开关在后。
+    assert (
+        "anchors.left: parent.left\n"
+        "                                anchors.leftMargin: control.titleBarLeftMargin\n"
+        "                                anchors.verticalCenter: parent.verticalCenter\n"
+        "                                onClicked: control.titleBarBackRequested()" in frame
+    )
+    assert "anchors.left: leftTitleBackButton.visible" in frame
+    assert "anchors.leftMargin: leftTitleBackButton.visible" in frame
+    frame_lines = frame.splitlines()
+    back_index = next(i for i, line in enumerate(frame_lines)
+                      if line.strip() == 'objectName: "leftTitleBackButton"')
+    toggle_index = next(i for i, line in enumerate(frame_lines)
+                        if line.strip() == 'objectName: "leftPaneToggleButton"')
+    assert back_index < toggle_index
     # The collapse/expand transition runs through one animated reveal owner.
     # 收起/展开过渡由单一动画揭示所有者驱动。
     assert "LeftPaneReveal {" in frame
