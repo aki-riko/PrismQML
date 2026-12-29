@@ -485,3 +485,84 @@ def test_left_navigation_pane_can_start_collapsed_at_initialization(monkeypatch,
         assert warnings == []
     finally:
         _dispose_scene(engine, component, window)
+
+
+def test_left_title_bar_places_icon_right_of_pane_toggle(monkeypatch, qapp):
+    """Left title bar ordering: back, pane toggle, window icon, title text.
+    左标题栏顺序: 返回按钮、面板折叠钮、窗口图标、标题文字互不重叠。"""
+    engine, component, window, warnings = _create_scene(
+        monkeypatch, LEFT_NAVIGATION_SCENE_SOURCE
+    )
+    try:
+        # Activate the scene explicitly; hidden windows keep deferred loader
+        # content (the title row) unrealized.
+        # 显式激活场景; 隐藏窗口会延迟加载标题行内容。
+        window.setVisible(True)
+        # Wait past the entrance animation and for the loader-backed title row.
+        # 等入场动画结束且加载器承载的标题行就绪。
+        assert _wait_for(lambda: window.property("_animScale") == 1.0)
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+
+        # Wait for the page stack like the existing layout tests do; only then
+        # is the title row materialized under the drag area.
+        # 与现有布局测试一致地等待页面栈就绪后, 标题栏才会在拖拽区下方实例化。
+        assert _wait_for(lambda: window.property("stackedWidget") is not None)
+
+        def _title_row():
+            drag = window.findChild(QQuickItem, "leftTitleBarDragArea")
+            if drag is None or not drag.parentItem():
+                return []
+            return drag.parentItem().childItems()
+
+        children = _title_row()
+        assert len(children) >= 4, f"title row not ready: {children}"
+        title_icon = next(
+            c for c in children if c.metaObject().className().startswith("WindowIcon")
+        )
+        title_text = next(
+            c for c in children if c.metaObject().className() == "QQuickText"
+        )
+        toggle_button = next(
+            c for c in children
+            if c.objectName() == "leftPaneToggleButton"
+        )
+        back_button = next(
+            c for c in children
+            if c.objectName() == "leftTitleBackButton"
+        )
+        assert title_text is not None and title_icon is not None, (
+            f"title items missing: text={title_text} icon={title_icon}"
+        )
+        assert title_text.isVisible()
+        # Left-to-right chain with no overlap. The window icon stays invisible
+        # when no windowIcon is set; its anchoring still matters because the
+        # title text anchors off its right edge, so the text must clear both
+        # buttons regardless of icon visibility.
+        # 从左到右无重叠链。未设置 windowIcon 时窗口图标不可见, 但标题文字锚定
+        # 在图标右缘, 无论图标可见与否都必须避开两个按钮。
+        toggle_right = toggle_button.x() + toggle_button.width()
+        assert title_text.x() >= toggle_right, (
+            f"text overlaps pane toggle: text.x={title_text.x()} "
+            f"toggle.right={toggle_right}"
+        )
+        assert title_icon.x() >= back_button.x() + back_button.width(), (
+            f"icon overlaps back button: icon.x={title_icon.x()}"
+        )
+        # Title text keeps a real gap after the last visible leading control.
+        # The icon anchoring must also clear both buttons: when the icon is
+        # invisible its right edge still drives the text fallback chain, so a
+        # wrong icon anchor would drag the text under the toggle as well.
+        # 标题文字与最后一个可见的前置控件保持真实间距。图标锚定也必须避开两个按钮:
+        # 图标不可见时其右缘仍驱动文字回退链, 错误的图标锚定同样会把文字压到折叠钮下。
+        # Enums.window.titleIconGap is 8 (PrismEnums/Metrics.qml).
+        assert title_icon.x() - back_button.x() - back_button.width() >= 8, (
+            f"icon anchored too close to back button: icon.x={title_icon.x()} "
+            f"back.right={back_button.x() + back_button.width()}"
+        )
+        assert title_text.x() - toggle_right >= 8, (
+            f"title text gap too small: text.x={title_text.x()} "
+            f"toggle.right={toggle_right}"
+        )
+        assert warnings == []
+    finally:
+        _dispose_scene(engine, component, window)

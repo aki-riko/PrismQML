@@ -233,12 +233,12 @@ Item {
                             WindowIcon {
                                 id: leftTitleIcon
 
-                                anchors.left: leftTitleBackButton.visible
-                                    ? leftTitleBackButton.right
-                                    : (leftPaneToggleButton.visible
-                                        ? leftPaneToggleButton.right : parent.left)
-                                anchors.leftMargin: leftTitleBackButton.visible
-                                    || leftPaneToggleButton.visible
+                                anchors.left: leftPaneToggleButton.visible
+                                    ? leftPaneToggleButton.right
+                                    : (leftTitleBackButton.visible
+                                        ? leftTitleBackButton.right : parent.left)
+                                anchors.leftMargin: leftPaneToggleButton.visible
+                                    || leftTitleBackButton.visible
                                     ? Enums.window.titleIconGap : control.titleBarLeftMargin
                                 anchors.verticalCenter: parent.verticalCenter
                                 source: control.windowIcon
@@ -252,10 +252,10 @@ Item {
 
                                 anchors.left: leftTitleIcon.visible
                                     ? leftTitleIcon.right
-                                    : (leftTitleBackButton.visible
-                                        ? leftTitleBackButton.right
-                                        : (leftPaneToggleButton.visible
-                                            ? leftPaneToggleButton.right : parent.left))
+                                    : (leftPaneToggleButton.visible
+                                        ? leftPaneToggleButton.right
+                                        : (leftTitleBackButton.visible
+                                            ? leftTitleBackButton.right : parent.left))
                                 anchors.leftMargin: leftTitleIcon.visible
                                     || leftTitleBackButton.visible
                                     || leftPaneToggleButton.visible
